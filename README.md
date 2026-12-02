@@ -2,7 +2,7 @@
 
 An FT8/FT4 station program in Rust for Windows, macOS and Linux, on x86_64 and ARM64. By UR3PKI.
 
-**Status: design stage, no code yet.**
+**Status: early development.** The decoder wrapper and the benchmark exist; there is no station program yet.
 
 - Decoder: built on [mfsk-core](https://github.com/jl1nie/mfsk-core), with a deeper decoding layer on top (two-phase decoding, hint memory, ensemble).
 - Two builds over one engine: a web interface and a desktop window laid out like WSJT-X.
