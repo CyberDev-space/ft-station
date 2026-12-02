@@ -54,6 +54,7 @@ version = "0.1.0"
 dependencies = [
  "fts-decode",
  "hound",
+ "rustfft",
 ]
 
 [[package]]
@@ -80,6 +81,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "mfsk-core",
+ "rayon",
 ]
 
 [[package]]

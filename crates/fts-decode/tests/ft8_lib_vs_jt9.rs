@@ -7,31 +7,63 @@
 //! `tests/fixtures/`; see `testdata/SOURCES.md`). mfsk-core holds itself to all 402 in its own
 //! `tests/ft8_real_recordings_vs_jt9.rs`; this test holds *this project's* session to the same,
 //! so that a change of the pinned revision, of the session's parameters or of the layers built
-//! on top cannot lose a decode unnoticed.
+//! on top cannot lose a decode unnoticed. All 402 have to be in the fast wave of a session whose
+//! fast phase runs at full depth: that phase is `jt9 -d 3`'s equal.
 //!
-//! Decodes `jt9` lacks are allowed only from [`ATTESTED`], the six mfsk-core documents as real
-//! signals; anything else fails as a phantom.
+//! Decodes `jt9` lacks are allowed only from [`ATTESTED`], each with the evidence there is of
+//! its being a real signal; anything else fails as a phantom. The same recordings played
+//! backwards hold no signal at all, and there only [`FALSE_WHEN_REVERSED`] may be decoded: a
+//! change that adds false decodes fails here.
 //!
 //! One decode sits on a rounding margin (`191111_110130`: `DO2JHE LZ1JZ -13`, by OSD at 29 hard
 //! errors): mfsk-core notes that an FFT kernel that rounds differently (NEON on aarch64) could
-//! flip it. The exact count is therefore asserted on x86-64 and one miss is tolerated elsewhere.
+//! flip it. The exact sets are therefore asserted on x86-64 and one difference is tolerated
+//! elsewhere.
 
 use std::collections::BTreeSet;
 
-use fts_decode::Ft8Session;
+use fts_decode::{FastDepth, Ft8Session, Wave};
 
 const REFERENCE: &str = include_str!("../../../testdata/ft8/ft8_lib/ft8_lib_jt9_beta6.tsv");
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/ft8/ft8_lib/");
 
-/// (recording, message): from mfsk-core's `ATTESTED`, with its evidence for each.
+/// (recording, message): the decodes `jt9` lacks that are taken for real signals.
 const ATTESTED: &[(&str, &str)] = &[
+    // Fast wave. mfsk-core attests these six, with its evidence for each, in its own test. It
+    // leaves the first undecided; `CQ YC2FCE OI42` below settles it.
     ("191111_110215", "SP7NHS YC2FCE -15"),
     ("websdr_test1", "CQ EA5OL IM99"),
     ("websdr_test2", "UA9SIX GM0LIR R-07"),
     ("websdr_test4", "CQ CU2DX HM77"),
     ("websdr_test7", "CU2DX R2DQA KO96"),
     ("websdr_test7", "EA8PP JH0INP PM96"),
+    // Background wave, the residual pass.
+    //
+    // YC2FCE is the station of the first line above, four periods earlier, in another message
+    // and decoded by a session that had not heard the other: two false decodes do not come out
+    // with one callsign. OI42 is in the YC2 call area.
+    ("191111_110115", "CQ YC2FCE OI42"),
+    // `jt9` decodes the same message on the same frequency two periods earlier (`191111_110630`),
+    // and WSJT-X's multithreaded decoder (`jt9 -M`) decodes it in this one.
+    ("191111_110700", "<...> DF1XG JO53"),
+    // Undecided: the callsign is nowhere else in the recordings. For it: FN20 is in the N2 call
+    // area, where a grid drawn at random falls about once in two thousand (the false CQs of
+    // `FALSE_WHEN_REVERSED` and of `decode-bench --false` have theirs in an ocean and on another
+    // continent), and another station of the USA, K8JDC, is in the same period.
+    ("websdr_test11", "CQ N2KBF FN20"),
+    // The answer to `K8JDC LZ3CQ -25` of the period before, and `jt9` decodes this same message
+    // on the same frequency two periods later (`websdr_test13`).
+    ("websdr_test11", "LZ3CQ K8JDC R-08"),
 ];
+
+/// (recording, message): what is decoded from the recordings played backwards. Each is a false
+/// decode by construction; the list may only shrink.
+const FALSE_WHEN_REVERSED: &[(&str, &str)] = &[("websdr_test6", "CQ ND0KSH HC32")];
+
+/// How many differences from the exact sets are let through: none where they were made.
+fn tolerated() -> usize {
+    if cfg!(target_arch = "x86_64") { 0 } else { 1 }
+}
 
 fn reference() -> BTreeSet<(&'static str, &'static str)> {
     REFERENCE
@@ -53,8 +85,15 @@ fn load(file: &str) -> Vec<i16> {
         .collect()
 }
 
+/// A session per recording, as the reference was made: `jt9` on one file at a time.
+fn session() -> Ft8Session {
+    let mut session = Ft8Session::new();
+    session.set_fast_depth(FastDepth::Deep);
+    session
+}
+
 #[test]
-fn every_jt9_decode_is_found_and_nothing_unattested_is_added() {
+fn every_jt9_decode_is_in_the_fast_wave_and_nothing_unattested_is_added() {
     let reference = reference();
     let files: BTreeSet<&str> = reference.iter().map(|(f, _)| *f).collect();
     assert_eq!(files.len(), 22);
@@ -69,17 +108,21 @@ fn every_jt9_decode_is_found_and_nothing_unattested_is_added() {
     let mut missed = Vec::new();
     let mut phantoms = Vec::new();
     for file in &files {
-        // A session per recording, as the reference was made: `jt9` on one file at a time.
-        let found = Ft8Session::new().decode(&load(file));
-        let texts: BTreeSet<&str> = found.iter().map(|d| d.text.as_str()).collect();
+        let found = session().decode(&load(file));
+        let fast: BTreeSet<&str> = found
+            .iter()
+            .filter(|d| d.wave == Wave::Fast)
+            .map(|d| d.text.as_str())
+            .collect();
         for (_, msg) in reference.iter().filter(|(f, _)| f == file) {
-            if !texts.contains(msg) {
+            if !fast.contains(msg) {
                 missed.push(format!("{file}: {msg}"));
             }
         }
-        for text in texts {
-            if !reference.contains(&(*file, text)) && !ATTESTED.contains(&(*file, text)) {
-                phantoms.push(format!("{file}: {text}"));
+        for d in &found {
+            let pair = (*file, d.text.as_str());
+            if !reference.contains(&pair) && !ATTESTED.contains(&pair) {
+                phantoms.push(format!("{file}: {} ({:?})", d.text, d.wave));
             }
         }
     }
@@ -88,10 +131,29 @@ fn every_jt9_decode_is_found_and_nothing_unattested_is_added() {
         phantoms.is_empty(),
         "decodes jt9 lacks that are not attested as real signals: {phantoms:#?}"
     );
-    let tolerated = if cfg!(target_arch = "x86_64") { 0 } else { 1 };
     assert!(
-        missed.len() <= tolerated,
-        "jt9 decodes not found ({} tolerated here): {missed:#?}",
-        tolerated
+        missed.len() <= tolerated(),
+        "jt9 decodes not in the fast wave ({} tolerated here): {missed:#?}",
+        tolerated()
+    );
+}
+
+#[test]
+fn recordings_played_backwards_decode_to_nothing_new() {
+    let files: BTreeSet<&str> = reference().iter().map(|(f, _)| *f).collect();
+    let mut unexpected = Vec::new();
+    for file in &files {
+        let mut audio = load(file);
+        audio.reverse();
+        for d in session().decode(&audio) {
+            if !FALSE_WHEN_REVERSED.contains(&(*file, d.text.as_str())) {
+                unexpected.push(format!("{file}: {} ({:?})", d.text, d.wave));
+            }
+        }
+    }
+    assert!(
+        unexpected.len() <= tolerated(),
+        "false decodes that were not there before ({} tolerated here): {unexpected:#?}",
+        tolerated()
     );
 }

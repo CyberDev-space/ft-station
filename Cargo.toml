@@ -22,6 +22,8 @@ publish = false
 # after decode-bench has been run on testdata/ before and after.
 mfsk-core = { git = "https://github.com/jl1nie/mfsk-core", rev = "ca2e0c175a972d618858cb05d0862c4c9290bfee", default-features = false, features = ["std", "ft8", "ft4", "parallel", "fft-rustfft"] }
 hound = "3.5"
+rustfft = "6.4"
+rayon = "1.12"
 fts-decode = { path = "crates/fts-decode" }
 
 # The decoder is unusably slow unoptimised: a debug `cargo test` would spend minutes on one period.

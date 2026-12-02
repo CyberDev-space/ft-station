@@ -12,3 +12,4 @@ mfsk-core.workspace = true
 
 [dev-dependencies]
 hound.workspace = true
+rayon.workspace = true
