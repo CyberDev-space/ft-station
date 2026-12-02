@@ -1,0 +1,42 @@
+name: Platforms
+
+# All six targets, by hand only: Actions -> Platforms -> Run workflow, or
+# `gh workflow run platforms.yml`. It becomes part of every commit's CI once the program
+# works as planned on Linux x86_64. Until then nobody is expected
+# to watch it or to fix what it finds.
+
+on:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,    target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: windows-latest,   target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm,   target: aarch64-pc-windows-msvc }
+          - { os: macos-15-intel,   target: x86_64-apple-darwin }
+          - { os: macos-latest,     target: aarch64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+          # The runner must be the target its label claims. Not `rustc -vV | grep -q`: grep
+          # closes the pipe at the first match, rustc dies of SIGPIPE on its next line and
+          # `pipefail` makes that the step's failure (exit 141), most of the time.
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace --all-targets --locked
+      - run: cargo test --workspace --locked

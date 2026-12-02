@@ -2,12 +2,13 @@
 //! Compares decoders on recorded periods: this project's, and WSJT-X's `jt9` in its file mode.
 //!
 //! ```text
-//! decode-bench [--mode ft8|ft4] [--jt9 PATH] [--threads N] [--csv FILE] [--diff] DIR_OR_WAV...
+//! decode-bench [--mode ft8|ft4] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV...
 //! ```
 //!
 //! For every 12 kHz WAV file found it prints, per decoder, how many distinct messages were
 //! decoded and how long it took, then a summary against `jt9` (when `--jt9` is given) or alone.
-//! `--csv` writes one line per decoder, file and message. `--diff` lists the messages only one
+//! `--csv` writes one line per decoder, file and message; `--times` one line per decoder and file,
+//! with the number of messages and the seconds it took. `--diff` lists the messages only one
 //! side decoded. Two decodes are the same message when their texts agree apart from how a hashed
 //! callsign is shown (`<...>` or `<9A9A>`).
 
@@ -30,13 +31,14 @@ struct Args {
     jt9: Option<PathBuf>,
     threads: u32,
     csv: Option<PathBuf>,
+    times: Option<PathBuf>,
     diff: bool,
     inputs: Vec<PathBuf>,
 }
 
 fn usage() -> ! {
     eprintln!(
-        "usage: decode-bench [--mode ft8|ft4] [--jt9 PATH] [--threads N] [--csv FILE] [--diff] DIR_OR_WAV..."
+        "usage: decode-bench [--mode ft8|ft4] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
     );
     std::process::exit(2);
 }
@@ -47,6 +49,7 @@ fn parse_args() -> Args {
         jt9: None,
         threads: 4,
         csv: None,
+        times: None,
         diff: false,
         inputs: Vec::new(),
     };
@@ -68,6 +71,7 @@ fn parse_args() -> Args {
                     .unwrap_or_else(|| usage())
             }
             "--csv" => args.csv = Some(it.next().unwrap_or_else(|| usage()).into()),
+            "--times" => args.times = Some(it.next().unwrap_or_else(|| usage()).into()),
             "--diff" => args.diff = true,
             s if s.starts_with("--") => usage(),
             _ => args.inputs.push(a.into()),
@@ -278,11 +282,28 @@ fn main() {
                 for m in &results[e][f].messages {
                     writeln!(
                         csv,
-                        "{engine},{name},{:.1},{:.2},{:.0},\"{}\"",
+                        "{engine},\"{name}\",{:.1},{:.2},{:.0},\"{}\"",
                         m.freq_hz, m.dt_sec, m.snr_db, m.text
                     )
                     .unwrap();
                 }
+            }
+        }
+        std::fs::write(path, csv).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    }
+
+    if let Some(path) = &args.times {
+        let mut csv = String::from("engine,file,messages,seconds\n");
+        for (e, engine) in engines.iter().enumerate() {
+            for (f, name) in names.iter().enumerate() {
+                let r = &results[e][f];
+                writeln!(
+                    csv,
+                    "{engine},\"{name}\",{},{:.3}",
+                    r.messages.len(),
+                    r.seconds
+                )
+                .unwrap();
             }
         }
         std::fs::write(path, csv).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
