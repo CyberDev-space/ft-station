@@ -15,6 +15,7 @@ All files are WAV, mono, 16 bit. Their checksums are in `SHA256SUMS` (to check: 
 
 - **Off the air in all:** 70 periods of FT8 and one of FT4.
 - **Seven recordings are at 6400 Hz** rather than 12000: `websdr_test14..20.wav`. They are resampled before they are decoded; they have no TXT lists.
+- **The recordings come in runs of consecutive periods of one receiver:** `20m_busy/test_01..38`, 38 in a row; `websdr_test1..13`, 13; `191111_110115..110215`, 5; and `191111_110615..110700`, 4. The `ft8_lib` repository does not say so; the decodes show it: the same station on the same frequency comes again two files later and never one. So what remembers the periods before can be tested on them.
 - **The TXT files of `ft8_lib`** are lists of decodes by the authors of `ft8_lib` in WSJT-X's format (time, SNR, dt, frequency, message): 362 lines for the 22 recordings at the top, 936 for `20m_busy`. The repository does not say which decoder made them, or with what settings, so they are a guide, not a reference.
 - **The reference of the regression test** is `ft8_lib_jt9_beta6.tsv`: its head has the exact command and the version of `jt9`.
 - **Left out on purpose:** `qso1.wav`, `qso2.wav` and `qso3_busy.wav` of `mfsk-core` are copies of `191111_110130.wav`, `191111_110200.wav` and `210703_133430.wav` (the same SHA256).

@@ -240,8 +240,9 @@ fn main() {
         names.push(wav.display().to_string());
         for (e, engine) in engines.iter().enumerate() {
             let r = match engine.as_str() {
-                // A new session per file: the files are not consecutive periods of one band, and
-                // `jt9` in file mode starts fresh for each as well.
+                // A new session per file, as `jt9` run once per file starts fresh each time: single
+                // periods are compared, with nothing remembered from one to the next. That is a
+                // choice: some of the recordings are consecutive periods of one receiver.
                 "fts" => {
                     let t = Instant::now();
                     let messages = match args.mode {

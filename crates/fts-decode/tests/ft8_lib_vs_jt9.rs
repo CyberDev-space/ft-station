@@ -69,7 +69,7 @@ fn every_jt9_decode_is_found_and_nothing_unattested_is_added() {
     let mut missed = Vec::new();
     let mut phantoms = Vec::new();
     for file in &files {
-        // A session per recording: they are not consecutive periods of one receiver.
+        // A session per recording, as the reference was made: `jt9` on one file at a time.
         let found = Ft8Session::new().decode(&load(file));
         let texts: BTreeSet<&str> = found.iter().map(|d| d.text.as_str()).collect();
         for (_, msg) in reference.iter().filter(|(f, _)| f == file) {
