@@ -35,7 +35,8 @@ jobs:
           rustc -vV
       - name: The runner is the target it claims to be
         shell: bash
-        run: rustc -vV | grep -q "host: ${{ matrix.target }}"
+        run: |
+          rustc -vV | grep -q "host: ${{ matrix.target }}"
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --workspace --all-targets --locked
