@@ -18,10 +18,13 @@
 //!
 //! The numbers in the comments were measured on recordings off the air.
 
-use mfsk_core::decoder::{ApMode, Decodable, DecodeParams, Decoder, Depth, Row, SlotInput, Tuning};
+use mfsk_core::decoder::{
+    ApMode, Decodable, DecodeParams, Decoder, Depth, MessageFilter, Row, SlotInput, Tuning,
+};
 use mfsk_core::engine::frame::DecodeResult;
 pub use mfsk_core::ft4::Ft4;
 pub use mfsk_core::ft8::Ft8;
+use mfsk_core::msg::wsjt77::Wsjt77Fields;
 
 /// Audio sample rate every session expects, Hz.
 pub const SAMPLE_RATE: u32 = 12_000;
@@ -33,6 +36,42 @@ pub const DEFAULT_BAND: (f32, f32) = (200.0, 3000.0);
 /// recordings the pass adds 15 messages at 1.15, 16 at 1.0 and 21 at 0.8; on 189 periods that
 /// hold no signal it adds no false decode at 1.15, one at 1.0 and two at 0.8.
 const FT8_RESIDUAL_SYNC_MIN: f32 = 1.15;
+
+/// Whether `call` is a callsign whose number is four digits, as a rule a year: `R1941MB`.
+///
+/// The shape is the one `mfsk-core` asks of a callsign sent in full (`is_c58_special_call` in its
+/// `msg/wsjt77.rs`): a prefix of one to three characters that holds a letter, the number, a
+/// suffix of letters. The library takes a number of three digits at most.
+fn has_four_digit_number(call: &str) -> bool {
+    let b = call.as_bytes();
+    let Some(last) = b.iter().rposition(u8::is_ascii_digit) else {
+        return false;
+    };
+    let first = b[..last]
+        .iter()
+        .rposition(|c| !c.is_ascii_digit())
+        .map_or(0, |i| i + 1);
+    let (prefix, suffix) = (&b[..first], &b[last + 1..]);
+    last + 1 - first == 4
+        && (1..=3).contains(&prefix.len())
+        && prefix.iter().all(u8::is_ascii_alphanumeric)
+        && prefix.iter().any(u8::is_ascii_alphabetic)
+        && !suffix.is_empty()
+        && suffix.iter().all(u8::is_ascii_uppercase)
+}
+
+/// What a session accepts beyond the library's own verdict on a message: one that names in full
+/// a callsign with a four-digit number.
+///
+/// The library refuses such a message as implausible, where `jt9` prints it. On the operator's
+/// recordings that cost every message of `R1941MB`, a station `jt9` decodes at up to +13 dB, and
+/// with them the stations under its signal, which is then not subtracted. Accepting it brings
+/// back 13 messages on 34 periods of 20 m and 77 on 151 of 80 m, and adds no false decode to
+/// the 1254 periods that hold no signal (`docs/bench/own-recordings.md`).
+fn also_accept(message: &Wsjt77Fields) -> bool {
+    matches!(message, Wsjt77Fields::Nonstandard { .. })
+        && message.callsigns().any(has_four_digit_number)
+}
 
 /// Whether a phase may go on. It is asked before every candidate and every subtraction,
 /// thousands of times a period; `false` stops the phase there, within milliseconds, with what it
@@ -130,6 +169,7 @@ impl Mode for Ft8 {
             }
         };
         decoder.extras_mut().tuning = tuning;
+        decoder.extras_mut().filter = MessageFilter::AlsoAccept(also_accept);
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
@@ -147,6 +187,7 @@ impl Mode for Ft4 {
             // enough to measure a lower one.
             Unit::Fast(FastDepth::Deep) | Unit::Deep | Unit::Residual => Depth::Deep,
         };
+        decoder.extras_mut().filter = MessageFilter::AlsoAccept(also_accept);
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
@@ -364,6 +405,44 @@ mod tests {
             assert_eq!(found.len(), 1, "{text}: {found:?}");
             assert_eq!(found[0].text, text);
         }
+    }
+
+    #[test]
+    fn a_four_digit_number_is_told_from_other_callsigns() {
+        for call in ["R1941MB", "9A1991AB", "EM1500K"] {
+            assert!(has_four_digit_number(call), "{call}");
+        }
+        // Three digits and five, no prefix, no suffix, a prefix of four, a digit in the suffix,
+        // and what is not a bare callsign at all.
+        for call in [
+            "R194MB",
+            "R19415MB",
+            "1941MB",
+            "R1941",
+            "ABCD1941E",
+            "R1941M1",
+            "UR3PKI",
+            "SM/R1CR",
+            "<R1941MB>",
+            "CQ",
+        ] {
+            assert!(!has_four_digit_number(call), "{call}");
+        }
+    }
+
+    #[test]
+    fn a_callsign_with_a_four_digit_number_is_decoded() {
+        let found = Ft8Session::new().decode(&period(CoreMode::Ft8, "CQ R1941MB", 15.0));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].text, "CQ R1941MB");
+
+        let found = Ft4Session::new().decode(&period(CoreMode::Ft4, "CQ R1941MB", 7.5));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].text, "CQ R1941MB");
+
+        // Five digits are still not a callsign's number.
+        let found = Ft8Session::new().decode(&period(CoreMode::Ft8, "CQ R19415MB", 15.0));
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
