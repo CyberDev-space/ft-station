@@ -24,7 +24,7 @@ use mfsk_core::decoder::{
 use mfsk_core::engine::frame::DecodeResult;
 pub use mfsk_core::ft4::Ft4;
 pub use mfsk_core::ft8::Ft8;
-use mfsk_core::msg::wsjt77::Wsjt77Fields;
+use mfsk_core::msg::wsjt77::{Wsjt77Fields, is_valid_callsign};
 
 /// Audio sample rate every session expects, Hz.
 pub const SAMPLE_RATE: u32 = 12_000;
@@ -60,17 +60,38 @@ fn has_four_digit_number(call: &str) -> bool {
         && suffix.iter().all(u8::is_ascii_uppercase)
 }
 
-/// What a session accepts beyond the library's own verdict on a message: one that names in full
-/// a callsign with a four-digit number.
+/// Whether `call` is a callsign with a designator on both sides: `EA3/F1UGD/P`, a French station
+/// working portable from Spain.
 ///
-/// The library refuses such a message as implausible, where `jt9` prints it. On the operator's
-/// recordings that cost every message of `R1941MB`, a station `jt9` decodes at up to +13 dB, and
-/// with them the stations under its signal, which is then not subtracted. Accepting it brings
-/// back 13 messages on 34 periods of 20 m and 77 on 151 of 80 m, and adds no false decode to
-/// the 1254 periods that hold no signal (`docs/bench/own-recordings.md`).
+/// The library takes one stroke, with a designator of one to three characters before the
+/// callsign or after it (`is_valid_callsign` in its `msg/wsjt77.rs`). This is the same with a
+/// designator on each side of what the library takes for a callsign without a stroke.
+fn has_two_designators(call: &str) -> bool {
+    let designator =
+        |s: &str| (1..=3).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric());
+    let mut parts = call.split('/');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(before), Some(base), Some(after), None) => {
+            designator(before) && is_valid_callsign(base) && designator(after)
+        }
+        _ => false,
+    }
+}
+
+/// What a session accepts beyond the library's own verdict on a message: one that names in full
+/// a callsign with a four-digit number, or one with a designator on both sides.
+///
+/// The library refuses such a message as implausible, where `jt9` prints it, and a signal that
+/// is not accepted is not subtracted, so the stations under it are lost with it. On the
+/// operator's recordings (`docs/bench/own-recordings.md`) the first shape is `R1941MB`, which
+/// `jt9` decodes at up to +13 dB: accepting it brings 171 messages on 362 periods of 20 m and 77
+/// on 151 of 80 m. The second is `EA3/F1UGD/P`: 61 messages on 268 periods of 15 m. Neither adds
+/// a false decode to the periods that hold no signal, 9777 of them for the second.
 fn also_accept(message: &Wsjt77Fields) -> bool {
     matches!(message, Wsjt77Fields::Nonstandard { .. })
-        && message.callsigns().any(has_four_digit_number)
+        && message
+            .callsigns()
+            .any(|call| has_four_digit_number(call) || has_two_designators(call))
 }
 
 /// Whether a phase may go on. It is asked before every candidate and every subtraction,
@@ -375,6 +396,8 @@ impl<P: Mode> Default for Session<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mfsk_core::msg::CallsignHashTable;
+    use mfsk_core::msg::wsjt77::unpack77_fields;
     use mfsk_core::prelude::{Mode as CoreMode, TxAudio, encode};
 
     /// One clean signal in an otherwise silent period.
@@ -450,6 +473,68 @@ mod tests {
         // Five digits are still not a callsign's number.
         let found = Ft8Session::new().decode(&period(CoreMode::Ft8, "CQ R19415MB", 15.0));
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn two_designators_are_told_from_other_callsigns() {
+        for call in ["EA3/F1UGD/P", "F/DL1ABC/P", "OH0/SM5XY/M", "4X/UR3PKI/1"] {
+            assert!(has_two_designators(call), "{call}");
+        }
+        // One stroke and three, an empty designator and one of four characters, no callsign in
+        // the middle, and what is not a bare callsign at all.
+        for call in [
+            "EA3/F1UGD",
+            "F1UGD/P",
+            "EA3/F1UGD/P/M",
+            "/F1UGD/P",
+            "EA3/F1UGD/",
+            "EA3X/F1UGD/P",
+            "EA3/F1UGD/QRPP",
+            "EA3/123/P",
+            "EA3//P",
+            "UR3PKI",
+            "<EA3/F1UGD/P>",
+            "CQ",
+        ] {
+            assert!(!has_two_designators(call), "{call}");
+        }
+    }
+
+    #[test]
+    fn a_callsign_with_two_designators_is_decoded() {
+        let found = Ft8Session::new().decode(&period(CoreMode::Ft8, "CQ EA3/F1UGD/P", 15.0));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].text, "CQ EA3/F1UGD/P");
+
+        let found = Ft4Session::new().decode(&period(CoreMode::Ft4, "CQ EA3/F1UGD/P", 7.5));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].text, "CQ EA3/F1UGD/P");
+    }
+
+    /// The ceiling on what a session accepts beyond the library. A false decode is 77 random bits,
+    /// and one that is accepted is subtracted with whatever lies under it. Of 2 M uniform payloads
+    /// (the generator of `phantom_survival_is_bounded` in the library's `msg/wsjt77.rs`) the
+    /// library keeps 654 566; this is the count [`also_accept`] adds to them, so that a loosening
+    /// has to move it on purpose.
+    #[test]
+    fn what_a_session_accepts_beyond_the_library_is_bounded() {
+        const ADDED: usize = 798;
+        let table = CallsignHashTable::new();
+        let mut x: u64 = 0x2026_0920_0000_0001;
+        let mut added = 0;
+        for _ in 0..2_000_000 {
+            let mut payload = [0u8; 77];
+            for bit in payload.iter_mut() {
+                x = x
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                *bit = ((x >> 33) & 1) as u8;
+            }
+            if let Some(message) = unpack77_fields(&payload, &table) {
+                added += usize::from(!message.is_plausible() && also_accept(&message));
+            }
+        }
+        assert_eq!(added, ADDED);
     }
 
     #[test]
