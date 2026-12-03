@@ -183,8 +183,10 @@ impl Mode for Ft4 {
         decoder.params_mut().depth = match unit {
             Unit::Fast(FastDepth::Quick) => Depth::Fast,
             Unit::Fast(FastDepth::Normal) => Depth::Normal,
-            // The residual pass keeps the decoder's own threshold: one FT4 recording is not
-            // enough to measure a lower one.
+            // The residual pass keeps the decoder's own threshold, 1.18. On 2175 recordings a
+            // lower one adds 9 messages to 15 507 at 0.9 and none below that, and from 0.8 down
+            // one false decode on 6525 periods that hold no signal
+            // (`docs/bench/own-recordings.md`).
             Unit::Fast(FastDepth::Deep) | Unit::Deep | Unit::Residual => Depth::Deep,
         };
         decoder.extras_mut().filter = MessageFilter::AlsoAccept(also_accept);
@@ -226,6 +228,11 @@ impl<P: Mode> Session<P> {
 
     /// A session searching `band` (low, high) in Hz, with a-priori decoding on and the fast phase
     /// at full depth.
+    ///
+    /// The band should lie inside the receiver's passband. Stretched to 5000 Hz over a filter
+    /// that ends at 2.9 kHz, FT8's fast phase takes 1.2 s a period instead of 0.7 s; FT4, whose
+    /// noise baseline is one polynomial over the band, loses 6 % of its messages at 4000 Hz
+    /// (`docs/bench/own-recordings.md`).
     pub fn with_band(band: (f32, f32)) -> Self {
         Self {
             decoder: Decoder::<P>::new(DecodeParams::for_band(band).ap(ApMode::Full)),

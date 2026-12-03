@@ -2,9 +2,9 @@
 //! Compares decoders on recorded periods: this project's, and WSJT-X's `jt9` in its file mode.
 //!
 //! ```text
-//! decode-bench [--mode ft8|ft4] [--fast quick|normal|deep] [--deadline SECONDS] [--cut SECONDS]
-//!              [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff]
-//!              DIR_OR_WAV...
+//! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--deadline SECONDS]
+//!              [--cut SECONDS] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE]
+//!              [--diff] DIR_OR_WAV...
 //! ```
 //!
 //! For every 12 kHz WAV file found it prints, per decoder, how many distinct messages were
@@ -14,6 +14,8 @@
 //! depth of the fast phase. `--cut` stops the fast phase after that many seconds, as a station
 //! on the air does when the deadline comes: what the phase had not found by then is left to the
 //! background.
+//!
+//! `--band` is the audio band every decoder searches, in Hz: 200 to 3000 unless given.
 //!
 //! `--false` counts false decodes. Instead of each recording it decodes three versions of it
 //! that hold no signal: reversed in time, mirrored in frequency, and both. The band is as busy
@@ -30,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use fts_decode::{FastDepth, Ft4, Ft8, SAMPLE_RATE, Session, Wave, unlimited};
+use fts_decode::{DEFAULT_BAND, FastDepth, Ft4, Ft8, SAMPLE_RATE, Session, Wave, unlimited};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -40,6 +42,7 @@ enum Mode {
 
 struct Args {
     mode: Mode,
+    band: (f32, f32),
     fast: FastDepth,
     deadline: f64,
     cut: Option<f64>,
@@ -54,7 +57,7 @@ struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: decode-bench [--mode ft8|ft4] [--fast quick|normal|deep] [--deadline SECONDS] [--cut SECONDS] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
+        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--deadline SECONDS] [--cut SECONDS] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
     );
     std::process::exit(2);
 }
@@ -62,6 +65,7 @@ fn usage() -> ! {
 fn parse_args() -> Args {
     let mut args = Args {
         mode: Mode::Ft8,
+        band: DEFAULT_BAND,
         fast: FastDepth::default(),
         deadline: 1.0,
         cut: None,
@@ -82,6 +86,14 @@ fn parse_args() -> Args {
                     Some("ft4") => Mode::Ft4,
                     _ => usage(),
                 }
+            }
+            "--band" => {
+                let mut hz = || {
+                    it.next()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or_else(|| usage())
+                };
+                args.band = (hz(), hz());
             }
             "--fast" => {
                 args.fast = match it.next().as_deref() {
@@ -262,8 +274,13 @@ struct FileResult {
 /// A new session per file, as `jt9` run once per file starts fresh each time: single periods are
 /// compared, with nothing remembered from one to the next. That is a choice: some of the
 /// recordings are consecutive periods of one receiver.
-fn run_fts<P: fts_decode::Mode>(fast: FastDepth, cut: Option<f64>, audio: &[i16]) -> FileResult {
-    let mut session = Session::<P>::new();
+fn run_fts<P: fts_decode::Mode>(
+    band: (f32, f32),
+    fast: FastDepth,
+    cut: Option<f64>,
+    audio: &[i16],
+) -> FileResult {
+    let mut session = Session::<P>::with_band(band);
     session.set_fast_depth(fast);
     let t = Instant::now();
     let mut decodes = match cut {
@@ -295,6 +312,7 @@ fn run_jt9(
     jt9: &Path,
     scratch: &Path,
     mode: Mode,
+    band: (f32, f32),
     multithread: Option<u32>,
     wav: &Path,
 ) -> FileResult {
@@ -304,7 +322,14 @@ fn run_jt9(
             Mode::Ft8 => "-8",
             Mode::Ft4 => "-5",
         })
-        .args(["-d", "3", "-L", "200", "-H", "3000"]);
+        .args([
+            "-d",
+            "3",
+            "-L",
+            &band.0.to_string(),
+            "-H",
+            &band.1.to_string(),
+        ]);
     if let Some(n) = multithread {
         cmd.arg("-M").arg("-N").arg(n.to_string());
     }
@@ -409,14 +434,22 @@ fn main() {
             for (e, engine) in engines.iter().enumerate() {
                 let r = match engine.as_str() {
                     "fts" => match args.mode {
-                        Mode::Ft8 => run_fts::<Ft8>(args.fast, args.cut, &audio),
-                        Mode::Ft4 => run_fts::<Ft4>(args.fast, args.cut, &audio),
+                        Mode::Ft8 => run_fts::<Ft8>(args.band, args.fast, args.cut, &audio),
+                        Mode::Ft4 => run_fts::<Ft4>(args.band, args.fast, args.cut, &audio),
                     },
-                    "jt9" => run_jt9(args.jt9.as_ref().unwrap(), &scratch, args.mode, None, &path),
+                    "jt9" => run_jt9(
+                        args.jt9.as_ref().unwrap(),
+                        &scratch,
+                        args.mode,
+                        args.band,
+                        None,
+                        &path,
+                    ),
                     _ => run_jt9(
                         args.jt9.as_ref().unwrap(),
                         &scratch,
                         args.mode,
+                        args.band,
                         Some(args.threads),
                         &path,
                     ),
