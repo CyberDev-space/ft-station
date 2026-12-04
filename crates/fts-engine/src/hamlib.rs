@@ -14,7 +14,7 @@ use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
 use std::io;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex};
 
 use crate::api::{CatPort, RigModel};
 use crate::rig::{Refused, RigController};
@@ -109,9 +109,8 @@ pub struct Hamlib {
     version: String,
     /// The file loaded, as it was named.
     path: PathBuf,
-    /// Every backend loaded, once, for the list of models: a transceiver opened needs only its
-    /// own, which `rig_init` loads.
-    backends: Once,
+    /// What every model of the library can do, as it said before any transceiver was opened.
+    models: Arc<Vec<RigModel>>,
     // Never unloaded: Hamlib may leave threads and exit handlers behind it.
     _library: ManuallyDrop<libloading::Library>,
 }
@@ -191,11 +190,12 @@ impl Hamlib {
             .unwrap_or_default();
         // SAFETY: a plain call, before any transceiver is opened.
         unsafe { (api.set_debug)(DEBUG_ERR) };
+        let models = known_models(&api);
         Ok(Hamlib {
             api,
             version,
             path,
-            backends: Once::new(),
+            models,
             _library: ManuallyDrop::new(library),
         })
     }
@@ -214,64 +214,30 @@ impl Hamlib {
     /// first of which is WSJT-X's "None", and "Hamlib NET rigctl", which the program speaks to
     /// itself (`register_callback`).
     pub fn models(&self) -> Vec<RigModel> {
-        extern "C" fn by_model(model: Model, numbers: *mut c_void) -> c_int {
-            // SAFETY: `numbers` is the vector passed below, for the length of the call.
-            unsafe { &mut *(numbers as *mut Vec<Model>) }.push(model);
-            1
-        }
-        extern "C" fn by_caps(caps: *const c_void, numbers: *mut c_void) -> c_int {
-            // SAFETY: `struct rig_caps` has begun with its `rig_model_t` in every Hamlib.
-            let model = unsafe { *(caps as *const Model) };
-            by_model(model, numbers)
-        }
-        self.backends.call_once(|| {
-            // SAFETY: a plain call.
-            unsafe { (self.api.load_all_backends)() };
-        });
-        let mut numbers: Vec<Model> = Vec::new();
-        let data = &mut numbers as *mut Vec<Model> as *mut c_void;
-        // SAFETY: the callbacks take what Hamlib gives them, and `data` outlives the call.
-        unsafe {
-            match self.api.list_foreach_model {
-                Some(each) => each(by_model, data),
-                None => (self.api.list_foreach)(by_caps, data),
-            };
-        }
-        let mut models: Vec<RigModel> = numbers
-            .into_iter()
-            .filter(|m| ![DUMMY, NET_RIGCTL, DUMMY_NOVFO].contains(m))
-            .map(|m| self.model(m))
+        let mut models: Vec<RigModel> = self
+            .models
+            .iter()
+            .filter(|m| ![DUMMY, NET_RIGCTL, DUMMY_NOVFO].contains(&m.model))
+            .cloned()
             .collect();
         models.sort_by_key(|m| m.name.to_lowercase());
         models
     }
 
-    /// What WSJT-X's settings need to know of a model (`TransceiverFactory::Capabilities`).
+    /// What WSJT-X's settings need to know of a model (`TransceiverFactory::Capabilities`), as
+    /// the library said when it was loaded; nothing of a model it does not have.
     pub fn model(&self, model: Model) -> RigModel {
-        let cptr = |what| {
-            // SAFETY: Hamlib returns a static text, or null for a model it does not know.
-            text(unsafe { (self.api.get_caps_cptr)(model, what) })
-        };
-        let int = |what| {
-            // SAFETY: a plain call.
-            unsafe { (self.api.get_caps_int)(model, what) }
-        };
-        let port = match int(CAPS_PORT_TYPE) {
-            PORT_SERIAL => CatPort::Serial,
-            PORT_NETWORK => CatPort::Network,
-            PORT_USB => CatPort::Usb,
-            _ => CatPort::None,
-        };
-        let ptt = int(CAPS_PTT_TYPE);
-        RigModel {
-            model,
-            name: format!("{} {}", cptr(CAPS_MFG_NAME), cptr(CAPS_MODEL_NAME))
-                .trim()
-                .to_string(),
-            port,
-            cat_ptt: model != DUMMY && (ptt == PTT_RIG || ptt == PTT_RIG_MICDATA),
-            mic_data: ptt == PTT_RIG_MICDATA,
-        }
+        self.models
+            .iter()
+            .find(|m| m.model == model)
+            .cloned()
+            .unwrap_or(RigModel {
+                model,
+                name: String::new(),
+                port: CatPort::None,
+                cat_ptt: false,
+                mic_data: false,
+            })
     }
 
     /// Hamlib's text for an error code, one line of it.
@@ -282,7 +248,89 @@ impl Hamlib {
     }
 }
 
-/// Where the system keeps the library, in the order it is tried.
+/// Every backend of the library loaded and what each model can do read, once in the program's
+/// life and before any transceiver is opened, as WSJT-X's `TransceiverFactory` reads them when it
+/// starts. Hamlib keeps both for the whole process, and neither can be asked of it later:
+/// - `rig_load_all_backends` empties the table of models and fills it again: a transceiver
+///   opened meanwhile in another thread, whose `rig_init` loads its model's backend when the
+///   model is not there, registers the model twice, and `rig_register` ends the program
+///   (`exit(1)`);
+/// - a model's capabilities, its CAT port among them, are there only once its backend is loaded;
+/// - `rig_set_conf(…, "ptt_type", …)` writes into the model's own capabilities (`conf.c`): a
+///   transceiver opened once with VOX leaves its model with no CAT PTT until the program ends.
+fn known_models(api: &Api) -> Arc<Vec<RigModel>> {
+    // A module loaded again, under another name, is the same module: its functions are where
+    // they were.
+    static KNOWN: Mutex<Vec<(usize, Arc<Vec<RigModel>>)>> = Mutex::new(Vec::new());
+    let module = api.load_all_backends as usize;
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, models)) = known.iter().find(|(m, _)| *m == module) {
+        return models.clone();
+    }
+    // SAFETY: a plain call.
+    unsafe { (api.load_all_backends)() };
+    let models: Arc<Vec<RigModel>> = Arc::new(
+        registered(api)
+            .into_iter()
+            .map(|m| capabilities(api, m))
+            .collect(),
+    );
+    known.push((module, models.clone()));
+    models
+}
+
+/// The models the library has registered.
+fn registered(api: &Api) -> Vec<Model> {
+    extern "C" fn by_model(model: Model, numbers: *mut c_void) -> c_int {
+        // SAFETY: `numbers` is the vector passed below, for the length of the call.
+        unsafe { &mut *(numbers as *mut Vec<Model>) }.push(model);
+        1
+    }
+    extern "C" fn by_caps(caps: *const c_void, numbers: *mut c_void) -> c_int {
+        // SAFETY: `struct rig_caps` has begun with its `rig_model_t` in every Hamlib.
+        let model = unsafe { *(caps as *const Model) };
+        by_model(model, numbers)
+    }
+    let mut numbers: Vec<Model> = Vec::new();
+    let data = &mut numbers as *mut Vec<Model> as *mut c_void;
+    // SAFETY: the callbacks take what Hamlib gives them, and `data` outlives the call.
+    unsafe {
+        match api.list_foreach_model {
+            Some(each) => each(by_model, data),
+            None => (api.list_foreach)(by_caps, data),
+        };
+    }
+    numbers
+}
+
+/// What WSJT-X's settings need to know of a model (`TransceiverFactory::Capabilities`).
+fn capabilities(api: &Api, model: Model) -> RigModel {
+    let cptr = |what| {
+        // SAFETY: Hamlib returns a static text, or null for a model it does not know.
+        text(unsafe { (api.get_caps_cptr)(model, what) })
+    };
+    let int = |what| {
+        // SAFETY: a plain call.
+        unsafe { (api.get_caps_int)(model, what) }
+    };
+    let port = match int(CAPS_PORT_TYPE) {
+        PORT_SERIAL => CatPort::Serial,
+        PORT_NETWORK => CatPort::Network,
+        PORT_USB => CatPort::Usb,
+        _ => CatPort::None,
+    };
+    let ptt = int(CAPS_PTT_TYPE);
+    RigModel {
+        model,
+        name: format!("{} {}", cptr(CAPS_MFG_NAME), cptr(CAPS_MODEL_NAME))
+            .trim()
+            .to_string(),
+        port,
+        cat_ptt: model != DUMMY && (ptt == PTT_RIG || ptt == PTT_RIG_MICDATA),
+        mic_data: ptt == PTT_RIG_MICDATA,
+    }
+}
+
 /// The library at `path`. On Windows the DLLs a library given by its full path needs are looked
 /// for in its own folder first: WSJT-X keeps Hamlib's beside it, not where the system looks.
 fn open(path: &Path) -> Result<libloading::Library, libloading::Error> {
@@ -318,6 +366,7 @@ pub fn default_library() -> String {
     default_names()[0].display().to_string()
 }
 
+/// Where the system keeps the library, in the order it is tried.
 fn default_names() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     let names = [
@@ -356,9 +405,11 @@ fn soft(code: c_int) -> bool {
 }
 
 /// What WSJT-X tells Hamlib before it opens the port (`HamlibTransceiver::HamlibTransceiver`), in
-/// Hamlib's configuration names. `port` is how the model is reached; Hamlib's "Dummy" is reached
-/// by nothing, and takes the PTT settings only.
-pub fn conf(rig: &Rig, port: CatPort, dummy: bool) -> Vec<(&'static str, String)> {
+/// Hamlib's configuration names, for `model` as the library described it when it was loaded.
+/// Hamlib's "Dummy" is reached by nothing, and takes the PTT settings only.
+pub fn conf(rig: &Rig, model: &RigModel) -> Vec<(&'static str, String)> {
+    let port = model.port;
+    let dummy = model.model == DUMMY;
     let mut conf: Vec<(&'static str, String)> = Vec::new();
     let mut put = |name, value: &str| conf.push((name, value.to_string()));
     let s = &rig.serial;
@@ -407,7 +458,10 @@ pub fn conf(rig: &Rig, port: CatPort, dummy: bool) -> Vec<(&'static str, String)
     }
     match rig.ptt {
         PttMethod::Vox => put("ptt_type", "None"),
-        // The model's own way.
+        // The model's own way, which WSJT-X leaves as it is. It is named here: Hamlib keeps the
+        // way an earlier opening was told in the model itself (`known_models`).
+        PttMethod::Cat if model.mic_data => put("ptt_type", "RIGMICDATA"),
+        PttMethod::Cat if model.cat_ptt => put("ptt_type", "RIG"),
         PttMethod::Cat => {}
         PttMethod::Dtr | PttMethod::Rts => {
             // The CAT port's own lines need no second opening of it.
@@ -490,7 +544,7 @@ impl HamlibRig {
             ptt_on,
             tx_vfo: VFO_B,
         };
-        for (name, value) in conf(settings, caps.port, model == DUMMY) {
+        for (name, value) in conf(settings, &caps) {
             rig.set_conf(name, &value)?;
         }
         // SAFETY: the handle is the one `rig_init` gave.
@@ -758,6 +812,18 @@ pub(crate) mod tests {
         }
     }
 
+    /// Model 2014 as the library would describe it, reached through `port`. How it keys PTT is
+    /// the PTT test's.
+    fn reached(port: CatPort) -> RigModel {
+        RigModel {
+            model: 2014,
+            name: String::new(),
+            port,
+            cat_ptt: false,
+            mic_data: false,
+        }
+    }
+
     fn names(conf: &[(&'static str, String)]) -> Vec<String> {
         conf.iter().map(|(n, v)| format!("{n}={v}")).collect()
     }
@@ -767,7 +833,7 @@ pub(crate) mod tests {
     #[test]
     fn the_port_is_set_up_as_wsjtx_sets_it_up() {
         assert_eq!(
-            names(&conf(&serial_rig(), CatPort::Serial, false)),
+            names(&conf(&serial_rig(), &reached(CatPort::Serial))),
             [
                 "rig_pathname=/dev/ttyUSB0",
                 "serial_speed=38400",
@@ -784,7 +850,7 @@ pub(crate) mod tests {
             ..Rig::default()
         };
         assert_eq!(
-            names(&conf(&defaults, CatPort::Serial, false)),
+            names(&conf(&defaults, &reached(CatPort::Serial))),
             ["rig_pathname=COM3", "serial_speed=4800", "no_xchg=1"]
         );
         let low = Rig {
@@ -794,13 +860,13 @@ pub(crate) mod tests {
             },
             ..defaults
         };
-        assert!(names(&conf(&low, CatPort::Serial, false)).contains(&"rts_state=OFF".into()));
+        assert!(names(&conf(&low, &reached(CatPort::Serial))).contains(&"rts_state=OFF".into()));
         assert_eq!(
-            names(&conf(&serial_rig(), CatPort::Network, false)),
+            names(&conf(&serial_rig(), &reached(CatPort::Network))),
             ["rig_pathname=localhost:12345", "no_xchg=1"]
         );
         assert_eq!(
-            names(&conf(&serial_rig(), CatPort::Usb, false)),
+            names(&conf(&serial_rig(), &reached(CatPort::Usb))),
             ["no_xchg=1"],
             "no USB device given: Hamlib's own"
         );
@@ -809,33 +875,52 @@ pub(crate) mod tests {
     /// VOX is no PTT to Hamlib; DTR and RTS key a port of their own, or the CAT port's lines.
     #[test]
     fn ptt_is_set_up_as_wsjtx_sets_it_up() {
-        let ptt = |method, port: &str, dummy| {
+        let ptt = |method, port: &str| {
             let rig = Rig {
                 ptt: method,
                 ptt_port: port.into(),
                 ..serial_rig()
             };
-            let conf = names(&conf(&rig, CatPort::Serial, dummy));
+            let conf = names(&conf(&rig, &reached(CatPort::Serial)));
             conf.into_iter()
                 .filter(|c| c.starts_with("ptt_"))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(ptt(PttMethod::Vox, "", false), ["ptt_type=None"]);
-        assert!(ptt(PttMethod::Cat, "/dev/ttyUSB1", false).is_empty());
+        assert_eq!(ptt(PttMethod::Vox, ""), ["ptt_type=None"]);
+        assert!(
+            ptt(PttMethod::Cat, "/dev/ttyUSB1").is_empty(),
+            "a model with no CAT PTT"
+        );
+        // CAT is named as the library described the model when it was loaded.
+        let keyed = |model: RigModel| {
+            names(&conf(&serial_rig(), &model))
+                .into_iter()
+                .filter(|c| c.starts_with("ptt_"))
+                .collect::<Vec<_>>()
+        };
+        let cat = RigModel {
+            cat_ptt: true,
+            ..reached(CatPort::Serial)
+        };
+        assert_eq!(keyed(cat.clone()), ["ptt_type=RIG"]);
+        assert_eq!(
+            keyed(RigModel {
+                mic_data: true,
+                ..cat
+            }),
+            ["ptt_type=RIGMICDATA"]
+        );
         #[cfg(not(windows))]
         assert_eq!(
-            ptt(PttMethod::Rts, "/dev/ttyUSB1", false),
+            ptt(PttMethod::Rts, "/dev/ttyUSB1"),
             ["ptt_pathname=/dev/ttyUSB1", "ptt_type=RTS", "ptt_share=1"]
         );
         assert_eq!(
-            ptt(PttMethod::Dtr, "/dev/ttyUSB0", false),
+            ptt(PttMethod::Dtr, "/dev/ttyUSB0"),
             ["ptt_type=DTR", "ptt_share=1"],
             "the CAT port's own DTR"
         );
-        assert_eq!(
-            ptt(PttMethod::Dtr, "None", false),
-            ["ptt_type=DTR", "ptt_share=1"]
-        );
+        assert_eq!(ptt(PttMethod::Dtr, "None"), ["ptt_type=DTR", "ptt_share=1"]);
         // "None" keys on a port of its own through the "Dummy", which has no CAT port.
         let dummy = Rig {
             kind: RigKind::None,
@@ -847,7 +932,13 @@ pub(crate) mod tests {
         let prefix = if cfg!(windows) { r"\\.\" } else { "" };
         let pathname = format!("ptt_pathname={prefix}/dev/ttyUSB0");
         assert_eq!(
-            names(&conf(&dummy, CatPort::None, true)),
+            names(&conf(
+                &dummy,
+                &RigModel {
+                    model: DUMMY,
+                    ..reached(CatPort::None)
+                }
+            )),
             [
                 pathname.as_str(),
                 "ptt_type=RTS",
@@ -905,6 +996,43 @@ pub(crate) mod tests {
         };
         let e = HamlibRig::open(hamlib, &none).err().unwrap();
         assert!(e.to_string().contains("999999"), "{e}");
+    }
+
+    /// What a model can do is known as soon as the library is loaded, before the list of
+    /// transceivers is asked for: the transceiver of the saved settings is opened at the start,
+    /// on the port its model is reached by. The library loaded again is the one loaded, with
+    /// its backends as they were.
+    #[test]
+    fn a_model_is_known_before_the_list_is_asked_for() {
+        let Some(first) = hamlib() else { return };
+        let again = Hamlib::load(&first.path().display().to_string()).unwrap();
+        assert_eq!(
+            again.model(2028).port,
+            CatPort::Serial,
+            "the TS-480's CAT port"
+        );
+        assert!(Arc::ptr_eq(&first.models, &again.models));
+    }
+
+    /// Hamlib keeps what `ptt_type` was set to in the model itself: a transceiver opened once
+    /// with VOX left its model with no CAT PTT, and the settings with no "CAT" to choose.
+    #[test]
+    fn a_transceiver_opened_with_vox_keeps_its_models_cat_ptt() {
+        let Some(hamlib) = hamlib() else { return };
+        let vox = Rig {
+            kind: RigKind::Hamlib,
+            model: 2028,
+            serial_port: "/nowhere/ttyFTS".into(),
+            ptt: PttMethod::Vox,
+            ..Rig::default()
+        };
+        // There is no such port: Hamlib is told the settings, and the opening fails.
+        assert!(HamlibRig::open(hamlib.clone(), &vox).is_err());
+        let ts480 = |h: &Hamlib| h.models().into_iter().find(|m| m.model == 2028).unwrap();
+        assert!(ts480(&hamlib).cat_ptt, "{:?}", ts480(&hamlib));
+        assert!(hamlib.model(2028).cat_ptt);
+        let again = Hamlib::load(&hamlib.path().display().to_string()).unwrap();
+        assert!(ts480(&again).cat_ptt, "{:?}", ts480(&again));
     }
 
     #[test]
