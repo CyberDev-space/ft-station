@@ -420,6 +420,8 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
     h.get_by_label("AutoCQ alternate even/odd").click();
     h.run();
+    h.get_by_label("Treat 73's as CQ").click();
+    h.run();
     h.get_by_label("Priority:").click();
     h.run();
     h.get_by_label("Distance").click();
@@ -529,6 +531,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
             sets.iter().any(|s| s.mode_switch.auto_call == 3),
         ),
         ("alternate", sets.iter().any(|s| s.mode_switch.alternate)),
+        ("Treat 73's as CQ", sets.iter().any(|s| s.treat_73)),
         (
             "Priority",
             sets.iter().any(|s| s.priority == Priority::Farthest),
@@ -1337,7 +1340,8 @@ fn changing_tabs_leaves_the_windows_where_they_are() {
     }
 }
 
-/// WSJT-X's "CQ only" in the row of buttons: "CQ/73" while 73s count too, gone for a Hound.
+/// WSJT-X's "CQ only" in the row of buttons: "CQ/73" while 73s count too, with WSJT-X's
+/// "Highlight also messages with 73 or RR73" or WSJT-Z's "Treat 73's as CQ"; gone for a Hound.
 #[test]
 fn cq_only_is_first_in_the_row_as_in_wsjtx() {
     let (mut h, sent) = window(Lang::En, &[]);
@@ -1365,6 +1369,11 @@ fn cq_only_is_first_in_the_row_as_in_wsjtx() {
         Some(egui::accesskit::Toggled::True)
     );
     assert!(h.query_by_label("CQ/73").is_none());
+    // WSJT-Z's "Treat 73's as CQ" counts the 73s in too.
+    s.treat_73 = true;
+    h.state_mut().apply(&EngineEvent::Settings(s.clone()));
+    h.run();
+    h.get_by_label("CQ/73");
     s.hound = true;
     h.state_mut().apply(&EngineEvent::Settings(s));
     h.run();

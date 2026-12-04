@@ -182,6 +182,9 @@ pub struct Settings {
     /// WSJT-Z's "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called
     /// goes on the ignore list ([`Action::Ignore`]).
     pub auto_ignore: bool,
+    /// WSJT-Z's "Treat 73's as CQ": auto-call calls a station that has just signed off with 73 or
+    /// RR73 as it calls one calling CQ.
+    pub treat_73: bool,
     /// WSJT-X's Hound, of FT8's DXpedition mode: see the module's notes. A Hound has no Auto CQ
     /// and no auto-call.
     pub hound: bool,
@@ -201,6 +204,7 @@ impl Settings {
             priority: Priority::default(),
             mode_switch: ModeSwitch::default(),
             auto_ignore: true,
+            treat_73: false,
             hound: false,
         }
     }
@@ -528,9 +532,16 @@ impl QsoStateMachine {
 
     /// WSJT-Z's options anew: "Priority", "Mode switching", "Auto ignore". The QSO is not touched;
     /// mode switching set anew starts the turn afresh.
-    pub fn set_options(&mut self, priority: Priority, mode_switch: ModeSwitch, auto_ignore: bool) {
+    pub fn set_options(
+        &mut self,
+        priority: Priority,
+        mode_switch: ModeSwitch,
+        auto_ignore: bool,
+        treat_73: bool,
+    ) {
         self.settings.priority = priority;
         self.settings.auto_ignore = auto_ignore;
+        self.settings.treat_73 = treat_73;
         if self.settings.mode_switch != mode_switch {
             self.settings.mode_switch = mode_switch;
             self.turn_left = self.turn();
@@ -1115,8 +1126,9 @@ impl QsoStateMachine {
     }
 
     /// The station to start a QSO with: one calling us, the best of them first; in auto-call
-    /// mode, failing that, the station calling CQ that its priority puts first. None the filter
-    /// hides or the ignore list names, none left at the attempt limit.
+    /// mode, failing that, the station calling CQ that its priority puts first, and with "Treat
+    /// 73's as CQ" one that has just signed off with another. None the filter hides or the ignore
+    /// list names, none left at the attempt limit.
     fn pick(&self) -> Option<Heard> {
         let callers = self.heard.iter().filter(|h| {
             matches!(&h.message, Message::To { to, from, exchange: Exchange::Call(_) | Exchange::Report(_) }
@@ -1131,7 +1143,17 @@ impl QsoStateMachine {
             return None;
         }
         let cqs = self.heard.iter().filter(|h| {
-            matches!(&h.message, Message::Cq { from, .. } if !self.is_me(from) && !self.left(from))
+            let from = match &h.message {
+                Message::Cq { from, .. } => from,
+                Message::To { to, from, .. }
+                    if self.settings.treat_73 && h.message.signs_off() && !self.is_me(to) =>
+                {
+                    from
+                }
+                _ => return false,
+            };
+            !self.is_me(from)
+                && !self.left(from)
                 && !h.marks.hidden
                 && !h.marks.ignored
                 && !h.marks.worked
@@ -1146,16 +1168,19 @@ impl QsoStateMachine {
     }
 
     fn start(&mut self, h: Heard, period: u64, out: &mut Vec<Action>) {
-        if let Message::Cq { from, grid, .. } = &h.message {
-            self.set_partner(Partner::new(from, *grid, h.snr, period + 1));
+        let from = h.message.from();
+        let Some(exchange) = self.to_me(&h.message) else {
+            // A CQ, or one who has just signed off: called with Tx1.
+            let grid = match &h.message {
+                Message::Cq { grid, .. } => *grid,
+                _ => None,
+            };
+            self.set_partner(Partner::new(from, grid, h.snr, period + 1));
             self.next = Tx::Tx1;
             return;
-        }
-        let to_me = self.to_me(&h.message);
-        self.set_partner(Partner::new(h.message.from(), None, h.snr, period));
-        if let Some(exchange) = to_me {
-            self.answer(exchange, h.snr, period, out);
-        }
+        };
+        self.set_partner(Partner::new(from, None, h.snr, period));
+        self.answer(exchange, h.snr, period, out);
     }
 
     fn transmit(&mut self, period: u64, out: &mut Vec<Action>) {

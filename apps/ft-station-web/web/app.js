@@ -56,6 +56,8 @@ const STRINGS = {
     auto_call_turn: 'AutoCall #', auto_cq_turn: 'Auto CQ #',
     alternate: 'AutoCQ alternate even/odd',
     alternate_tip: 'When Mode Switching is enabled, alternate TX even/odd at the start of each AutoCQ cycle.',
+    treat_73: "Treat 73's as CQ",
+    treat_73_tip: 'When "CQ Only" selected, include stations calling 73/RR73. Auto Call calls them as it calls a CQ.',
     priority: 'Priority:',
     priority_tip: 'Whom Auto Call calls first. New country first: a new country, then a new square, then the farther, then the stronger. Last decoded: the station decoded last. Signal strength: the strongest. Distance: the farthest.',
     new_country_first: 'New country first', last_decoded: 'Last decoded',
@@ -233,6 +235,8 @@ const STRINGS = {
     auto_call_turn: 'Автовиклик №', auto_cq_turn: 'Авто-CQ №',
     alternate: 'Авто-CQ чергувати парні/непарні',
     alternate_tip: 'Коли перемикання режимів увімкнене, кожен цикл Авто-CQ передає в інші періоди, ніж попередній.',
+    treat_73: 'Вважати 73 за CQ',
+    treat_73_tip: 'Коли вибрано «Лише CQ», показувати й станції, що передають 73/RR73. Автовиклик кличе їх так само, як тих, хто кличе CQ.',
     priority: 'Пріоритет:',
     priority_tip: 'Кого автовиклик кличе першим. Спершу нова країна: нова країна, далі новий квадрат, далі дальша станція, далі сильніша. Останній декодований: станцію, декодовану останньою. Сила сигналу: найсильнішу. Відстань: найдальшу.',
     new_country_first: 'Спершу нова країна', last_decoded: 'Останній декодований',
@@ -1033,10 +1037,11 @@ function renderRig() {
   }
 }
 
-// WSJT-X's "CQ only", which says "CQ/73" when 73s count too and which a Hound does not have.
+// WSJT-X's "CQ only", which says "CQ/73" when 73s count too (WSJT-X's "Highlight also messages
+// with 73 or RR73", WSJT-Z's "Treat 73's as CQ") and which a Hound does not have.
 function renderCqOnly() {
   const s = view.settings;
-  const name = s.highlighting.also_73 ? 'cq_73' : 'cq_only';
+  const name = s.highlighting.also_73 || s.treat_73 ? 'cq_73' : 'cq_only';
   $('cq-only-box').hidden = s.hound;
   $('cq-only-box').title = t(`${name}_tip`);
   $('cq-only-name').textContent = t(name);
@@ -1168,6 +1173,7 @@ function renderOthers() {
   setIfIdle($('ms-auto-call'), ms.auto_call);
   setIfIdle($('ms-auto-cq'), ms.auto_cq);
   $('ms-alternate').checked = ms.alternate;
+  $('treat-73').checked = s.treat_73;
   for (const id of ['ms-auto-call', 'ms-auto-cq', 'ms-alternate']) $(id).disabled = !ms.enabled;
   $('priority').value = s.priority;
 }
@@ -1184,7 +1190,7 @@ function sendOthers() {
     auto_cq: turn('ms-auto-cq', s.mode_switch.auto_cq),
     alternate: $('ms-alternate').checked,
   };
-  send({ settings: { ...s, mode_switch, priority: $('priority').value } });
+  send({ settings: { ...s, mode_switch, treat_73: $('treat-73').checked, priority: $('priority').value } });
 }
 
 function renderUaham() {
@@ -1689,7 +1695,7 @@ function wire() {
     }
   });
   // WSJT-Z's tab "Others".
-  for (const id of ['ms-enabled', 'ms-auto-call', 'ms-auto-cq', 'ms-alternate', 'priority']) {
+  for (const id of ['ms-enabled', 'ms-auto-call', 'ms-auto-cq', 'ms-alternate', 'treat-73', 'priority']) {
     $(id).addEventListener('change', sendOthers);
   }
   // The menu of a decode.

@@ -519,7 +519,7 @@ impl Station {
             // which a Hound does not have.
             let s = &self.view.settings;
             if !s.hound {
-                let (name, tip) = match s.highlighting.also_73 {
+                let (name, tip) = match s.highlighting.also_73 || s.treat_73 {
                     true => (t.cq_73, t.cq_73_tip),
                     false => (t.cq_only, t.cq_only_tip),
                 };
@@ -1033,8 +1033,8 @@ impl Station {
         }
     }
 
-    /// WSJT-Z's "Others" tab: its mode switching between Auto Call and Auto CQ, and the priority
-    /// of Auto Call.
+    /// WSJT-Z's "Others" tab: its mode switching between Auto Call and Auto CQ, "Treat 73's as
+    /// CQ", and the priority of Auto Call.
     fn tab_others(&mut self, ui: &mut egui::Ui, t: &Text) {
         let mut s = self.view.settings.clone();
         let check = ui.checkbox(&mut s.mode_switch.enabled, t.mode_switching);
@@ -1060,6 +1060,8 @@ impl Station {
             let alternate = ui.checkbox(&mut s.mode_switch.alternate, t.alternate);
             alternate.on_hover_text(t.alternate_tip);
         });
+        let treat_73 = ui.checkbox(&mut s.treat_73, t.treat_73);
+        treat_73.on_hover_text(t.treat_73_tip);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let label = ui.label(t.priority);

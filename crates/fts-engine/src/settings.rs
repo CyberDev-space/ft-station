@@ -73,9 +73,13 @@ pub struct Settings {
     /// "Hold Tx Freq": picking a decode moves the Rx frequency only.
     pub hold_tx: bool,
     /// WSJT-X's "CQ only": Band Activity shows CQ and QRZ, and with "Highlight also messages with
-    /// 73 or RR73" the messages that sign off ("CQ/73"); WSJT-Z keeps what calls me there too. A
-    /// Hound has no such box.
+    /// 73 or RR73" or "Treat 73's as CQ" the messages that sign off ("CQ/73"); WSJT-Z keeps what
+    /// calls me there too. A Hound has no such box.
     pub cq_only: bool,
+    /// WSJT-Z's "Treat 73's as CQ" ("CQonlyIncl73"): "CQ only" keeps the messages that sign off,
+    /// and auto-call calls the one who signed off as it calls a CQ. Turned on, it holds the Tx
+    /// frequency, as in WSJT-Z.
+    pub treat_73: bool,
     /// WSJT-X's Hound ("Special operating activity: Hound", the "H" button): FT8's DXpedition
     /// mode on the side of the stations that call the Fox. FT8 only, with no Auto CQ or auto-call.
     pub hound: bool,
@@ -130,6 +134,7 @@ impl Default for Settings {
             tx_hz: 1500,
             hold_tx: false,
             cq_only: false,
+            treat_73: false,
             hound: false,
             rx_all_freqs: false,
             automation: Automation::Manual,

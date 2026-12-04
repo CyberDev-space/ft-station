@@ -527,6 +527,42 @@ fn cq(call: &str, snr: i32, marks: Marks) -> Heard {
     }
 }
 
+/// WSJT-Z's "Treat 73's as CQ": auto-call calls a station that has just signed off with another
+/// as it calls a CQ, with Tx1 in the next period; not without the box, not one that signs off
+/// with me, not one worked before.
+#[test]
+fn auto_call_calls_who_signed_off_with_treat_73s_as_cq() {
+    let sent = |treat_73: bool, text: &str, marks: Marks| {
+        let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+        settings.automation = Automation::AutoCall;
+        settings.treat_73 = treat_73;
+        let mut m = QsoStateMachine::new(settings);
+        m.handle(Event::Operator(Command::EnableTx));
+        let message = over_the_air(text).unwrap();
+        let heard = vec![Heard {
+            message,
+            snr: -10,
+            marks,
+        }];
+        m.handle(Event::Decodes { period: 0, heard });
+        m.handle(Event::Slot { period: 1 })
+    };
+    let calls = [Action::Transmit {
+        period: 1,
+        text: "DL1ABC UR3PKI KN29".into(),
+    }];
+    assert_eq!(sent(true, "K1ABC DL1ABC RR73", Marks::default()), calls);
+    assert_eq!(sent(true, "K1ABC DL1ABC 73", Marks::default()), calls);
+    assert_eq!(sent(false, "K1ABC DL1ABC RR73", Marks::default()), []);
+    assert_eq!(sent(true, "K1ABC DL1ABC -10", Marks::default()), []);
+    assert_eq!(sent(true, "UR3PKI DL1ABC RR73", Marks::default()), []);
+    let worked = Marks {
+        worked: true,
+        ..Marks::default()
+    };
+    assert_eq!(sent(true, "K1ABC DL1ABC RR73", worked), []);
+}
+
 #[test]
 fn auto_call_goes_by_country_square_distance_signal() {
     let new_entity = Marks {
@@ -696,7 +732,7 @@ fn mode_switching_takes_turns() {
     };
     let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
     a.machine
-        .set_options(Priority::default(), turns(false), true);
+        .set_options(Priority::default(), turns(false), true, false);
     a.operator(Command::EnableTx);
     let mut air = Air::new(vec![a]);
     assert_eq!(air.stations[0].machine.mode_switch(), Some((3, 3)));
@@ -713,7 +749,7 @@ fn mode_switching_takes_turns() {
     // "AutoCQ alternate even/odd": the second Auto CQ turn takes the odd periods.
     let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
     a.machine
-        .set_options(Priority::default(), turns(true), true);
+        .set_options(Priority::default(), turns(true), true, false);
     a.operator(Command::EnableTx);
     let mut air = Air::new(vec![a]);
     air.run(0..13, no_loss);
@@ -1041,7 +1077,8 @@ fn an_auto_call_nobody_answers_stops_with_the_watchdog() {
 fn without_auto_ignore_the_watchdog_leaves_the_qso() {
     let mut b = Station::new("K1ABC", "FN42", Automation::AutoCall, -15);
     let s = b.machine.settings().clone();
-    b.machine.set_options(s.priority, s.mode_switch, false);
+    b.machine
+        .set_options(s.priority, s.mode_switch, false, false);
     b.machine.set_watchdog(6);
     b.operator(Command::EnableTx);
     let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCq, -12);

@@ -378,6 +378,7 @@ fn qso_settings(s: &Settings) -> qso::Settings {
     q.priority = s.priority;
     q.mode_switch = s.mode_switch;
     q.auto_ignore = s.ignore.auto;
+    q.treat_73 = s.treat_73;
     q.hound = s.hound;
     q
 }
@@ -1036,6 +1037,11 @@ impl State {
 
     fn apply_settings(&mut self, mut new: Settings) {
         hound_rules(&mut new, self.settings.hound);
+        // WSJT-Z's `on_cbCQonlyIncl73_toggled`: calling who has just signed off, not on the
+        // frequency of the QSO that ends.
+        if new.treat_73 && !self.settings.treat_73 {
+            new.hold_tx = true;
+        }
         new.waterfall.clamp();
         new.highlighting.tidy();
         if new == self.settings {
@@ -1069,10 +1075,10 @@ impl State {
         if old.mode == s.mode && !station && old.tx_watchdog != s.tx_watchdog {
             self.qso.set_watchdog(watchdog_periods(&s));
         }
-        let options = |s: &Settings| (s.priority, s.mode_switch, s.ignore.auto);
+        let options = |s: &Settings| (s.priority, s.mode_switch, s.ignore.auto, s.treat_73);
         if old.mode == s.mode && !station && options(&old) != options(&s) {
             self.qso
-                .set_options(s.priority, s.mode_switch, s.ignore.auto);
+                .set_options(s.priority, s.mode_switch, s.ignore.auto, s.treat_73);
         }
         // A station made permanent is ignored at once; WSJT-Z takes the permanent list only when
         // it starts and on "Clear".
@@ -1656,7 +1662,7 @@ impl State {
         let mode = self.settings.mode;
         let separator = separator(&self.settings.display, start, band, mode);
         let cq_only = self.settings.cq_only && !self.settings.hound;
-        let also_73 = self.settings.highlighting.also_73;
+        let also_73 = self.settings.highlighting.also_73 || self.settings.treat_73;
         let dial = self.settings.dial_hz;
         let rx_hz = self.settings.rx_hz;
         let hound = self.settings.hound;
@@ -1678,7 +1684,8 @@ impl State {
                 let low_confidence = matches!(d.apriori, Some(7 | 9));
                 let to_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
                 let cq = matches!(message, Some(Message::Cq { .. }));
-                // What WSJT-X colours as a CQ, which is what its "CQ only" keeps.
+                // What WSJT-X colours as a CQ, which is what its "CQ only" keeps, and WSJT-Z's
+                // "Treat 73's as CQ".
                 let cq_like = cq || (also_73 && message.as_ref().is_some_and(Message::signs_off));
                 // WSJT-Z leaves an ignored station out of Band Activity unless it calls me, and
                 // keeps what calls me with "CQ only".
@@ -3500,6 +3507,15 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             [false, true, true, false, false, true, false],
             "CQ only"
         );
+
+        // WSJT-Z's "Treat 73's as CQ": the 73s are back, the Tx frequency held, auto-call told.
+        assert!(!state.settings.hold_tx);
+        let mut s = state.settings.clone();
+        s.treat_73 = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert!(state.settings.hold_tx && state.qso.settings().treat_73);
+        let shown: Vec<_> = heard(&mut state).iter().map(|d| d.band_activity).collect();
+        assert_eq!(shown, [false, true, true, true, true, true, false], "CQ/73");
 
         let mut s = state.settings.clone();
         s.hound = true;
