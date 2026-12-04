@@ -14,7 +14,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
-use fts_engine::settings::{FilterMode, Priority, RigKind, SavePeriods, Split};
+use fts_engine::settings::{FilterMode, Priority, RigKind, SavePeriods, Split, Waterfall};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
 type Sent = Rc<RefCell<Vec<EngineCommand>>>;
@@ -33,6 +33,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::RxFrequency(_) => "rx_frequency",
         EngineCommand::TxFrequency(_) => "tx_frequency",
         EngineCommand::TxLevel(_) => "tx_level",
+        EngineCommand::Waterfall(_) => "waterfall",
         EngineCommand::EnableTx => "enable_tx",
         EngineCommand::HaltTx => "halt_tx",
         EngineCommand::Tune(_) => "tune",
@@ -62,7 +63,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 32] = [
+const FROM_THE_WINDOW: [&str; 33] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -73,6 +74,7 @@ const FROM_THE_WINDOW: [&str; 32] = [
     "rx_frequency",
     "tx_frequency",
     "tx_level",
+    "waterfall",
     "enable_tx",
     "halt_tx",
     "tune",
@@ -288,12 +290,25 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     assert_eq!(
         picked,
         [
-            EngineCommand::RxFrequency(1601),
-            EngineCommand::TxFrequency(1601)
+            EngineCommand::RxFrequency(2027),
+            EngineCommand::TxFrequency(2027)
         ],
-        "the middle of 100..3103 Hz"
+        "the middle of the waterfall from 0 Hz, a column four of WSJT-X's bins"
     );
     all.extend(picked);
+
+    // A control of WSJT-X's "Wide Graph" under it.
+    h.get_by_label("Flatten").click();
+    h.run();
+    let flat = taken(&sent);
+    assert_eq!(
+        flat,
+        [EngineCommand::Waterfall(Waterfall {
+            flatten: false,
+            ..Waterfall::default()
+        })]
+    );
+    all.extend(flat);
 
     // The band list.
     h.get_by_label("Band").click();
@@ -847,6 +862,92 @@ fn split_is_set_on_the_radio_tab_as_in_wsjtx() {
     h.get_by_label("Rig: 14.074000 MHz: rigctld: I 14074500: RPRT -11");
 }
 
+/// Under the waterfall, WSJT-X's "Wide Graph" controls, hidden and shown with its "Controls"
+/// box; a number is sent once set, as WSJT-X's Ukrainian names it.
+#[test]
+fn the_waterfall_has_wsjtxs_wide_graph_controls() {
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    for name in [
+        "Start",
+        "Bins/Pixel",
+        "N Avg",
+        "Palette",
+        "Flatten",
+        "Gain",
+        "Zero",
+    ] {
+        h.get_by_label(name);
+    }
+    h.get_by_label("Bins/Pixel").set_value_accesskit(8.0);
+    h.run();
+    h.get_by_label("N Avg").set_value_accesskit(3.0);
+    h.run();
+    h.get_by_label("Palette").click();
+    h.run();
+    h.get_by_label("Fldigi").click();
+    h.run();
+    h.get_by_label("Zero").set_value_accesskit(-20.0);
+    h.run();
+    let wide = |c: EngineCommand| match c {
+        EngineCommand::Waterfall(w) => Some(w),
+        _ => None,
+    };
+    let set: Vec<Waterfall> = taken(&sent).into_iter().filter_map(wide).collect();
+    let default = Waterfall::default();
+    assert_eq!(
+        set,
+        [
+            Waterfall {
+                bins_per_pixel: 8,
+                ..default.clone()
+            },
+            Waterfall {
+                average: 3,
+                ..default.clone()
+            },
+            Waterfall {
+                palette: "Fldigi".into(),
+                ..default.clone()
+            },
+            Waterfall {
+                zero: -20,
+                ..default.clone()
+            },
+        ],
+        "each from the settings the engine has: it has not answered yet"
+    );
+
+    // "Controls" hides the row; the engine says so, and it is gone.
+    h.get_by_label("Controls").click();
+    h.run();
+    let hidden = Waterfall {
+        controls: false,
+        ..default
+    };
+    let set: Vec<Waterfall> = taken(&sent).into_iter().filter_map(wide).collect();
+    assert_eq!(set, std::slice::from_ref(&hidden));
+    let mut s = settings();
+    s.waterfall = hidden;
+    h.state_mut().apply(&EngineEvent::Settings(s));
+    h.run();
+    assert!(h.query_by_label("Bins/Pixel").is_none());
+    h.get_by_label("Controls");
+
+    let (mut h, _) = window(Lang::Uk, &[]);
+    h.run();
+    for name in [
+        "Керування",
+        "Початок",
+        "Усер. N",
+        "Палітра",
+        "Вирівняти",
+        "Нуль",
+    ] {
+        h.get_by_label(name);
+    }
+}
+
 /// While tuning, the "Tune" button is lit and counts the Tune watchdog's seconds, as WSJT-X's
 /// does, and the status bar says WSJT-X's "Tx: TUNE"; a click on the button ends it.
 #[test]
@@ -1207,6 +1308,11 @@ fn pictures_of_the_window() {
     let (mut h, _) = window(Lang::En, &events);
     h.run();
     picture(&mut h, "window.png");
+    h.get_by_label("Palette").click();
+    h.run();
+    picture(&mut h, "palette.png");
+    h.key_press(Key::Escape);
+    h.run();
     h.key_press(Key::F2);
     h.run();
     h.run_steps(10);

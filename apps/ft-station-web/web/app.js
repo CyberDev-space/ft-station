@@ -16,6 +16,12 @@ const STRINGS = {
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
     remove_after_30_days: 'Remove saved files after 30 days',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
+    controls: 'Controls', start: 'Start', start_tip: 'Frequency at left edge of waterfall',
+    bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Compression factor for frequency scale',
+    n_avg: 'N Avg', n_avg_tip: 'Number of FFTs averaged (controls waterfall scrolling rate)',
+    palette: 'Palette', palette_tip: 'Select waterfall palette',
+    flatten: 'Flatten', flatten_tip: 'Flatten spectral baseline over the band decoded.',
+    gain: 'Gain', gain_tip: 'Waterfall gain', zero: 'Zero', zero_tip: 'Waterfall zero',
     monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
     tune: 'Tune', tune_tip: 'Toggle a pure Tx tone On/Off', seconds_left: '%1 s',
     pwr: 'Pwr', pwr_tip: 'Transmit digital gain %1 dB',
@@ -124,6 +130,12 @@ const STRINGS = {
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
     remove_after_30_days: 'Видаляти збережені файли через 30 днів',
     band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому',
+    controls: 'Керування', start: 'Початок', start_tip: 'Частота на лівому краю водоспаду',
+    bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Коефіцієнт стиснення шкали частот',
+    n_avg: 'Усер. N', n_avg_tip: 'Скільки перетворень Фур’є усереднюється (задає швидкість прокрутки водоспаду)',
+    palette: 'Палітра', palette_tip: 'Оберіть палітру водоспаду',
+    flatten: 'Вирівняти', flatten_tip: 'Вирівняти основу спектра в смузі, яку декодуємо',
+    gain: 'Підсилення', gain_tip: 'Підсилення водоспаду', zero: 'Нуль', zero_tip: 'Нуль водоспаду',
     monitor: 'Прослуховування', erase: 'Очистити',
     erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
     enable_tx: 'Дозволити передачу', halt_tx: 'Припинити передачу',
@@ -516,54 +528,110 @@ function recolour() {
 
 // ---------------------------------------------------------------- the waterfall
 
-const PALETTE = (() => {
-  // Night blue to white through cyan, yellow and red: an own scale, brightest where strongest.
-  const stops = [
-    [0, 4, 6, 18], [60, 14, 34, 110], [110, 24, 112, 210], [150, 40, 200, 200],
-    [190, 236, 232, 60], [225, 250, 120, 30], [245, 240, 40, 40], [255, 255, 255, 255],
-  ];
-  const p = new Uint8ClampedArray(256 * 3);
-  for (let v = 0; v < 256; v++) {
-    let i = 0;
-    while (i < stops.length - 2 && v > stops[i + 1][0]) i++;
-    const [a, b] = [stops[i], stops[i + 1]];
-    const f = Math.min(1, Math.max(0, (v - a[0]) / (b[0] - a[0])));
-    for (let c = 0; c < 3; c++) p[v * 3 + c] = a[c + 1] + f * (b[c + 1] - a[c + 1]);
-  }
-  return p;
-})();
-
+// As WSJT-X's "Wide Graph" shows it, and as the window does (`waterfall.rs`): "Start" at the left
+// edge, "Bins/Pixel" of WSJT-X's bins to a column, in the palette the settings name. The palettes
+// are the engine's (`fts_engine::palette`), from the server.
+const WSJTX_BIN_HZ = 12000 / 16384;
 const waterfall = $('waterfall');
 const wctx = waterfall.getContext('2d');
-let range = null;    // the bins shown: {lo, hi}
-let row = null;      // one line of the waterfall, reused
+let palettes = null; // name → 256 colours, r g b each, in WSJT-X's order
+let lines = [];      // the lines received, newest last, to draw again when what is shown changes
+let drawn = null;    // what the canvas shows
+let row = null;      // one line of the canvas, reused
 
+const GRAY = Uint8Array.from({ length: 768 }, (_, i) => Math.floor(i / 3));
+
+async function loadPalettes() {
+  try {
+    const list = await (await fetch('/palettes.json')).json();
+    palettes = new Map(list.map(([name, hex]) => [
+      name, Uint8Array.from({ length: 768 }, (_, i) => parseInt(hex.substr(i * 2, 2), 16)),
+    ]));
+    const select = $('wf-palette');
+    select.replaceChildren(...list.map(([name]) => new Option(name, name)));
+    if (view) { drawn = null; setupWaterfall(); }
+  } catch (e) {
+    setTimeout(loadPalettes, 2000);
+  }
+}
+
+function colours() {
+  if (!palettes) return GRAY;
+  return palettes.get(view.settings.waterfall.palette) || palettes.get('Default') || GRAY;
+}
+
+// What the columns show: `columns` of `hpp` Hz from `start`.
+function span() {
+  const w = view.settings.waterfall;
+  return {
+    columns: Math.max(1, Math.round(waterfall.clientWidth)),
+    start: w.start_hz,
+    hpp: w.bins_per_pixel * WSJTX_BIN_HZ,
+  };
+}
+
+// The brightness of each column: the mean of the bins whose frequencies fall in it, or the
+// nearest bin to a column narrower than a bin; dark past the last bin (`Span::columns`).
+function columns(bins, sp, hz) {
+  const out = new Uint8Array(sp.columns);
+  for (let x = 0; x < sp.columns; x++) {
+    const a = sp.start + x * sp.hpp;
+    const b = a + sp.hpp;
+    const first = Math.ceil(a / hz);
+    const end = Math.min(Math.ceil(b / hz), bins.length);
+    if (Math.ceil(b / hz) <= first) {
+      out[x] = bins[Math.round((a + b) / 2 / hz)] ?? 0;
+      continue;
+    }
+    let sum = 0;
+    for (let k = first; k < end; k++) sum += bins[k];
+    out[x] = end > first ? Math.round(sum / (end - first)) : 0;
+  }
+  return out;
+}
+
+function paint(data, at, values, pal) {
+  for (let x = 0; x < values.length; x++) {
+    const v = values[x] * 3;
+    const p = at + x * 4;
+    data[p] = pal[v];
+    data[p + 1] = pal[v + 1];
+    data[p + 2] = pal[v + 2];
+    data[p + 3] = 255;
+  }
+}
+
+// The canvas a column a pixel wide, all the lines drawn again when the start, compression,
+// palette or width is new; and the scale and the controls under it.
 function setupWaterfall() {
-  const hz = view.hz_per_bin;
-  const d = view.settings.decoding;
-  const lo = Math.max(0, Math.floor((d.low_hz - 100) / hz));
-  const hi = Math.max(lo + 64, Math.ceil((d.high_hz + 100) / hz));
-  if (!range || range.lo !== lo || range.hi !== hi) {
-    range = { lo, hi };
-    waterfall.width = hi - lo;
-    row = wctx.createImageData(hi - lo, 1);
-    wctx.fillStyle = '#000';
-    wctx.fillRect(0, 0, waterfall.width, waterfall.height);
+  if (!view) return;
+  const sp = span();
+  const key = JSON.stringify([sp, view.hz_per_bin, view.settings.waterfall.palette, !!palettes]);
+  if (key !== drawn) {
+    drawn = key;
+    waterfall.width = sp.columns;
+    row = wctx.createImageData(sp.columns, 1);
+    const all = wctx.createImageData(sp.columns, waterfall.height);
+    const pal = colours();
+    const dark = new Uint8Array(sp.columns);
+    for (let y = 0; y < waterfall.height; y++) {
+      const line = lines[lines.length - 1 - y];
+      paint(all.data, y * sp.columns * 4, line ? columns(line, sp, view.hz_per_bin) : dark, pal);
+    }
+    wctx.putImageData(all, 0, 0);
   }
   drawScale();
+  renderWaterfallControls();
 }
 
 // A binary frame: 0x01, then the brightness of each bin from 0 Hz up (rule 8).
 function spectrumLine(frame) {
-  if (frame[0] !== 1 || !range) return;
-  const px = row.data;
-  for (let x = 0; x < range.hi - range.lo; x++) {
-    const v = frame[1 + range.lo + x] ?? 0;
-    px[x * 4] = PALETTE[v * 3];
-    px[x * 4 + 1] = PALETTE[v * 3 + 1];
-    px[x * 4 + 2] = PALETTE[v * 3 + 2];
-    px[x * 4 + 3] = 255;
-  }
+  if (frame[0] !== 1) return;
+  const bins = frame.subarray(1);
+  lines.push(bins);
+  if (lines.length > waterfall.height) lines.shift();
+  if (!view || !row) return;
+  paint(row.data, 0, columns(bins, span(), view.hz_per_bin), colours());
   wctx.drawImage(waterfall, 0, 1);
   wctx.putImageData(row, 0, 0);
 }
@@ -571,17 +639,26 @@ function spectrumLine(frame) {
 function hzAt(clientX, el) {
   const r = el.getBoundingClientRect();
   const f = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-  return Math.round((range.lo + f * (range.hi - range.lo)) * view.hz_per_bin);
+  const sp = span();
+  return Math.round(sp.start + f * sp.columns * sp.hpp);
 }
 
 // As on WSJT-X's waterfall: a click sets Rx, Shift or the right button sets Tx, Ctrl both.
 function clickFrequency(e) {
-  if (!range) return;
+  if (!view) return;
   e.preventDefault();
   const hz = hzAt(e.clientX, e.currentTarget);
   const tx = e.shiftKey || e.button === 2;
   if (e.ctrlKey || !tx) send({ rx_frequency: hz });
   if (e.ctrlKey || tx) send({ tx_frequency: hz });
+}
+
+// The scale's steps: a tick at least 20 pixels from the next, a number at least 120 (`ticks`).
+function ticks(hpp) {
+  const far = (hz, px) => hz / hpp >= px;
+  const tick = [50, 100, 200, 500, 1000].find((hz) => far(hz, 20)) ?? 1000;
+  const number = [100, 200, 500, 1000, 2000, 5000].find((hz) => hz % tick === 0 && far(hz, 120)) ?? 5000;
+  return [tick, number];
 }
 
 function drawScale() {
@@ -595,9 +672,10 @@ function drawScale() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#0b1018';
   ctx.fillRect(0, 0, w, h);
-  if (!range || !view) return;
-  const hz0 = range.lo * view.hz_per_bin;
-  const hz1 = range.hi * view.hz_per_bin;
+  if (!view) return;
+  const sp = span();
+  const hz0 = sp.start;
+  const hz1 = sp.start + sp.columns * sp.hpp;
   const x = (hz) => ((hz - hz0) / (hz1 - hz0)) * w;
   const width = view.settings.mode === 'FT4' ? 83.3 : 50;
   ctx.fillStyle = '#2fbf5c';
@@ -608,14 +686,36 @@ function drawScale() {
   ctx.fillStyle = '#aab6c6';
   ctx.font = '11px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  for (let f = Math.ceil(hz0 / 100) * 100; f <= hz1; f += 100) {
-    const big = f % 500 === 0;
+  const [tick, number] = ticks(sp.hpp);
+  for (let f = Math.ceil(hz0 / tick) * tick; f <= hz1; f += tick) {
+    const big = f % number === 0;
     ctx.beginPath();
     ctx.moveTo(x(f) + 0.5, h - 8);
     ctx.lineTo(x(f) + 0.5, h - (big ? 14 : 11));
     ctx.stroke();
     if (big) ctx.fillText(String(f), x(f), 10);
   }
+}
+
+// WSJT-X's row of controls under the waterfall, hidden and shown with its "Controls" box.
+function renderWaterfallControls() {
+  const w = view.settings.waterfall;
+  $('wf-controls').checked = w.controls;
+  $('wf-row').hidden = !w.controls;
+  setIfIdle($('wf-start'), w.start_hz);
+  setIfIdle($('wf-bpp'), w.bins_per_pixel);
+  setIfIdle($('wf-avg'), w.average);
+  $('wf-palette').value = w.palette;
+  $('wf-flatten').checked = w.flatten;
+  setIfIdle($('wf-gain'), w.gain);
+  setIfIdle($('wf-zero'), w.zero);
+  for (const id of ['wf-gain', 'wf-zero']) $(id).title = `${t(id === 'wf-gain' ? 'gain_tip' : 'zero_tip')}: ${$(id).value}`;
+}
+
+// A control set: the settings the engine has, with it changed. A number goes when it is set, at
+// Enter or on leaving the box; a slider when it is let go.
+function sendWaterfall(change) {
+  if (view) send({ waterfall: { ...view.settings.waterfall, ...change } });
 }
 
 // ---------------------------------------------------------------- the controls
@@ -1145,7 +1245,19 @@ function wire() {
     el.addEventListener('click', clickFrequency);
     el.addEventListener('contextmenu', clickFrequency);
   }
-  window.addEventListener('resize', drawScale);
+  window.addEventListener('resize', setupWaterfall);
+  $('wf-controls').addEventListener('change', (e) => sendWaterfall({ controls: e.target.checked }));
+  const number = (id, key) => $(id).addEventListener('change', (e) => {
+    const v = parseInt(e.target.value, 10);
+    if (Number.isFinite(v)) sendWaterfall({ [key]: v });
+  });
+  number('wf-start', 'start_hz');
+  number('wf-bpp', 'bins_per_pixel');
+  number('wf-avg', 'average');
+  number('wf-gain', 'gain');
+  number('wf-zero', 'zero');
+  $('wf-palette').addEventListener('change', (e) => sendWaterfall({ palette: e.target.value }));
+  $('wf-flatten').addEventListener('change', (e) => sendWaterfall({ flatten: e.target.checked }));
   // Captured, so a key or a click anywhere counts, whatever handles it after.
   document.addEventListener('keydown', activity, true);
   document.addEventListener('pointerdown', activity, true);
@@ -1207,4 +1319,5 @@ function wire() {
 
 wire();
 translate();
+loadPalettes();
 connect();

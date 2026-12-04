@@ -8,6 +8,7 @@ use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 
 use crate::api::{AudioLevel, Mode, SpectrumRow};
+use crate::settings::Settings;
 
 /// The decoder's sample rate.
 pub const RATE: u32 = fts_decode::SAMPLE_RATE;
@@ -218,21 +219,66 @@ pub fn level(buf: &[f32]) -> AudioLevel {
     }
 }
 
-/// The waterfall: a line of the spectrum every 750 samples (16 a second), each from the last
-/// 4096 samples (2.93 Hz a bin, 0–6000 Hz), in brightness 0–255 against a noise floor that
-/// follows the band.
+/// The waterfall as WSJT-X's "Wide Graph" makes it (`widegraph.cpp`, `plotter.cpp`, `flat4.f90`):
+/// a spectrum every 750 samples (16 a second), each from the last 4096 (2.93 Hz a bin,
+/// 0–6000 Hz); "N Avg" of them averaged into a line; a baseline shaped as the lower envelope of
+/// the noise in the band decoded, a level or, with "Flatten", a curve; and "Gain" and "Zero"
+/// turning decibels over the baseline into brightness 0–255.
+///
+/// Where WSJT-X is not followed:
+/// * the baseline is raised to the middle of the noise, which "Zero" 0 puts at [`NOISE`], so the
+///   noise looks the same at any "N Avg" and "Gain", on any band and at any volume. In WSJT-X the
+///   noise moves with all of them, and with "Flatten" off nothing levels it at all;
+/// * the baseline follows the band slowly, so a line does not flicker with the noise in it. WSJT-X
+///   fits each line afresh, but each of its lines is many spectra.
 pub struct Spectrum {
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
     ring: Vec<i16>,
     at: usize,
+    /// Samples in the ring, up to its length: a spectrum of a ring still part empty would be of
+    /// silence that was not heard.
+    filled: usize,
     since: usize,
-    floor_db: Option<f32>,
     scratch: Vec<Complex<f32>>,
+    look: Look,
+    /// The power of the spectra of the line under way, summed.
+    sum: Vec<f32>,
+    summed: u32,
+    /// dB a bin.
+    base: Option<Vec<f32>>,
 }
 
 pub const FFT_LEN: usize = 4096;
 pub const HOP: usize = 750;
+/// The brightness of the middle of the noise at "Zero" 0: an eighth of the palette, the first of
+/// the colours of WSJT-X's "Default" over black.
+pub const NOISE: f32 = 32.0;
+
+/// What the settings ask of the lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// "N Avg".
+    pub average: u32,
+    pub flatten: bool,
+    pub gain: i32,
+    pub zero: i32,
+    /// The band decoded, Hz: the baseline is fitted to it.
+    pub band: (u32, u32),
+}
+
+impl Look {
+    pub fn of(s: &Settings) -> Look {
+        let w = &s.waterfall;
+        Look {
+            average: w.average.max(1),
+            flatten: w.flatten,
+            gain: w.gain,
+            zero: w.zero,
+            band: (s.decoding.low_hz, s.decoding.high_hz),
+        }
+    }
+}
 
 impl Default for Spectrum {
     fn default() -> Self {
@@ -248,55 +294,198 @@ impl Default for Spectrum {
             window,
             ring: vec![0; FFT_LEN],
             at: 0,
+            filled: 0,
             since: 0,
-            floor_db: None,
             scratch: vec![Complex::default(); FFT_LEN],
+            look: Look::of(&Settings::default()),
+            sum: vec![0.0; FFT_LEN / 2],
+            summed: 0,
+            base: None,
         }
     }
 }
 
 impl Spectrum {
+    pub fn new(look: Look) -> Self {
+        Spectrum {
+            look,
+            ..Spectrum::default()
+        }
+    }
+
+    /// New settings: a new "N Avg" starts the line afresh, a new band or "Flatten" the baseline.
+    pub fn set(&mut self, look: Look) {
+        if look.average != self.look.average {
+            self.sum.fill(0.0);
+            self.summed = 0;
+        }
+        if look.band != self.look.band || look.flatten != self.look.flatten {
+            self.base = None;
+        }
+        self.look = look;
+    }
+
     pub fn push(&mut self, samples: &[i16], out: &mut Vec<SpectrumRow>) {
         for &s in samples {
             self.ring[self.at] = s;
             self.at = (self.at + 1) % FFT_LEN;
+            self.filled = (self.filled + 1).min(FFT_LEN);
             self.since += 1;
             if self.since == HOP {
                 self.since = 0;
-                out.push(self.row());
+                if self.filled < FFT_LEN {
+                    continue;
+                }
+                self.add();
+                if self.summed >= self.look.average {
+                    out.push(self.line());
+                }
             }
         }
     }
 
-    fn row(&mut self) -> SpectrumRow {
+    fn add(&mut self) {
         for (k, c) in self.scratch.iter_mut().enumerate() {
             let s = self.ring[(self.at + k) % FFT_LEN] as f32 / 32768.0;
             *c = Complex::new(s * self.window[k], 0.0);
         }
         self.fft.process(&mut self.scratch);
-        let dbs: Vec<f32> = self.scratch[..FFT_LEN / 2]
+        for (sum, c) in self.sum.iter_mut().zip(&self.scratch) {
+            *sum += c.norm_sqr();
+        }
+        self.summed += 1;
+    }
+
+    fn line(&mut self) -> SpectrumRow {
+        let n = self.summed as f32;
+        let dbs: Vec<f32> = self
+            .sum
             .iter()
-            .map(|c| 10.0 * (c.norm_sqr() + 1e-20).log10())
+            .map(|p| 10.0 * (p / n + 1e-20).log10())
             .collect();
-        // The noise floor: the 20th percentile of 200–3000 Hz, followed slowly.
+        self.sum.fill(0.0);
+        self.summed = 0;
         let hz = RATE as f32 / FFT_LEN as f32;
-        let mut band: Vec<f32> = dbs[(200.0 / hz) as usize..(3000.0 / hz) as usize].to_vec();
-        let k = band.len() / 5;
-        let (_, p20, _) = band.select_nth_unstable_by(k, f32::total_cmp);
-        let p20 = *p20;
-        let floor = match self.floor_db {
-            None => p20,
-            Some(f) => f + 0.1 * (p20 - f),
+        let (low, high) = self.look.band;
+        let lo = ((low as f32 / hz) as usize).min(dbs.len() - 1);
+        let hi = ((high as f32 / hz).ceil() as usize).clamp(lo + 1, dbs.len());
+        let mut fit = baseline(&dbs, lo..hi, if self.look.flatten { 5 } else { 1 });
+        let mut over: Vec<f32> = (lo..hi).map(|i| dbs[i] - fit[i]).collect();
+        let half = over.len() / 2;
+        let (_, middle, _) = over.select_nth_unstable_by(half, f32::total_cmp);
+        let middle = *middle;
+        for f in &mut fit {
+            *f += middle;
+        }
+        // Followed slowly, but a jump of more than 10 dB, as when listening starts or the band or
+        // the volume changes, at once.
+        let mid = (lo + hi) / 2;
+        let base = match self.base.as_mut() {
+            Some(base) if (fit[mid] - base[mid]).abs() <= 10.0 => {
+                for (b, f) in base.iter_mut().zip(&fit) {
+                    *b += 0.1 * (f - *b);
+                }
+                base
+            }
+            _ => self.base.insert(fit),
         };
-        self.floor_db = Some(floor);
+        // WSJT-X: 10·√(bins summed · spectra averaged / 15)·10^(0.015·gain) steps a decibel, plus
+        // "Zero" (`CPlotter::draw`). Here the bins are not summed, and a decibel at "Gain" 0 is
+        // the 255/60 steps the waterfall had before it had a "Gain".
+        let look = self.look;
+        let steps =
+            255.0 / 60.0 * (look.average as f32).sqrt() * 10f32.powf(0.015 * look.gain as f32);
+        let zero = NOISE + look.zero as f32;
         SpectrumRow {
             hz_per_bin: hz,
             bins: dbs
                 .iter()
-                .map(|d| ((d - floor + 6.0) * 255.0 / 60.0).clamp(0.0, 255.0) as u8)
+                .zip(base.iter())
+                .map(|(d, b)| (steps * (d - b) + zero).round().clamp(0.0, 255.0) as u8)
                 .collect(),
         }
     }
+}
+
+/// `flat4.f90`: the lower envelope of the noise in `band` (in each of ten parts, the points at or
+/// under its tenth percentile, as `pctile.f90` finds it) fitted with a polynomial of `terms`
+/// terms. Outside `band` the baseline is its value at the nearer edge, not the polynomial run
+/// wild.
+fn baseline(dbs: &[f32], band: std::ops::Range<usize>, terms: usize) -> Vec<f32> {
+    const PARTS: usize = 10;
+    let len = band.len();
+    let parts = if len >= PARTS { PARTS } else { 1 };
+    let part = len / parts;
+    // −1 to 1 across the band: the same fit as WSJT-X's in bins from the middle, better
+    // conditioned.
+    let mid = (band.start + band.end - 1) as f64 / 2.0;
+    let half = (len as f64 / 2.0).max(1.0);
+    let x = |i: usize| (i as f64 - mid) / half;
+    let mut points = Vec::new();
+    for n in 0..parts {
+        let a = band.start + n * part;
+        let b = if n + 1 == parts { band.end } else { a + part };
+        let mut v = dbs[a..b].to_vec();
+        let j = ((v.len() as f32 * 0.1).round() as usize).clamp(1, v.len()) - 1;
+        let (_, p, _) = v.select_nth_unstable_by(j, f32::total_cmp);
+        let p = *p;
+        points.extend(
+            (a..b)
+                .filter(|&i| dbs[i] <= p)
+                .map(|i| (x(i), f64::from(dbs[i]))),
+        );
+    }
+    let a = polyfit(&points, terms);
+    (0..dbs.len())
+        .map(|i| {
+            let t = x(i.clamp(band.start, band.end - 1));
+            a.iter().rev().fold(0.0, |y, c| y * t + c) as f32
+        })
+        .collect()
+}
+
+/// `polyfit.f90`: the least-squares coefficients of `terms` powers of x, lowest first. Points too
+/// few for the terms get fewer terms.
+fn polyfit(points: &[(f64, f64)], terms: usize) -> Vec<f64> {
+    let terms = terms.clamp(1, points.len().max(1));
+    if points.is_empty() {
+        return vec![0.0];
+    }
+    // The normal equations, solved by elimination.
+    let mut m = vec![vec![0.0; terms + 1]; terms];
+    for &(x, y) in points {
+        let mut powers = vec![1.0; 2 * terms - 1];
+        for k in 1..powers.len() {
+            powers[k] = powers[k - 1] * x;
+        }
+        for (j, row) in m.iter_mut().enumerate() {
+            for k in 0..terms {
+                row[k] += powers[j + k];
+            }
+            row[terms] += y * powers[j];
+        }
+    }
+    for c in 0..terms {
+        let pivot = (c..terms)
+            .max_by(|&a, &b| m[a][c].abs().total_cmp(&m[b][c].abs()))
+            .unwrap_or(c);
+        m.swap(c, pivot);
+        if m[c][c].abs() < 1e-9 {
+            return polyfit(points, terms - 1);
+        }
+        for r in c + 1..terms {
+            let f = m[r][c] / m[c][c];
+            for k in c..=terms {
+                m[r][k] -= f * m[c][k];
+            }
+        }
+    }
+    let mut a = vec![0.0; terms];
+    for c in (0..terms).rev() {
+        let known: f64 = (c + 1..terms).map(|k| m[c][k] * a[k]).sum();
+        a[c] = (m[c][terms] - known) / m[c][c];
+    }
+    a
 }
 
 #[cfg(test)]
@@ -380,7 +569,8 @@ mod tests {
             .collect();
         let mut rows = Vec::new();
         s.push(&samples, &mut rows);
-        assert_eq!(rows.len(), 16);
+        // A line every 750 samples once the ring is full: at 4500 and on.
+        assert_eq!(rows.len(), 11);
         let row = rows.last().unwrap();
         assert_eq!(row.bins.len(), FFT_LEN / 2);
         assert_eq!(row.hz_per_bin * 512.0, 1500.0);
@@ -389,5 +579,145 @@ mod tests {
         let mut noise = row.bins[300..400].to_vec();
         noise.sort();
         assert!((10..100).contains(&noise[50]), "{}", noise[50]);
+    }
+
+    /// Noise as a sound card gives it, its spectrum falling with frequency when `slope` is over 0:
+    /// each sample is the noise plus `slope` times the one before.
+    fn noise(n: usize, slope: f32) -> Vec<i16> {
+        let mut seed: u32 = 7;
+        let mut y = 0.0;
+        (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let x = ((seed >> 16) % 2001) as f32 - 1000.0;
+                y = x + slope * y;
+                (y / 4.0) as i16
+            })
+            .collect()
+    }
+
+    fn lines(look: Look, samples: &[i16]) -> Vec<SpectrumRow> {
+        let mut s = Spectrum::new(look);
+        let mut rows = Vec::new();
+        s.push(samples, &mut rows);
+        rows
+    }
+
+    /// The brightness `pct` per cent of the way up around `hz`, over all the lines.
+    fn pct(rows: &[SpectrumRow], hz: f32, pct: usize) -> i32 {
+        let bin = (hz / rows[0].hz_per_bin) as usize;
+        let mut v: Vec<u8> = rows
+            .iter()
+            .flat_map(|r| r.bins[bin - 30..bin + 30].to_vec())
+            .collect();
+        v.sort();
+        i32::from(v[v.len() * pct / 100])
+    }
+
+    fn median(rows: &[SpectrumRow], hz: f32) -> i32 {
+        pct(rows, hz, 50)
+    }
+
+    #[test]
+    fn n_avg_spectra_make_a_line() {
+        let look = Look::of(&Settings::default());
+        assert_eq!(look.average, 1);
+        assert_eq!(look.band, (200, 3000));
+        // 4500 samples fill the ring and make the first line; then a second has 16.
+        let samples = noise(4500 + 12_000, 0.0);
+        assert_eq!(lines(look, &samples).len(), 17);
+        let four = Look { average: 4, ..look };
+        assert_eq!(lines(four, &samples).len(), 4);
+        // A new "N Avg" starts the line under way afresh.
+        let mut s = Spectrum::new(four);
+        let mut rows = Vec::new();
+        let at = |n: usize| 4500 + HOP * n;
+        s.push(&samples[..at(2)], &mut rows);
+        assert!(rows.is_empty(), "three spectra of four");
+        s.set(Look { average: 2, ..look });
+        s.push(&samples[at(2)..at(3)], &mut rows);
+        assert!(rows.is_empty());
+        s.push(&samples[at(3)..at(4)], &mut rows);
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn flatten_takes_the_slope_out_of_the_noise() {
+        // About 13 dB more noise at 500 Hz than at 2500 Hz.
+        let samples = noise(48_000, 0.95);
+        let look = Look::of(&Settings::default());
+        let level = lines(
+            Look {
+                flatten: false,
+                ..look
+            },
+            &samples,
+        );
+        let flat = lines(look, &samples);
+        let tilt = |rows: &[SpectrumRow]| median(rows, 500.0) - median(rows, 2500.0);
+        assert!(
+            tilt(&level) > 40,
+            "a level leaves the slope: {}",
+            tilt(&level)
+        );
+        assert!(
+            tilt(&flat).abs() < 12,
+            "a curve takes it out: {}",
+            tilt(&flat)
+        );
+        // Outside the band the baseline is its edge, not the polynomial run off.
+        assert!(median(&flat, 4500.0) < median(&flat, 2900.0));
+    }
+
+    #[test]
+    fn gain_and_zero_turn_decibels_into_brightness() {
+        let samples = noise(24_000, 0.0);
+        let look = Look::of(&Settings::default());
+        let rows = |gain, zero, average| {
+            lines(
+                Look {
+                    gain,
+                    zero,
+                    average,
+                    ..look
+                },
+                &samples,
+            )
+        };
+        let plain = rows(0, 0, 1);
+        // The middle of the noise is at NOISE, and "Zero" moves it.
+        assert!((median(&plain, 1500.0) - NOISE as i32).abs() <= 2);
+        let up = median(&rows(0, 50, 1), 1500.0);
+        assert!((up - median(&plain, 1500.0) - 50).abs() <= 1, "{up}");
+        // "Gain" spreads the noise, 10^(0.015·gain) times: 0.18 at −50, 5.6 at 50.
+        let spread = |r: &[SpectrumRow]| pct(r, 1500.0, 90) - median(r, 1500.0);
+        let s = spread(&plain) as f32;
+        assert!(s > 10.0, "{s}");
+        let low = spread(&rows(-50, 0, 1)) as f32;
+        assert!((low - s * 0.178).abs() <= 1.5, "{low} {s}");
+        assert!((median(&rows(50, 0, 1), 1500.0) - NOISE as i32).abs() <= 6);
+        // Averaging narrows the noise, and WSJT-X's √(N Avg) gives its spread back, and more: the
+        // spectra overlap, so four narrow it less than four apart would.
+        let averaged = rows(0, 0, 4);
+        assert!((median(&averaged, 1500.0) - NOISE as i32).abs() <= 6);
+        let a = spread(&averaged) as f32;
+        assert!(a > s && a < s * 2.0, "{a} {s}");
+    }
+
+    #[test]
+    fn a_polynomial_is_fitted_as_polyfit_fits_it() {
+        let points: Vec<(f64, f64)> = (0..20)
+            .map(|i| {
+                let x = i as f64 / 10.0 - 1.0;
+                (x, 3.0 - 2.0 * x + 0.5 * x * x * x)
+            })
+            .collect();
+        let a = polyfit(&points, 5);
+        for (got, want) in a.iter().zip([3.0, -2.0, 0.0, 0.5, 0.0]) {
+            assert!((got - want).abs() < 1e-6, "{a:?}");
+        }
+        // One point gives a level; none, nothing.
+        assert_eq!(polyfit(&[(0.5, 7.0)], 5), vec![7.0]);
+        assert_eq!(polyfit(&[], 5), vec![0.0]);
     }
 }

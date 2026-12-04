@@ -26,7 +26,7 @@ use crate::decoder::{self, Decoder, Job};
 use crate::pskreporter;
 use crate::qrz::Qrz;
 use crate::rig::RigThread;
-use crate::rx::{Assembler, Spectrum, Timing};
+use crate::rx::{Assembler, Look, Spectrum, Timing};
 use crate::save::{self, Recording, Saver};
 use crate::settings::{self, RigKind, SavePeriods, Settings, Split};
 use crate::site::{self, SiteServer};
@@ -480,6 +480,7 @@ impl State {
         }
         let mut settings = loaded.settings;
         hound_rules(&mut settings, true);
+        settings.waterfall.clamp();
         let timing = Timing::of(settings.mode);
         let tx = inputs.clone();
         let decoder = Decoder::start(decoder_config(&settings), move |out| {
@@ -508,7 +509,7 @@ impl State {
             generation: 0,
             decoding: false,
             assembler: Assembler::new(timing),
-            spectrum: Spectrum::default(),
+            spectrum: Spectrum::new(Look::of(&settings)),
             source: Source::None,
             source_id: 0,
             simulating: false,
@@ -809,6 +810,7 @@ impl State {
                 self.change(|s| s.audio.tx_level_db = db.clamp(-60.0, 0.0))
             }
             EngineCommand::Automation(a) => self.change(|s| s.automation = a),
+            EngineCommand::Waterfall(w) => self.change(|s| s.waterfall = w),
             // WSJT-X refuses "Enable Tx" while tuning (`on_autoButton_clicked`).
             EngineCommand::EnableTx if self.tune.is_some() => {}
             EngineCommand::EnableTx => self.operator(Command::EnableTx),
@@ -908,12 +910,14 @@ impl State {
 
     fn apply_settings(&mut self, mut new: Settings) {
         hound_rules(&mut new, self.settings.hound);
+        new.waterfall.clamp();
         if new == self.settings {
             return;
         }
         let old = std::mem::replace(&mut self.settings, new);
         let s = self.settings.clone();
         self.save();
+        self.spectrum.set(Look::of(&s));
         let station = old.call() != s.call()
             || old.my_grid != s.my_grid
             || old.rr73 != s.rr73
@@ -2561,6 +2565,57 @@ mod tests {
         assert_eq!(state.settings.audio.tx_level_db, 0.0);
         state.command(EngineCommand::TxLevel(-99.0));
         assert_eq!(state.settings.audio.tx_level_db, -60.0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Wide Graph" controls: kept in the settings within WSJT-X's limits, and the lines
+    /// made as they say.
+    #[test]
+    fn the_wide_graph_controls_set_the_waterfall() {
+        use crate::settings::Waterfall;
+        let dir = temp_dir("engine-waterfall");
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events);
+        assert_eq!(state.settings.waterfall, Waterfall::default());
+        state.command(EngineCommand::Waterfall(Waterfall {
+            start_hz: 9999,
+            bins_per_pixel: 0,
+            average: 900,
+            palette: "No such".into(),
+            flatten: false,
+            gain: 70,
+            zero: -70,
+            controls: false,
+        }));
+        let want = Waterfall {
+            start_hz: 4900,
+            bins_per_pixel: 1,
+            average: 500,
+            palette: "Default".into(),
+            flatten: false,
+            gain: 50,
+            zero: -50,
+            controls: false,
+        };
+        assert_eq!(state.settings.waterfall, want);
+        assert_eq!(settings::load(&dir).settings.waterfall, want, "kept");
+        // "N Avg" 2: eight spectra once the ring is full make four lines.
+        state.command(EngineCommand::Waterfall(Waterfall {
+            average: 2,
+            ..Waterfall::default()
+        }));
+        let _ = ev_rx.try_iter().count();
+        state.audio(0.0, vec![0; 4500 + 750 * 7]);
+        let lines = ev_rx
+            .try_iter()
+            .filter(|e| matches!(e, EngineEvent::Spectrum(_)))
+            .count();
+        assert_eq!(lines, 4);
         let _ = fs::remove_dir_all(&dir);
     }
 

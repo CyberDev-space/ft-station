@@ -35,8 +35,25 @@
 </header>
 
 <section id="waterfall-box">
+  <input type="checkbox" id="wf-controls" data-i18n-title="controls" title="Controls">
   <canvas id="scale" height="22"></canvas>
   <canvas id="waterfall" height="180"></canvas>
+  <div id="wf-row" class="row">
+    <label data-i18n-title="start_tip"><span data-i18n="start">Start</span>
+      <input type="number" id="wf-start" min="0" max="4900" step="100"> <span data-i18n="hz">Hz</span></label>
+    <label data-i18n-title="bins_per_pixel_tip"><span data-i18n="bins_per_pixel">Bins/Pixel</span>
+      <input type="number" id="wf-bpp" min="1" max="1000"></label>
+    <label data-i18n-title="n_avg_tip"><span data-i18n="n_avg">N Avg</span>
+      <input type="number" id="wf-avg" min="1" max="500"></label>
+    <label data-i18n-title="palette_tip"><span data-i18n="palette">Palette</span>
+      <select id="wf-palette"></select></label>
+    <label data-i18n-title="flatten_tip"><input type="checkbox" id="wf-flatten">
+      <span data-i18n="flatten">Flatten</span></label>
+    <label data-i18n-title="gain_tip"><span data-i18n="gain">Gain</span>
+      <input type="range" id="wf-gain" min="-50" max="50"></label>
+    <label data-i18n-title="zero_tip"><span data-i18n="zero">Zero</span>
+      <input type="range" id="wf-zero" min="-50" max="50"></label>
+  </div>
 </section>
 
 <main id="windows">

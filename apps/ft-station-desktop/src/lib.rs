@@ -25,7 +25,7 @@ use fts_engine::api::{
 };
 use fts_engine::settings::{
     Channel, Depth, FilterMode, IgnoreList, Preset, Priority, RigKind, RigMode, SAVE_DIR,
-    SavePeriods, Split,
+    SavePeriods, Split, Waterfall as WideGraph,
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
@@ -296,7 +296,6 @@ impl Station {
             self.styled = true;
         }
         self.pump();
-        self.waterfall.flush(&ctx, &self.view);
         let t = self.lang().text();
         self.alert(&ctx);
         self.activity(&ctx);
@@ -307,13 +306,26 @@ impl Station {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 let rows = waterfall::ROWS as f32;
-                if let Some(c) = self.waterfall.show(ui, &self.view, t.waterfall, rows) {
+                let current = &self.view.settings.waterfall;
+                let mut controls = current.controls;
+                let click = self.waterfall.show(ui, &self.view, t, rows, &mut controls);
+                if let Some(c) = click {
                     if c.rx {
                         self.outbox.push(EngineCommand::RxFrequency(c.hz));
                     }
                     if c.tx {
                         self.outbox.push(EngineCommand::TxFrequency(c.hz));
                     }
+                }
+                let mut new = (controls != current.controls).then(|| WideGraph {
+                    controls,
+                    ..current.clone()
+                });
+                if current.controls {
+                    new = self.waterfall.controls(ui, current, t).or(new);
+                }
+                if let Some(w) = new {
+                    self.outbox.push(EngineCommand::Waterfall(w));
                 }
             });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, t));

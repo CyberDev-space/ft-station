@@ -12,7 +12,7 @@ pub use fts_core::grid::Grid;
 pub use fts_core::marks::Marks;
 pub use fts_core::qso::{Automation, Tx};
 
-use crate::settings::Settings;
+use crate::settings::{Settings, Waterfall};
 
 /// What an interface asks of the engine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +42,8 @@ pub enum EngineCommand {
     /// The transmit level, dB below full scale, from -60 to 0: WSJT-X's "Pwr" slider. The next
     /// transmission takes it, and Tune at once.
     TxLevel(f32),
+    /// The controls of WSJT-X's "Wide Graph" under the waterfall.
+    Waterfall(Waterfall),
     /// "Enable Tx": the one way transmitting is allowed.
     EnableTx,
     /// "Halt Tx": stop transmitting at once, release PTT, take the permission away. Tune stops
@@ -499,6 +501,7 @@ mod tests {
                 files: vec!["a.wav".into()],
                 realtime: false,
             },
+            EngineCommand::Waterfall(Waterfall::default()),
         ];
         for c in commands {
             let json = serde_json::to_string(&c).unwrap();

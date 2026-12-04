@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The waterfall: the spectrum lines the engine sends, the newest at the top, over the audio band
-//! the decoder searches, under a scale with the Rx and Tx frequencies marked as WSJT-X marks them.
+//! The waterfall as WSJT-X's "Wide Graph" shows it: "Start" at the left edge, "Bins/Pixel" of
+//! WSJT-X's bins to a column across the width of the window, the lines the engine sends in the
+//! palette the settings name, the newest at the top, under a scale with the Rx and Tx
+//! frequencies marked as WSJT-X marks them. Under it, when its "Controls" box is ticked, the row
+//! of WSJT-X's controls.
 //!
 //! The lines go into a texture used as a ring: each new line overwrites the oldest row, one row is
 //! sent to the graphics card, and the picture is drawn from two parts of the ring. It is what the
 //! web page does by shifting its canvas a line down (rule 8), without moving the rest.
+//! The lines are kept as they came, so a new start, compression, palette or width draws them all
+//! again.
 
 use std::collections::VecDeque;
 
@@ -13,6 +18,10 @@ use eframe::egui::{
 };
 use fts_engine::View;
 use fts_engine::api::{Mode, SpectrumRow};
+use fts_engine::palette;
+use fts_engine::settings::Waterfall as Controls;
+
+use crate::text::Text;
 
 /// Lines shown: ten seconds and more at the engine's pace.
 pub const ROWS: usize = 150;
@@ -35,64 +44,114 @@ pub struct Click {
     pub tx: bool,
 }
 
-/// The bins shown for the band decoded: a hundred hertz beyond each edge, and 64 bins at least.
-pub fn bins(hz_per_bin: f32, low_hz: u32, high_hz: u32) -> (usize, usize) {
-    let lo = ((low_hz as f32 - 100.0) / hz_per_bin).floor().max(0.0) as usize;
-    let hi = (((high_hz as f32 + 100.0) / hz_per_bin).ceil() as usize).max(lo + 64);
-    (lo, hi)
+/// What the columns of the picture show: `columns` of `hz_per_pixel` from `start_hz`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub columns: usize,
+    pub start_hz: f32,
+    pub hz_per_pixel: f32,
 }
 
-/// Night blue to white through cyan, yellow and red, brightest where strongest: the web page's
-/// own scale, so both builds show the band alike.
-pub fn palette() -> [Color32; 256] {
-    const STOPS: [[u8; 4]; 8] = [
-        [0, 4, 6, 18],
-        [60, 14, 34, 110],
-        [110, 24, 112, 210],
-        [150, 40, 200, 200],
-        [190, 236, 232, 60],
-        [225, 250, 120, 30],
-        [245, 240, 40, 40],
-        [255, 255, 255, 255],
-    ];
-    let mut p = [Color32::BLACK; 256];
-    for (v, c) in p.iter_mut().enumerate() {
-        let i = STOPS
-            .windows(2)
-            .position(|w| v <= w[1][0] as usize)
-            .unwrap_or(STOPS.len() - 2);
-        let (a, b) = (STOPS[i], STOPS[i + 1]);
-        let f = ((v as f32 - a[0] as f32) / (b[0] as f32 - a[0] as f32)).clamp(0.0, 1.0);
-        let ch = |k: usize| (a[k] as f32 + f * (b[k] as f32 - a[k] as f32)).round() as u8;
-        *c = Color32::from_rgb(ch(1), ch(2), ch(3));
+impl Span {
+    pub fn of(controls: &Controls, columns: usize) -> Span {
+        Span {
+            columns: columns.max(1),
+            start_hz: controls.start_hz as f32,
+            hz_per_pixel: controls.hz_per_pixel(),
+        }
     }
-    p
+
+    pub fn end_hz(&self) -> f32 {
+        self.start_hz + self.columns as f32 * self.hz_per_pixel
+    }
+
+    /// The frequency under `x` of a waterfall `width` wide.
+    pub fn hz_at(&self, x: f32, width: f32) -> u32 {
+        let f = (x / width).clamp(0.0, 1.0);
+        (self.start_hz + f * (self.end_hz() - self.start_hz)).round() as u32
+    }
+
+    /// The brightness of each column of a line of bins `hz_per_bin` apart: the mean of the bins
+    /// whose frequencies fall in it, or the nearest bin to a column narrower than a bin; dark past
+    /// the last bin. WSJT-X adds up the bins under a pixel (`WideGraph::dataSink2`); a mean of
+    /// brightness keeps the noise where it was at any compression.
+    pub fn columns(&self, bins: &[u8], hz_per_bin: f32) -> Vec<u8> {
+        (0..self.columns)
+            .map(|x| {
+                let a = self.start_hz + x as f32 * self.hz_per_pixel;
+                let b = a + self.hz_per_pixel;
+                let first = (a / hz_per_bin).ceil() as usize;
+                let end = (b / hz_per_bin).ceil() as usize;
+                if end <= first {
+                    let nearest = ((a + b) / 2.0 / hz_per_bin).round() as usize;
+                    return bins.get(nearest).copied().unwrap_or(0);
+                }
+                let under = &bins[first.min(bins.len())..end.min(bins.len())];
+                if under.is_empty() {
+                    return 0;
+                }
+                let sum: u32 = under.iter().map(|&v| u32::from(v)).sum();
+                (sum as f32 / under.len() as f32).round() as u8
+            })
+            .collect()
+    }
 }
 
-/// The frequency under `x` of a waterfall `width` wide showing `bins`.
-pub fn hz_at(x: f32, width: f32, bins: (usize, usize), hz_per_bin: f32) -> u32 {
-    let f = (x / width).clamp(0.0, 1.0);
-    ((bins.0 as f32 + f * (bins.1 - bins.0) as f32) * hz_per_bin).round() as u32
+/// The scale's steps for `hz_per_pixel`: a tick at least 20 pixels from the next, a number at
+/// least 120. The ticks are WSJT-X's 100 Hz and its numbers 500 Hz at its 4 bins a pixel.
+pub fn ticks(hz_per_pixel: f32) -> (u32, u32) {
+    let far = |hz: u32, px: f32| hz as f32 / hz_per_pixel >= px;
+    let tick = [50, 100, 200, 500, 1000]
+        .into_iter()
+        .find(|&hz| far(hz, 20.0))
+        .unwrap_or(1000);
+    let number = [100, 200, 500, 1000, 2000, 5000]
+        .into_iter()
+        .find(|&hz| hz % tick == 0 && far(hz, 120.0))
+        .unwrap_or(5000);
+    (tick, number)
+}
+
+fn colours(name: &str) -> [Color32; 256] {
+    palette::colours(name).map(|[r, g, b]| Color32::from_rgb(r, g, b))
+}
+
+/// The row of WSJT-X's controls while a number in it is dragged or typed into: sent once set.
+#[derive(Default)]
+struct Edits {
+    start: Option<u32>,
+    bins_per_pixel: Option<u32>,
+    average: Option<u32>,
+    gain: Option<i32>,
+    zero: Option<i32>,
 }
 
 pub struct Waterfall {
+    palette_name: String,
     palette: [Color32; 256],
     texture: Option<egui::TextureHandle>,
-    bins: (usize, usize),
+    /// What the texture shows, with the bins of its lines.
+    drawn: Option<(Span, f32)>,
     /// The row of the texture the newest line is in.
     head: usize,
-    /// Lines come in with the events and go into the texture when the window is drawn.
-    pending: VecDeque<SpectrumRow>,
+    /// The lines received, the newest last: those drawn, to draw again, and the last `pending`
+    /// not drawn yet.
+    lines: VecDeque<SpectrumRow>,
+    pending: usize,
+    edits: Edits,
 }
 
 impl Default for Waterfall {
     fn default() -> Self {
         Waterfall {
-            palette: palette(),
+            palette_name: palette::DEFAULT.into(),
+            palette: colours(palette::DEFAULT),
             texture: None,
-            bins: (0, 0),
+            drawn: None,
             head: 0,
-            pending: VecDeque::new(),
+            lines: VecDeque::new(),
+            pending: 0,
+            edits: Edits::default(),
         }
     }
 }
@@ -100,70 +159,96 @@ impl Default for Waterfall {
 impl Waterfall {
     /// A line from the engine.
     pub fn add(&mut self, row: &SpectrumRow) {
-        self.pending.push_back(row.clone());
-        if self.pending.len() > ROWS {
-            self.pending.pop_front();
+        self.lines.push_back(row.clone());
+        if self.lines.len() > ROWS {
+            self.lines.pop_front();
         }
+        self.pending = (self.pending + 1).min(ROWS);
     }
 
     /// Lines received and not yet drawn.
     pub fn pending(&self) -> usize {
-        self.pending.len()
+        self.pending
     }
 
-    /// The lines received into the texture. A new band starts it afresh.
-    pub fn flush(&mut self, ctx: &egui::Context, view: &View) {
-        let d = &view.settings.decoding;
-        let bins = bins(view.hz_per_bin, d.low_hz, d.high_hz);
-        let width = bins.1 - bins.0;
-        if self.texture.is_none() || bins != self.bins {
-            self.bins = bins;
+    /// The lines received into the texture, `columns` wide: all of them again when what the
+    /// columns show, or the palette, is new.
+    fn draw(&mut self, ctx: &egui::Context, view: &View, columns: usize) {
+        let controls = &view.settings.waterfall;
+        if controls.palette != self.palette_name {
+            self.palette_name = controls.palette.clone();
+            self.palette = colours(&self.palette_name);
+            self.drawn = None;
+        }
+        let span = Span::of(controls, columns);
+        let shown = (span, view.hz_per_bin);
+        if self.texture.is_none() || self.drawn != Some(shown) {
+            self.drawn = Some(shown);
             self.head = 0;
-            let image = ColorImage::filled([width, ROWS], self.palette[0]);
+            self.pending = self.lines.len();
+            let image = ColorImage::filled([span.columns, ROWS], self.palette[0]);
             self.texture = Some(ctx.load_texture("waterfall", image, OPTIONS));
         }
         let Some(texture) = self.texture.as_mut() else {
             return;
         };
-        for row in self.pending.drain(..) {
-            let pixels = (bins.0..bins.1)
-                .map(|b| self.palette[usize::from(row.bins.get(b).copied().unwrap_or(0))])
+        let first = self.lines.len() - self.pending;
+        for row in self.lines.range(first..) {
+            let pixels = span
+                .columns(&row.bins, row.hz_per_bin)
+                .into_iter()
+                .map(|v| self.palette[usize::from(v)])
                 .collect();
             self.head = (self.head + ROWS - 1) % ROWS;
-            texture.set_partial([0, self.head], ColorImage::new([width, 1], pixels), OPTIONS);
+            let line = ColorImage::new([span.columns, 1], pixels);
+            texture.set_partial([0, self.head], line, OPTIONS);
         }
+        self.pending = 0;
     }
 
-    /// The scale and the lines under it, `height` high. A click picks the frequencies as on
-    /// WSJT-X's waterfall: Rx; Tx with Shift or the right button; both with Ctrl.
-    pub fn show(&self, ui: &mut egui::Ui, view: &View, name: &str, height: f32) -> Option<Click> {
+    /// The scale and the lines under it, `height` high, with WSJT-X's "Controls" box in the
+    /// corner. A click picks the frequencies as on WSJT-X's waterfall: Rx; Tx with Shift or the
+    /// right button; both with Ctrl.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &View,
+        t: &Text,
+        height: f32,
+        controls: &mut bool,
+    ) -> Option<Click> {
         let width = ui.available_width();
         let (rect, response) = ui.allocate_exact_size(vec2(width, SCALE + height), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, name));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t.waterfall));
+        self.draw(ui.ctx(), view, width.round().max(1.0) as usize);
         let painter = ui.painter_at(rect);
         let scale = Rect::from_min_size(rect.min, vec2(width, SCALE));
         let lines = Rect::from_min_max(pos2(rect.left(), scale.bottom()), rect.max);
-        let (lo, hi) = self.bins;
-        let hz0 = lo as f32 * view.hz_per_bin;
-        let hz1 = hi as f32 * view.hz_per_bin;
+        let span = Span::of(&view.settings.waterfall, width.round().max(1.0) as usize);
+        let (hz0, hz1) = (span.start_hz, span.end_hz());
         let x = |hz: f32| rect.left() + (hz - hz0) / (hz1 - hz0) * width;
 
         painter.rect_filled(scale, 0.0, SCALE_BG);
-        let mut f = (hz0 / 100.0).ceil() * 100.0;
-        while f <= hz1 {
-            let big = (f as u32).is_multiple_of(500);
+        let (tick, number) = ticks(span.hz_per_pixel);
+        let mut f = (hz0 / tick as f32).ceil() as u32 * tick;
+        while f as f32 <= hz1 {
+            let big = f.is_multiple_of(number);
             let top = scale.bottom() - if big { 14.0 } else { 11.0 };
-            painter.vline(x(f), top..=scale.bottom() - 8.0, Stroke::new(1.0, TICK));
+            painter.vline(
+                x(f as f32),
+                top..=scale.bottom() - 8.0,
+                Stroke::new(1.0, TICK),
+            );
             if big {
                 painter.text(
-                    pos2(x(f), scale.top() + 1.0),
+                    pos2(x(f as f32), scale.top() + 1.0),
                     Align2::CENTER_TOP,
                     format!("{f}"),
                     FontId::proportional(11.0),
                     TICK_TEXT,
                 );
             }
-            f += 100.0;
+            f += tick;
         }
         let s = &view.settings;
         let mark = if s.mode == Mode::Ft4 { 83.3 } else { 50.0 };
@@ -197,7 +282,7 @@ impl Waterfall {
         }
 
         if let Some(p) = response.hover_pos() {
-            let hz = hz_at(p.x - rect.left(), width, self.bins, view.hz_per_bin);
+            let hz = span.hz_at(p.x - rect.left(), width);
             painter.vline(
                 p.x,
                 lines.y_range(),
@@ -212,6 +297,15 @@ impl Waterfall {
             );
         }
 
+        // WSJT-X's "Controls" box, in the corner of the picture: the row of controls shown. In a
+        // Ui of its own, which takes no room from the rows under the picture.
+        let corner = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(18.0, 18.0));
+        let on = *controls;
+        ui.new_child(egui::UiBuilder::new().max_rect(corner))
+            .add(egui::Checkbox::without_text(controls))
+            .on_hover_text(t.controls)
+            .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, t.controls));
+
         let secondary = response.secondary_clicked();
         if !response.clicked() && !secondary {
             return None;
@@ -220,66 +314,210 @@ impl Waterfall {
         let m = ui.input(|i| i.modifiers);
         let tx = m.shift || secondary;
         Some(Click {
-            hz: hz_at(pos.x - rect.left(), width, self.bins, view.hz_per_bin),
+            hz: span.hz_at(pos.x - rect.left(), width),
             rx: m.command || !tx,
             tx: m.command || tx,
         })
     }
+
+    /// WSJT-X's row of controls under the waterfall: "Start", "Bins/Pixel", "N Avg", "Palette",
+    /// "Flatten", and the waterfall's "Gain" and "Zero". What is set comes back to be sent.
+    pub fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        current: &Controls,
+        t: &Text,
+    ) -> Option<Controls> {
+        let mut new = current.clone();
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            let e = &mut self.edits;
+            let label = ui.label(t.start).on_hover_text(t.start_tip);
+            if let Some(v) =
+                crate::drag_field(ui, label.id, &mut e.start, current.start_hz, 0..=4900, "Hz")
+            {
+                new.start_hz = v;
+            }
+            ui.separator();
+            let label = ui
+                .label(t.bins_per_pixel)
+                .on_hover_text(t.bins_per_pixel_tip);
+            if let Some(v) = crate::drag_field(
+                ui,
+                label.id,
+                &mut e.bins_per_pixel,
+                current.bins_per_pixel,
+                1..=1000,
+                "",
+            ) {
+                new.bins_per_pixel = v;
+            }
+            ui.separator();
+            let label = ui.label(t.n_avg).on_hover_text(t.n_avg_tip);
+            if let Some(v) =
+                crate::drag_field(ui, label.id, &mut e.average, current.average, 1..=500, "")
+            {
+                new.average = v;
+            }
+            ui.separator();
+            let label = ui.label(t.palette);
+            // As many of the thirty as the room under it takes, not egui's eight.
+            egui::ComboBox::from_id_salt("palette")
+                .selected_text(&current.palette)
+                .height(640.0)
+                .show_ui(ui, |ui| {
+                    for name in palette::names() {
+                        ui.selectable_value(&mut new.palette, name.to_string(), name);
+                    }
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text(t.palette_tip);
+            ui.separator();
+            ui.checkbox(&mut new.flatten, t.flatten)
+                .on_hover_text(t.flatten_tip);
+            ui.separator();
+            if let Some(v) = slider(ui, &mut e.gain, current.gain, t.gain, t.gain_tip) {
+                new.gain = v;
+            }
+            if let Some(v) = slider(ui, &mut e.zero, current.zero, t.zero, t.zero_tip) {
+                new.zero = v;
+            }
+        });
+        (new != *current).then_some(new)
+    }
+}
+
+/// A slider of −50 to 50 as WSJT-X's "Gain" and "Zero", with no number beside it, as WSJT-X's has
+/// none: the number is in its tip. Sent once set: at the end of a drag, or at a key.
+fn slider(
+    ui: &mut egui::Ui,
+    edit: &mut Option<i32>,
+    current: i32,
+    name: &str,
+    tip: &str,
+) -> Option<i32> {
+    let mut value = edit.unwrap_or(current);
+    let tip = format!("{tip}: {value}");
+    let label = ui.label(name).on_hover_text(&tip);
+    ui.spacing_mut().slider_width = 90.0;
+    let r = ui
+        .add(egui::Slider::new(&mut value, -50..=50).show_value(false))
+        .labelled_by(label.id)
+        .on_hover_text(tip);
+    if r.dragged() {
+        *edit = Some(value);
+        return None;
+    }
+    let set = edit.take().is_some() || r.changed();
+    (set && value != current).then_some(value)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const BIN: f32 = 12_000.0 / 4096.0;
+
     #[test]
-    fn the_band_shown_is_the_band_decoded_and_a_little_more() {
-        let hz = 12_000.0 / 4096.0;
-        let (lo, hi) = bins(hz, 200, 3000);
-        assert_eq!((lo, hi), (34, 1059));
-        assert!(lo as f32 * hz <= 100.0 && hi as f32 * hz >= 3100.0);
-        assert_eq!(
-            bins(hz, 0, 0),
-            (0, 64),
-            "a band too narrow still shows 64 bins"
-        );
+    fn four_of_wsjtxs_bins_a_pixel_is_a_bin_a_column() {
+        let controls = Controls::default();
+        assert_eq!((controls.start_hz, controls.bins_per_pixel), (0, 4));
+        let span = Span::of(&controls, 1000);
+        assert!((span.hz_per_pixel - BIN).abs() < 1e-4);
+        assert!((span.end_hz() - 2929.7).abs() < 0.1);
+        let bins: Vec<u8> = (0..=255).cycle().take(2048).collect();
+        let columns = span.columns(&bins, BIN);
+        assert_eq!(columns.len(), 1000);
+        assert_eq!(&columns[..4], &bins[..4]);
+        // Past the last bin, dark.
+        let far = Span {
+            start_hz: 5900.0,
+            ..span
+        };
+        assert_eq!(far.columns(&bins, BIN)[500], 0);
     }
 
     #[test]
-    fn the_palette_runs_from_night_to_white() {
-        let p = palette();
-        assert_eq!(p[0], Color32::from_rgb(4, 6, 18));
-        assert_eq!(p[60], Color32::from_rgb(14, 34, 110));
-        assert_eq!(p[255], Color32::WHITE);
-        let brightness = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
-        assert!(brightness(p[200]) > brightness(p[100]));
+    fn a_compressed_column_is_the_mean_of_its_bins_and_a_wide_one_repeats_a_bin() {
+        let bins = [0, 10, 20, 30, 40, 50, 60, 70];
+        // Eight of WSJT-X's bins a pixel: two of the engine's.
+        let two = Span {
+            columns: 3,
+            start_hz: 0.0,
+            hz_per_pixel: 2.0 * BIN,
+        };
+        assert_eq!(two.columns(&bins, BIN), [5, 25, 45]);
+        // One a pixel: each bin of the engine's for four columns, the nearest.
+        let quarter = Span {
+            columns: 8,
+            start_hz: 0.0,
+            hz_per_pixel: BIN / 4.0,
+        };
+        assert_eq!(quarter.columns(&bins, BIN), [0, 0, 10, 10, 10, 10, 20, 20]);
+    }
+
+    #[test]
+    fn the_scale_has_wsjtxs_steps_and_fewer_as_it_is_compressed() {
+        assert_eq!(ticks(BIN), (100, 500));
+        assert_eq!(ticks(BIN / 4.0), (50, 100));
+        assert_eq!(ticks(BIN * 5.0), (500, 2000));
+        assert_eq!(ticks(BIN * 250.0), (1000, 5000));
     }
 
     #[test]
     fn a_click_reads_the_frequency_under_it() {
-        let hz = 12_000.0 / 4096.0;
-        let b = bins(hz, 200, 3000);
-        assert_eq!(hz_at(0.0, 1000.0, b, hz), 100);
-        assert_eq!(hz_at(1000.0, 1000.0, b, hz), 3103);
-        assert_eq!(hz_at(-5.0, 1000.0, b, hz), 100, "outside is the edge");
-        assert_eq!(hz_at(500.0, 1000.0, b, hz), 1601);
+        let span = Span {
+            columns: 1000,
+            start_hz: 100.0,
+            hz_per_pixel: BIN,
+        };
+        assert_eq!(span.hz_at(0.0, 1000.0), 100);
+        assert_eq!(span.hz_at(1000.0, 1000.0), 3030);
+        assert_eq!(span.hz_at(-5.0, 1000.0), 100, "outside is the edge");
+        assert_eq!(span.hz_at(500.0, 1000.0), 1565);
+        // A window drawn at another scale reads the same.
+        assert_eq!(span.hz_at(250.0, 500.0), 1565);
     }
 
     #[test]
-    fn each_line_takes_the_row_above_the_last() {
+    fn the_palette_is_wsjtxs() {
+        let p = colours("Default");
+        assert_eq!(p[0], Color32::BLACK);
+        assert_eq!(p[32], Color32::from_rgb(0, 6, 136));
+        assert_eq!(colours("Fldigi")[32], Color32::from_rgb(0, 0, 177));
+    }
+
+    #[test]
+    fn each_line_takes_the_row_above_the_last_and_a_new_span_draws_them_again() {
         let ctx = egui::Context::default();
-        let view = View::default();
+        let mut view = View::default();
         let mut w = Waterfall::default();
         let row = SpectrumRow {
             hz_per_bin: view.hz_per_bin,
-            bins: vec![255; 2000],
+            bins: vec![255; 2048],
         };
-        w.flush(&ctx, &view);
+        w.draw(&ctx, &view, 800);
         assert_eq!(w.head, 0);
         w.add(&row);
         w.add(&row);
-        w.flush(&ctx, &view);
+        w.draw(&ctx, &view, 800);
         assert_eq!(w.head, ROWS - 2);
         assert_eq!(w.pending(), 0);
+        // A new start: the two lines again, from the top.
+        view.settings.waterfall.start_hz = 200;
+        w.draw(&ctx, &view, 800);
+        assert_eq!(w.head, ROWS - 2);
+        // So does a new width, and a new palette.
+        w.draw(&ctx, &view, 640);
+        assert_eq!(
+            w.texture.as_ref().map(|t| t.resolution()),
+            Some([640, ROWS])
+        );
+        view.settings.waterfall.palette = "Linrad".into();
+        w.draw(&ctx, &view, 640);
+        assert_eq!(w.head, ROWS - 2);
+        assert_eq!(w.palette, colours("Linrad"));
         for _ in 0..ROWS + 10 {
             w.add(&row);
         }

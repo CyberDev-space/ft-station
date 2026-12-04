@@ -71,6 +71,8 @@ pub struct Settings {
     /// is 90, and its field goes to 300.
     pub tune_watchdog: u32,
     pub decoding: Decoding,
+    /// WSJT-X's "Wide Graph": what the waterfall shows and how.
+    pub waterfall: Waterfall,
     pub audio: Audio,
     pub save: Save,
     pub rig: Rig,
@@ -108,6 +110,7 @@ impl Default for Settings {
             tx_watchdog: 6,
             tune_watchdog: 90,
             decoding: Decoding::default(),
+            waterfall: Waterfall::default(),
             audio: Audio::default(),
             save: Save::default(),
             rig: Rig::default(),
@@ -181,6 +184,67 @@ impl Default for Decoding {
             low_hz: fts_decode::DEFAULT_BAND.0 as u32,
             high_hz: fts_decode::DEFAULT_BAND.1 as u32,
         }
+    }
+}
+
+/// The width of a bin of WSJT-X's waterfall, Hz (`symspec.f90`: 12000 / 16384): "Bins/Pixel"
+/// counts these, so a number gives the span it gives in WSJT-X. Four make a bin of the engine's
+/// spectrum ([`crate::rx::FFT_LEN`]).
+pub const WSJTX_BIN_HZ: f32 = 12_000.0 / 16_384.0;
+
+/// The controls of WSJT-X's "Wide Graph" (`widegraph.ui`), with its defaults (`widegraph.cpp`)
+/// but "N Avg": 1, the 16 lines a second of rule 8.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Waterfall {
+    /// "Start": the frequency at the left edge, Hz, 0–4900.
+    pub start_hz: u32,
+    /// "Bins/Pixel": WSJT-X's bins, [`WSJTX_BIN_HZ`] wide, to a pixel, 1–1000.
+    pub bins_per_pixel: u32,
+    /// "N Avg": spectra averaged into a line, 1–500. The more, the slower the waterfall moves.
+    pub average: u32,
+    /// "Palette": one of [`crate::palette::names`].
+    pub palette: String,
+    /// "Flatten": the baseline is a curve fitted to the noise, not a level.
+    pub flatten: bool,
+    /// The waterfall's "Gain" and "Zero" sliders, −50–50.
+    pub gain: i32,
+    pub zero: i32,
+    /// The "Controls" box: the row of these under the waterfall is shown.
+    pub controls: bool,
+}
+
+impl Default for Waterfall {
+    fn default() -> Self {
+        Waterfall {
+            start_hz: 0,
+            bins_per_pixel: 4,
+            average: 1,
+            palette: crate::palette::DEFAULT.into(),
+            flatten: true,
+            gain: 0,
+            zero: 0,
+            controls: true,
+        }
+    }
+}
+
+impl Waterfall {
+    /// Within the limits of WSJT-X's controls; a palette it does not have is its "Default".
+    pub fn clamp(&mut self) {
+        self.start_hz = self.start_hz.min(4900);
+        self.bins_per_pixel = self.bins_per_pixel.clamp(1, 1000);
+        self.average = self.average.clamp(1, 500);
+        self.gain = self.gain.clamp(-50, 50);
+        self.zero = self.zero.clamp(-50, 50);
+        if !crate::palette::names().any(|n| n == self.palette) {
+            self.palette = crate::palette::DEFAULT.into();
+        }
+    }
+
+    /// Hz a pixel.
+    pub fn hz_per_pixel(&self) -> f32 {
+        self.bins_per_pixel as f32 * WSJTX_BIN_HZ
     }
 }
 

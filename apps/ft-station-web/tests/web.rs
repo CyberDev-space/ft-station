@@ -235,6 +235,7 @@ async fn the_page_is_served_with_its_policy() {
         ("/", "text/html"),
         ("/app.js", "text/javascript"),
         ("/style.css", "text/css"),
+        ("/palettes.json", "application/json"),
     ] {
         let mut s = TcpStream::connect(addr).await.unwrap();
         let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");

@@ -7,7 +7,7 @@
 //! the state of things before the events that change it.
 
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use fts_engine::{EngineCommand, EngineEvent, View};
+use fts_engine::{EngineCommand, EngineEvent, View, palette};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 /// The port the page is served on unless told otherwise.
@@ -32,6 +32,21 @@ const EVENTS_BUFFER: usize = 1024;
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
+
+/// WSJT-X's waterfall palettes, as the window paints with them (`fts_engine::palette`): pairs of
+/// a name and its 256 colours, `rrggbb` each, in WSJT-X's order.
+static PALETTES_JSON: LazyLock<String> = LazyLock::new(|| {
+    let list: Vec<(&str, String)> = palette::names()
+        .map(|name| {
+            let hex = palette::colours(name)
+                .iter()
+                .map(|[r, g, b]| format!("{r:02x}{g:02x}{b:02x}"))
+                .collect();
+            (name, hex)
+        })
+        .collect();
+    serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+});
 
 /// What the page may load and connect to: itself, nothing else, and it is never put in a frame,
 /// where another site could lay a button of its own over "Enable Tx".
@@ -154,7 +169,7 @@ struct App {
     access: Arc<Access>,
 }
 
-/// The page, its script and style, and the WebSocket at `/ws`.
+/// The page, its script and style, the waterfall's palettes, and the WebSocket at `/ws`.
 pub fn router(hub: Arc<Hub>, access: Access) -> Router {
     let app = App {
         hub,
@@ -172,6 +187,10 @@ pub fn router(hub: Arc<Hub>, access: Access) -> Router {
         .route(
             "/style.css",
             get(|| async { page("text/css; charset=utf-8", STYLE_CSS) }),
+        )
+        .route(
+            "/palettes.json",
+            get(|| async { page("application/json", PALETTES_JSON.as_str()) }),
         )
         .route("/ws", get(websocket))
         .fallback(|| async { StatusCode::NOT_FOUND })
@@ -270,6 +289,17 @@ mod tests {
             h.insert(header::ORIGIN, o.parse().unwrap());
         }
         h
+    }
+
+    #[test]
+    fn the_palettes_go_to_the_page_as_the_window_has_them() {
+        let list: Vec<(String, String)> = serde_json::from_str(&PALETTES_JSON).unwrap();
+        assert_eq!(list.len(), 30);
+        let (name, colours) = &list[8];
+        assert_eq!(name, palette::DEFAULT);
+        assert_eq!(colours.len(), 256 * 6);
+        // Default.pal's second colour, 32 points up.
+        assert_eq!(&colours[32 * 6..33 * 6], "000688");
     }
 
     #[test]
