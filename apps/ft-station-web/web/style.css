@@ -107,7 +107,9 @@ label { white-space: nowrap; }
 .row + .row { margin-top: 6px; }
 .panel { align-items: flex-start; }
 #monitor.on { background: #1d5a33; border-color: var(--rx); }
-#enable-tx.on { background: #6a1f1b; border-color: var(--tx); }
+#enable-tx.on, #tune.on { background: #6a1f1b; border-color: var(--tx); }
+.pwr { display: inline-flex; align-items: center; gap: 6px; }
+.pwr input { width: 120px; }
 #halt-tx { border-color: #6a4a1b; }
 .station, .freqs { display: grid; gap: 4px; min-width: 14em; }
 output { font-family: var(--mono); font-size: 15px; }

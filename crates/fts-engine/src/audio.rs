@@ -231,9 +231,12 @@ struct Signal {
     start_ms: f64,
     /// The next sample, once it has started.
     pos: Option<usize>,
+    /// Over and over until silenced: Tune's tone.
+    repeat: bool,
 }
 
-/// What is playing: nothing, or a transmission waiting for its moment or under way.
+/// What is playing: nothing, or a transmission or Tune's tone, waiting for its moment or under
+/// way.
 #[derive(Default)]
 struct Play {
     signal: Option<Signal>,
@@ -264,6 +267,9 @@ fn fill(play: &mut Play, out: &mut [f32], now_ms: f64, rate: f64) -> Option<u64>
         out[f] = sig.samples[i];
         f += 1;
         i += 1;
+        if sig.repeat && i == sig.samples.len() {
+            i = 0;
+        }
     }
     sig.pos = Some(i);
     if i >= sig.samples.len() {
@@ -363,6 +369,20 @@ impl Output {
             samples,
             start_ms,
             pos: None,
+            repeat: false,
+        });
+    }
+
+    /// Play `samples` over and over from `start_ms`, in place of anything playing, until
+    /// silenced or replaced: Tune's tone. They should hold whole cycles of it. It never ends by
+    /// itself, so no id comes back for it.
+    pub fn repeat(&self, samples: Vec<f32>, start_ms: f64) {
+        self.play.lock().unwrap().signal = Some(Signal {
+            id: u64::MAX,
+            samples,
+            start_ms,
+            pos: None,
+            repeat: true,
         });
     }
 
@@ -386,6 +406,7 @@ mod tests {
                 samples: samples.clone(),
                 start_ms: 1002.0,
                 pos: None,
+                repeat: false,
             }),
         };
         let mut out = vec![9.0; 10];
@@ -401,10 +422,30 @@ mod tests {
                 samples,
                 start_ms: 0.0,
                 pos: None,
+                repeat: false,
             }),
         };
         assert_eq!(fill(&mut late, &mut out, 95.0, 1000.0), Some(8));
         assert_eq!(&out[..6], &[96.0, 97.0, 98.0, 99.0, 100.0, 0.0]);
         assert!(late.signal.is_none());
+    }
+
+    #[test]
+    fn a_tone_goes_round_until_silenced() {
+        let mut play = Play {
+            signal: Some(Signal {
+                id: u64::MAX,
+                samples: vec![1.0, 2.0, 3.0],
+                start_ms: 1001.0,
+                pos: None,
+                repeat: true,
+            }),
+        };
+        let mut out = vec![9.0; 8];
+        assert_eq!(fill(&mut play, &mut out, 1000.0, 1000.0), None);
+        assert_eq!(out, [0.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0]);
+        assert_eq!(fill(&mut play, &mut out, 1008.0, 1000.0), None);
+        assert_eq!(out, [2.0, 3.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
+        assert!(play.signal.is_some());
     }
 }

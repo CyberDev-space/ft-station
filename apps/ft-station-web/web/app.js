@@ -15,6 +15,8 @@ const STRINGS = {
     open_recordings: 'Open recordings…', settings: 'Settings',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
     monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
+    tune: 'Tune', tune_tip: 'Toggle a pure Tx tone On/Off', seconds_left: '%1 s',
+    pwr: 'Pwr', pwr_tip: 'Transmit digital gain %1 dB',
     erase_tip: 'Erase right window. Double-click to erase both windows.',
     auto_cq: 'Auto CQ', auto_call: 'Auto Call',
     dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
@@ -29,6 +31,7 @@ const STRINGS = {
     rr73: 'RR73 rather than RRR',
     tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
     watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
+    tune_watchdog: 'Tune watchdog, seconds:',
     audio: 'Audio', input: 'Input:', output: 'Output:', channel: 'Channel:',
     mono: 'Mono', left: 'Left', right: 'Right', tx_level: 'Tx level, dB:',
     system_default: 'System default',
@@ -69,6 +72,8 @@ const STRINGS = {
     monitor: 'Прослуховування', erase: 'Очистити',
     erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
     enable_tx: 'Дозволити передачу', halt_tx: 'Припинити передачу',
+    tune: 'Налаштування тоном', tune_tip: 'Увімкнути або вимкнути чистий тон передачі',
+    seconds_left: '%1 с', pwr: 'Пот.', pwr_tip: 'Цифрове підсилення при передачі %1 дБ',
     auto_cq: 'Авто CQ', auto_call: 'Автовиклик',
     dx_call: 'Позивний DX', dx_grid: 'Локатор DX', reports: 'Рапорти',
     sent_rcvd: 'надіслано %1, отримано %2',
@@ -83,6 +88,7 @@ const STRINGS = {
     rr73: 'RR73 замість RRR',
     tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
     watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
+    tune_watchdog: 'Сторож налаштування тоном, секунд:',
     audio: 'Звук', input: 'Вхід:', output: 'Вихід:', channel: 'Канал:',
     mono: 'Моно', left: 'Лівий', right: 'Правий', tx_level: 'Рівень передачі, дБ:',
     system_default: 'Системний',
@@ -197,7 +203,7 @@ function event(msg) {
       view.rx_frequency = [];
       renderAll();
       break;
-    case 'settings': view.settings = data; renderSettings(); renderRig(); break;
+    case 'settings': view.settings = data; renderSettings(); renderRig(); renderPwr(); break;
     case 'devices': view.devices = data; fillDevices(); break;
     case 'listening': view.listening = data; renderListening(); break;
     case 'period': view.period = data; break;
@@ -225,6 +231,7 @@ function event(msg) {
       }
       renderTx();
       break;
+    case 'tuning': view.tuning = data; renderTune(); renderTx(); break;
     case 'logged':
       view.logged.push(data);
       say(t(data.simulated ? 'logged_simulated' : 'logged', data.call), 'info');
@@ -480,6 +487,8 @@ function renderAll() {
   renderLevel();
   renderRig();
   renderQso();
+  renderTune();
+  renderPwr();
   renderTx();
   renderUaham();
   renderQrz();
@@ -535,8 +544,12 @@ function renderListening() {
 function renderTx() {
   const st = $('st-tx');
   const tx = view.transmitting;
-  if (tx) {
-    st.textContent = t('tx_status', tx.text) + (tx.simulated ? ' ' + t('simulated') : '');
+  const tune = view.tuning;
+  if (tx || tune) {
+    // WSJT-X's "Tx: TUNE" while tuning.
+    const text = tx ? tx.text : 'TUNE';
+    const simulated = tx ? tx.simulated : tune.simulated;
+    st.textContent = t('tx_status', text) + (simulated ? ' ' + t('simulated') : '');
     st.className = 'indicator transmitting';
   } else if (view.qso && view.qso.watchdog_tripped) {
     st.textContent = t('runaway');
@@ -546,7 +559,22 @@ function renderTx() {
     st.textContent = t(key);
     st.className = 'indicator' + (view.listening === 'off' ? '' : ' receiving');
   }
-  $('period-bar').classList.toggle('tx', !!tx);
+  $('period-bar').classList.toggle('tx', !!tx || !!tune);
+}
+
+// WSJT-X writes the Tune watchdog's seconds on its "Tune" button while tuning.
+function renderTune() {
+  const b = $('tune');
+  const tune = view.tuning;
+  b.classList.toggle('on', !!tune);
+  b.textContent = tune && tune.left_s != null ? t('seconds_left', tune.left_s) : t('tune');
+}
+
+// WSJT-X's "Pwr": the transmit level of the settings.
+function renderPwr() {
+  const pwr = $('pwr');
+  pwr.value = view.settings.audio.tx_level_db;
+  pwr.title = t('pwr_tip', Number(pwr.value).toFixed(1));
 }
 
 function renderLevel() {
@@ -772,6 +800,10 @@ function wire() {
   // "Enable Tx" lit, a click takes the permission away, as WSJT-X's button does.
   $('enable-tx').addEventListener('click', () => send(view.qso && view.qso.tx_enabled ? 'halt_tx' : 'enable_tx'));
   $('halt-tx').addEventListener('click', () => send('halt_tx'));
+  $('tune').addEventListener('click', () => send({ tune: !view.tuning }));
+  // WSJT-X's "Pwr": sent when let go, so the settings are not written at every step.
+  $('pwr').addEventListener('input', (e) => { e.target.title = t('pwr_tip', Number(e.target.value).toFixed(1)); });
+  $('pwr').addEventListener('change', (e) => send({ tx_level: Number(e.target.value) }));
   $('cq').addEventListener('click', () => send('cq'));
   $('reset-counters').addEventListener('click', () => send('reset_counters'));
   $('lookup-form').addEventListener('submit', (e) => {

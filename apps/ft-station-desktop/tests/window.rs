@@ -32,8 +32,10 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Dial(_) => "dial",
         EngineCommand::RxFrequency(_) => "rx_frequency",
         EngineCommand::TxFrequency(_) => "tx_frequency",
+        EngineCommand::TxLevel(_) => "tx_level",
         EngineCommand::EnableTx => "enable_tx",
         EngineCommand::HaltTx => "halt_tx",
+        EngineCommand::Tune(_) => "tune",
         EngineCommand::Call(_) => "call",
         EngineCommand::Cq => "cq",
         EngineCommand::Select(_) => "select",
@@ -49,7 +51,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 19] = [
+const FROM_THE_WINDOW: [&str; 21] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -59,8 +61,10 @@ const FROM_THE_WINDOW: [&str; 19] = [
     "dial",
     "rx_frequency",
     "tx_frequency",
+    "tx_level",
     "enable_tx",
     "halt_tx",
+    "tune",
     "call",
     "cq",
     "select",
@@ -195,7 +199,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     let mut all = Vec::new();
 
     // The row of buttons under the two windows.
-    for name in ["Monitor", "Stop", "Enable Tx", "Halt Tx"] {
+    for name in ["Monitor", "Stop", "Enable Tx", "Halt Tx", "Tune"] {
         h.get_by_label(name).click();
     }
     h.run();
@@ -206,6 +210,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
             EngineCommand::Monitor(false),
             EngineCommand::EnableTx,
             EngineCommand::HaltTx,
+            EngineCommand::Tune(true),
         ]
     );
 
@@ -265,6 +270,10 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     }
     h.run();
 
+    // "Pwr".
+    h.get_by_label("Pwr").set_value_accesskit(-12.5);
+    h.run();
+
     // Tab "1".
     h.get_by_label("Tx3").click();
     h.get_by_label("Call CQ").click();
@@ -312,6 +321,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.get_by_label("Password:")
         .set_text_value_accesskit("secret");
     h.get_by_label("Tx watchdog:").set_value_accesskit(0.0);
+    h.get_by_label("Tune watchdog:").set_value_accesskit(120.0);
     h.run();
     h.get_by_label("Save").click();
     h.run();
@@ -322,6 +332,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         EngineCommand::TxFirst(true),
         EngineCommand::Automation(Automation::AutoCq),
         EngineCommand::Automation(Automation::AutoCall),
+        EngineCommand::TxLevel(-12.5),
         EngineCommand::Select(Tx::Tx3),
         EngineCommand::Cq,
         EngineCommand::ResetCounters,
@@ -341,11 +352,11 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         _ => None,
     });
     assert!(held.is_some(), "Hold Tx Freq: {rest:?}");
-    let watchdog = rest.iter().rev().find_map(|c| match c {
-        EngineCommand::Settings(s) => Some(s.tx_watchdog),
+    let watchdogs = rest.iter().rev().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some((s.tx_watchdog, s.tune_watchdog)),
         _ => None,
     });
-    assert_eq!(watchdog, Some(0), "the watchdog off: {rest:?}");
+    assert_eq!(watchdogs, Some((0, 120)), "the watchdogs: {rest:?}");
     let saved = rest.last();
     assert!(
         matches!(saved, Some(EngineCommand::QrzPassword(_))),
@@ -356,6 +367,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         EngineCommand::Monitor(true),
         EngineCommand::EnableTx,
         EngineCommand::HaltTx,
+        EngineCommand::Tune(true),
     ]);
 
     let given: BTreeSet<&str> = all.iter().map(kind).collect();
@@ -511,6 +523,26 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     );
 }
 
+/// While tuning, the "Tune" button is lit and counts the Tune watchdog's seconds, as WSJT-X's
+/// does, and the status bar says WSJT-X's "Tx: TUNE"; a click on the button ends it.
+#[test]
+fn tune_counts_its_seconds_on_its_button() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.state_mut().apply(&EngineEvent::Tuning(Some(Tuning {
+        left_s: Some(87),
+        simulated: false,
+    })));
+    h.run();
+    h.get_by_label("Tx: TUNE");
+    h.get_by_label("87 s").click();
+    h.run();
+    assert_eq!(taken(&sent), [EngineCommand::Tune(false)]);
+    h.state_mut().apply(&EngineEvent::Tuning(None));
+    h.run();
+    h.get_by_label("Tune");
+    h.get_by_label("Not listening");
+}
+
 /// WSJT-X restarts its Tx watchdog on every key and click in its main window: the window tells
 /// the engine, once a second at most.
 #[test]
@@ -580,6 +612,8 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
         "Очистити",
         "Дозволити передачу",
         "Припинити передачу",
+        "Налаштування тоном",
+        "Пот.",
         "Передача в парні/1-ші",
         "Утримувати частоту передачі",
         "Авто CQ",

@@ -107,6 +107,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"rx_frequency":1200}"#,
         r#""enable_tx""#,
         r#""activity""#,
+        r#"{"tune":true}"#,
+        r#"{"tx_level":-12.5}"#,
         r#""shutdown""#,
     ] {
         page.send(Message::text(text)).await.unwrap();
@@ -119,7 +121,9 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         [
             EngineCommand::RxFrequency(1200),
             EngineCommand::EnableTx,
-            EngineCommand::Activity
+            EngineCommand::Activity,
+            EngineCommand::Tune(true),
+            EngineCommand::TxLevel(-12.5)
         ]
     );
 }

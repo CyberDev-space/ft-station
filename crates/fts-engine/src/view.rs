@@ -47,6 +47,8 @@ pub struct View {
     pub qso: Option<QsoStatus>,
     /// The transmission under way.
     pub transmitting: Option<Transmission>,
+    /// "Tune" under way.
+    pub tuning: Option<Tuning>,
     /// Decodes the country filter has hidden.
     pub hidden: u64,
     pub site: SiteStatus,
@@ -79,6 +81,7 @@ impl Default for View {
             rig: RigStatus::default(),
             qso: None,
             transmitting: None,
+            tuning: None,
             hidden: 0,
             site: SiteStatus::default(),
             qrz: None,
@@ -144,6 +147,7 @@ impl View {
                 );
             }
             EngineEvent::Transmit(_) => self.transmitting = None,
+            EngineEvent::Tuning(t) => self.tuning = t.clone(),
             EngineEvent::Logged(l) => push(&mut self.logged, l.clone(), LOGGED),
             EngineEvent::Hidden(n) => self.hidden = *n,
             EngineEvent::Site(s) => self.site = s.clone(),
@@ -167,6 +171,7 @@ impl View {
             EngineEvent::Stopped => {
                 self.running = false;
                 self.transmitting = None;
+                self.tuning = None;
                 self.listening = Listening::Off;
             }
         }
@@ -227,6 +232,14 @@ mod tests {
         assert!(v.transmitting.is_some());
         v.apply(&transmit(false));
         assert!(v.transmitting.is_none());
+        let tune = Tuning {
+            left_s: Some(90),
+            simulated: false,
+        };
+        v.apply(&EngineEvent::Tuning(Some(tune.clone())));
+        assert_eq!(v.tuning, Some(tune));
+        v.apply(&EngineEvent::Tuning(None));
+        assert!(v.tuning.is_none());
         assert_eq!(
             v.rx_frequency.len(),
             2,

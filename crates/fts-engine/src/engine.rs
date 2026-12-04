@@ -223,6 +223,16 @@ struct TxRun {
     simulated: bool,
 }
 
+/// "Tune" under way.
+struct TuneRun {
+    /// When the Tune watchdog ends it, milliseconds since 1970; none while the watchdog is off.
+    until: Option<f64>,
+    /// The watchdog's whole seconds last told.
+    left_s: Option<u32>,
+    /// Nothing goes to the transceiver: no sound output.
+    simulated: bool,
+}
+
 struct Recent {
     event: DecodeEvent,
     heard: Option<Heard>,
@@ -286,6 +296,7 @@ struct State {
     tx: Option<TxRun>,
     tx_periods: VecDeque<i64>,
     next_tx_id: u64,
+    tune: Option<TuneRun>,
     rig: Option<RigThread>,
     rig_status: RigStatus,
     udp: Option<Udp>,
@@ -315,6 +326,26 @@ fn qso_settings(s: &Settings) -> qso::Settings {
 fn watchdog_periods(s: &Settings) -> u32 {
     let ms = i64::from(s.tx_watchdog) * 60_000;
     (ms / Timing::of(s.mode).period_ms) as u32
+}
+
+/// Whole seconds left until `until`, as WSJT-X writes them on its "Tune" button: 0 once it is
+/// past.
+fn seconds_left(until: Option<f64>, now: f64) -> Option<u32> {
+    until.map(|u| ((u - now) / 1000.0).ceil().max(0.0) as u32)
+}
+
+/// A second of a steady tone at `hz`, peaking at `level`. A whole number of hertz goes into a
+/// second a whole number of times, so the second repeats without a seam; the phase is reduced in
+/// integers, so the seam is exact.
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+fn tone(rate: u32, hz: u32, level: f32) -> Vec<f32> {
+    let rate = u64::from(rate.max(1));
+    (0..rate)
+        .map(|i| {
+            let cycle = (u64::from(hz) * i % rate) as f64 / rate as f64;
+            level * (std::f64::consts::TAU * cycle).sin() as f32
+        })
+        .collect()
 }
 
 /// The automaton's periods left on the watchdog as WSJT-X's whole minutes: 6 until a minute has
@@ -408,6 +439,7 @@ impl State {
             tx: None,
             tx_periods: VecDeque::new(),
             next_tx_id: 0,
+            tune: None,
             rig: None,
             rig_status: RigStatus::default(),
             udp: None,
@@ -550,6 +582,15 @@ impl State {
         if let Some(run) = &self.tx {
             t = t.min(if run.on { run.end_ms } else { run.ptt_at });
         }
+        if let Some(TuneRun {
+            until: Some(until),
+            left_s: Some(left),
+            ..
+        }) = &self.tune
+        {
+            // When the seconds shown change next, or the watchdog ends it.
+            t = t.min(until - f64::from(left.saturating_sub(1)) * 1000.0);
+        }
         t
     }
 
@@ -589,6 +630,24 @@ impl State {
         }
         if ended {
             self.end_tx();
+        }
+        let mut tuned = false;
+        if let Some(run) = &mut self.tune {
+            let left = seconds_left(run.until, now);
+            if left == Some(0) {
+                // WSJT-X's `stopTuneATU`.
+                tuned = true;
+            } else if left != run.left_s {
+                run.left_s = left;
+                let simulated = run.simulated;
+                self.events.send(EngineEvent::Tuning(Some(Tuning {
+                    left_s: left,
+                    simulated,
+                })));
+            }
+        }
+        if tuned {
+            self.end_tune();
         }
     }
 
@@ -652,12 +711,19 @@ impl State {
             EngineCommand::Dial(hz) => self.change(|s| s.dial_hz = hz),
             EngineCommand::RxFrequency(hz) => self.change(|s| s.rx_hz = hz),
             EngineCommand::TxFrequency(hz) => self.change(|s| s.tx_hz = hz),
+            EngineCommand::TxLevel(db) => {
+                self.change(|s| s.audio.tx_level_db = db.clamp(-60.0, 0.0))
+            }
             EngineCommand::Automation(a) => self.change(|s| s.automation = a),
+            // WSJT-X refuses "Enable Tx" while tuning (`on_autoButton_clicked`).
+            EngineCommand::EnableTx if self.tune.is_some() => {}
             EngineCommand::EnableTx => self.operator(Command::EnableTx),
             EngineCommand::HaltTx => {
                 self.operator(Command::Stop);
                 self.halt();
             }
+            EngineCommand::Tune(true) => self.tune(),
+            EngineCommand::Tune(false) => self.end_tune(),
             EngineCommand::Call(id) => self.call(id),
             EngineCommand::Cq => self.operator(Command::Cq),
             EngineCommand::Select(tx) => self.operator(Command::Select(tx)),
@@ -730,10 +796,19 @@ impl State {
         {
             rig.set_frequency(s.dial_hz);
         }
+        // The level needs no new sound: the next transmission takes it, and Tune at once.
         #[cfg(feature = "audio")]
-        if old.audio != s.audio && matches!(self.source, Source::Live { .. }) {
-            self.output = None;
-            self.start_live();
+        {
+            let devices = |a: &settings::Audio| (a.input.clone(), a.output.clone(), a.channel);
+            let live = matches!(self.source, Source::Live { .. });
+            if live && devices(&old.audio) != devices(&s.audio) {
+                self.end_tune();
+                self.output = None;
+                self.start_live();
+            }
+        }
+        if old.tx_hz != s.tx_hz || old.audio.tx_level_db != s.audio.tx_level_db {
+            self.retune();
         }
         if old.rig != s.rig {
             self.start_rig();
@@ -854,6 +929,9 @@ impl State {
         self.assembler = Assembler::new(self.timing);
         if self.tx.as_ref().is_some_and(|r| r.simulated) {
             self.end_tx();
+        }
+        if self.tune.as_ref().is_some_and(|r| r.simulated) {
+            self.end_tune();
         }
     }
 
@@ -1396,7 +1474,7 @@ impl State {
         self.udp_status();
     }
 
-    /// Silence and PTT off, at once.
+    /// Silence and PTT off, at once: the transmission ends, and Tune with it.
     fn halt(&mut self) {
         #[cfg(feature = "audio")]
         if let Some(out) = &self.output {
@@ -1406,6 +1484,80 @@ impl State {
             rig.ptt(false);
         }
         self.end_tx();
+        self.end_tune();
+    }
+
+    /// "Tune", as WSJT-X's `on_tuneButton_clicked (true)`: the permission to transmit goes, and
+    /// any transmission with it; "Monitor" goes on, so the sound card is open and recordings
+    /// stop; PTT goes on, and the tone follows as a transmission's audio follows its PTT.
+    fn tune(&mut self) {
+        if self.tune.is_some() {
+            return;
+        }
+        self.operator(Command::Stop);
+        // Not in the engine's own tests: they would sound the machine's speakers.
+        #[cfg(all(feature = "audio", not(test)))]
+        if !matches!(self.source, Source::Live { .. }) {
+            self.start_live();
+        }
+        let now = now_ms();
+        let mut simulated = true;
+        #[cfg(feature = "audio")]
+        if !self.simulating
+            && let Some(out) = &self.output
+        {
+            let start = now + self.timing.tx_delay_ms as f64;
+            out.repeat(self.tone(out.rate), start);
+            simulated = false;
+        }
+        if !simulated && let Some(rig) = &self.rig {
+            rig.ptt(true);
+        }
+        let watchdog = self.settings.tune_watchdog;
+        let until = (watchdog > 0).then(|| now + f64::from(watchdog) * 1000.0);
+        let left_s = seconds_left(until, now);
+        self.tune = Some(TuneRun {
+            until,
+            left_s,
+            simulated,
+        });
+        self.events
+            .send(EngineEvent::Tuning(Some(Tuning { left_s, simulated })));
+        self.udp_status();
+    }
+
+    /// The Tx frequency or level changed while tuning: the tone follows at once, as WSJT-X's
+    /// does.
+    fn retune(&mut self) {
+        #[cfg(feature = "audio")]
+        if self.tune.as_ref().is_some_and(|r| !r.simulated)
+            && let Some(out) = &self.output
+        {
+            out.repeat(self.tone(out.rate), now_ms());
+        }
+    }
+
+    /// A second of Tune's tone at `rate`.
+    #[cfg(feature = "audio")]
+    fn tone(&self, rate: u32) -> Vec<f32> {
+        let level = 10f32.powf(self.settings.audio.tx_level_db / 20.0);
+        tone(rate, self.settings.tx_hz, level)
+    }
+
+    /// Tune ends: silence and PTT off, at once.
+    fn end_tune(&mut self) {
+        let Some(run) = self.tune.take() else { return };
+        if !run.simulated {
+            #[cfg(feature = "audio")]
+            if let Some(out) = &self.output {
+                out.silence();
+            }
+            if let Some(rig) = &self.rig {
+                rig.ptt(false);
+            }
+        }
+        self.events.send(EngineEvent::Tuning(None));
+        self.udp_status();
     }
 
     fn qso_status(&mut self) {
@@ -1657,7 +1809,7 @@ impl State {
                 .unwrap_or_default(),
             tx_mode: s.mode.name().into(),
             tx_enabled: q.tx_enabled(),
-            transmitting: self.tx.as_ref().is_some_and(|r| r.on),
+            transmitting: self.tx.as_ref().is_some_and(|r| r.on) || self.tune.is_some(),
             decoding: self.decoding,
             rx_df: s.rx_hz,
             tx_df: s.tx_hz,
@@ -1674,7 +1826,11 @@ impl State {
             freq_tolerance: u32::MAX,
             tr_period: u32::MAX,
             config_name: "Default".into(),
-            tx_message: q.messages()[q.next() as usize].clone(),
+            // WSJT-X's `m_currentMessage`, "TUNE" while tuning.
+            tx_message: match &self.tune {
+                Some(_) => "TUNE".into(),
+                None => q.messages()[q.next() as usize].clone(),
+            },
         };
         u.client.status(&status);
     }
@@ -1739,6 +1895,106 @@ mod tests {
     use super::*;
     use crate::tests::temp_dir;
     use fts_core::grid::Grid;
+
+    #[test]
+    fn the_tune_tone_repeats_without_a_seam() {
+        let t = tone(48_000, 1234, 0.5);
+        assert_eq!(t.len(), 48_000);
+        let peak = t.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!((peak - 0.5).abs() < 1e-3, "{peak}");
+        // From the end of the second to its start is a step like any other.
+        let (step, seam) = (t[1] - t[0], t[0] - t[47_999]);
+        assert!((seam - step).abs() < 1e-6, "{seam} {step}");
+    }
+
+    /// Tune, as WSJT-X's: the permission to transmit goes and is refused while it lasts, and it
+    /// ends with Tune again, "Halt Tx" or its watchdog, whose seconds are told as they change.
+    #[test]
+    fn tune_lasts_until_stopped_or_its_watchdog_runs_out() {
+        let dir = temp_dir("engine-tune");
+        let s = Settings {
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            ..Settings::default()
+        };
+        settings::save(&dir, &s, "").unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events);
+        let tuning = |rx: &mpsc::Receiver<EngineEvent>| {
+            let told = rx.try_iter().filter_map(|e| match e {
+                EngineEvent::Tuning(t) => Some(t.map(|t| t.left_s)),
+                _ => None,
+            });
+            told.collect::<Vec<_>>()
+        };
+        state.command(EngineCommand::EnableTx);
+        let now = now_ms();
+        state.command(EngineCommand::Tune(true));
+        assert_eq!(tuning(&ev_rx), [Some(Some(90))], "WSJT-X's 90 s");
+        assert!(!state.qso.tx_enabled(), "Tune takes the permission");
+        state.command(EngineCommand::EnableTx);
+        assert!(!state.qso.tx_enabled(), "and refuses it while it lasts");
+        state.tick(now + 1500.0);
+        state.tick(now + 1600.0);
+        assert_eq!(tuning(&ev_rx), [Some(Some(89))], "once a second");
+        state.tick(now + 90_500.0);
+        assert_eq!(tuning(&ev_rx), [None], "the watchdog");
+        assert!(state.tune.is_none());
+
+        state.command(EngineCommand::Tune(true));
+        state.command(EngineCommand::HaltTx);
+        state.command(EngineCommand::Tune(true));
+        state.command(EngineCommand::Tune(false));
+        let told = tuning(&ev_rx);
+        assert_eq!(told, [Some(Some(90)), None, Some(Some(90)), None]);
+
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            tune_watchdog: 0,
+            ..state.settings.clone()
+        })));
+        state.command(EngineCommand::Tune(true));
+        state.tick(now + 1_000_000.0);
+        assert_eq!(tuning(&ev_rx), [Some(None)], "no watchdog, no end");
+        state.command(EngineCommand::EnableTx);
+        state.command(EngineCommand::Tune(false));
+        state.command(EngineCommand::EnableTx);
+        assert!(state.qso.tx_enabled(), "allowed again after Tune");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Pwr": the level goes into the settings, within what the settings allow.
+    #[test]
+    fn the_pwr_slider_sets_the_transmit_level() {
+        let dir = temp_dir("engine-pwr");
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events);
+        state.command(EngineCommand::TxLevel(-12.5));
+        assert_eq!(state.settings.audio.tx_level_db, -12.5);
+        let told = ev_rx
+            .try_iter()
+            .any(|e| matches!(e, EngineEvent::Settings(s) if s.audio.tx_level_db == -12.5));
+        assert!(told);
+        assert_eq!(
+            settings::load(&dir).settings.audio.tx_level_db,
+            -12.5,
+            "kept"
+        );
+        state.command(EngineCommand::TxLevel(3.0));
+        assert_eq!(state.settings.audio.tx_level_db, 0.0);
+        state.command(EngineCommand::TxLevel(-99.0));
+        assert_eq!(state.settings.audio.tx_level_db, -60.0);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_watchdog_minutes_are_periods_of_the_mode() {

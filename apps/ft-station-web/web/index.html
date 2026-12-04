@@ -49,6 +49,8 @@
     <button id="erase" data-i18n="erase" data-i18n-title="erase_tip">Erase</button>
     <button id="enable-tx" data-i18n="enable_tx">Enable Tx</button>
     <button id="halt-tx" data-i18n="halt_tx">Halt Tx</button>
+    <button id="tune" data-i18n="tune" data-i18n-title="tune_tip">Tune</button>
+    <label class="pwr"><span data-i18n="pwr">Pwr</span> <input type="range" id="pwr" min="-60" max="0" step="0.1"></label>
     <span class="spacer"></span>
     <label><input type="checkbox" id="auto-cq"> <span data-i18n="auto_cq">Auto CQ</span></label>
     <label><input type="checkbox" id="auto-call"> <span data-i18n="auto_call">Auto Call</span></label>
@@ -130,6 +132,7 @@
         <label><span data-i18n="my_grid">My Grid:</span> <input data-path="my_grid" name="my_grid" size="8" spellcheck="false"></label>
         <label><input type="checkbox" data-path="rr73" name="rr73"> <span data-i18n="rr73">RR73 rather than RRR</span></label>
         <label><span data-i18n="tx_watchdog">Tx watchdog, minutes:</span> <input type="number" data-path="tx_watchdog" name="tx_watchdog" data-kind="number" min="0" max="99"> <span class="hint" data-i18n="watchdog_off">0 is off</span></label>
+        <label><span data-i18n="tune_watchdog">Tune watchdog, seconds:</span> <input type="number" data-path="tune_watchdog" name="tune_watchdog" data-kind="number" min="0" max="300"> <span class="hint" data-i18n="watchdog_off">0 is off</span></label>
       </fieldset>
       <fieldset>
         <legend data-i18n="audio">Audio</legend>

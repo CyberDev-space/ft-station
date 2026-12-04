@@ -59,6 +59,8 @@ const METER_BG: Color32 = Color32::from_rgb(0x0a, 0x0e, 0x14);
 const HEADING: &str = "UTC     dB   DT Freq    ";
 /// From the edge of a decode window to the text of its lines.
 const INDENT: f32 = 8.0;
+/// The column of the "Pwr" slider.
+const PWR_WIDTH: f32 = 40.0;
 const TXS: [Tx; 6] = [Tx::Tx1, Tx::Tx2, Tx::Tx3, Tx::Tx4, Tx::Tx5, Tx::Tx6];
 /// Events taken in one frame: a window long hidden catches up over a few frames.
 const EVENTS_PER_FRAME: usize = 2000;
@@ -122,6 +124,8 @@ pub struct Station {
     erased_at: f64,
     /// When the engine was last told of the operator's activity, egui's time.
     active_at: f64,
+    /// The "Pwr" slider while it is dragged.
+    pwr_edit: Option<f32>,
     /// The watchdog's alarm is up, and the system was asked for attention.
     runaway: bool,
     /// The dial frequency as typed, while it is.
@@ -168,6 +172,7 @@ impl Station {
             last_tx: None,
             erased_at: f64::NEG_INFINITY,
             active_at: f64::NEG_INFINITY,
+            pwr_edit: None,
             runaway: false,
             dial: None,
             rx_edit: None,
@@ -439,6 +444,16 @@ impl Station {
             {
                 self.outbox.push(EngineCommand::HaltTx);
             }
+            // WSJT-X writes the Tune watchdog's seconds on the button while tuning.
+            let tuning = self.view.tuning.as_ref();
+            let name = match tuning.and_then(|x| x.left_s) {
+                Some(s) => fill(t.seconds_left, &[&s]),
+                None => t.tune.to_string(),
+            };
+            let tune = ui.add(lit(&name, tuning.is_some(), TX_ON, TX).min_size(size));
+            if tune.on_hover_text(t.tune_tip).clicked() {
+                self.outbox.push(EngineCommand::Tune(tuning.is_none()));
+            }
         });
         ui.separator();
         // The lines between the columns are drawn after them, as tall as they are: a separator
@@ -450,7 +465,13 @@ impl Station {
             let b = gap(ui);
             self.frequency_column(ui, t);
             let c = gap(ui);
-            self.tabs(ui, t);
+            // The tabs leave room for WSJT-X's "Pwr" at the right edge of the panel.
+            let width = (ui.available_width() - PWR_WIDTH - 8.0).max(0.0);
+            ui.allocate_ui(vec2(width, 0.0), |ui| self.tabs(ui, t));
+            let level = self.view.settings.audio.tx_level_db;
+            if let Some(db) = pwr_slider(ui, &mut self.pwr_edit, level, t) {
+                self.outbox.push(EngineCommand::TxLevel(db));
+            }
             [a, b, c]
         });
         for x in row.inner {
@@ -717,10 +738,17 @@ impl Station {
     fn status_bar(&mut self, ui: &mut egui::Ui, t: &Text) {
         let v = &self.view;
         ui.horizontal(|ui| {
-            match &v.transmitting {
-                Some(tx) => {
-                    let mut text = fill(t.tx_status, &[&tx.text]);
-                    if tx.simulated {
+            // WSJT-X's "Tx: TUNE" while tuning.
+            let tune = v.tuning.as_ref().map(|x| ("TUNE", x.simulated));
+            match v
+                .transmitting
+                .as_ref()
+                .map(|x| (x.text.as_str(), x.simulated))
+                .or(tune)
+            {
+                Some((said, simulated)) => {
+                    let mut text = fill(t.tx_status, &[&said]);
+                    if simulated {
                         text = format!("{text} {}", t.simulated);
                     }
                     indicator(ui, text, Some(TX_ON), Color32::WHITE);
@@ -846,7 +874,10 @@ impl Station {
                             text_row(ui, t.my_call, &mut d.settings.my_call);
                             text_row(ui, t.my_grid, &mut d.settings.my_grid);
                             check_row(ui, &mut d.settings.rr73, t.rr73);
-                            watchdog_row(ui, &mut d.settings.tx_watchdog, t);
+                            let tx = (t.tx_watchdog, t.minutes, 99);
+                            watchdog_row(ui, &mut d.settings.tx_watchdog, tx, t);
+                            let tune = (t.tune_watchdog, t.seconds, 300);
+                            watchdog_row(ui, &mut d.settings.tune_watchdog, tune, t);
                         });
                         audio_section(ui, &mut d.settings, &devices, t);
                         radio_section(ui, &mut d.settings, t);
@@ -1243,6 +1274,30 @@ fn hz_field(
     (set && hz != current).then_some(hz)
 }
 
+/// WSJT-X's "Pwr": the transmit level, dB below full scale, sent once set: at the end of a drag,
+/// or at a key. A drag sends nothing on its way, so the settings are not written at every step.
+fn pwr_slider(ui: &mut egui::Ui, edit: &mut Option<f32>, current: f32, t: &Text) -> Option<f32> {
+    let column = egui::Layout::top_down(egui::Align::Center);
+    ui.allocate_ui_with_layout(vec2(PWR_WIDTH, 0.0), column, |ui| {
+        let label = ui.label(t.pwr);
+        let mut db = edit.unwrap_or(current);
+        let tip = fill(t.pwr_tip, &[&format!("{db:.1}")]);
+        ui.spacing_mut().slider_width = 120.0;
+        let slider = egui::Slider::new(&mut db, -60.0..=0.0)
+            .vertical()
+            .step_by(0.1)
+            .show_value(false);
+        let r = ui.add(slider).labelled_by(label.id).on_hover_text(tip);
+        if r.dragged() {
+            *edit = Some(db);
+            return None;
+        }
+        let set = edit.take().is_some() || r.changed();
+        (set && db != current).then_some(db)
+    })
+    .inner
+}
+
 /// The input level: RMS as the bar, the peak as the line across it; clipping in red.
 fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, t: &Text) {
     ui.horizontal(|ui| {
@@ -1410,31 +1465,37 @@ fn number_row<N: egui::emath::Numeric>(
     ui.end_row();
 }
 
-/// WSJT-X's "Tx watchdog:" spin box: minutes, "Disabled" at 0.
-fn watchdog_row(ui: &mut egui::Ui, minutes: &mut u32, t: &Text) {
-    let label = ui.label(t.tx_watchdog);
-    let field = egui::DragValue::new(minutes)
-        .range(0..=99)
-        .custom_formatter(|n, _| watchdog_text(n, t))
-        .custom_parser(|text| watchdog_minutes(text, t));
+/// A spin box of WSJT-X's for a watchdog, "Tx watchdog:" in minutes or "Tune watchdog:" in
+/// seconds: `(name, suffix, max)`, and "Disabled" at 0.
+fn watchdog_row(
+    ui: &mut egui::Ui,
+    value: &mut u32,
+    (name, suffix, max): (&str, &str, u32),
+    t: &Text,
+) {
+    let label = ui.label(name);
+    let field = egui::DragValue::new(value)
+        .range(0..=max)
+        .custom_formatter(|n, _| watchdog_text(n, suffix, t))
+        .custom_parser(|text| watchdog_value(text, suffix, t));
     ui.add(field).labelled_by(label.id);
     ui.end_row();
 }
 
-/// The watchdog's minutes as WSJT-X's spin box shows them.
-fn watchdog_text(minutes: f64, t: &Text) -> String {
-    if minutes == 0.0 {
+/// A watchdog's number as WSJT-X's spin box shows it.
+fn watchdog_text(n: f64, suffix: &str, t: &Text) -> String {
+    if n == 0.0 {
         t.disabled.to_string()
     } else {
-        format!("{minutes}{}", t.minutes)
+        format!("{n}{suffix}")
     }
 }
 
-/// What is typed into the watchdog's field: a number, with the suffix or without; "Disabled" or
+/// What is typed into a watchdog's field: a number, with the suffix or without; "Disabled" or
 /// nothing is 0.
-fn watchdog_minutes(text: &str, t: &Text) -> Option<f64> {
+fn watchdog_value(text: &str, suffix: &str, t: &Text) -> Option<f64> {
     let text = text.trim();
-    let text = text.strip_suffix(t.minutes.trim()).unwrap_or(text).trim();
+    let text = text.strip_suffix(suffix.trim()).unwrap_or(text).trim();
     if text.is_empty() || text.to_lowercase() == t.disabled.to_lowercase() {
         Some(0.0)
     } else {
@@ -1617,18 +1678,21 @@ mod tests {
     }
 
     #[test]
-    fn the_watchdog_field_reads_as_wsjtx_writes_it() {
+    fn the_watchdog_fields_read_as_wsjtx_writes_them() {
         let t = Lang::En.text();
-        assert_eq!(watchdog_text(6.0, t), "6 minutes");
-        assert_eq!(watchdog_text(0.0, t), "Disabled");
-        assert_eq!(watchdog_minutes("8 minutes", t), Some(8.0));
-        assert_eq!(watchdog_minutes(" 12 ", t), Some(12.0));
-        assert_eq!(watchdog_minutes("disabled", t), Some(0.0));
-        assert_eq!(watchdog_minutes("soon", t), None);
+        assert_eq!(watchdog_text(6.0, t.minutes, t), "6 minutes");
+        assert_eq!(watchdog_text(90.0, t.seconds, t), "90 seconds");
+        assert_eq!(watchdog_text(0.0, t.minutes, t), "Disabled");
+        assert_eq!(watchdog_value("8 minutes", t.minutes, t), Some(8.0));
+        assert_eq!(watchdog_value("120 seconds", t.seconds, t), Some(120.0));
+        assert_eq!(watchdog_value(" 12 ", t.minutes, t), Some(12.0));
+        assert_eq!(watchdog_value("disabled", t.minutes, t), Some(0.0));
+        assert_eq!(watchdog_value("soon", t.minutes, t), None);
         let t = Lang::Uk.text();
-        assert_eq!(watchdog_text(6.0, t), "6 хвилин");
-        assert_eq!(watchdog_text(0.0, t), "Вимкнено");
-        assert_eq!(watchdog_minutes("10 хвилин", t), Some(10.0));
-        assert_eq!(watchdog_minutes("вимкнено", t), Some(0.0));
+        assert_eq!(watchdog_text(6.0, t.minutes, t), "6 хвилин");
+        assert_eq!(watchdog_text(90.0, t.seconds, t), "90 секунд");
+        assert_eq!(watchdog_text(0.0, t.minutes, t), "Вимкнено");
+        assert_eq!(watchdog_value("10 хвилин", t.minutes, t), Some(10.0));
+        assert_eq!(watchdog_value("вимкнено", t.seconds, t), Some(0.0));
     }
 }

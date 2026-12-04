@@ -39,10 +39,19 @@ pub enum EngineCommand {
     RxFrequency(u32),
     /// Where in the passband to transmit, Hz: WSJT-X's "Tx" frequency.
     TxFrequency(u32),
+    /// The transmit level, dB below full scale, from -60 to 0: WSJT-X's "Pwr" slider. The next
+    /// transmission takes it, and Tune at once.
+    TxLevel(f32),
     /// "Enable Tx": the one way transmitting is allowed.
     EnableTx,
-    /// "Halt Tx": stop transmitting at once, release PTT, take the permission away.
+    /// "Halt Tx": stop transmitting at once, release PTT, take the permission away. Tune stops
+    /// with it.
     HaltTx,
+    /// WSJT-X's "Tune": a steady tone at the Tx frequency, at the level of a transmission, PTT on,
+    /// until `Tune(false)`, "Halt Tx" or the Tune watchdog. It takes the permission to transmit
+    /// away, and "Enable Tx" is refused while it lasts (`MainWindow::on_tuneButton_clicked`,
+    /// `on_autoButton_clicked`). Only the operator tunes: UDP and the site have no word for it.
+    Tune(bool),
     /// A double-click on the decode with this [`DecodeEvent::id`]: work its sender.
     Call(u64),
     /// Leave the partner and call CQ.
@@ -100,6 +109,8 @@ pub enum EngineEvent {
     Qso(QsoStatus),
     /// A transmission started or ended.
     Transmit(Transmission),
+    /// Tune started, its watchdog's seconds changed, or it ended (`None`).
+    Tuning(Option<Tuning>),
     /// A QSO is complete and went into the log, or, with a recording, would have.
     Logged(Logged),
     /// How many decodes the country filter has hidden since the start.
@@ -268,6 +279,16 @@ pub struct Partner {
     pub grid: Option<Grid>,
     pub rst_sent: Option<String>,
     pub rst_rcvd: Option<String>,
+}
+
+/// "Tune" under way: WSJT-X's "Tx: TUNE".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tuning {
+    /// Whole seconds left on the Tune watchdog, which WSJT-X writes on its "Tune" button; none
+    /// while the watchdog is off.
+    pub left_s: Option<u32>,
+    /// There is no sound output: nothing goes to the transceiver. (Tune stops recordings.)
+    pub simulated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
