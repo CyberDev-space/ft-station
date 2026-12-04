@@ -238,6 +238,52 @@ pub struct Text {
     pub split_rig_tip: &'static str,
     pub split_fake_it: &'static str,
     pub split_fake_it_tip: &'static str,
+    pub poll_interval: &'static str,
+    pub poll_interval_tip: &'static str,
+    pub poll_suffix: &'static str,
+    pub serial_port: &'static str,
+    pub serial_port_tip: &'static str,
+    pub serial_ports: &'static str,
+    pub network_server: &'static str,
+    pub network_server_tip: &'static str,
+    pub usb_device: &'static str,
+    pub usb_device_tip: &'static str,
+    pub serial_port_parameters: &'static str,
+    pub baud_rate: &'static str,
+    pub baud_rate_tip: &'static str,
+    pub data_bits: &'static str,
+    pub data_bits_tip: &'static str,
+    pub default_value: &'static str,
+    pub seven: &'static str,
+    pub eight: &'static str,
+    pub stop_bits: &'static str,
+    pub stop_bits_tip: &'static str,
+    pub one: &'static str,
+    pub two: &'static str,
+    pub handshake: &'static str,
+    pub handshake_tip: &'static str,
+    pub handshake_none: &'static str,
+    pub hardware: &'static str,
+    pub force_control_lines: &'static str,
+    pub force_control_lines_tip: &'static str,
+    pub high: &'static str,
+    pub low: &'static str,
+    pub test_cat: &'static str,
+    pub test_cat_tip: &'static str,
+    pub test_ptt: &'static str,
+    pub test_ptt_tip: &'static str,
+    pub ptt_method: &'static str,
+    pub vox_tip: &'static str,
+    pub dtr_tip: &'static str,
+    pub cat_tip: &'static str,
+    pub rts_tip: &'static str,
+    pub ptt_port_tip: &'static str,
+    pub the_cat_port: &'static str,
+    pub audio_source: &'static str,
+    pub audio_source_tip: &'static str,
+    pub hamlib_library: &'static str,
+    pub hamlib_library_tip: &'static str,
+    pub hamlib_missing: &'static str,
     pub colors: &'static str,
     pub decode_highlighting: &'static str,
     /// WSJT-X's names of its kinds of highlighting, in the order of its `Highlight` enum.
@@ -502,7 +548,7 @@ pub static EN: Text = Text {
     system_default: "System default",
     radio: "Radio",
     rig: "Rig:",
-    rig_none: "None (VOX)",
+    rig_none: "None",
     cat_control: "CAT Control",
     host: "Host:",
     port: "Port:",
@@ -516,6 +562,75 @@ pub static EN: Text = Text {
     split_fake_it: "Fake It",
     split_fake_it_tip: "Use only VFO A for split operation (the program temporarily changes the QRG \
                         of your rig during transmission).",
+    poll_interval: "Poll Interval:",
+    poll_interval_tip: "Interval to poll rig for status. Longer intervals will mean that changes to the rig will \
+                        take longer to be detected.",
+    poll_suffix: " s",
+    serial_port: "Serial Port:",
+    serial_port_tip: "Serial port used for CAT control.",
+    serial_ports: "Serial ports",
+    network_server: "Network Server:",
+    network_server_tip: "Optional hostname and port of network service.\nLeave blank for a sensible default on \
+                         this machine.\nFormats:\n\thostname:port\n\tIPv4-address:port\n\t[IPv6-address]:port",
+    usb_device: "USB Device:",
+    usb_device_tip: "Optional device identification.\nLeave blank for a sensible default for the rig.\n\
+                     Format:\n\t[VID[:PID[:VENDOR[:PRODUCT]]]]",
+    serial_port_parameters: "Serial Port Parameters",
+    baud_rate: "Baud Rate:",
+    baud_rate_tip: "Serial port data rate which must match the setting of your radio.",
+    data_bits: "Data Bits",
+    data_bits_tip: "Number of data bits used to communicate with your radio's CAT interface (usually \
+                    eight).",
+    default_value: "Default",
+    seven: "Seven",
+    eight: "Eight",
+    stop_bits: "Stop Bits",
+    stop_bits_tip: "Number of stop bits used when communicating with your radio's CAT interface \
+                    (consult your radio's manual for details).",
+    one: "One",
+    two: "Two",
+    handshake: "Handshake",
+    handshake_tip: "Flow control protocol used between this computer and your radio's CAT interface \
+                    (usually \"None\" but some require \"Hardware\").",
+    handshake_none: "None",
+    hardware: "Hardware",
+    force_control_lines: "Force Control Lines",
+    force_control_lines_tip: "Special control of CAT port control lines.",
+    high: "High",
+    low: "Low",
+    test_cat: "Test CAT",
+    test_cat_tip: "Attempt to connect to the radio with these settings. The button will turn green if the \
+                   connection is successful or red if there is a problem.",
+    test_ptt: "Test PTT",
+    test_ptt_tip: "Attempt to activate the transmitter.\nClick again to deactivate. Normally no power should \
+                   be\noutput since there is no audio being generated at this time.\nCheck that any Tx \
+                   indication on your radio and/or your\nradio interface behave as expected.",
+    ptt_method: "PTT Method",
+    vox_tip: "No PTT activation, instead the radio's automatic VOX is used to key the transmitter. \
+              Use this if you have no radio interface hardware.",
+    dtr_tip: "Use the RS-232 DTR control line to toggle your radio's PTT, requires hardware to \
+              interface the line. Some commercial interface units also use this method. The DTR \
+              control line of the CAT serial port may be used for this or a DTR control line on a \
+              different serial port may be used.",
+    cat_tip: "Some radios support PTT via CAT commands,\nuse this option if your radio supports it \
+              and you have no\nother hardware interface for PTT.",
+    rts_tip: "Use the RS-232 RTS control line to toggle your radio's PTT, requires hardware to \
+              interface the line. Some commercial interface units also use this method. The RTS \
+              control line of the CAT serial port may be used for this or a RTS control line on a \
+              different serial port may be used. Note that this option is not available on the CAT \
+              serial port when hardware flow control is used.",
+    ptt_port_tip: "Select the RS-232 serial port utilised for PTT control, this option is available when \
+                   DTR or RTS is selected above as a transmit method. This port can be the same one \
+                   as the one used for CAT control.",
+    the_cat_port: "the CAT port",
+    audio_source: "Transmit Audio Source",
+    audio_source_tip: "Some radios can select the audio input using a CAT command,\nthis setting allows you \
+                       to select which audio input will be used\n(if it is available then generally the \
+                       Rear/Data option is best).",
+    hamlib_library: "Hamlib library:",
+    hamlib_library_tip: "Where the Hamlib library is. Empty for where the system keeps it; WSJT-X's own will \
+                         do (libhamlib-4.dll in its bin folder on Windows).",
+    hamlib_missing: "No Hamlib library (%1): Hamlib NET rigctl and VOX only.",
     colors: "Colors",
     decode_highlighting: "Decode Highlighting",
     kinds: [
@@ -798,7 +913,7 @@ pub static UK: Text = Text {
     system_default: "Системний",
     radio: "Трансивер",
     rig: "Трансивер:",
-    rig_none: "Немає (VOX)",
+    rig_none: "Немає",
     cat_control: "Керування CAT",
     host: "Адреса:",
     port: "Порт:",
@@ -812,6 +927,72 @@ pub static UK: Text = Text {
     split_fake_it: "Імітувати",
     split_fake_it_tip: "Використовувати для рознесення лише VFO A (програма тимчасово змінює \
                         частоту трансивера під час передачі).",
+    poll_interval: "Інтервал опитування:",
+    poll_interval_tip: "Як часто опитувати трансивер про стан. Більший інтервал означає, що зміни в \
+                        трансивері помічатимуться повільніше.",
+    poll_suffix: " с",
+    serial_port: "Послідовний порт:",
+    serial_port_tip: "Послідовний порт для керування CAT.",
+    serial_ports: "Послідовні порти",
+    network_server: "Мережевий сервер:",
+    network_server_tip: "Необов'язкові ім'я вузла й порт мережевої служби.\nЛишіть порожнім, щоб узяти \
+                         розумне значення для цієї машини.\nФормати:\n\tвузол:порт\n\tIPv4-адреса:порт\n\
+                         \t[IPv6-адреса]:порт",
+    usb_device: "Пристрій USB:",
+    usb_device_tip: "Необов'язкове визначення пристрою.\nЛишіть порожнім, щоб узяти розумне значення \
+                     для трансивера.\nФормат:\n\t[VID[:PID[:VENDOR[:PRODUCT]]]]",
+    serial_port_parameters: "Параметри послідовного порту",
+    baud_rate: "Швидкість:",
+    baud_rate_tip: "Швидкість послідовного порту; має збігатися з налаштуванням трансивера.",
+    data_bits: "Біти даних",
+    data_bits_tip: "Кількість бітів даних для зв'язку з інтерфейсом CAT трансивера (зазвичай вісім).",
+    default_value: "За замовчуванням",
+    seven: "Сім",
+    eight: "Вісім",
+    stop_bits: "Стопові біти",
+    stop_bits_tip: "Кількість стопових бітів для зв'язку з інтерфейсом CAT трансивера (подробиці \
+                    шукайте в посібнику до трансивера).",
+    one: "Один",
+    two: "Два",
+    handshake: "Керування потоком",
+    handshake_tip: "Протокол керування потоком між комп'ютером і інтерфейсом CAT трансивера (зазвичай \
+                    «Немає», але деяким потрібне «Апаратне»).",
+    handshake_none: "Немає",
+    hardware: "Апаратне",
+    force_control_lines: "Примусові рівні ліній",
+    force_control_lines_tip: "Особливе керування лініями порту CAT.",
+    high: "Високий",
+    low: "Низький",
+    test_cat: "Перевірити CAT",
+    test_cat_tip: "Спробувати з'єднатися з трансивером із цими налаштуваннями. Кнопка позеленіє в разі \
+                   успіху або почервоніє, якщо є проблема.",
+    test_ptt: "Перевірити PTT",
+    test_ptt_tip: "Спробувати ввімкнути передавач.\nНатисніть ще раз, щоб вимкнути. Зазвичай потужності \
+                   на виході\nбути не повинно, бо звук у цей момент не формується.\nПеревірте, що \
+                   індикація передачі на трансивері та у вашому\nінтерфейсі поводиться як належить.",
+    ptt_method: "Спосіб керування передачею",
+    vox_tip: "Без окремого керування PTT: передавач вмикає власний VOX трансивера. Скористайтеся \
+              цим, якщо у вас немає апаратного інтерфейсу.",
+    dtr_tip: "Використовувати лінію DTR інтерфейсу RS-232 для вмикання передачі; потрібен апаратний \
+              інтерфейс. Так само працює частина промислових інтерфейсів. Можна взяти лінію DTR \
+              того самого порту, що й для CAT, або іншого порту.",
+    cat_tip: "Деякі трансивери вміють вмикати передачу командами CAT.\nСкористайтеся цим, якщо ваш \
+              трансивер таке підтримує\nі апаратного інтерфейсу для PTT немає.",
+    rts_tip: "Використовувати лінію RTS інтерфейсу RS-232 для вмикання передачі; потрібен апаратний \
+              інтерфейс. Так само працює частина промислових інтерфейсів. Можна взяти лінію RTS \
+              того самого порту, що й для CAT, або іншого. Зауважте: для порту CAT цей варіант \
+              недоступний, якщо ввімкнено апаратне керування потоком.",
+    ptt_port_tip: "Оберіть послідовний порт для керування передачею; цей параметр доступний, якщо вище \
+                   обрано DTR або RTS. Це може бути той самий порт, що й для CAT.",
+    the_cat_port: "порт CAT",
+    audio_source: "Джерело звуку на передачу",
+    audio_source_tip: "Деякі трансивери вміють обирати звуковий вхід командою CAT.\nЦей параметр задає, \
+                       який вхід буде використано\n(якщо він доступний, зазвичай найкращий варіант — \
+                       Rear/Data).",
+    hamlib_library: "Бібліотека Hamlib:",
+    hamlib_library_tip: "Де лежить бібліотека Hamlib. Порожнє — там, де її тримає система; підійде й \
+                         бібліотека WSJT-X (libhamlib-4.dll у теці bin на Windows).",
+    hamlib_missing: "Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl і VOX.",
     colors: "Кольори",
     decode_highlighting: "Виділення декодів",
     kinds: [

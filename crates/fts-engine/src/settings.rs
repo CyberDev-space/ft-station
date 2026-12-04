@@ -355,7 +355,29 @@ pub struct Rig {
     /// Where `rigctld` listens.
     pub host: String,
     pub port: u16,
-    /// How often the frequency is read, milliseconds.
+    /// The Hamlib model with [`RigKind::Hamlib`], `rig_model_t`, and its name as WSJT-X shows
+    /// it, "Kenwood TS-480": the settings name it while the library is not there.
+    pub model: u32,
+    pub model_name: String,
+    /// WSJT-X's CAT "Port:", one for each kind the models take, as WSJT-X keeps them
+    /// (`CATSerialPort`, `CATNetworkPort`, `CATUSBPort`): a serial port, `host:port`, a USB
+    /// device. Empty leaves Hamlib's own.
+    pub serial_port: String,
+    pub network_port: String,
+    pub usb_port: String,
+    /// WSJT-X's "Serial Port Parameters".
+    pub serial: SerialParams,
+    /// WSJT-X's "PTT Method", and the serial port whose DTR or RTS keys the transmitter: the
+    /// CAT port when empty.
+    pub ptt: PttMethod,
+    pub ptt_port: String,
+    /// WSJT-X's "Transmit Audio Source": which input CAT PTT keys, where the transceiver can
+    /// choose.
+    pub audio_source: AudioSource,
+    /// The Hamlib library, `libhamlib.so.4`, `libhamlib.4.dylib` or `libhamlib-4.dll`: where the
+    /// system keeps it when empty.
+    pub hamlib: String,
+    /// WSJT-X's "Poll Interval": how often the frequency is read, milliseconds.
     pub poll_ms: u64,
     /// The mode the transceiver is put in.
     pub mode: RigMode,
@@ -369,11 +391,120 @@ impl Default for Rig {
             kind: RigKind::None,
             host: "127.0.0.1".into(),
             port: 4532,
+            model: 0,
+            model_name: String::new(),
+            serial_port: String::new(),
+            network_port: String::new(),
+            usb_port: String::new(),
+            serial: SerialParams::default(),
+            ptt: PttMethod::Vox,
+            ptt_port: String::new(),
+            audio_source: AudioSource::Front,
+            hamlib: String::new(),
             poll_ms: 1000,
             mode: RigMode::None,
             split: Split::None,
         }
     }
+}
+
+impl Rig {
+    /// Whether PTT keys the transmitter through CAT or a serial line rather than its VOX. With
+    /// no CAT, DTR or RTS still can, as WSJT-X's "None" does through Hamlib's "Dummy".
+    pub fn keys_ptt(&self) -> bool {
+        match self.kind {
+            RigKind::None => matches!(self.ptt, PttMethod::Dtr | PttMethod::Rts),
+            RigKind::Rigctld | RigKind::Hamlib => self.ptt != PttMethod::Vox,
+        }
+    }
+}
+
+/// WSJT-X's "Serial Port Parameters" (`TransceiverFactory::ParameterPack`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SerialParams {
+    /// "Baud Rate:", which must be the transceiver's.
+    pub baud: u32,
+    pub data_bits: DataBits,
+    pub stop_bits: StopBits,
+    pub handshake: Handshake,
+    /// "Force Control Lines": DTR and RTS held high or low while the port is open.
+    pub dtr: ControlLine,
+    pub rts: ControlLine,
+}
+
+impl Default for SerialParams {
+    fn default() -> Self {
+        SerialParams {
+            baud: 4800,
+            data_bits: DataBits::Default,
+            stop_bits: StopBits::Default,
+            handshake: Handshake::Default,
+            dtr: ControlLine::Unset,
+            rts: ControlLine::Unset,
+        }
+    }
+}
+
+/// WSJT-X's "Data Bits": "Default" leaves the model's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataBits {
+    Default,
+    Seven,
+    Eight,
+}
+
+/// WSJT-X's "Stop Bits".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopBits {
+    Default,
+    One,
+    Two,
+}
+
+/// WSJT-X's "Handshake".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Handshake {
+    Default,
+    None,
+    XonXoff,
+    Hardware,
+}
+
+/// A line of WSJT-X's "Force Control Lines": left alone, or held high or low.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlLine {
+    Unset,
+    High,
+    Low,
+}
+
+/// WSJT-X's "PTT Method".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PttMethod {
+    /// The transceiver's VOX keys it on the audio.
+    Vox,
+    /// The DTR line of a serial port.
+    Dtr,
+    /// A CAT command.
+    Cat,
+    /// The RTS line of a serial port.
+    Rts,
+}
+
+/// WSJT-X's "Transmit Audio Source".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSource {
+    /// "Rear/Data": CAT PTT keys the data input (`RIG_PTT_ON_DATA`).
+    Rear,
+    /// "Front/Mic": CAT PTT keys as it does by itself.
+    Front,
 }
 
 /// WSJT-X's "Split Operation" (`TransceiverFactory::SplitMode`): with split, the transmission's
@@ -393,10 +524,14 @@ pub enum Split {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RigKind {
-    /// No CAT: the dial frequency is what the operator says, PTT is the transceiver's VOX.
+    /// No CAT: the dial frequency is what the operator says, PTT the transceiver's VOX or a
+    /// serial line.
     None,
-    /// Hamlib's `rigctld` over TCP: frequency, mode and PTT.
+    /// WSJT-X's "Hamlib NET rigctl": Hamlib's `rigctld` over TCP, spoken to by the program
+    /// itself, with no Hamlib library.
     Rigctld,
+    /// A transceiver through the Hamlib library: [`Rig::model`].
+    Hamlib,
 }
 
 /// WSJT-X's "Mode" in the radio settings.
@@ -529,11 +664,20 @@ pub fn load(dir: &Path) -> Loaded {
         }
     };
     match serde_json::from_str::<Stored>(&text) {
-        Ok(stored) => Loaded {
-            settings: stored.settings,
-            qrz_password: stored.qrz_password,
-            problem: None,
-        },
+        Ok(mut stored) => {
+            // `rigctld` keyed PTT by CAT before the PTT method was a setting.
+            let rig = &mut stored.settings.rig;
+            let ptt_given = serde_json::from_str::<serde_json::Value>(&text)
+                .is_ok_and(|v| v.pointer("/rig/ptt").is_some());
+            if rig.kind == RigKind::Rigctld && !ptt_given {
+                rig.ptt = PttMethod::Cat;
+            }
+            Loaded {
+                settings: stored.settings,
+                qrz_password: stored.qrz_password,
+                problem: None,
+            }
+        }
         Err(e) => {
             let _ = fs::rename(&path, dir.join(format!("{SETTINGS_FILE}.bad")));
             Loaded {
@@ -647,6 +791,23 @@ mod tests {
         );
         let s = &loaded.settings;
         assert!(s.ignore.auto && !s.mode_switch.enabled, "WSJT-Z's defaults");
+        assert_eq!(s.rig.ptt, PttMethod::Vox, "WSJT-X's default");
+    }
+
+    /// `rigctld` keyed PTT by CAT before the PTT method was a setting: an older file keeps it.
+    #[test]
+    fn rigctld_of_an_older_version_keeps_ptt_by_cat() {
+        let ptt = |json: &str| {
+            let dir = temp_dir("settings-ptt");
+            fs::write(dir.join(SETTINGS_FILE), json).unwrap();
+            load(&dir).settings.rig.ptt
+        };
+        assert_eq!(ptt(r#"{"rig":{"kind":"rigctld"}}"#), PttMethod::Cat);
+        assert_eq!(
+            ptt(r#"{"rig":{"kind":"rigctld","ptt":"vox"}}"#),
+            PttMethod::Vox
+        );
+        assert_eq!(ptt(r#"{"rig":{"kind":"none"}}"#), PttMethod::Vox);
     }
 
     #[test]

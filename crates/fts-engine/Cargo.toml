@@ -25,3 +25,5 @@ dirs = "7.0"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 cpal = { version = "0.18", optional = true }
+# Hamlib, loaded while the program runs rather than linked: building needs no Hamlib.
+libloading = "0.8"

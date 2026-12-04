@@ -7,8 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ft_station_web::{Access, Hub, router};
-use fts_engine::api::{DecodeEvent, Grid, Marks, Mode, SpectrumRow, Tx, Wave};
-use fts_engine::settings::{Ignore, IgnoreList, ModeSwitch, Priority, Save, SavePeriods};
+use fts_engine::api::{
+    CatPort, DecodeEvent, Grid, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
+};
+use fts_engine::settings::{
+    Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind, Save, SavePeriods,
+    SerialParams,
+};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -99,6 +104,36 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
     assert_eq!(next_json(&mut page).await, json!({ "decoding": true }));
     hub.publish(EngineEvent::PlaybackDone);
     assert_eq!(next_json(&mut page).await, json!("playback_done"));
+    // WSJT-X's "Rig:" and "Port:" lists.
+    hub.publish(EngineEvent::Rigs(Rigs {
+        hamlib: "Hamlib 4.6.5".into(),
+        hamlib_error: None,
+        library: "libhamlib.so.4".into(),
+        models: vec![RigModel {
+            model: 2028,
+            name: "Kenwood TS-480".into(),
+            port: CatPort::Serial,
+            cat_ptt: true,
+            mic_data: false,
+        }],
+        serial_ports: vec!["COM5".into()],
+    }));
+    assert_eq!(
+        next_json(&mut page).await,
+        json!({ "rigs": {
+            "hamlib": "Hamlib 4.6.5",
+            "hamlib_error": null,
+            "library": "libhamlib.so.4",
+            "models": [{
+                "model": 2028,
+                "name": "Kenwood TS-480",
+                "port": "serial",
+                "cat_ptt": true,
+                "mic_data": false
+            }],
+            "serial_ports": ["COM5"]
+        }})
+    );
     hub.publish(EngineEvent::Spectrum(SpectrumRow {
         hz_per_bin: 2.9296875,
         bins: vec![0, 7, 255],
@@ -116,6 +151,11 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"tx_level":-12.5}"#,
         // "Decode", and a double click on the waterfall.
         r#""decode_again""#,
+        // WSJT-X's "Radio": its lists, "Test CAT", "Test PTT" and the dialog closed.
+        r#""list_rigs""#,
+        r#"{"test_cat":{"kind":"hamlib","model":2028,"serial_port":"COM5","serial":{"baud":115200},"ptt":"cat"}}"#,
+        r#"{"test_ptt":true}"#,
+        r#"{"test_cat":null}"#,
         // What tab "1", DX Call, DX Grid, Report and Pounce send.
         r#"{"dx_call":"k1abc"}"#,
         r#"{"dx_grid":"FN42"}"#,
@@ -152,6 +192,20 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             EngineCommand::Tune(true),
             EngineCommand::TxLevel(-12.5),
             EngineCommand::DecodeAgain,
+            EngineCommand::ListRigs,
+            EngineCommand::TestCat(Some(Box::new(Rig {
+                kind: RigKind::Hamlib,
+                model: 2028,
+                serial_port: "COM5".into(),
+                serial: SerialParams {
+                    baud: 115_200,
+                    ..SerialParams::default()
+                },
+                ptt: PttMethod::Cat,
+                ..Rig::default()
+            }))),
+            EngineCommand::TestPtt(true),
+            EngineCommand::TestCat(None),
             EngineCommand::DxCall("k1abc".into()),
             EngineCommand::DxGrid(Grid::parse("FN42")),
             EngineCommand::DxGrid(None),

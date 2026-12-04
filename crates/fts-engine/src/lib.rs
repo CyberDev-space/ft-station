@@ -20,6 +20,7 @@ pub mod api;
 mod audio;
 mod decoder;
 mod engine;
+pub mod hamlib;
 pub mod palette;
 pub mod playback;
 pub mod pskreporter;

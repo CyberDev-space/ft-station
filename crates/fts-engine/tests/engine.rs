@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The engine as an interface drives it: recordings in, events out.
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fts_decode::{Ft8Session, Wave as DecodeWave};
-use fts_engine::api::{Automation, Listening, QrzAnswer, Wave};
+use fts_engine::api::{Automation, Listening, QrzAnswer, RigStatus, Wave};
 use fts_engine::playback::{period_from_name, read_wav};
 use fts_engine::rx::Timing;
+use fts_engine::settings::{PttMethod, RigKind};
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Options, Settings, settings};
 use mfsk_core::encoder::{TxAudio, encode};
 
@@ -443,4 +447,136 @@ fn a_qso_with_a_recording_is_complete_and_logged_nowhere() {
     assert!(l.adif.contains("<time_on:6>101515"), "{}", l.adif);
     // Nothing went out, so nothing went into the log.
     assert!(!dir.join(settings::LOG_FILE).exists());
+}
+
+/// A `rigctld` that answers as the real one does, for each connection the engine makes, and
+/// writes down what it was told but the frequency read out.
+fn rigctld() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let l = log.clone();
+    std::thread::spawn(move || {
+        let freq = Arc::new(Mutex::new(7_074_000u64));
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { return };
+            let (l, freq) = (l.clone(), freq.clone());
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut out = stream;
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let cmd = line.trim().to_string();
+                    line.clear();
+                    let answer = match cmd.split_whitespace().collect::<Vec<_>>().as_slice() {
+                        ["f"] => format!("{}\n", freq.lock().unwrap()),
+                        ["F", hz] => {
+                            *freq.lock().unwrap() = hz.parse().unwrap();
+                            "RPRT 0\n".into()
+                        }
+                        _ => "RPRT 0\n".into(),
+                    };
+                    if cmd != "f" {
+                        l.lock().unwrap().push(cmd);
+                    }
+                    if out.write_all(answer.as_bytes()).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    (port, log)
+}
+
+fn rig_status(events: &EngineEvents, f: impl Fn(&RigStatus) -> bool) -> RigStatus {
+    match until(events, |e| matches!(e, EngineEvent::Rig(s) if f(s))).pop() {
+        Some(EngineEvent::Rig(s)) => s,
+        _ => unreachable!(),
+    }
+}
+
+/// WSJT-X's "Test CAT" and "Test PTT": the transceiver runs with settings not kept yet; PTT
+/// goes on with nothing to transmit, and "Halt Tx" releases it; the end of the test puts the
+/// settings' own transceiver back, here none.
+#[test]
+fn test_cat_and_test_ptt() {
+    let dir = temp_dir("test-cat");
+    let (engine, events) = start(&dir, Settings::default());
+    let (port, log) = rigctld();
+    let rig = settings::Rig {
+        kind: RigKind::Rigctld,
+        port,
+        ptt: PttMethod::Cat,
+        poll_ms: 100,
+        ..settings::Rig::default()
+    };
+    engine.send(EngineCommand::TestCat(Some(Box::new(rig))));
+    rig_status(&events, |s| s.connected && s.dial_hz == 7_074_000);
+    engine.send(EngineCommand::TestPtt(true));
+    rig_status(&events, |s| s.ptt);
+    engine.send(EngineCommand::HaltTx);
+    rig_status(&events, |s| s.connected && !s.ptt);
+    engine.send(EngineCommand::TestCat(None));
+    rig_status(&events, |s| *s == RigStatus::default());
+    // PTT on once, and off from "Halt Tx" and from the end of the test, whatever the state.
+    let told = log.lock().unwrap().clone();
+    assert_eq!(told[0], "T 1");
+    assert!(
+        told.len() > 1 && told[1..].iter().all(|c| c == "T 0"),
+        "{told:?}"
+    );
+    engine.send(EngineCommand::TestPtt(true));
+    engine.send(EngineCommand::Shutdown);
+    until(&events, |e| *e == EngineEvent::Stopped);
+    assert_eq!(*log.lock().unwrap(), told, "no transceiver, no PTT");
+    let kept = settings::load(&dir).settings;
+    assert_eq!(kept.rig.kind, RigKind::None, "the test is not kept");
+    assert_eq!(kept.dial_hz, 7_074_000, "the dial followed the transceiver");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Hamlib library, or `None` where there is none and the test is not required to have it:
+/// `FTS_HAMLIB`, or the system's.
+fn hamlib() -> Option<String> {
+    let path = std::env::var("FTS_HAMLIB").unwrap_or_default();
+    match fts_engine::hamlib::Hamlib::load(&path) {
+        Ok(_) => Some(path),
+        Err(e) if std::env::var_os("FTS_HAMLIB_REQUIRED").is_some() => panic!("{e}"),
+        Err(_) => None,
+    }
+}
+
+/// A transceiver through the Hamlib library, its "Dummy": the dial goes to it and comes back
+/// from it, and PTT goes on and off.
+#[test]
+fn a_transceiver_through_the_hamlib_library() {
+    let Some(path) = hamlib() else { return };
+    let dir = temp_dir("hamlib");
+    let rig = settings::Rig {
+        kind: RigKind::Hamlib,
+        model: 1,
+        model_name: "Hamlib Dummy".into(),
+        hamlib: path,
+        ptt: PttMethod::Cat,
+        poll_ms: 100,
+        ..settings::Rig::default()
+    };
+    let (engine, events) = start(
+        &dir,
+        Settings {
+            rig,
+            ..Settings::default()
+        },
+    );
+    rig_status(&events, |s| s.connected && s.error.is_none());
+    engine.send(EngineCommand::Dial(7_074_000));
+    rig_status(&events, |s| s.dial_hz == 7_074_000);
+    engine.send(EngineCommand::TestPtt(true));
+    rig_status(&events, |s| s.ptt);
+    engine.send(EngineCommand::HaltTx);
+    rig_status(&events, |s| s.connected && !s.ptt);
+    engine.send(EngineCommand::Shutdown);
+    until(&events, |e| *e == EngineEvent::Stopped);
+    let _ = std::fs::remove_dir_all(&dir);
 }

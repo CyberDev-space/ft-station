@@ -20,13 +20,14 @@ use eframe::egui::{
     StrokeKind, TextEdit, TextFormat, pos2, text::LayoutJob, vec2,
 };
 use fts_engine::api::{
-    AudioLevel, Automation, DecodeEvent, Device, Grid, Highlight, Level, Listening, Mode, Notice,
-    QrzAnswer, Transmission, Tx, Wave,
+    AudioLevel, Automation, CatPort, DecodeEvent, Device, Grid, Highlight, Level, Listening, Mode,
+    Notice, QrzAnswer, RigModel, RigStatus, Rigs, Transmission, Tx, Wave,
 };
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
-    Channel, Depth, FilterMode, IgnoreList, Preset, Priority, RigKind, RigMode, SAVE_DIR,
-    SavePeriods, Split, Waterfall as WideGraph,
+    self as settings, AudioSource, Channel, ControlLine, DataBits, Depth, FilterMode, Handshake,
+    IgnoreList, Preset, Priority, PttMethod, RigKind, RigMode, SAVE_DIR, SavePeriods, Split,
+    StopBits, Waterfall as WideGraph,
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
@@ -145,6 +146,9 @@ struct Draft {
     permanent: String,
     password: String,
     lang: Lang,
+    /// WSJT-X's "Test CAT": the transceiver settings the engine runs with until the window
+    /// closes.
+    testing: Option<settings::Rig>,
 }
 
 /// The station's window.
@@ -1190,6 +1194,7 @@ impl Station {
 
     fn open_settings(&mut self) {
         self.outbox.push(EngineCommand::ListDevices);
+        self.outbox.push(EngineCommand::ListRigs);
         let settings = self.view.settings.clone();
         let save_dir = settings.save.dir.as_ref().map(|d| d.display().to_string());
         self.draft = Some(Draft {
@@ -1199,6 +1204,7 @@ impl Station {
             settings,
             password: String::new(),
             lang: self.lang(),
+            testing: None,
         });
     }
 
@@ -1213,6 +1219,9 @@ impl Station {
             return;
         };
         let devices = self.view.devices.clone().unwrap_or_default();
+        let rigs = self.view.rigs.clone();
+        let rig_status = self.view.rig.clone();
+        let mut radio = Vec::new();
         let default_save = self.view.config_dir.join(SAVE_DIR).display().to_string();
         let mut done = None;
         let mut rescan = false;
@@ -1250,7 +1259,9 @@ impl Station {
                 let s = &mut d.settings;
                 match self.settings_tab {
                     SettingsTab::General => general_tab(ui, s, t),
-                    SettingsTab::Radio => radio_tab(ui, s, t),
+                    SettingsTab::Radio => {
+                        radio_tab(ui, &mut d, rigs.as_ref(), &rig_status, &mut radio, t)
+                    }
                     SettingsTab::Audio => {
                         audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t)
                     }
@@ -1285,11 +1296,20 @@ impl Station {
         if rescan {
             self.outbox.push(EngineCommand::RescanLog);
         }
+        self.outbox.append(&mut radio);
+        // The settings saved end "Test CAT" in the engine; closed without, it ends here.
+        let tested = d.testing.is_some();
         match done {
             Some(true) => self.save_settings(d),
             Some(false) => {}
             None if modal.should_close() => {}
-            None => self.draft = Some(d),
+            None => {
+                self.draft = Some(d);
+                return;
+            }
+        }
+        if tested && done != Some(true) {
+            self.outbox.push(EngineCommand::TestCat(None));
         }
     }
 
@@ -1815,8 +1835,12 @@ pub fn dial_from_text(text: &str) -> Option<u64> {
 }
 
 fn rig_summary(v: &View, t: &Text) -> (String, Color32) {
+    // With no CAT, DTR or RTS may still key PTT through Hamlib: what went wrong with it.
     if v.settings.rig.kind == RigKind::None {
-        return (t.rig_none_status.to_string(), TEXT);
+        return match &v.rig.error {
+            Some(e) if v.settings.rig.keys_ptt() => (format!("{}: {e}", t.rig_none_status), ERROR),
+            _ => (t.rig_none_status.to_string(), TEXT),
+        };
     }
     if v.rig.connected {
         let mhz = format!("{:.6}", v.rig.dial_hz as f64 / 1e6);
@@ -2037,32 +2061,183 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
 
 /// WSJT-X's "Radio": "Rig:" on top, then "CAT Control", "Mode" and "Split Operation", which
 /// WSJT-X disables with no CAT.
-fn radio_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+/// WSJT-X's name for `rigctld` among Hamlib's transceivers.
+const NET_RIGCTL: &str = "Hamlib NET rigctl";
+
+/// WSJT-X's "Radio" (`Configuration.ui`; `Configuration::impl::set_rig_invariants` for what
+/// can be changed with which transceiver). "Rig:" lists Hamlib's transceivers, "Hamlib NET
+/// rigctl" among them, which the program speaks to itself.
+fn radio_tab(
+    ui: &mut egui::Ui,
+    d: &mut Draft,
+    rigs: Option<&Rigs>,
+    status: &RigStatus,
+    commands: &mut Vec<EngineCommand>,
+    t: &Text,
+) {
+    let r = &mut d.settings.rig;
+    let model = rigs
+        .and_then(|l| l.models.iter().find(|m| m.model == r.model))
+        .filter(|_| r.kind == RigKind::Hamlib);
+    // What a model Hamlib was not asked about can do is not known: everything is offered.
+    let (port, cat_ptt, mic_data) = match r.kind {
+        RigKind::None => (CatPort::None, false, false),
+        RigKind::Rigctld => (CatPort::Network, true, true),
+        RigKind::Hamlib => model.map_or((CatPort::Serial, true, true), |m| {
+            (m.port, m.cat_ptt, m.mic_data)
+        }),
+    };
+    if !cat_ptt && r.ptt == PttMethod::Cat {
+        r.ptt = PttMethod::Vox;
+    }
+    let ports = rigs.map(|l| l.serial_ports.as_slice()).unwrap_or_default();
+    let serial = r.kind == RigKind::Hamlib && port == CatPort::Serial;
+    let ptt_on_cat_port = |r: &settings::Rig| {
+        let p = r.ptt_port.trim();
+        serial && (p.is_empty() || p == r.serial_port.trim())
+    };
     loose(ui, |ui| {
         form(ui, "rig", |ui| {
-            let kinds = [
-                (RigKind::None, t.rig_none.to_string()),
-                (RigKind::Rigctld, "Hamlib rigctld".to_string()),
-            ];
-            choice_row(ui, t.rig, &mut s.rig.kind, &kinds);
+            rig_row(ui, r, rigs, t);
+            let label = ui.label(t.poll_interval);
+            let mut seconds = (r.poll_ms / 1000).clamp(1, 99);
+            let field = egui::DragValue::new(&mut seconds)
+                .range(1..=99)
+                .suffix(t.poll_suffix);
+            let field = ui.add(field).labelled_by(label.id);
+            if field.on_hover_text(t.poll_interval_tip).changed() {
+                r.poll_ms = seconds * 1000;
+            }
+            ui.end_row();
         })
     });
-    section(ui, t.cat_control, |ui| {
-        text_row(ui, t.host, &mut s.rig.host);
-        number_row(ui, t.port, &mut s.rig.port, 1..=65535);
+    ui.add_enabled_ui(r.kind != RigKind::None, |ui| {
+        group(ui, RichText::new(t.cat_control).strong(), |ui| {
+            form(ui, "cat", |ui| match (r.kind, port) {
+                (RigKind::Rigctld, _) => {
+                    text_row(ui, t.host, &mut r.host);
+                    number_row(ui, t.port, &mut r.port, 1..=65535);
+                }
+                (_, CatPort::Network) => {
+                    let tip = t.network_server_tip;
+                    tip_row(ui, t.network_server, tip, &mut r.network_port);
+                }
+                (_, CatPort::Usb) => tip_row(ui, t.usb_device, t.usb_device_tip, &mut r.usb_port),
+                _ => {
+                    let names = (t.serial_port, t.serial_port_tip, "");
+                    port_row(ui, names, &mut r.serial_port, (ports, true), t);
+                }
+            });
+            ui.add_enabled_ui(serial, |ui| serial_parameters(ui, r, ptt_on_cat_port(r), t));
+        });
+    });
+    // "Test CAT" turns green when the transceiver answers, red when it does not, until its
+    // settings change.
+    ui.horizontal(|ui| {
+        let tested = d.testing.as_ref() == Some(&d.settings.rig);
+        let r = &d.settings.rig;
+        let fill = match (tested, status.connected, &status.error) {
+            (true, true, _) => Some(MONITOR_ON),
+            (true, false, Some(_)) => Some(TX_ON),
+            _ => None,
+        };
+        let mut button = egui::Button::new(t.test_cat);
+        if let Some(fill) = fill {
+            button = button.fill(fill);
+        }
+        let test_cat = ui.add_enabled(r.kind != RigKind::None, button);
+        if test_cat.on_hover_text(t.test_cat_tip).clicked() {
+            d.testing = Some(r.clone());
+            commands.push(EngineCommand::TestCat(Some(Box::new(r.clone()))));
+        }
+        // With no CAT, DTR and RTS are keyed at once; otherwise once CAT answers.
+        let serial_ptt = matches!(r.ptt, PttMethod::Dtr | PttMethod::Rts);
+        let can = match r.kind {
+            RigKind::None => serial_ptt,
+            _ => tested && status.connected && (serial_ptt || r.ptt == PttMethod::Cat),
+        };
+        let on = tested && status.ptt;
+        let button = egui::Button::new(t.test_ptt).selected(on);
+        if ui
+            .add_enabled(can, button)
+            .on_hover_text(t.test_ptt_tip)
+            .clicked()
+        {
+            if !tested {
+                d.testing = Some(r.clone());
+                commands.push(EngineCommand::TestCat(Some(Box::new(r.clone()))));
+            }
+            commands.push(EngineCommand::TestPtt(!on));
+        }
+        // What WSJT-X's "Rig failure" says.
+        if let (true, Some(e)) = (tested, &status.error) {
+            ui.label(RichText::new(e).color(ERROR));
+        }
+    });
+    let r = &mut d.settings.rig;
+    group(ui, RichText::new(t.ptt_method).strong(), |ui| {
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut r.ptt, PttMethod::Vox, "VOX")
+                .on_hover_text(t.vox_tip);
+            ui.radio_value(&mut r.ptt, PttMethod::Dtr, "DTR")
+                .on_hover_text(t.dtr_tip);
+            let cat = egui::RadioButton::new(r.ptt == PttMethod::Cat, "CAT");
+            if ui
+                .add_enabled(cat_ptt, cat)
+                .on_hover_text(t.cat_tip)
+                .clicked()
+            {
+                r.ptt = PttMethod::Cat;
+            }
+            // Not on the CAT port with its RTS taken by hardware handshake.
+            let rts_free = !(ptt_on_cat_port(r) && r.serial.handshake == Handshake::Hardware);
+            let rts = egui::RadioButton::new(r.ptt == PttMethod::Rts, "RTS");
+            if ui
+                .add_enabled(rts_free, rts)
+                .on_hover_text(t.rts_tip)
+                .clicked()
+            {
+                r.ptt = PttMethod::Rts;
+            }
+        });
+        form(ui, "ptt-port", |ui| {
+            let serial_ptt = matches!(r.ptt, PttMethod::Dtr | PttMethod::Rts);
+            let hint = if r.kind == RigKind::Hamlib {
+                t.the_cat_port
+            } else {
+                ""
+            };
+            let names = (t.port, t.ptt_port_tip, hint);
+            port_row(ui, names, &mut r.ptt_port, (ports, serial_ptt), t);
+        });
+    });
+    let source = r.kind != RigKind::None && r.ptt == PttMethod::Cat && mic_data;
+    ui.add_enabled_ui(source, |ui| {
+        group(ui, RichText::new(t.audio_source).strong(), |ui| {
+            ui.horizontal(|ui| {
+                let sources = [
+                    (AudioSource::Rear, "Rear/Data"),
+                    (AudioSource::Front, "Front/Mic"),
+                ];
+                for (source, name) in sources {
+                    ui.radio_value(&mut r.audio_source, source, name)
+                        .on_hover_text(t.audio_source_tip);
+                }
+            });
+        });
     });
     group(ui, RichText::new(t.mode).strong(), |ui| {
         ui.horizontal(|ui| {
-            ui.radio_value(&mut s.rig.mode, RigMode::None, t.rig_mode_none);
-            ui.radio_value(&mut s.rig.mode, RigMode::Usb, "USB");
-            ui.radio_value(&mut s.rig.mode, RigMode::Data, "Data/Pkt");
+            ui.radio_value(&mut r.mode, RigMode::None, t.rig_mode_none);
+            ui.radio_value(&mut r.mode, RigMode::Usb, "USB");
+            ui.radio_value(&mut r.mode, RigMode::Data, "Data/Pkt");
         });
     });
-    let cat = s.rig.kind != RigKind::None;
+    let cat = r.kind != RigKind::None;
     ui.add_enabled_ui(cat, |ui| {
         group(ui, RichText::new(t.split_operation).strong(), |ui| {
             ui.horizontal(|ui| {
-                let split = &mut s.rig.split;
+                let split = &mut r.split;
                 let options = [
                     (Split::None, t.split_none, t.split_none_tip),
                     (Split::Rig, t.split_rig, t.split_rig_tip),
@@ -2073,6 +2248,223 @@ fn radio_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
                 }
             });
         });
+    });
+    // Not WSJT-X's, which has Hamlib built in: where the library is, and what it says.
+    section(ui, "Hamlib", |ui| {
+        let label = ui.label(t.hamlib_library);
+        let library = rigs.map(|l| l.library.as_str()).unwrap_or_default();
+        let edit = TextEdit::singleline(&mut r.hamlib)
+            .hint_text(library)
+            .desired_width(2.0 * FIELD_WIDTH);
+        let edit = ui.add(edit).labelled_by(label.id);
+        edit.on_hover_text(t.hamlib_library_tip);
+        ui.end_row();
+        ui.label("");
+        match rigs {
+            Some(Rigs {
+                hamlib_error: Some(e),
+                ..
+            }) => ui.label(RichText::new(fill(t.hamlib_missing, &[e])).color(WARNING)),
+            Some(l) => ui.label(RichText::new(&l.hamlib).color(DIM)),
+            None => ui.label(""),
+        };
+        ui.end_row();
+    });
+}
+
+/// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among
+/// them. Without the library, the one chosen is still named.
+fn rig_row(ui: &mut egui::Ui, r: &mut settings::Rig, rigs: Option<&Rigs>, t: &Text) {
+    let label = ui.label(t.rig);
+    let current = match r.kind {
+        RigKind::None => t.rig_none.to_string(),
+        RigKind::Rigctld => NET_RIGCTL.to_string(),
+        RigKind::Hamlib if r.model_name.is_empty() => format!("Hamlib #{}", r.model),
+        RigKind::Hamlib => r.model_name.clone(),
+    };
+    let mut entries: Vec<(Option<&RigModel>, &str)> = rigs
+        .map(|l| {
+            l.models
+                .iter()
+                .map(|m| (Some(m), m.name.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.push((None, NET_RIGCTL));
+    entries.sort_by_key(|(_, name)| name.to_lowercase());
+    let combo = egui::ComboBox::from_id_salt("rig-model")
+        .selected_text(current)
+        .width(FIELD_WIDTH)
+        .height(420.0)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(r.kind == RigKind::None, t.rig_none)
+                .clicked()
+            {
+                r.kind = RigKind::None;
+            }
+            for (model, name) in entries {
+                let selected = match model {
+                    None => r.kind == RigKind::Rigctld,
+                    Some(m) => r.kind == RigKind::Hamlib && r.model == m.model,
+                };
+                if ui.selectable_label(selected, name).clicked() {
+                    match model {
+                        None => r.kind = RigKind::Rigctld,
+                        Some(m) => {
+                            r.kind = RigKind::Hamlib;
+                            r.model = m.model;
+                            r.model_name = m.name.clone();
+                        }
+                    }
+                }
+            }
+        });
+    combo.response.labelled_by(label.id);
+    ui.end_row();
+}
+
+/// A row of a name and a field with WSJT-X's tooltip.
+fn tip_row(ui: &mut egui::Ui, name: &str, tip: &str, value: &mut String) {
+    let label = ui.label(name);
+    let edit = TextEdit::singleline(value).desired_width(FIELD_WIDTH);
+    ui.add(edit).labelled_by(label.id).on_hover_text(tip);
+    ui.end_row();
+}
+
+/// WSJT-X's port combo box, which takes a name typed in too: the field, and the serial ports
+/// there are to pick from. `hint` stands in the field while it is empty.
+fn port_row(
+    ui: &mut egui::Ui,
+    (name, tip, hint): (&str, &str, &str),
+    value: &mut String,
+    (ports, enabled): (&[String], bool),
+    t: &Text,
+) {
+    let label = ui.add_enabled(enabled, egui::Label::new(name));
+    ui.horizontal(|ui| {
+        let edit = TextEdit::singleline(value)
+            .hint_text(hint)
+            .desired_width(FIELD_WIDTH - 30.0);
+        let edit = ui.add_enabled(enabled, edit).labelled_by(label.id);
+        edit.on_hover_text(tip);
+        let listed = enabled && !ports.is_empty();
+        ui.add_enabled_ui(listed, |ui| {
+            let combo = egui::ComboBox::from_id_salt(("ports", name))
+                .selected_text("")
+                .width(20.0)
+                .show_ui(ui, |ui| {
+                    for p in ports {
+                        ui.selectable_value(value, p.clone(), p);
+                    }
+                });
+            let list = t.serial_ports;
+            let info = || egui::WidgetInfo::labeled(egui::Role::ComboBox, listed, list);
+            combo.response.widget_info(info);
+        });
+    });
+    ui.end_row();
+}
+
+/// WSJT-X's "Serial Port Parameters". The force of a control line PTT keys on the CAT port
+/// is the PTT's, and RTS is the port's own with hardware handshake.
+fn serial_parameters(ui: &mut egui::Ui, r: &mut settings::Rig, ptt_on_cat_port: bool, t: &Text) {
+    group(ui, RichText::new(t.serial_port_parameters).strong(), |ui| {
+        form(ui, "serial", |ui| {
+            let label = ui.label(t.baud_rate);
+            let combo = egui::ComboBox::from_id_salt("baud")
+                .selected_text(r.serial.baud.to_string())
+                .width(FIELD_WIDTH)
+                .show_ui(ui, |ui| {
+                    for baud in [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200] {
+                        ui.selectable_value(&mut r.serial.baud, baud, baud.to_string());
+                    }
+                });
+            combo
+                .response
+                .labelled_by(label.id)
+                .on_hover_text(t.baud_rate_tip);
+            ui.end_row();
+            radios_row(
+                ui,
+                (t.data_bits, t.data_bits_tip),
+                &mut r.serial.data_bits,
+                &[
+                    (DataBits::Default, t.default_value),
+                    (DataBits::Seven, t.seven),
+                    (DataBits::Eight, t.eight),
+                ],
+            );
+            radios_row(
+                ui,
+                (t.stop_bits, t.stop_bits_tip),
+                &mut r.serial.stop_bits,
+                &[
+                    (StopBits::Default, t.default_value),
+                    (StopBits::One, t.one),
+                    (StopBits::Two, t.two),
+                ],
+            );
+            radios_row(
+                ui,
+                (t.handshake, t.handshake_tip),
+                &mut r.serial.handshake,
+                &[
+                    (Handshake::Default, t.default_value),
+                    (Handshake::None, t.handshake_none),
+                    (Handshake::XonXoff, "XON/XOFF"),
+                    (Handshake::Hardware, t.hardware),
+                ],
+            );
+            ui.label(t.force_control_lines)
+                .on_hover_text(t.force_control_lines_tip);
+            ui.horizontal(|ui| {
+                let dtr_free = !(ptt_on_cat_port && r.ptt == PttMethod::Dtr);
+                let rts_free = !(ptt_on_cat_port && r.ptt == PttMethod::Rts)
+                    && r.serial.handshake != Handshake::Hardware;
+                line_combo(ui, "DTR:", &mut r.serial.dtr, dtr_free, t);
+                line_combo(ui, "RTS:", &mut r.serial.rts, rts_free, t);
+            });
+            ui.end_row();
+        });
+    });
+}
+
+/// A row of WSJT-X's radio buttons in a group box of their own.
+fn radios_row<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    (name, tip): (&str, &str),
+    value: &mut T,
+    options: &[(T, &str)],
+) {
+    ui.label(name).on_hover_text(tip);
+    ui.horizontal(|ui| {
+        for (v, text) in options {
+            ui.radio_value(value, *v, *text);
+        }
+    });
+    ui.end_row();
+}
+
+/// A control line of "Force Control Lines": as the port leaves it, high or low.
+fn line_combo(ui: &mut egui::Ui, name: &str, line: &mut ControlLine, enabled: bool, t: &Text) {
+    let text = |l: ControlLine| match l {
+        ControlLine::Unset => "",
+        ControlLine::High => t.high,
+        ControlLine::Low => t.low,
+    };
+    let label = ui.add_enabled(enabled, egui::Label::new(name));
+    ui.add_enabled_ui(enabled, |ui| {
+        egui::ComboBox::from_id_salt(name)
+            .selected_text(text(*line))
+            .width(90.0)
+            .show_ui(ui, |ui| {
+                for l in [ControlLine::Unset, ControlLine::High, ControlLine::Low] {
+                    ui.selectable_value(line, l, text(l));
+                }
+            })
+            .response
+            .labelled_by(label.id);
     });
 }
 

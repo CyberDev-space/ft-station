@@ -9,12 +9,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
-use fts_engine::settings::{FilterMode, Priority, RigKind, SavePeriods, Split, Waterfall};
+use fts_engine::settings::{
+    FilterMode, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
+};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
 type Sent = Rc<RefCell<Vec<EngineCommand>>>;
@@ -26,6 +28,9 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Settings(_) => "settings",
         EngineCommand::QrzPassword(_) => "qrz_password",
         EngineCommand::ListDevices => "list_devices",
+        EngineCommand::ListRigs => "list_rigs",
+        EngineCommand::TestCat(_) => "test_cat",
+        EngineCommand::TestPtt(_) => "test_ptt",
         EngineCommand::Monitor(_) => "monitor",
         EngineCommand::Playback { .. } => "playback",
         EngineCommand::Mode(_) => "mode",
@@ -65,10 +70,13 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 35] = [
+const FROM_THE_WINDOW: [&str; 38] = [
     "settings",
     "qrz_password",
     "list_devices",
+    "list_rigs",
+    "test_cat",
+    "test_ptt",
     "monitor",
     "playback",
     "mode",
@@ -550,6 +558,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         "the password after the settings it goes with: {rest:?}"
     );
     all.extend(rest);
+    all.extend(radio_tab_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -860,9 +869,16 @@ fn split_is_set_on_the_radio_tab_as_in_wsjtx() {
     h.run();
     h.get_by_label("Radio").click();
     h.run();
-    for name in ["None", "Rig", "Fake It"] {
+    for name in ["Rig", "Fake It"] {
         assert!(disabled(&h, name), "{name} with no CAT");
     }
+    // Split's "None" and Handshake's, not "Rig:"'s.
+    let nones: Vec<_> = h
+        .get_all_by_label("None")
+        .filter(|n| n.accesskit_node().role() == Role::RadioButton)
+        .collect();
+    assert_eq!(nones.len(), 2);
+    assert!(nones.iter().all(|n| n.accesskit_node().is_disabled()));
 
     let mut cat = settings();
     cat.rig.kind = RigKind::Rigctld;
@@ -897,6 +913,122 @@ fn split_is_set_on_the_radio_tab_as_in_wsjtx() {
     h.state_mut().apply(&EngineEvent::Rig(status));
     h.run();
     h.get_by_label("Rig: 14.074000 MHz: rigctld: I 14074500: RPRT -11");
+}
+
+/// Hamlib's transceivers as the engine lists them.
+fn rigs() -> Rigs {
+    let model = |model, name: &str, port, mic_data| RigModel {
+        model,
+        name: name.into(),
+        port,
+        cat_ptt: true,
+        mic_data,
+    };
+    Rigs {
+        hamlib: "Hamlib 4.6.5 2025-11-08".into(),
+        hamlib_error: None,
+        library: "libhamlib.so.4".into(),
+        models: vec![
+            model(4, "FLRig FLRig", CatPort::Network, false),
+            model(3073, "Icom IC-7300", CatPort::Serial, true),
+            model(2028, "Kenwood TS-480", CatPort::Serial, false),
+        ],
+        serial_ports: vec!["/dev/ttyUSB0".into(), "/dev/ttyUSB1".into()],
+    }
+}
+
+/// WSJT-X's "Radio", driven, and what the window sent: a transceiver of Hamlib's list, its
+/// serial port and baud rate, CAT PTT; "Test CAT", green once the transceiver answers; "Test
+/// PTT" once it does, on and off; "Cancel", which ends the test.
+fn radio_tab_driven() -> Vec<EngineCommand> {
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Rigs(rigs())]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    h.get_by_label("Rig:").click();
+    h.run();
+    // Hamlib's by name, "Hamlib NET rigctl" among them.
+    for name in ["FLRig FLRig", "Hamlib NET rigctl", "Icom IC-7300"] {
+        h.get_by_label(name);
+    }
+    h.get_by_label("Kenwood TS-480").click();
+    h.run();
+    // Picked from the serial ports there are: the first list is CAT's, the second PTT's.
+    let lists = h.get_all_by_label("Serial ports").count();
+    assert_eq!(lists, 2);
+    h.get_all_by_label("Serial ports").next().unwrap().click();
+    h.run();
+    h.get_by_label("/dev/ttyUSB0").click();
+    h.run();
+    h.get_by_label("Baud Rate:").click();
+    h.run();
+    h.get_by_label("115200").click();
+    h.run();
+    h.get_by_label("CAT").click();
+    h.run();
+    // No data input to choose on a TS-480.
+    assert!(disabled(&h, "Rear/Data"));
+    assert!(disabled(&h, "Test PTT"), "not before CAT answers");
+    h.get_by_label("Test CAT").click();
+    h.run();
+    let tested = taken(&sent);
+    let rig = tested.iter().find_map(|c| match c {
+        EngineCommand::TestCat(Some(r)) => Some(r.clone()),
+        _ => None,
+    });
+    let rig = rig.expect("Test CAT");
+    // Red, with what went wrong, until the transceiver answers.
+    let refused = RigStatus {
+        error: Some("Hamlib: IO error".into()),
+        ..RigStatus::default()
+    };
+    h.state_mut().apply(&EngineEvent::Rig(refused));
+    h.run();
+    h.get_by_label("Hamlib: IO error");
+    assert_eq!(
+        (rig.kind, rig.model, rig.model_name.as_str()),
+        (RigKind::Hamlib, 2028, "Kenwood TS-480")
+    );
+    assert_eq!(rig.serial_port, "/dev/ttyUSB0");
+    assert_eq!((rig.serial.baud, rig.ptt), (115_200, PttMethod::Cat));
+    let mut status = RigStatus {
+        connected: true,
+        dial_hz: 14_074_000,
+        ..RigStatus::default()
+    };
+    h.state_mut().apply(&EngineEvent::Rig(status.clone()));
+    h.run();
+    h.get_by_label("Test PTT").click();
+    h.run();
+    status.ptt = true;
+    h.state_mut().apply(&EngineEvent::Rig(status));
+    h.run();
+    h.get_by_label("Test PTT").click();
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    let rest = taken(&sent);
+    assert_eq!(
+        rest,
+        [
+            EngineCommand::TestPtt(true),
+            EngineCommand::TestPtt(false),
+            EngineCommand::TestCat(None)
+        ]
+    );
+    let mut all = tested;
+    all.extend(rest);
+    all
+}
+
+#[test]
+fn the_radio_tab_lists_hamlib_and_tests_cat_and_ptt() {
+    let sent = radio_tab_driven();
+    assert!(sent.contains(&EngineCommand::ListRigs), "{sent:?}");
 }
 
 /// WSJT-X's "Colors" tab: its list in its order and colours, checked with a click, coloured and
@@ -1532,6 +1664,37 @@ fn pictures_of_the_window() {
         ("QRZ", "settings-qrz.png"),
         ("WSJT-Z", "settings-wsjtz.png"),
     ] {
+        h.get_by_label(tab).click();
+        h.run();
+        h.run_steps(5);
+        picture(&mut h, name);
+    }
+
+    // "Radio" with a transceiver of Hamlib's on a serial port, which answers.
+    let mut hamlib = settings();
+    hamlib.rig.kind = RigKind::Hamlib;
+    hamlib.rig.model = 2028;
+    hamlib.rig.model_name = "Kenwood TS-480".into();
+    hamlib.rig.serial_port = "/dev/ttyUSB0".into();
+    hamlib.rig.serial.baud = 115_200;
+    hamlib.rig.ptt = PttMethod::Cat;
+    let rig = [
+        EngineEvent::Settings(hamlib),
+        EngineEvent::Rigs(rigs()),
+        EngineEvent::Rig(RigStatus {
+            connected: true,
+            dial_hz: 14_074_000,
+            ..RigStatus::default()
+        }),
+    ];
+    for (lang, tab, name) in [
+        (Lang::En, "Radio", "settings-radio-hamlib.png"),
+        (Lang::Uk, "Трансивер", "settings-radio-hamlib-uk.png"),
+    ] {
+        let (mut h, _) = window(lang, &rig);
+        h.run();
+        h.key_press(Key::F2);
+        h.run();
         h.get_by_label(tab).click();
         h.run();
         h.run_steps(5);

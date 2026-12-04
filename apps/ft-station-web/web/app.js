@@ -81,12 +81,45 @@ const STRINGS = {
     mono: 'Mono', left: 'Left', right: 'Right', tx_level: 'Tx level, dB:',
     system_default: 'System default',
     save_directory: 'Save Directory', location: 'Location:',
-    radio: 'Radio', rig: 'Rig:', rig_none: 'None (VOX)', cat_control: 'CAT Control',
+    radio: 'Radio', rig: 'Rig:', rig_none: 'None', cat_control: 'CAT Control',
     host: 'Host:', port: 'Port:', rig_mode_none: 'Leave as is',
     split_operation: 'Split Operation', split_none: 'None', split_none_tip: "Don't use split (not recommended).",
     split_rig: 'Rig', split_rig_tip: 'Use VFO A+B for split operation (works with many rigs, but requires the use of both VFOs).',
     split_fake_it: 'Fake It',
     split_fake_it_tip: 'Use only VFO A for split operation (the program temporarily changes the QRG of your rig during transmission).',
+    poll_interval: 'Poll Interval:', poll_suffix: 's',
+    poll_interval_tip: 'Interval to poll rig for status. Longer intervals will mean that changes to the rig will take longer to be detected.',
+    serial_port: 'Serial Port:', serial_port_tip: 'Serial port used for CAT control.',
+    network_server: 'Network Server:',
+    network_server_tip: 'Optional hostname and port of network service.\nLeave blank for a sensible default on this machine.\nFormats:\n\thostname:port\n\tIPv4-address:port\n\t[IPv6-address]:port',
+    usb_device: 'USB Device:',
+    usb_device_tip: 'Optional device identification.\nLeave blank for a sensible default for the rig.\nFormat:\n\t[VID[:PID[:VENDOR[:PRODUCT]]]]',
+    serial_port_parameters: 'Serial Port Parameters', baud_rate: 'Baud Rate:',
+    baud_rate_tip: 'Serial port data rate which must match the setting of your radio.',
+    data_bits: 'Data Bits', data_bits_tip: "Number of data bits used to communicate with your radio's CAT interface (usually eight).",
+    default_value: 'Default', seven: 'Seven', eight: 'Eight',
+    stop_bits: 'Stop Bits', stop_bits_tip: "Number of stop bits used when communicating with your radio's CAT interface (consult your radio's manual for details).",
+    one: 'One', two: 'Two',
+    handshake: 'Handshake', handshake_tip: 'Flow control protocol used between this computer and your radio\'s CAT interface (usually "None" but some require "Hardware").',
+    handshake_none: 'None', hardware: 'Hardware',
+    force_control_lines: 'Force Control Lines', force_control_lines_tip: 'Special control of CAT port control lines.',
+    high: 'High', low: 'Low',
+    test_cat: 'Test CAT',
+    test_cat_tip: 'Attempt to connect to the radio with these settings. The button will turn green if the connection is successful or red if there is a problem.',
+    test_ptt: 'Test PTT',
+    test_ptt_tip: 'Attempt to activate the transmitter.\nClick again to deactivate. Normally no power should be\noutput since there is no audio being generated at this time.\nCheck that any Tx indication on your radio and/or your\nradio interface behave as expected.',
+    ptt_method: 'PTT Method',
+    vox_tip: "No PTT activation, instead the radio's automatic VOX is used to key the transmitter. Use this if you have no radio interface hardware.",
+    dtr_tip: "Use the RS-232 DTR control line to toggle your radio's PTT, requires hardware to interface the line. Some commercial interface units also use this method. The DTR control line of the CAT serial port may be used for this or a DTR control line on a different serial port may be used.",
+    cat_tip: 'Some radios support PTT via CAT commands,\nuse this option if your radio supports it and you have no\nother hardware interface for PTT.',
+    rts_tip: "Use the RS-232 RTS control line to toggle your radio's PTT, requires hardware to interface the line. Some commercial interface units also use this method. The RTS control line of the CAT serial port may be used for this or a RTS control line on a different serial port may be used. Note that this option is not available on the CAT serial port when hardware flow control is used.",
+    ptt_port_tip: 'Select the RS-232 serial port utilised for PTT control, this option is available when DTR or RTS is selected above as a transmit method. This port can be the same one as the one used for CAT control.',
+    the_cat_port: 'the CAT port',
+    audio_source: 'Transmit Audio Source',
+    audio_source_tip: 'Some radios can select the audio input using a CAT command,\nthis setting allows you to select which audio input will be used\n(if it is available then generally the Rear/Data option is best).',
+    hamlib_library: 'Hamlib library:',
+    hamlib_library_tip: "Where the Hamlib library is. Empty for where the system keeps it; WSJT-X's own will do (libhamlib-4.dll in its bin folder on Windows).",
+    hamlib_missing: 'No Hamlib library (%1): Hamlib NET rigctl and VOX only.',
     colors: 'Colors', decode_highlighting: 'Decode Highlighting',
     kind_cq: 'CQ in message', kind_my_call: 'My Call in message', kind_tx: 'Transmitted message',
     kind_dxcc: 'New DXCC', kind_dxcc_band: 'New DXCC on Band',
@@ -218,13 +251,46 @@ const STRINGS = {
     mono: 'Моно', left: 'Лівий', right: 'Правий', tx_level: 'Рівень передачі, дБ:',
     system_default: 'Системний',
     save_directory: 'Каталог збереження', location: 'Розташування:',
-    radio: 'Трансивер', rig: 'Трансивер:', rig_none: 'Немає (VOX)', cat_control: 'Керування CAT',
+    radio: 'Трансивер', rig: 'Трансивер:', rig_none: 'Немає', cat_control: 'Керування CAT',
     host: 'Адреса:', port: 'Порт:', rig_mode_none: 'Не змінювати',
     split_operation: 'Рознесення частот', split_none: 'Немає',
     split_none_tip: 'Не використовувати рознесення (не рекомендовано).', split_rig: 'Трансивер',
     split_rig_tip: 'Використовувати для рознесення VFO A+B (працює з багатьма трансиверами, але задіює обидва VFO).',
     split_fake_it: 'Імітувати',
     split_fake_it_tip: 'Використовувати для рознесення лише VFO A (програма тимчасово змінює частоту трансивера під час передачі).',
+    poll_interval: 'Інтервал опитування:', poll_suffix: 'с',
+    poll_interval_tip: 'Як часто опитувати трансивер про стан. Більший інтервал означає, що зміни в трансивері помічатимуться повільніше.',
+    serial_port: 'Послідовний порт:', serial_port_tip: 'Послідовний порт для керування CAT.',
+    network_server: 'Мережевий сервер:',
+    network_server_tip: "Необов'язкові ім'я вузла й порт мережевої служби.\nЛишіть порожнім, щоб узяти розумне значення для цієї машини.\nФормати:\n\tвузол:порт\n\tIPv4-адреса:порт\n\t[IPv6-адреса]:порт",
+    usb_device: 'Пристрій USB:',
+    usb_device_tip: "Необов'язкове визначення пристрою.\nЛишіть порожнім, щоб узяти розумне значення для трансивера.\nФормат:\n\t[VID[:PID[:VENDOR[:PRODUCT]]]]",
+    serial_port_parameters: 'Параметри послідовного порту', baud_rate: 'Швидкість:',
+    baud_rate_tip: 'Швидкість послідовного порту; має збігатися з налаштуванням трансивера.',
+    data_bits: 'Біти даних', data_bits_tip: "Кількість бітів даних для зв'язку з інтерфейсом CAT трансивера (зазвичай вісім).",
+    default_value: 'За замовчуванням', seven: 'Сім', eight: 'Вісім',
+    stop_bits: 'Стопові біти', stop_bits_tip: "Кількість стопових бітів для зв'язку з інтерфейсом CAT трансивера (подробиці шукайте в посібнику до трансивера).",
+    one: 'Один', two: 'Два',
+    handshake: 'Керування потоком', handshake_tip: "Протокол керування потоком між комп'ютером і інтерфейсом CAT трансивера (зазвичай «Немає», але деяким потрібне «Апаратне»).",
+    handshake_none: 'Немає', hardware: 'Апаратне',
+    force_control_lines: 'Примусові рівні ліній', force_control_lines_tip: 'Особливе керування лініями порту CAT.',
+    high: 'Високий', low: 'Низький',
+    test_cat: 'Перевірити CAT',
+    test_cat_tip: "Спробувати з'єднатися з трансивером із цими налаштуваннями. Кнопка позеленіє в разі успіху або почервоніє, якщо є проблема.",
+    test_ptt: 'Перевірити PTT',
+    test_ptt_tip: 'Спробувати ввімкнути передавач.\nНатисніть ще раз, щоб вимкнути. Зазвичай потужності на виході\nбути не повинно, бо звук у цей момент не формується.\nПеревірте, що індикація передачі на трансивері та у вашому\nінтерфейсі поводиться як належить.',
+    ptt_method: 'Спосіб керування передачею',
+    vox_tip: 'Без окремого керування PTT: передавач вмикає власний VOX трансивера. Скористайтеся цим, якщо у вас немає апаратного інтерфейсу.',
+    dtr_tip: 'Використовувати лінію DTR інтерфейсу RS-232 для вмикання передачі; потрібен апаратний інтерфейс. Так само працює частина промислових інтерфейсів. Можна взяти лінію DTR того самого порту, що й для CAT, або іншого порту.',
+    cat_tip: 'Деякі трансивери вміють вмикати передачу командами CAT.\nСкористайтеся цим, якщо ваш трансивер таке підтримує\nі апаратного інтерфейсу для PTT немає.',
+    rts_tip: 'Використовувати лінію RTS інтерфейсу RS-232 для вмикання передачі; потрібен апаратний інтерфейс. Так само працює частина промислових інтерфейсів. Можна взяти лінію RTS того самого порту, що й для CAT, або іншого. Зауважте: для порту CAT цей варіант недоступний, якщо ввімкнено апаратне керування потоком.',
+    ptt_port_tip: 'Оберіть послідовний порт для керування передачею; цей параметр доступний, якщо вище обрано DTR або RTS. Це може бути той самий порт, що й для CAT.',
+    the_cat_port: 'порт CAT',
+    audio_source: 'Джерело звуку на передачу',
+    audio_source_tip: 'Деякі трансивери вміють обирати звуковий вхід командою CAT.\nЦей параметр задає, який вхід буде використано\n(якщо він доступний, зазвичай найкращий варіант — Rear/Data).',
+    hamlib_library: 'Бібліотека Hamlib:',
+    hamlib_library_tip: 'Де лежить бібліотека Hamlib. Порожнє — там, де її тримає система; підійде й бібліотека WSJT-X (libhamlib-4.dll у теці bin на Windows).',
+    hamlib_missing: 'Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl і VOX.',
     colors: 'Кольори', decode_highlighting: 'Виділення декодів',
     kind_cq: 'CQ у повідомленні', kind_my_call: 'Мій позивний у повідомленні', kind_tx: 'Передане повідомлення',
     kind_dxcc: 'Нова країна', kind_dxcc_band: 'Нова країна на діапазоні',
@@ -390,7 +456,8 @@ function event(msg) {
       }
       break;
     case 'level': view.level = data; renderLevel(); break;
-    case 'rig': view.rig = data; renderRig(); break;
+    case 'rig': view.rig = data; renderRig(); renderRadio(); break;
+    case 'rigs': view.rigs = data; fillRigs(); renderRadio(); break;
     case 'qso': view.qso = data; renderQso(); break;
     case 'transmit':
       if (data.on) {
@@ -919,8 +986,14 @@ function renderRig() {
   const st = $('st-rig');
   const r = view.rig;
   st.classList.remove('error');
-  if (view.settings.rig.kind === 'none') st.textContent = t('rig_none_status');
-  else if (r.connected) {
+  if (view.settings.rig.kind === 'none') {
+    st.textContent = t('rig_none_status');
+    // With no CAT, DTR or RTS may still key PTT through Hamlib: what went wrong with it.
+    if (r.error && ['dtr', 'rts'].includes(view.settings.rig.ptt)) {
+      st.textContent += ': ' + r.error;
+      st.classList.add('error');
+    }
+  } else if (r.connected) {
     // WSJT-X's "S" by the dial while the transceiver transmits with split; and what it refused last.
     st.textContent = t('rig_connected', (r.dial_hz / 1e6).toFixed(6)) + (r.split ? '  S' : '') + (r.ptt ? '  PTT' : '');
     if (r.error) {
@@ -1153,10 +1226,110 @@ function setPath(obj, path, value) {
   keys.reduce((o, k) => o[k], obj)[last] = value;
 }
 
-// WSJT-X's "Split Operation", disabled with no CAT.
-function renderSplit() {
-  const cat = $('settings-form').querySelector('[data-path="rig.kind"]').value !== 'none';
-  for (const el of $('settings-form').querySelectorAll('[data-path="rig.split"]')) el.disabled = !cat;
+// ---------------------------------------------------------------- WSJT-X's "Radio"
+
+// WSJT-X's name for rigctld among Hamlib's transceivers.
+const NET_RIGCTL = 'Hamlib NET rigctl';
+// WSJT-X's "Test CAT": the transceiver settings the engine runs with until the dialog closes.
+let testing = null;
+
+const rigValue = (r) => (r.kind === 'hamlib' ? 'hamlib:' + r.model : r.kind);
+
+// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among them.
+// Without the library, the one chosen is still named. And the serial ports there are.
+function fillRigs(chosen = $('rig-model').value, name = $('rig-model').selectedOptions[0]?.text) {
+  const sel = $('rig-model');
+  const entries = (view.rigs?.models || []).map((m) => ['hamlib:' + m.model, m.name]);
+  entries.push(['rigctld', NET_RIGCTL]);
+  const key = (e) => e[1].toLowerCase();
+  entries.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  sel.replaceChildren(new Option(t('rig_none'), 'none'), ...entries.map(([v, n]) => new Option(n, v)));
+  if (chosen && ![...sel.options].some((o) => o.value === chosen)) sel.add(new Option(name, chosen));
+  sel.value = chosen || 'none';
+  $('serial-ports').replaceChildren(...(view.rigs?.serial_ports || []).map((p) => new Option(p)));
+}
+
+// What "Rig:" and "Poll Interval:" give the settings.
+function readRig(rig) {
+  const v = $('rig-model').value;
+  if (v.startsWith('hamlib:')) {
+    rig.kind = 'hamlib';
+    rig.model = Number(v.slice(7));
+    rig.model_name = $('rig-model').selectedOptions[0].text;
+  } else rig.kind = v;
+  rig.poll_ms = Math.min(99, Math.max(1, Math.round(Number($('poll-interval').value) || 1))) * 1000;
+}
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// What can be changed with which transceiver, as WSJT-X's `set_rig_invariants` has it, and how
+// "Test CAT" and "Test PTT" stand.
+function renderRadio() {
+  if (!$('settings-dialog').open) return;
+  const form = $('settings-form');
+  const one = (path, value) => form.querySelector(`[data-path="${path}"]${value ? `[value="${value}"]` : ''}`);
+  const all = (path) => form.querySelectorAll(`[data-path="${path}"]`);
+  const checked = (path) => form.querySelector(`[data-path="${path}"]:checked`)?.value;
+  const v = $('rig-model').value;
+  const kind = v.startsWith('hamlib:') ? 'hamlib' : v;
+  const model = view.rigs?.models.find((m) => 'hamlib:' + m.model === v);
+  // What a model Hamlib was not asked about can do is not known: everything is offered.
+  const [port, catPtt, micData] =
+    kind === 'none' ? ['none', false, false]
+      : kind === 'rigctld' ? ['network', true, true]
+        : model ? [model.port, model.cat_ptt, model.mic_data] : ['serial', true, true];
+  const shown = kind === 'rigctld' ? 'rigctld' : ['network', 'usb'].includes(port) ? port : 'serial';
+  for (const l of form.querySelectorAll('.cat-port')) l.hidden = l.dataset.port !== shown;
+  const cat = kind !== 'none';
+  for (const el of $('cat-control').querySelectorAll('input, select')) el.disabled = !cat;
+  $('cat-control').classList.toggle('off', !cat);
+  const serial = kind === 'hamlib' && port === 'serial';
+  $('serial-parameters').classList.toggle('off', !serial);
+  if (!catPtt && checked('rig.ptt') === 'cat') one('rig.ptt', 'vox').checked = true;
+  one('rig.ptt', 'cat').disabled = !catPtt;
+  const ptt = checked('rig.ptt');
+  const pttPort = $('ptt-port').value.trim();
+  const onCatPort = serial && (!pttPort || pttPort === one('rig.serial_port').value.trim());
+  const hardware = checked('rig.serial.handshake') === 'hardware';
+  // Not on the CAT port with its RTS taken by hardware handshake.
+  one('rig.ptt', 'rts').disabled = onCatPort && hardware;
+  const serialPtt = ptt === 'dtr' || ptt === 'rts';
+  $('ptt-port').disabled = !serialPtt;
+  $('ptt-port').placeholder = kind === 'hamlib' ? t('the_cat_port') : '';
+  for (const el of $('serial-parameters').querySelectorAll('input, select')) el.disabled = !serial;
+  // The force of a control line PTT keys on the CAT port is the PTT's, and RTS is the port's own
+  // with hardware handshake.
+  if (serial) {
+    one('rig.serial.dtr').disabled = onCatPort && ptt === 'dtr';
+    one('rig.serial.rts').disabled = (onCatPort && ptt === 'rts') || hardware;
+  }
+  const source = cat && ptt === 'cat' && micData;
+  for (const el of all('rig.audio_source')) el.disabled = !source;
+  all('rig.audio_source')[0].closest('.group').classList.toggle('off', !source);
+  for (const el of all('rig.split')) el.disabled = !cat;
+  all('rig.split')[0].closest('.group').classList.toggle('off', !cat);
+
+  const rig = formSettings().rig;
+  const tested = testing !== null && same(testing, rig);
+  const st = view.rig;
+  $('test-cat').disabled = !cat;
+  $('test-cat').classList.toggle('ok', tested && st.connected);
+  $('test-cat').classList.toggle('failed', tested && !st.connected && !!st.error);
+  // With no CAT, DTR and RTS are keyed at once; otherwise once CAT answers.
+  $('test-ptt').disabled = !(kind === 'none' ? serialPtt : tested && st.connected && (serialPtt || ptt === 'cat'));
+  $('test-ptt').setAttribute('aria-pressed', tested && st.ptt);
+  // What WSJT-X's "Rig failure" says.
+  $('test-error').textContent = (tested && st.error) || '';
+  $('hamlib-path').placeholder = view.rigs?.library || '';
+  const status = $('hamlib-status');
+  const error = view.rigs?.hamlib_error;
+  status.textContent = !view.rigs ? '' : error ? t('hamlib_missing', error) : view.rigs.hamlib;
+  status.classList.toggle('warning', !!error);
+}
+
+function testCat(rig) {
+  testing = rig;
+  send({ test_cat: rig });
 }
 
 // WSJT-X's group "Special operating activity": its box is the Hound, the one activity in it.
@@ -1316,6 +1489,7 @@ function wireHighlighting() {
 
 function openSettings() {
   send('list_devices');
+  send('list_rigs');
   const s = view.settings;
   for (const el of $('settings-form').querySelectorAll('[data-path]')) {
     const v = getPath(s, el.dataset.path);
@@ -1325,8 +1499,10 @@ function openSettings() {
     else el.value = v ?? '';
   }
   renderSpecialOp();
-  renderSplit();
   fillDevices();
+  fillRigs(rigValue(s.rig), s.rig.model_name || 'Hamlib #' + s.rig.model);
+  $('poll-interval').value = Math.min(99, Math.max(1, Math.floor(s.rig.poll_ms / 1000)));
+  testing = null;
   items = structuredClone(s.highlighting.items);
   renderHighlighting();
   closeItemMenu();
@@ -1336,9 +1512,11 @@ function openSettings() {
   const sep = view.config_dir.includes('\\') ? '\\' : '/';
   $('save-dir').placeholder = view.config_dir + sep + 'save';
   $('settings-dialog').showModal();
+  renderRadio();
 }
 
-function saveSettings() {
+// The settings as the dialog has them.
+function formSettings() {
   const s = structuredClone(view.settings);
   for (const el of $('settings-form').querySelectorAll('[data-path]')) {
     let v;
@@ -1353,8 +1531,15 @@ function saveSettings() {
     else v = el.value.trim();
     setPath(s, el.dataset.path, v);
   }
+  readRig(s.rig);
   s.highlighting.items = items;
-  send({ settings: s });
+  return s;
+}
+
+function saveSettings() {
+  send({ settings: formSettings() });
+  // The settings saved end "Test CAT" in the engine.
+  testing = null;
   const password = $('qrz-password').value;
   if (password) send({ qrz_password: password });
   $('qrz-password').value = '';
@@ -1387,7 +1572,23 @@ function wire() {
   $('rx-all').addEventListener('change', (e) => send({ settings: { ...view.settings, rx_all_freqs: e.target.checked } }));
   $('special-op').addEventListener('change', renderSpecialOp);
   wireHighlighting();
-  $('settings-form').querySelector('[data-path="rig.kind"]').addEventListener('change', renderSplit);
+  $('set-radio').addEventListener('input', renderRadio);
+  $('set-radio').addEventListener('change', renderRadio);
+  $('test-cat').addEventListener('click', () => {
+    testCat(formSettings().rig);
+    renderRadio();
+  });
+  $('test-ptt').addEventListener('click', () => {
+    const rig = formSettings().rig;
+    const tested = testing !== null && same(testing, rig);
+    if (!tested) testCat(rig);
+    send({ test_ptt: !(tested && view.rig.ptt) });
+  });
+  // Closed without "OK": the settings' own transceiver back.
+  $('settings-dialog').addEventListener('close', () => {
+    if (testing) send({ test_cat: null });
+    testing = null;
+  });
   // WSJT-X's menu "Save".
   $('save').addEventListener('change', (e) => {
     const save = { ...view.settings.save, periods: e.target.value };

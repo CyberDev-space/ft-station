@@ -39,6 +39,8 @@ pub struct View {
     pub config_dir: PathBuf,
     pub settings: Settings,
     pub devices: Option<Devices>,
+    /// The transceivers Hamlib knows and the serial ports, once asked for.
+    pub rigs: Option<Rigs>,
     pub listening: Listening,
     /// The last period heard or transmitted in.
     pub period: Option<PeriodEvent>,
@@ -79,6 +81,7 @@ impl Default for View {
             config_dir: PathBuf::new(),
             settings: Settings::default(),
             devices: None,
+            rigs: None,
             listening: Listening::Off,
             period: None,
             decoding: false,
@@ -128,6 +131,7 @@ impl View {
             }
             EngineEvent::Settings(s) => self.settings = s.clone(),
             EngineEvent::Devices(d) => self.devices = Some(d.clone()),
+            EngineEvent::Rigs(r) => self.rigs = Some(r.clone()),
             EngineEvent::Listening(l) => self.listening = *l,
             EngineEvent::Period(p) => self.period = Some(p.clone()),
             EngineEvent::Decoding(busy) => self.decoding = *busy,

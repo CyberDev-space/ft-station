@@ -220,18 +220,83 @@
           <label><span data-i18n="tune_watchdog">Tune watchdog, seconds:</span> <span class="field"><input type="number" data-path="tune_watchdog" name="tune_watchdog" data-kind="number" min="0" max="300"> <span class="hint" data-i18n="watchdog_off">0 is off</span></span></label>
         </div>
       </div>
+      <!-- WSJT-X's "Radio": "Rig:" lists Hamlib's transceivers, "Hamlib NET rigctl" among them. -->
       <div class="settings-page" id="set-radio" role="tabpanel" hidden>
         <div class="loose">
-          <label><span data-i18n="rig">Rig:</span>
-            <select data-path="rig.kind" name="rig.kind">
-              <option value="none" data-i18n="rig_none">None (VOX)</option>
-              <option value="rigctld">Hamlib rigctld</option>
-            </select></label>
+          <label><span data-i18n="rig">Rig:</span> <select id="rig-model" name="rig-model"></select></label>
+          <label data-i18n-title="poll_interval_tip"><span data-i18n="poll_interval">Poll Interval:</span> <span class="field"><input type="number" id="poll-interval" name="poll-interval" min="1" max="99"> <span class="hint" data-i18n="poll_suffix">s</span></span></label>
         </div>
-        <div class="group" role="group" aria-labelledby="g-cat_control">
+        <div class="group" role="group" aria-labelledby="g-cat_control" id="cat-control">
           <span class="legend" id="g-cat_control" data-i18n="cat_control">CAT Control</span>
-          <label><span data-i18n="host">Host:</span> <input data-path="rig.host" name="rig.host" size="15" spellcheck="false"></label>
-          <label><span data-i18n="port">Port:</span> <input type="number" data-path="rig.port" name="rig.port" data-kind="number" min="1" max="65535"></label>
+          <label class="cat-port" data-port="rigctld"><span data-i18n="host">Host:</span> <input data-path="rig.host" name="rig.host" size="15" spellcheck="false"></label>
+          <label class="cat-port" data-port="rigctld"><span data-i18n="port">Port:</span> <input type="number" data-path="rig.port" name="rig.port" data-kind="number" min="1" max="65535"></label>
+          <label class="cat-port" data-port="serial" data-i18n-title="serial_port_tip"><span data-i18n="serial_port">Serial Port:</span> <input data-path="rig.serial_port" name="rig.serial_port" list="serial-ports" spellcheck="false"></label>
+          <label class="cat-port" data-port="network" data-i18n-title="network_server_tip"><span data-i18n="network_server">Network Server:</span> <input data-path="rig.network_port" name="rig.network_port" spellcheck="false"></label>
+          <label class="cat-port" data-port="usb" data-i18n-title="usb_device_tip"><span data-i18n="usb_device">USB Device:</span> <input data-path="rig.usb_port" name="rig.usb_port" spellcheck="false"></label>
+          <datalist id="serial-ports"></datalist>
+          <div class="group" role="group" aria-labelledby="g-serial_port_parameters" id="serial-parameters">
+            <span class="legend" id="g-serial_port_parameters" data-i18n="serial_port_parameters">Serial Port Parameters</span>
+            <label data-i18n-title="baud_rate_tip"><span data-i18n="baud_rate">Baud Rate:</span>
+              <select data-path="rig.serial.baud" name="rig.serial.baud" data-kind="number">
+                <option>1200</option><option>2400</option><option>4800</option><option>9600</option>
+                <option>19200</option><option>38400</option><option>57600</option><option>115200</option>
+              </select></label>
+            <div class="row" role="radiogroup" aria-labelledby="l-data_bits" data-i18n-title="data_bits_tip">
+              <span id="l-data_bits" data-i18n="data_bits">Data Bits</span>
+              <span class="radios">
+                <label><input type="radio" data-path="rig.serial.data_bits" name="rig.serial.data_bits" value="default"> <span data-i18n="default_value">Default</span></label>
+                <label><input type="radio" data-path="rig.serial.data_bits" name="rig.serial.data_bits" value="seven"> <span data-i18n="seven">Seven</span></label>
+                <label><input type="radio" data-path="rig.serial.data_bits" name="rig.serial.data_bits" value="eight"> <span data-i18n="eight">Eight</span></label>
+              </span>
+            </div>
+            <div class="row" role="radiogroup" aria-labelledby="l-stop_bits" data-i18n-title="stop_bits_tip">
+              <span id="l-stop_bits" data-i18n="stop_bits">Stop Bits</span>
+              <span class="radios">
+                <label><input type="radio" data-path="rig.serial.stop_bits" name="rig.serial.stop_bits" value="default"> <span data-i18n="default_value">Default</span></label>
+                <label><input type="radio" data-path="rig.serial.stop_bits" name="rig.serial.stop_bits" value="one"> <span data-i18n="one">One</span></label>
+                <label><input type="radio" data-path="rig.serial.stop_bits" name="rig.serial.stop_bits" value="two"> <span data-i18n="two">Two</span></label>
+              </span>
+            </div>
+            <div class="row" role="radiogroup" aria-labelledby="l-handshake" data-i18n-title="handshake_tip">
+              <span id="l-handshake" data-i18n="handshake">Handshake</span>
+              <span class="radios">
+                <label><input type="radio" data-path="rig.serial.handshake" name="rig.serial.handshake" value="default"> <span data-i18n="default_value">Default</span></label>
+                <label><input type="radio" data-path="rig.serial.handshake" name="rig.serial.handshake" value="none"> <span data-i18n="handshake_none">None</span></label>
+                <label><input type="radio" data-path="rig.serial.handshake" name="rig.serial.handshake" value="xon_xoff"> XON/XOFF</label>
+                <label><input type="radio" data-path="rig.serial.handshake" name="rig.serial.handshake" value="hardware"> <span data-i18n="hardware">Hardware</span></label>
+              </span>
+            </div>
+            <div class="row" role="group" aria-labelledby="l-force_control_lines" data-i18n-title="force_control_lines_tip">
+              <span id="l-force_control_lines" data-i18n="force_control_lines">Force Control Lines</span>
+              <span class="field">
+                <label>DTR: <select data-path="rig.serial.dtr" name="rig.serial.dtr"><option value="unset"></option><option value="high" data-i18n="high">High</option><option value="low" data-i18n="low">Low</option></select></label>
+                <label>RTS: <select data-path="rig.serial.rts" name="rig.serial.rts"><option value="unset"></option><option value="high" data-i18n="high">High</option><option value="low" data-i18n="low">Low</option></select></label>
+              </span>
+            </div>
+          </div>
+        </div>
+        <!-- Green when the transceiver answers, red when it does not, until its settings change. -->
+        <div class="buttons">
+          <button type="button" id="test-cat" data-i18n="test_cat" data-i18n-title="test_cat_tip">Test CAT</button>
+          <button type="button" id="test-ptt" aria-pressed="false" data-i18n="test_ptt" data-i18n-title="test_ptt_tip">Test PTT</button>
+          <span class="error" id="test-error" role="status"></span>
+        </div>
+        <div class="group" role="group" aria-labelledby="g-ptt_method">
+          <span class="legend" id="g-ptt_method" data-i18n="ptt_method">PTT Method</span>
+          <div class="radios">
+            <label data-i18n-title="vox_tip"><input type="radio" data-path="rig.ptt" name="rig.ptt" value="vox"> VOX</label>
+            <label data-i18n-title="dtr_tip"><input type="radio" data-path="rig.ptt" name="rig.ptt" value="dtr"> DTR</label>
+            <label data-i18n-title="cat_tip"><input type="radio" data-path="rig.ptt" name="rig.ptt" value="cat"> CAT</label>
+            <label data-i18n-title="rts_tip"><input type="radio" data-path="rig.ptt" name="rig.ptt" value="rts"> RTS</label>
+          </div>
+          <label data-i18n-title="ptt_port_tip"><span data-i18n="port">Port:</span> <input data-path="rig.ptt_port" name="rig.ptt_port" id="ptt-port" list="serial-ports" spellcheck="false"></label>
+        </div>
+        <div class="group" role="group" aria-labelledby="g-audio_source" data-i18n-title="audio_source_tip">
+          <span class="legend" id="g-audio_source" data-i18n="audio_source">Transmit Audio Source</span>
+          <div class="radios">
+            <label><input type="radio" data-path="rig.audio_source" name="rig.audio_source" value="rear"> Rear/Data</label>
+            <label><input type="radio" data-path="rig.audio_source" name="rig.audio_source" value="front"> Front/Mic</label>
+          </div>
         </div>
         <div class="group" role="group" aria-labelledby="g-mode">
           <span class="legend" id="g-mode" data-i18n="mode">Mode</span>
@@ -248,6 +313,12 @@
             <label data-i18n-title="split_rig_tip"><input type="radio" data-path="rig.split" name="rig.split" value="rig"> <span data-i18n="split_rig">Rig</span></label>
             <label data-i18n-title="split_fake_it_tip"><input type="radio" data-path="rig.split" name="rig.split" value="fake_it"> <span data-i18n="split_fake_it">Fake It</span></label>
           </div>
+        </div>
+        <!-- Not WSJT-X's, which has Hamlib built in: where the library is, and what it says. -->
+        <div class="group" role="group" aria-labelledby="g-hamlib">
+          <span class="legend" id="g-hamlib">Hamlib</span>
+          <label data-i18n-title="hamlib_library_tip"><span data-i18n="hamlib_library">Hamlib library:</span> <input class="long" data-path="rig.hamlib" name="rig.hamlib" id="hamlib-path" spellcheck="false"></label>
+          <p class="hint wide" id="hamlib-status"></p>
         </div>
       </div>
       <div class="settings-page" id="set-audio" role="tabpanel" hidden>

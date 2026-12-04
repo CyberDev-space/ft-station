@@ -221,6 +221,21 @@ dialog#settings-dialog { width: min(860px, 95vw); }
 .radios { grid-column: 1 / -1; display: flex; gap: 6px 16px; flex-wrap: wrap; }
 .radios.column { flex-direction: column; }
 .radios label { display: flex; align-items: center; gap: 6px; }
+/* A name and a row of buttons or fields after it, in the tab's columns. */
+:is(.group, .loose) > .row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.row > .radios { grid-column: auto; }
+.row label { display: flex; align-items: center; gap: 6px; }
+/* What cannot be changed with this transceiver, dimmed: a field and its name, a group's title. */
+#settings-form label:has(> select:disabled), #settings-form .row:has(:disabled) > span:first-child,
+#settings-form .off > .legend { opacity: 0.5; }
+#hamlib-status { grid-column: 2; margin: 0; }
+#hamlib-status.warning { color: #ffcf66; }
+/* WSJT-X's "Test CAT": green when the transceiver answers, red when it does not. */
+#settings-form button:disabled { opacity: 0.5; cursor: default; }
+#test-error { align-self: center; color: #ff8a80; }
+#test-cat.ok { background: #1d5a33; border-color: var(--rx); }
+#test-cat.failed { background: #6a1f1b; border-color: var(--tx); }
+#test-ptt[aria-pressed=true] { background: #6a1f1b; border-color: var(--tx); }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 /* WSJT-X's list of decode highlighting: a box and a name in the item's colours on each line. */
 .highlighting { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }

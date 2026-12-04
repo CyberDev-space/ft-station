@@ -23,12 +23,13 @@ use mfsk_core::encoder::{TxAudio, encode};
 
 use crate::api::*;
 use crate::decoder::{self, Decoder, Job};
+use crate::hamlib::{self, Hamlib};
 use crate::pskreporter;
 use crate::qrz::Qrz;
 use crate::rig::RigThread;
 use crate::rx::{Assembler, Look, Spectrum, Timing};
 use crate::save::{self, Recording, Saver};
-use crate::settings::{self, RigKind, SavePeriods, Settings, Split};
+use crate::settings::{self, PttMethod, RigKind, SavePeriods, Settings, Split};
 use crate::site::{self, SiteServer};
 use crate::time::{now_ms, now_s};
 use crate::wsjtx_udp;
@@ -170,7 +171,9 @@ enum Input {
     },
     AudioError(String),
     Decoder(decoder::Output),
-    Rig(RigStatus),
+    /// A transceiver thread's state, with the number of the thread: one that has been replaced
+    /// may still have told something.
+    Rig(u64, RigStatus),
     Udp(wsjtx_udp::Incoming),
     Site(usize),
     Qrz(QrzAnswer),
@@ -314,6 +317,13 @@ struct State {
     tune: Option<TuneRun>,
     rig: Option<RigThread>,
     rig_status: RigStatus,
+    /// The transceiver thread now running, counted from the program's start.
+    rig_number: u64,
+    /// WSJT-X's "Test CAT": settings not kept yet, the transceiver runs with in place of the
+    /// settings' own.
+    rig_test: Option<settings::Rig>,
+    /// The Hamlib library, once loaded, and where from.
+    hamlib: Option<(String, Arc<Hamlib>)>,
     udp: Option<Udp>,
     next_heartbeat: f64,
     psk: Option<Psk>,
@@ -529,6 +539,9 @@ impl State {
             tune: None,
             rig: None,
             rig_status: RigStatus::default(),
+            rig_number: 0,
+            rig_test: None,
+            hamlib: None,
             udp: None,
             next_heartbeat: 0.0,
             psk: None,
@@ -769,7 +782,8 @@ impl State {
             Input::Level { .. } => {}
             Input::AudioError(e) => self.notice(Level::Error, format!("sound: {e}")),
             Input::Decoder(out) => self.decoded(out),
-            Input::Rig(status) => self.rig_changed(status),
+            Input::Rig(n, status) if n == self.rig_number => self.rig_changed(status),
+            Input::Rig(..) => {}
             Input::Udp(m) => self.udp_request(m),
             Input::Site(clients) => {
                 self.site_status.clients = clients;
@@ -794,12 +808,37 @@ impl State {
 
     fn command(&mut self, c: EngineCommand) {
         match c {
-            EngineCommand::Settings(s) => self.apply_settings(*s),
+            EngineCommand::Settings(s) => {
+                // The operator's settings end WSJT-X's "Test CAT": the transceiver is theirs
+                // again, started afresh if they did not change it.
+                let tested = self.rig_test.take().is_some();
+                let same_rig = s.rig == self.settings.rig;
+                self.apply_settings(*s);
+                if tested && same_rig {
+                    self.start_rig();
+                }
+            }
             EngineCommand::QrzPassword(p) => {
                 self.qrz_password = p;
                 self.save();
                 self.qrz
                     .credentials(&self.settings.qrz_user, &self.qrz_password);
+            }
+            EngineCommand::ListRigs => self.list_rigs(),
+            EngineCommand::TestCat(rig) => {
+                // `None` with no test running changes nothing.
+                if rig.is_some() || self.rig_test.is_some() {
+                    self.rig_test = rig.map(|r| *r);
+                    self.start_rig();
+                }
+            }
+            // Not over the PTT of a transmission or of Tune: those end by their own way.
+            EngineCommand::TestPtt(on) => {
+                if !self.keyed()
+                    && let Some(rig) = &self.rig
+                {
+                    rig.ptt(on);
+                }
             }
             EngineCommand::ListDevices => {
                 #[cfg(feature = "audio")]
@@ -1022,6 +1061,9 @@ impl State {
         }
         if old.rig != s.rig {
             self.start_rig();
+        }
+        if old.rig.hamlib != s.rig.hamlib {
+            self.list_rigs();
         }
         if old.udp != s.udp {
             self.start_udp();
@@ -1680,6 +1722,7 @@ impl State {
             rig_information: match s.rig.kind {
                 RigKind::None => "No CAT control".into(),
                 RigKind::Rigctld => "Hamlib rigctld".into(),
+                RigKind::Hamlib => s.rig.model_name.clone(),
             },
         };
         let (tx, rx) = mpsc::channel();
@@ -2256,17 +2299,70 @@ impl State {
 
     // ---- the network and the transceiver ----
 
+    /// The transceiver of the settings, or of WSJT-X's "Test CAT", started afresh: the old one
+    /// has its PTT released and is gone first.
     fn start_rig(&mut self) {
         self.rig = None;
+        self.rig_number += 1;
         self.rig_status = RigStatus::default();
+        self.events.send(EngineEvent::Rig(RigStatus::default()));
         self.split_sent = None;
+        let settings = self
+            .rig_test
+            .clone()
+            .unwrap_or_else(|| self.settings.rig.clone());
+        let hamlib = if settings.kind == RigKind::Hamlib
+            || matches!(settings.ptt, PttMethod::Dtr | PttMethod::Rts)
+        {
+            self.hamlib(&settings.hamlib)
+        } else {
+            Err(String::new())
+        };
         let tx = self.inputs.clone();
+        let number = self.rig_number;
         // The transceiver's frequency becomes the dial's, not the other way round: it may have
         // been tuned while the program was off.
-        self.rig = RigThread::start(&self.settings.rig, move |s| {
-            let _ = tx.send(Input::Rig(s));
+        self.rig = RigThread::start(&settings, hamlib, move |s| {
+            let _ = tx.send(Input::Rig(number, s));
         });
         self.update_split();
+    }
+
+    /// The Hamlib library at `path`, loaded once; one that could not be is tried again the
+    /// next time.
+    fn hamlib(&mut self, path: &str) -> Result<Arc<Hamlib>, String> {
+        if let Some((loaded, h)) = &self.hamlib
+            && loaded == path
+        {
+            return Ok(h.clone());
+        }
+        let h = Hamlib::load(path)?;
+        self.hamlib = Some((path.to_string(), h.clone()));
+        Ok(h)
+    }
+
+    /// What WSJT-X's "Radio" settings list: Hamlib's transceivers and the serial ports.
+    fn list_rigs(&mut self) {
+        let mut rigs = Rigs {
+            serial_ports: hamlib::serial_ports(),
+            ..Rigs::default()
+        };
+        let path = self.settings.rig.hamlib.clone();
+        match self.hamlib(&path) {
+            Ok(h) => {
+                rigs.hamlib = h.version().to_string();
+                rigs.library = h.path().display().to_string();
+                rigs.models = h.models();
+            }
+            Err(e) => {
+                rigs.hamlib_error = Some(e);
+                rigs.library = match path.trim() {
+                    "" => hamlib::default_library(),
+                    given => given.to_string(),
+                };
+            }
+        }
+        self.events.send(EngineEvent::Rigs(rigs));
     }
 
     fn rig_changed(&mut self, status: RigStatus) {
@@ -3558,6 +3654,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let rig = settings::Rig {
             kind: RigKind::Rigctld,
             port,
+            ptt: PttMethod::Cat,
             ..state.settings.rig.clone()
         };
         state.command(EngineCommand::Settings(Box::new(Settings {
@@ -3601,6 +3698,57 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             ]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Rig:" and "Port:" lists: Hamlib's transceivers by name, or why there are
+    /// none; the serial ports either way.
+    #[test]
+    fn the_transceivers_hamlib_knows_are_listed() {
+        let rigs = |path: &str| {
+            let s = Settings {
+                rig: settings::Rig {
+                    hamlib: path.into(),
+                    ..settings::Rig::default()
+                },
+                ..Settings::default()
+            };
+            let (mut state, ev_rx, dir) = ur3pki("engine-rigs", s);
+            state.command(EngineCommand::ListRigs);
+            let _ = fs::remove_dir_all(&dir);
+            ev_rx
+                .try_iter()
+                .find_map(|e| match e {
+                    EngineEvent::Rigs(r) => Some(r),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let none = rigs("/nowhere/libhamlib.so.4");
+        assert!(none.models.is_empty() && none.hamlib.is_empty());
+        assert_eq!(none.library, "/nowhere/libhamlib.so.4");
+        let error = none.hamlib_error.unwrap();
+        assert!(error.contains("/nowhere/libhamlib.so.4"), "{error}");
+        let path = std::env::var("FTS_HAMLIB").unwrap_or_default();
+        let Some(loaded) = crate::hamlib::tests::hamlib() else {
+            return;
+        };
+        let rigs = rigs(&path);
+        assert!(rigs.hamlib.starts_with("Hamlib"), "{}", rigs.hamlib);
+        assert_eq!(rigs.hamlib_error, None);
+        // The file given, or the system's when none is.
+        assert_eq!(rigs.library, loaded.path().display().to_string());
+        let names: Vec<&str> = rigs.models.iter().map(|m| m.name.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_by_key(|n| n.to_lowercase());
+        assert_eq!(names, sorted, "by name, as WSJT-X lists them");
+        assert!(!names.contains(&"Hamlib NET rigctl") && !names.contains(&"Hamlib Dummy"));
+        let ts480 = rigs
+            .models
+            .iter()
+            .find(|m| m.name == "Kenwood TS-480")
+            .unwrap();
+        assert_eq!(ts480.port, CatPort::Serial);
+        assert!(ts480.cat_ptt);
     }
 
     /// WSJT-X halts the transmission when CAT fails (`handle_transceiver_failure`), and "Enable

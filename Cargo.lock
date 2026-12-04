@@ -1491,6 +1491,7 @@ dependencies = [
  "fts-core",
  "fts-decode",
  "hound",
+ "libloading",
  "mfsk-core",
  "rustfft",
  "serde",

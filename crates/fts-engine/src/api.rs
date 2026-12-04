@@ -13,7 +13,7 @@ pub use fts_core::highlight::Colours;
 pub use fts_core::marks::Marks;
 pub use fts_core::qso::{Automation, Tx};
 
-use crate::settings::{Settings, Waterfall};
+use crate::settings::{Rig, Settings, Waterfall};
 
 /// What an interface asks of the engine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,6 +25,16 @@ pub enum EngineCommand {
     QrzPassword(String),
     /// Which sound devices there are: answered with [`EngineEvent::Devices`].
     ListDevices,
+    /// Which transceivers Hamlib knows and which serial ports there are, for WSJT-X's "Rig:" and
+    /// "Port:" lists: answered with [`EngineEvent::Rigs`].
+    ListRigs,
+    /// WSJT-X's "Test CAT": the transceiver run with these settings, not kept yet, in place of
+    /// the settings' own; how it goes comes as [`EngineEvent::Rig`]. `None` puts the settings'
+    /// own back, as closing WSJT-X's settings does; new settings end the test too.
+    TestCat(Option<Box<Rig>>),
+    /// WSJT-X's "Test PTT": PTT on or off, with nothing to transmit. "Halt Tx", Stop and the end
+    /// of the test release it.
+    TestPtt(bool),
     /// Listen to the sound card, or stop listening ("Monitor").
     Monitor(bool),
     /// Decode recordings instead of the sound card, one period a file, WSJT-X's "Save all" files.
@@ -138,6 +148,8 @@ pub enum EngineEvent {
     Settings(Settings),
     /// The sound devices there are.
     Devices(Devices),
+    /// The transceivers Hamlib knows, and the serial ports there are.
+    Rigs(Rigs),
     /// Where the sound now comes from: the "Monitor" button.
     Listening(Listening),
     /// A period was heard to its decoding moment, or transmitted in and so not decoded.
@@ -187,6 +199,47 @@ pub enum EngineEvent {
 pub struct Devices {
     pub inputs: Vec<Device>,
     pub outputs: Vec<Device>,
+}
+
+/// What WSJT-X's "Radio" settings list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rigs {
+    /// The Hamlib library, "Hamlib 4.6.5 …", or why it could not be loaded.
+    pub hamlib: String,
+    pub hamlib_error: Option<String>,
+    /// The file loaded, or the one looked for: what an empty "Hamlib library" means.
+    pub library: String,
+    /// Hamlib's transceivers by name, but "Hamlib NET rigctl", which the program speaks to
+    /// itself, and the "Dummy" models, the first of which is "None".
+    pub models: Vec<RigModel>,
+    pub serial_ports: Vec<String>,
+}
+
+/// A transceiver Hamlib knows, with what WSJT-X's settings need of it
+/// (`TransceiverFactory::Capabilities`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RigModel {
+    /// Hamlib's `rig_model_t`.
+    pub model: u32,
+    /// Maker and model, "Kenwood TS-480".
+    pub name: String,
+    /// How it is reached: what WSJT-X's CAT "Port:" asks for.
+    pub port: CatPort,
+    /// It keys PTT by CAT: WSJT-X's "CAT" PTT method.
+    pub cat_ptt: bool,
+    /// Its CAT PTT keys the data input or the microphone: WSJT-X's "Transmit Audio Source".
+    pub mic_data: bool,
+}
+
+/// How a transceiver is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatPort {
+    None,
+    Serial,
+    /// `host:port`.
+    Network,
+    Usb,
 }
 
 /// Where the sound comes from.

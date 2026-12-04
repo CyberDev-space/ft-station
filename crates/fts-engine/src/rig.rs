@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The transceiver: frequency, mode and PTT, through Hamlib's `rigctld` over TCP, never through
-//! a linked Hamlib (rule 9).
+//! The transceiver: frequency, mode and PTT, through Hamlib, which the program does not
+//! rewrite (rule 9): its `rigctld` over TCP, spoken to by the program itself, or
+//! the library, loaded while the program runs ([`crate::hamlib`]).
 //!
 //! `rigctld` takes one command a line and answers each: a value a line for a query, `RPRT 0` for
 //! a command done, `RPRT -n` for an error.
+//!
+//! PTT is WSJT-X's "PTT Method": VOX keys nothing; CAT is the transceiver's command; DTR and RTS
+//! are lines of a serial port, which Hamlib keys. With no CAT ("None") Hamlib's "Dummy" keys
+//! them, and the dial stays what the operator says, as in WSJT-X.
 //!
 //! Split is WSJT-X's (`TransceiverBase::set`, `HamlibTransceiver::do_tx_frequency`,
 //! `EmulateSplitTransceiver`): "Rig" has the second VFO on the Tx dial, set again before each
@@ -13,12 +18,14 @@
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::api::RigStatus;
-use crate::settings::{Rig, RigKind, RigMode, Split};
+use crate::hamlib::{Hamlib, HamlibRig};
+use crate::settings::{AudioSource, PttMethod, Rig, RigKind, RigMode, Split};
 
 /// What the engine needs of a transceiver.
 pub trait RigController: Send {
@@ -33,9 +40,10 @@ pub trait RigController: Send {
     fn set_split(&mut self, tx: Option<u64>, mode: Option<&str>) -> io::Result<()>;
 }
 
-/// `RPRT -n`: the transceiver did not do what it was told, over a connection that is fine.
+/// `RPRT -n`, or a soft error of the Hamlib library: the transceiver did not do what it was
+/// told, over a connection that is fine.
 #[derive(Debug)]
-struct Refused(String);
+pub(crate) struct Refused(pub(crate) String);
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -45,13 +53,16 @@ impl fmt::Display for Refused {
 
 impl std::error::Error for Refused {}
 
-fn refused(e: &io::Error) -> bool {
+pub(crate) fn refused(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|e| e.is::<Refused>())
 }
 
 /// A `rigctld` on the network.
 pub struct Rigctld {
     reader: BufReader<TcpStream>,
+    /// The command for PTT on: `T 1`, `T 3` for the data input; none when the transceiver's VOX
+    /// keys it.
+    ptt_on: Option<&'static str>,
 }
 
 impl Rigctld {
@@ -65,6 +76,7 @@ impl Rigctld {
         stream.set_nodelay(true)?;
         Ok(Rigctld {
             reader: BufReader::new(stream),
+            ptt_on: Some("T 1"),
         })
     }
 
@@ -110,7 +122,10 @@ impl RigController for Rigctld {
     }
 
     fn ptt(&mut self, on: bool) -> io::Result<()> {
-        self.command(if on { "T 1" } else { "T 0" }).map(|_| ())
+        match self.ptt_on {
+            None => Ok(()),
+            Some(command) => self.command(if on { command } else { "T 0" }).map(|_| ()),
+        }
     }
 
     fn set_split(&mut self, tx: Option<u64>, mode: Option<&str>) -> io::Result<()> {
@@ -127,6 +142,31 @@ impl RigController for Rigctld {
             None => self.command("S 0 VFOA").map(|_| ()),
         }
     }
+}
+
+/// The transceiver of the settings, connected: `rigctld` spoken to by the program, or the
+/// library's, which keys DTR and RTS too (WSJT-X's "Hamlib NET rigctl" is a model of the
+/// library).
+fn connect(
+    settings: &Rig,
+    hamlib: &Result<Arc<Hamlib>, String>,
+    timeout: Duration,
+) -> Result<Box<dyn RigController>, String> {
+    let serial_ptt = matches!(settings.ptt, PttMethod::Dtr | PttMethod::Rts);
+    if settings.kind == RigKind::Rigctld && !serial_ptt {
+        let mut r = Rigctld::connect(&settings.host, settings.port, timeout)
+            .map_err(|e| format!("rigctld {}:{}: {e}", settings.host, settings.port))?;
+        r.ptt_on = match (settings.ptt, settings.audio_source) {
+            (PttMethod::Cat, AudioSource::Rear) => Some("T 3"),
+            (PttMethod::Cat, AudioSource::Front) => Some("T 1"),
+            _ => None,
+        };
+        return Ok(Box::new(r));
+    }
+    let hamlib = hamlib.clone()?;
+    HamlibRig::open(hamlib, settings)
+        .map(|r| Box::new(r) as Box<dyn RigController>)
+        .map_err(|e| e.to_string())
 }
 
 pub fn hamlib_mode(mode: RigMode) -> Option<&'static str> {
@@ -152,16 +192,21 @@ pub struct RigThread {
 }
 
 impl RigThread {
-    /// `None` when the settings say there is no CAT.
-    pub fn start(settings: &Rig, on_status: impl Fn(RigStatus) + Send + 'static) -> Option<Self> {
-        if settings.kind == RigKind::None {
+    /// `None` when the settings say there is no CAT and the transceiver's VOX keys it. `hamlib`
+    /// is the library, or why there is none, for the settings that need it.
+    pub fn start(
+        settings: &Rig,
+        hamlib: Result<Arc<Hamlib>, String>,
+        on_status: impl Fn(RigStatus) + Send + 'static,
+    ) -> Option<Self> {
+        if settings.kind == RigKind::None && !settings.keys_ptt() {
             return None;
         }
         let settings = settings.clone();
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("rig".into())
-            .spawn(move || run(settings, rx, on_status))
+            .spawn(move || run(settings, hamlib, rx, on_status))
             .expect("a thread for the transceiver");
         Some(RigThread {
             requests: Some(tx),
@@ -200,10 +245,17 @@ impl Drop for RigThread {
     }
 }
 
-fn run(settings: Rig, requests: mpsc::Receiver<Request>, on_status: impl Fn(RigStatus)) {
+fn run(
+    settings: Rig,
+    hamlib: Result<Arc<Hamlib>, String>,
+    requests: mpsc::Receiver<Request>,
+    on_status: impl Fn(RigStatus),
+) {
     let timeout = Duration::from_secs(2);
     let poll = Duration::from_millis(settings.poll_ms.max(100));
-    let mut rig: Option<Rigctld> = None;
+    // No CAT: Hamlib's "Dummy" keys PTT, and the dial is the operator's.
+    let ptt_only = settings.kind == RigKind::None;
+    let mut rig: Option<Box<dyn RigController>> = None;
     let mut status = RigStatus::default();
     let mut split = SplitState {
         mode: settings.split,
@@ -226,12 +278,14 @@ fn run(settings: Rig, requests: mpsc::Receiver<Request>, on_status: impl Fn(RigS
     let mut last = None;
     loop {
         if rig.is_none() && Instant::now() >= next_connect {
-            match Rigctld::connect(&settings.host, settings.port, timeout) {
+            match connect(&settings, &hamlib, timeout) {
                 Ok(mut r) => {
                     if std::mem::take(&mut unkey) {
-                        let _ = split.key(&mut r, false, &mut status);
+                        let _ = split.key(&mut *r, false, &mut status);
                     }
-                    if let Some(mode) = hamlib_mode(settings.mode) {
+                    if let Some(mode) = hamlib_mode(settings.mode)
+                        && !ptt_only
+                    {
                         let _ = r.set_mode(mode);
                     }
                     status.connected = true;
@@ -241,8 +295,7 @@ fn run(settings: Rig, requests: mpsc::Receiver<Request>, on_status: impl Fn(RigS
                 }
                 Err(e) => {
                     status.connected = false;
-                    status.error =
-                        Some(format!("rigctld {}:{}: {e}", settings.host, settings.port));
+                    status.error = Some(e);
                     next_connect = Instant::now() + Duration::from_secs(5);
                 }
             }
@@ -260,7 +313,13 @@ fn run(settings: Rig, requests: mpsc::Receiver<Request>, on_status: impl Fn(RigS
         };
         let asked = request.is_some();
         let result = match (&mut rig, request) {
-            (Some(r), Some(Request::Ptt(on))) => split.key(r, on, &mut status),
+            (Some(r), Some(Request::Ptt(on))) => split.key(&mut **r, on, &mut status),
+            // The "Dummy" has no dial to keep.
+            (Some(_), Some(Request::Frequency(_))) if ptt_only => Ok(()),
+            (Some(_), None) if ptt_only => {
+                next_poll = Instant::now() + poll;
+                Ok(())
+            }
             // The VFO is on the Tx dial for "Fake It": the new dial is for after the transmission.
             (Some(_), Some(Request::Frequency(hz))) if split.faking => {
                 status.dial_hz = hz;
@@ -269,7 +328,7 @@ fn run(settings: Rig, requests: mpsc::Receiver<Request>, on_status: impl Fn(RigS
             (Some(r), Some(Request::Frequency(hz))) => {
                 r.set_frequency(hz).map(|_| status.dial_hz = hz)
             }
-            (Some(r), Some(Request::Split(tx))) => split.set(r, tx, &mut status),
+            (Some(r), Some(Request::Split(tx))) => split.set(&mut **r, tx, &mut status),
             // Transmitting with split, the transceiver may read out the Tx VFO: the dial stays.
             (Some(_), None) if status.ptt && status.split => {
                 next_poll = Instant::now() + poll;
@@ -284,7 +343,15 @@ fn run(settings: Rig, requests: mpsc::Receiver<Request>, on_status: impl Fn(RigS
                 Ok(())
             }
             (None, Some(Request::Ptt(true))) => {
-                status.error = Some("PTT: no connection to rigctld".into());
+                let error = status
+                    .error
+                    .take()
+                    .unwrap_or_else(|| "no connection".into());
+                status.error = Some(if error.starts_with("PTT: ") {
+                    error
+                } else {
+                    format!("PTT: {error}")
+                });
                 Ok(())
             }
             (None, _) => {
@@ -312,8 +379,8 @@ fn run(settings: Rig, requests: mpsc::Receiver<Request>, on_status: impl Fn(RigS
     // PTT off, the VFO back from the Tx dial, split off: WSJT-X takes the transceiver out of split
     // when monitoring stops (`Configuration::sync_transceiver`).
     if let Some(r) = &mut rig {
-        let _ = split.key(r, false, &mut status);
-        let _ = split.set(r, None, &mut status);
+        let _ = split.key(&mut **r, false, &mut status);
+        let _ = split.set(&mut **r, None, &mut status);
     }
 }
 
@@ -334,7 +401,7 @@ impl SplitState {
     /// WSJT-X shows it.
     fn set(
         &mut self,
-        r: &mut impl RigController,
+        r: &mut dyn RigController,
         tx: Option<u64>,
         status: &mut RigStatus,
     ) -> io::Result<()> {
@@ -356,7 +423,7 @@ impl SplitState {
     /// If split cannot be set, PTT stays off.
     fn key(
         &mut self,
-        r: &mut impl RigController,
+        r: &mut dyn RigController,
         on: bool,
         status: &mut RigStatus,
     ) -> io::Result<()> {
@@ -436,12 +503,21 @@ pub(crate) mod tests {
             kind: RigKind::Rigctld,
             host: "127.0.0.1".into(),
             port,
+            ptt: PttMethod::Cat,
             poll_ms: 100,
             mode: RigMode::Data,
             split,
+            ..Rig::default()
         };
+        start(&settings, Err("no Hamlib in this test".into()))
+    }
+
+    fn start(
+        settings: &Rig,
+        hamlib: Result<Arc<Hamlib>, String>,
+    ) -> (RigThread, mpsc::Receiver<RigStatus>) {
         let (tx, rx) = mpsc::channel();
-        let rig = RigThread::start(&settings, move |s| {
+        let rig = RigThread::start(settings, hamlib, move |s| {
             let _ = tx.send(s);
         })
         .unwrap();
@@ -591,6 +667,39 @@ pub(crate) mod tests {
                 "T 0"
             ]
         );
+    }
+
+    /// With no CAT Hamlib's "Dummy" keys PTT and nothing more: the dial stays the operator's,
+    /// neither read from the "Dummy" nor sent to it.
+    #[test]
+    fn with_no_cat_the_dummy_only_keys_ptt() {
+        let Some(hamlib) = crate::hamlib::tests::hamlib() else {
+            return;
+        };
+        // "None" keys DTR or RTS through it; its own PTT here, as a serial line needs a port.
+        let settings = Rig {
+            ptt: PttMethod::Cat,
+            poll_ms: 100,
+            ..Rig::default()
+        };
+        let (tx, rx) = mpsc::channel();
+        let (requests, r) = mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            run(settings, Ok(hamlib), r, move |s| {
+                let _ = tx.send(s);
+            })
+        });
+        wait_for(&rx, |s| s.connected);
+        requests.send(Request::Frequency(14_074_000)).unwrap();
+        requests.send(Request::Ptt(true)).unwrap();
+        wait_for(&rx, |s| s.ptt);
+        requests.send(Request::Ptt(false)).unwrap();
+        wait_for(&rx, |s| !s.ptt);
+        // Some polls' worth.
+        std::thread::sleep(Duration::from_millis(350));
+        drop(requests);
+        thread.join().unwrap();
+        assert!(rx.try_iter().all(|s| s.dial_hz == 0));
     }
 
     /// A transceiver that writes down what it is told.
