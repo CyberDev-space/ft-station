@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The ADIF log: what was worked before, and the record of a new QSO.
+//!
+//! Records are written the way WSJT-X 3.0.2 writes them (`logbook/logbook.cpp`,
+//! `LogBook::QSOToADIF`), so that a log kept here reads in WSJT-X, in loggers and on
+//! uahamaward.com as one of WSJT-X's does. Reading follows WSJT-X's `logbook/WorkedBefore.cpp`:
+//! an optional header up to `<EOH>`, then records up to `<EOR>`, and FT4, which ADIF files as a
+//! submode of MFSK, under its own name. Nothing here touches a file: the engine reads and appends.
+
+use std::collections::HashSet;
+use std::fmt::Write as _;
+
+use crate::Mode;
+use crate::cty::Cty;
+use crate::grid::Grid;
+
+/// One record of an ADIF file: its fields in the order they came, names in lower case.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Record {
+    fields: Vec<(String, String)>,
+}
+
+impl Record {
+    /// The value of the field `name` (any case), if the record has it.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The band, in lower case: the `BAND` field, or the band of `FREQ` when there is none.
+    pub fn band(&self) -> Option<String> {
+        match self.get("band").map(str::trim).filter(|b| !b.is_empty()) {
+            Some(b) => Some(b.to_ascii_lowercase()),
+            None => {
+                let mhz: f64 = self.get("freq")?.trim().parse().ok()?;
+                band_of((mhz * 1e6).round() as u64).map(str::to_string)
+            }
+        }
+    }
+
+    /// The mode, in upper case, with FT4 and the other submodes of MFSK under their own names.
+    pub fn mode(&self) -> Option<String> {
+        let mode = self
+            .get("mode")
+            .map(str::trim)
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        let submode = self
+            .get("submode")
+            .map(str::trim)
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        let mode = if (mode.is_empty() || mode == "MFSK") && !submode.is_empty() {
+            submode
+        } else {
+            mode
+        };
+        (!mode.is_empty()).then_some(mode)
+    }
+}
+
+/// The records of an ADIF file. A header is whatever comes before `<EOH>` when the text does not
+/// start with a field. A field whose length cannot be read is passed over, and so is anything
+/// after the last `<EOR>`.
+pub fn parse(text: &str) -> Vec<Record> {
+    let chars: Vec<char> = text.chars().collect();
+    let lower = |c: &[char]| c.iter().collect::<String>().to_ascii_lowercase();
+    let mut i = 0;
+    if chars.iter().find(|c| !c.is_whitespace()) != Some(&'<') {
+        match find_tag(&chars, "<eoh>") {
+            Some(at) => i = at + 5,
+            None => return Vec::new(),
+        }
+    }
+    let mut records = Vec::new();
+    let mut record = Record::default();
+    while let Some(open) = chars[i..].iter().position(|&c| c == '<').map(|p| p + i) {
+        let Some(close) = chars[open..]
+            .iter()
+            .position(|&c| c == '>')
+            .map(|p| p + open)
+        else {
+            break;
+        };
+        let tag = lower(&chars[open + 1..close]);
+        i = close + 1;
+        if tag == "eor" {
+            if !record.fields.is_empty() {
+                records.push(std::mem::take(&mut record));
+            }
+            continue;
+        }
+        let mut parts = tag.split(':');
+        let (Some(name), Some(Ok(len))) = (
+            parts.next(),
+            parts.next().map(|l| l.trim().parse::<usize>()),
+        ) else {
+            continue;
+        };
+        let end = (i + len).min(chars.len());
+        let value: String = chars[i..end].iter().collect();
+        i = end;
+        record.fields.push((name.trim().to_string(), value));
+    }
+    records
+}
+
+fn find_tag(chars: &[char], tag: &str) -> Option<usize> {
+    let tag: Vec<char> = tag.chars().collect();
+    chars
+        .windows(tag.len())
+        .position(|w| w.iter().zip(&tag).all(|(a, b)| a.eq_ignore_ascii_case(b)))
+}
+
+/// The ADIF band (`20m`) of a frequency, by the ranges of the ADIF 3.1 band list from 2190 m to
+/// 23 cm.
+pub fn band_of(hz: u64) -> Option<&'static str> {
+    const BANDS: [(&str, u64, u64); 20] = [
+        ("2190m", 135_700, 137_800),
+        ("630m", 472_000, 479_000),
+        ("560m", 501_000, 504_000),
+        ("160m", 1_800_000, 2_000_000),
+        ("80m", 3_500_000, 4_000_000),
+        ("60m", 5_060_000, 5_450_000),
+        ("40m", 7_000_000, 7_300_000),
+        ("30m", 10_100_000, 10_150_000),
+        ("20m", 14_000_000, 14_350_000),
+        ("17m", 18_068_000, 18_168_000),
+        ("15m", 21_000_000, 21_450_000),
+        ("12m", 24_890_000, 24_990_000),
+        ("10m", 28_000_000, 29_700_000),
+        ("8m", 40_000_000, 45_000_000),
+        ("6m", 50_000_000, 54_000_000),
+        ("4m", 70_000_000, 71_000_000),
+        ("2m", 144_000_000, 148_000_000),
+        ("1.25m", 222_000_000, 225_000_000),
+        ("70cm", 420_000_000, 450_000_000),
+        ("23cm", 1_240_000_000, 1_300_000_000),
+    ];
+    BANDS
+        .iter()
+        .find(|(_, lo, hi)| (*lo..=*hi).contains(&hz))
+        .map(|(name, _, _)| *name)
+}
+
+/// A moment in UTC, to the second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UtcTime {
+    pub year: i32,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+impl UtcTime {
+    /// The moment `seconds` after 1970-01-01 00:00:00 UTC.
+    pub fn from_unix(seconds: i64) -> Self {
+        let days = seconds.div_euclid(86_400);
+        let of_day = seconds.rem_euclid(86_400);
+        // Howard Hinnant's `civil_from_days`.
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+        let year = (yoe + era * 400 + i64::from(month <= 2)) as i32;
+        UtcTime {
+            year,
+            month,
+            day,
+            hour: (of_day / 3600) as u8,
+            minute: (of_day % 3600 / 60) as u8,
+            second: (of_day % 60) as u8,
+        }
+    }
+
+    /// `YYYYMMDD`, as ADIF has a date.
+    pub fn adif_date(&self) -> String {
+        format!("{:04}{:02}{:02}", self.year, self.month, self.day)
+    }
+
+    /// `HHMMSS`, as ADIF has a time.
+    pub fn adif_time(&self) -> String {
+        format!("{:02}{:02}{:02}", self.hour, self.minute, self.second)
+    }
+}
+
+/// A finished QSO, as it goes into the log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Qso {
+    pub call: String,
+    /// The square the station sent, if it sent one.
+    pub grid: Option<Grid>,
+    pub mode: Mode,
+    /// The reports as sent and as received: `-10`, `+05`.
+    pub rst_sent: String,
+    pub rst_rcvd: String,
+    /// When the QSO started and when it ended.
+    pub start: UtcTime,
+    pub end: UtcTime,
+    /// The frequency transmitted on: the dial plus the audio offset, as WSJT-X logs it.
+    pub freq_hz: u64,
+    pub my_call: String,
+    pub my_grid: Option<Grid>,
+}
+
+impl Qso {
+    /// The ADIF band of the QSO.
+    pub fn band(&self) -> Option<&'static str> {
+        band_of(self.freq_hz)
+    }
+
+    /// The record, one line ending with `<eor>`, field for field as WSJT-X writes it.
+    pub fn to_adif(&self) -> String {
+        let mut t = String::new();
+        let mut field = |name: &str, value: &str| {
+            if !t.is_empty() {
+                t.push(' ');
+            }
+            let _ = write!(t, "<{name}:{}>{value}", value.chars().count());
+        };
+        field("call", &self.call);
+        field(
+            "gridsquare",
+            &self.grid.map(|g| g.to_string()).unwrap_or_default(),
+        );
+        match self.mode.adif() {
+            (mode, None) => field("mode", mode),
+            (mode, Some(submode)) => {
+                field("mode", mode);
+                field("submode", submode);
+            }
+        }
+        field("rst_sent", &self.rst_sent);
+        field("rst_rcvd", &self.rst_rcvd);
+        field("qso_date", &self.start.adif_date());
+        field("time_on", &self.start.adif_time());
+        field("qso_date_off", &self.end.adif_date());
+        field("time_off", &self.end.adif_time());
+        field("band", self.band().unwrap_or(""));
+        field("freq", &format!("{:.6}", self.freq_hz as f64 / 1e6));
+        field("station_callsign", &self.my_call);
+        if let Some(grid) = self.my_grid {
+            field("my_gridsquare", &grid.to_string());
+        }
+        t.push_str(" <eor>");
+        t
+    }
+}
+
+/// The header of a new log file.
+pub fn header() -> String {
+    "ft-station ADIF log\n<adif_ver:5>3.1.4 <programid:10>ft-station <eoh>\n".to_string()
+}
+
+/// What was worked before, by band and mode: callsigns, DXCC entities and squares.
+#[derive(Clone, Debug, Default)]
+pub struct Worked {
+    calls: HashSet<(String, String, String)>,
+    entities: HashSet<(String, String, String)>,
+    squares: HashSet<(String, String, String)>,
+}
+
+impl Worked {
+    /// Everything in the log `text`, the entities by `cty`. A record without a callsign, a band or
+    /// a mode is passed over, as WSJT-X passes over one without a callsign.
+    pub fn from_log(text: &str, cty: &Cty) -> Self {
+        let mut worked = Worked::default();
+        for r in parse(text) {
+            if let (Some(call), Some(band), Some(mode)) = (r.get("call"), r.band(), r.mode()) {
+                let grid = r
+                    .get("gridsquare")
+                    .and_then(|g| Grid::parse(g.get(..4).unwrap_or(g)));
+                worked.add(call, grid, &band, &mode, cty);
+            }
+        }
+        worked
+    }
+
+    /// Add a QSO with `call` on `band` (`20m`) in `mode` (`FT8`).
+    pub fn add(&mut self, call: &str, grid: Option<Grid>, band: &str, mode: &str, cty: &Cty) {
+        let call = call.trim().to_ascii_uppercase();
+        let key = |what: String| (what, band.to_ascii_lowercase(), mode.to_ascii_uppercase());
+        if let Some(place) = cty.lookup(&call) {
+            self.entities
+                .insert(key(place.entity.primary_prefix.clone()));
+        }
+        if let Some(grid) = grid {
+            self.squares.insert(key(grid.square().to_string()));
+        }
+        self.calls.insert(key(call));
+    }
+
+    /// Add a QSO just logged.
+    pub fn add_qso(&mut self, qso: &Qso, cty: &Cty) {
+        if let Some(band) = qso.band() {
+            self.add(&qso.call, qso.grid, band, qso.mode.name(), cty);
+        }
+    }
+
+    pub fn call(&self, call: &str, band: &str, mode: &str) -> bool {
+        self.calls.contains(&(
+            call.trim().to_ascii_uppercase(),
+            band.to_ascii_lowercase(),
+            mode.to_ascii_uppercase(),
+        ))
+    }
+
+    /// Whether the DXCC entity of primary prefix `entity` was worked.
+    pub fn entity(&self, entity: &str, band: &str, mode: &str) -> bool {
+        self.entities.contains(&(
+            entity.to_string(),
+            band.to_ascii_lowercase(),
+            mode.to_ascii_uppercase(),
+        ))
+    }
+
+    pub fn square(&self, grid: Grid, band: &str, mode: &str) -> bool {
+        self.squares.contains(&(
+            grid.square().to_string(),
+            band.to_ascii_lowercase(),
+            mode.to_ascii_uppercase(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cty::tests::EXCERPT;
+
+    /// Two records as WSJT-X 3.0.2 writes them, after a header of another program.
+    const LOG: &str = "\
+Exported by some logger
+<adif_ver:5>3.1.4 <EOH>
+<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <rst_sent:3>-10 <rst_rcvd:3>-12 <qso_date:8>20261203 <time_on:6>072115 <qso_date_off:8>20261203 <time_off:6>072245 <band:3>20m <freq:9>14.075512 <station_callsign:6>UR3PKI <my_gridsquare:4>KN29 <eor>
+<call:6>JA1XYZ <gridsquare:4>PM95 <mode:4>MFSK <submode:3>FT4 <rst_sent:3>+02 <rst_rcvd:3>-05 <qso_date:8>20261203 <time_on:6>091500 <qso_date_off:8>20261203 <time_off:6>091530 <freq:9>14.081200 <station_callsign:6>UR3PKI <EOR>
+<call:3>bad";
+
+    #[test]
+    fn records_read_with_their_fields() {
+        let records = parse(LOG);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].get("CALL"), Some("K1ABC"));
+        assert_eq!(records[0].get("time_on"), Some("072115"));
+        assert_eq!(records[0].band().as_deref(), Some("20m"));
+        assert_eq!(records[0].mode().as_deref(), Some("FT8"));
+        // No BAND field: the band of the frequency. FT4 under its own name.
+        assert_eq!(records[1].band().as_deref(), Some("20m"));
+        assert_eq!(records[1].mode().as_deref(), Some("FT4"));
+    }
+
+    #[test]
+    fn a_log_without_a_header_reads_too() {
+        let records = parse("<call:5>K1ABC <band:3>20m <mode:3>FT8 <eor>\n");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].get("call"), Some("K1ABC"));
+        // A header that never ends holds no records.
+        assert!(parse("Just text, no header end").is_empty());
+    }
+
+    #[test]
+    fn a_value_is_as_long_as_its_field_says() {
+        let r = &parse("<comment:7:S>ab<c>de <call:5>K1ABC<eor>")[0];
+        assert_eq!(r.get("comment"), Some("ab<c>de"));
+        assert_eq!(r.get("call"), Some("K1ABC"));
+        let r = &parse("<name:4>Νίκος <call:5>K1ABC<eor>")[0];
+        assert_eq!(r.get("name"), Some("Νίκο"));
+    }
+
+    #[test]
+    fn what_was_worked_is_known_by_band_and_mode() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let worked = Worked::from_log(LOG, &cty);
+        assert!(worked.call("K1ABC", "20m", "FT8"));
+        assert!(worked.call("k1abc", "20M", "ft8"));
+        assert!(!worked.call("K1ABC", "40m", "FT8"));
+        assert!(!worked.call("K1ABC", "20m", "FT4"));
+        assert!(worked.entity("K", "20m", "FT8"));
+        assert!(worked.entity("JA", "20m", "FT4"));
+        assert!(!worked.entity("JA", "20m", "FT8"));
+        assert!(worked.square(Grid::parse("FN42").unwrap(), "20m", "FT8"));
+        assert!(worked.square(Grid::parse("FN42xx").unwrap(), "20m", "FT8"));
+        assert!(!worked.square(Grid::parse("FN43").unwrap(), "20m", "FT8"));
+    }
+
+    fn qso() -> Qso {
+        Qso {
+            call: "K1ABC".into(),
+            grid: Grid::parse("FN42"),
+            mode: Mode::Ft8,
+            rst_sent: "-10".into(),
+            rst_rcvd: "-12".into(),
+            start: UtcTime::from_unix(1_796_282_475),
+            end: UtcTime::from_unix(1_796_282_565),
+            freq_hz: 14_075_512,
+            my_call: "UR3PKI".into(),
+            my_grid: Grid::parse("KN29"),
+        }
+    }
+
+    #[test]
+    fn a_qso_is_written_as_wsjtx_writes_it() {
+        assert_eq!(
+            qso().to_adif(),
+            "<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <rst_sent:3>-10 <rst_rcvd:3>-12 \
+             <qso_date:8>20261203 <time_on:6>072115 <qso_date_off:8>20261203 <time_off:6>072245 \
+             <band:3>20m <freq:9>14.075512 <station_callsign:6>UR3PKI <my_gridsquare:4>KN29 <eor>"
+        );
+        let ft4 = Qso {
+            mode: Mode::Ft4,
+            grid: None,
+            ..qso()
+        };
+        assert!(
+            ft4.to_adif()
+                .contains("<gridsquare:0> <mode:4>MFSK <submode:3>FT4 ")
+        );
+    }
+
+    #[test]
+    fn a_written_qso_reads_back() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let text = header() + &qso().to_adif() + "\n";
+        let worked = Worked::from_log(&text, &cty);
+        assert!(worked.call("K1ABC", "20m", "FT8"));
+        let mut more = Worked::default();
+        more.add_qso(&qso(), &cty);
+        assert!(more.entity("K", "20m", "FT8"));
+    }
+
+    #[test]
+    fn unix_time_turns_into_a_date() {
+        let t = UtcTime::from_unix(0);
+        assert_eq!((t.year, t.month, t.day, t.hour), (1970, 1, 1, 0));
+        let t = UtcTime::from_unix(1_796_282_475);
+        assert_eq!(
+            (t.adif_date(), t.adif_time()),
+            ("20261203".into(), "072115".into())
+        );
+        // 2024 was a leap year.
+        let t = UtcTime::from_unix(1_709_164_800);
+        assert_eq!(t.adif_date(), "20240229");
+    }
+}

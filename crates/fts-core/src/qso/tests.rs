@@ -1,0 +1,815 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Scenarios: stations on a common band, each with its own automaton, log and filter. What one
+//! transmits the others decode in the same period (unless they transmit too), packed and
+//! unpacked by `mfsk-core` as on the air.
+
+use std::ops::Range;
+
+use super::*;
+use crate::Mode;
+use crate::adif::Worked;
+use crate::cty::Cty;
+use crate::cty::tests::EXCERPT;
+use crate::filter::{CountryFilter, FilterMode};
+use crate::marks::Marker;
+use crate::message::tests::over_the_air;
+
+struct Station {
+    machine: QsoStateMachine,
+    worked: Worked,
+    filter: CountryFilter,
+    log: Vec<Contact>,
+    halts: usize,
+    /// The signal of everyone else here, dB.
+    hears_at: i32,
+}
+
+impl Station {
+    fn new(call: &str, grid: &str, automation: Automation, hears_at: i32) -> Self {
+        let mut settings = Settings::new(call, Grid::parse(grid));
+        settings.automation = automation;
+        Station {
+            machine: QsoStateMachine::new(settings),
+            worked: Worked::default(),
+            filter: CountryFilter::default(),
+            log: Vec::new(),
+            halts: 0,
+            hears_at,
+        }
+    }
+
+    fn call(&self) -> &str {
+        &self.machine.settings().my_call
+    }
+
+    fn operator(&mut self, command: Command) {
+        let actions = self.machine.handle(Event::Operator(command));
+        self.take(actions, None);
+    }
+
+    /// Carry out the actions; the text to transmit, if one is among them.
+    fn take(&mut self, actions: Vec<Action>, cty: Option<&Cty>) -> Option<String> {
+        let mut text = None;
+        for action in actions {
+            match action {
+                Action::Transmit { text: t, .. } => text = Some(t),
+                Action::Halt => self.halts += 1,
+                Action::Log(contact) => {
+                    if let Some(cty) = cty {
+                        self.worked
+                            .add(&contact.call, contact.grid, "20m", "FT8", cty);
+                    }
+                    self.log.push(contact);
+                }
+            }
+        }
+        text
+    }
+}
+
+struct Air {
+    cty: Cty,
+    stations: Vec<Station>,
+    /// What went out: period, sender, text.
+    said: Vec<(u64, String, String)>,
+}
+
+impl Air {
+    fn new(stations: Vec<Station>) -> Self {
+        Air {
+            cty: Cty::parse(EXCERPT).unwrap(),
+            stations,
+            said: Vec::new(),
+        }
+    }
+
+    /// Play `periods`. `lost(period, sender, receiver)` keeps a transmission from a receiver.
+    fn run(&mut self, periods: Range<u64>, lost: impl Fn(u64, &str, &str) -> bool) {
+        for period in periods {
+            let mut sent = Vec::new();
+            for s in &mut self.stations {
+                let actions = s.machine.handle(Event::Slot { period });
+                sent.push(s.take(actions, Some(&self.cty)));
+            }
+            let calls: Vec<String> = self.stations.iter().map(|s| s.call().to_string()).collect();
+            for (call, text) in calls.iter().zip(&sent) {
+                if let Some(text) = text {
+                    self.said.push((period, call.clone(), text.clone()));
+                }
+            }
+            for (i, s) in self.stations.iter_mut().enumerate() {
+                if sent[i].is_some() {
+                    continue;
+                }
+                let marker = Marker {
+                    cty: &self.cty,
+                    worked: &s.worked,
+                    filter: &s.filter,
+                    my_call: &s.machine.settings().my_call,
+                    my_grid: s.machine.settings().my_grid,
+                    band: "20m",
+                    mode: Mode::Ft8,
+                };
+                let mut heard = Vec::new();
+                for (j, text) in sent.iter().enumerate() {
+                    let Some(text) = text else { continue };
+                    if j == i || lost(period, &calls[j], &calls[i]) {
+                        continue;
+                    }
+                    let message = over_the_air(text).unwrap_or_else(|| panic!("{text}"));
+                    let marks = marker.marks(&message);
+                    heard.push(Heard {
+                        message,
+                        snr: s.hears_at,
+                        marks,
+                    });
+                }
+                let actions = s.machine.handle(Event::Decodes { period, heard });
+                s.take(actions, Some(&self.cty));
+            }
+        }
+    }
+
+    fn said_from(&self, from: u64) -> Vec<(u64, &str, &str)> {
+        self.said
+            .iter()
+            .filter(|(p, _, _)| *p >= from)
+            .map(|(p, c, t)| (*p, c.as_str(), t.as_str()))
+            .collect()
+    }
+}
+
+fn no_loss(_: u64, _: &str, _: &str) -> bool {
+    false
+}
+
+fn contact(call: &str, grid: &str, sent: &str, rcvd: &str, first: u64, last: u64) -> Contact {
+    Contact {
+        call: call.into(),
+        grid: Grid::parse(grid),
+        rst_sent: sent.into(),
+        rst_rcvd: rcvd.into(),
+        first,
+        last,
+    }
+}
+
+/// UR3PKI calling CQ in the even periods and K1ABC calling whoever calls CQ; both allowed to
+/// transmit.
+fn cq_and_caller() -> Air {
+    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCq, -12);
+    let mut b = Station::new("K1ABC", "FN42", Automation::AutoCall, -15);
+    a.operator(Command::EnableTx);
+    b.operator(Command::EnableTx);
+    Air::new(vec![a, b])
+}
+
+const QSO: [(u64, &str, &str); 7] = [
+    (0, "UR3PKI", "CQ UR3PKI KN29"),
+    (1, "K1ABC", "UR3PKI K1ABC FN42"),
+    (2, "UR3PKI", "K1ABC UR3PKI -12"),
+    (3, "K1ABC", "UR3PKI K1ABC R-15"),
+    (4, "UR3PKI", "K1ABC UR3PKI RR73"),
+    (5, "K1ABC", "UR3PKI K1ABC 73"),
+    (6, "UR3PKI", "CQ UR3PKI KN29"),
+];
+
+#[test]
+fn a_qso_runs_to_the_log_on_both_sides() {
+    let mut air = cq_and_caller();
+    air.run(0..10, no_loss);
+    // K1ABC has worked UR3PKI and does not call it again; UR3PKI goes on calling CQ.
+    let mut expected = QSO.to_vec();
+    expected.extend([(8, "UR3PKI", "CQ UR3PKI KN29")]);
+    assert_eq!(air.said_from(0), expected);
+    assert_eq!(
+        air.stations[0].log,
+        [contact("K1ABC", "FN42", "-12", "-15", 1, 4)]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 4)]
+    );
+}
+
+#[test]
+fn a_manual_qso_ends_with_the_permission_gone() {
+    let a = {
+        let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCq, -12);
+        a.operator(Command::EnableTx);
+        a
+    };
+    let b = Station::new("K1ABC", "FN42", Automation::Manual, -15);
+    let mut air = Air::new(vec![a, b]);
+    air.run(0..1, no_loss);
+    // The operator of K1ABC double-clicks the CQ and allows transmitting.
+    let cq = Heard {
+        message: over_the_air("CQ UR3PKI KN29").unwrap(),
+        snr: -15,
+        marks: Marks::default(),
+    };
+    air.stations[1].operator(Command::Call {
+        heard: cq,
+        period: 0,
+    });
+    air.stations[1].operator(Command::EnableTx);
+    air.run(1..12, no_loss);
+    let expected: Vec<_> = QSO
+        .into_iter()
+        .chain([
+            (8, "UR3PKI", "CQ UR3PKI KN29"),
+            (10, "UR3PKI", "CQ UR3PKI KN29"),
+        ])
+        .collect();
+    assert_eq!(air.said_from(0), expected);
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 4)]
+    );
+    let b = &air.stations[1].machine;
+    assert!(!b.tx_enabled());
+    assert_eq!(b.next(), Tx::Tx6);
+    assert!(b.partner().is_none());
+}
+
+#[test]
+fn a_lost_rr73_is_sent_again() {
+    let mut air = cq_and_caller();
+    air.run(0..9, |period, from, _| period == 4 && from == "UR3PKI");
+    assert_eq!(
+        air.said_from(0),
+        [
+            (0, "UR3PKI", "CQ UR3PKI KN29"),
+            (1, "K1ABC", "UR3PKI K1ABC FN42"),
+            (2, "UR3PKI", "K1ABC UR3PKI -12"),
+            (3, "K1ABC", "UR3PKI K1ABC R-15"),
+            (4, "UR3PKI", "K1ABC UR3PKI RR73"),
+            (5, "K1ABC", "UR3PKI K1ABC R-15"),
+            (6, "UR3PKI", "K1ABC UR3PKI RR73"),
+            (7, "K1ABC", "UR3PKI K1ABC 73"),
+            (8, "UR3PKI", "CQ UR3PKI KN29"),
+        ]
+    );
+    // Each side logs once.
+    assert_eq!(
+        air.stations[0].log,
+        [contact("K1ABC", "FN42", "-12", "-15", 1, 4)]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 6)]
+    );
+}
+
+#[test]
+fn a_lost_report_is_sent_again() {
+    let mut air = cq_and_caller();
+    air.run(0..9, |period, from, _| period == 3 && from == "K1ABC");
+    assert_eq!(
+        air.said_from(3),
+        [
+            (3, "K1ABC", "UR3PKI K1ABC R-15"),
+            (4, "UR3PKI", "K1ABC UR3PKI -12"),
+            (5, "K1ABC", "UR3PKI K1ABC R-15"),
+            (6, "UR3PKI", "K1ABC UR3PKI RR73"),
+            (7, "K1ABC", "UR3PKI K1ABC 73"),
+            (8, "UR3PKI", "CQ UR3PKI KN29"),
+        ]
+    );
+    assert_eq!(
+        air.stations[0].log,
+        [contact("K1ABC", "FN42", "-12", "-15", 1, 6)]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 6)]
+    );
+}
+
+#[test]
+fn the_rr73_goes_again_after_the_cq_has_resumed() {
+    // UR3PKI hears nothing back for its RR73 and calls CQ; then K1ABC's R-report gets through.
+    let mut air = cq_and_caller();
+    air.run(0..11, |period, from, _| {
+        (period == 4 && from == "UR3PKI") || (period == 5 && from == "K1ABC")
+    });
+    assert_eq!(
+        air.said_from(4),
+        [
+            (4, "UR3PKI", "K1ABC UR3PKI RR73"),
+            (5, "K1ABC", "UR3PKI K1ABC R-15"),
+            (6, "UR3PKI", "CQ UR3PKI KN29"),
+            (7, "K1ABC", "UR3PKI K1ABC R-15"),
+            (8, "UR3PKI", "K1ABC UR3PKI RR73"),
+            (9, "K1ABC", "UR3PKI K1ABC 73"),
+            (10, "UR3PKI", "CQ UR3PKI KN29"),
+        ]
+    );
+    assert_eq!(air.stations[0].log.len(), 1);
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 8)]
+    );
+}
+
+#[test]
+fn a_station_that_never_hears_us_is_called_four_times() {
+    let mut air = cq_and_caller();
+    air.run(0..16, |_, from, _| from == "K1ABC");
+    let calls: Vec<u64> = air
+        .said_from(0)
+        .into_iter()
+        .filter(|(_, from, _)| *from == "K1ABC")
+        .map(|(period, _, text)| {
+            assert_eq!(text, "UR3PKI K1ABC FN42");
+            period
+        })
+        .collect();
+    assert_eq!(calls, [1, 3, 5, 7]);
+    let cqs = air
+        .said_from(0)
+        .iter()
+        .filter(|(_, from, _)| *from == "UR3PKI")
+        .count();
+    assert_eq!(cqs, 8);
+    assert!(air.stations.iter().all(|s| s.log.is_empty()));
+    // Auto-call left the station and goes on listening.
+    let b = &air.stations[1].machine;
+    assert!(b.tx_enabled() && b.partner().is_none());
+}
+
+#[test]
+fn a_hidden_station_calling_the_cq_gets_no_answer() {
+    let mut air = cq_and_caller();
+    air.stations[0].filter = CountryFilter::new(FilterMode::Hide, ["K"]);
+    air.run(0..10, no_loss);
+    // A call with a square, then, after a double-click on the CQ, a bare report.
+    let cq = Heard {
+        message: over_the_air("CQ UR3PKI KN29").unwrap(),
+        snr: -15,
+        marks: Marks::default(),
+    };
+    air.stations[1].operator(Command::Call {
+        heard: cq,
+        period: 10,
+    });
+    air.stations[1].operator(Command::Select(Tx::Tx2));
+    air.run(10..16, no_loss);
+    let said = air.said_from(0);
+    assert!(said.iter().any(|(_, _, text)| *text == "UR3PKI K1ABC FN42"));
+    assert!(said.iter().any(|(_, _, text)| *text == "UR3PKI K1ABC -15"));
+    for (_, from, text) in &said {
+        if *from == "UR3PKI" {
+            assert_eq!(*text, "CQ UR3PKI KN29");
+        }
+    }
+    assert!(air.stations.iter().all(|s| s.log.is_empty()));
+}
+
+#[test]
+fn a_hidden_station_just_worked_gets_its_qso_finished_and_no_new_one() {
+    // wsjt-z/.uaham/CHANGELOG.md: the partner shortcut answered a filtered station that came
+    // back with a bare report while the CQ went on.
+    let mut air = cq_and_caller();
+    air.run(0..7, no_loss);
+    air.stations[0].filter = CountryFilter::new(FilterMode::Hide, ["K"]);
+    let cq = Heard {
+        message: over_the_air("CQ UR3PKI KN29").unwrap(),
+        snr: -15,
+        marks: Marks::default(),
+    };
+    // K1ABC asks for the RR73 again: that QSO is finished.
+    air.stations[1].operator(Command::Call {
+        heard: cq.clone(),
+        period: 6,
+    });
+    air.stations[1].operator(Command::Select(Tx::Tx3));
+    air.stations[1].operator(Command::EnableTx);
+    air.run(7..8, no_loss);
+    air.stations[1].operator(Command::Stop);
+    air.run(8..10, no_loss);
+    // Then it starts over with a bare report: a new QSO, and the filter hides it.
+    air.stations[1].operator(Command::Call {
+        heard: cq,
+        period: 10,
+    });
+    air.stations[1].operator(Command::Select(Tx::Tx2));
+    air.stations[1].operator(Command::EnableTx);
+    air.run(10..16, no_loss);
+    let said = air.said_from(7);
+    assert_eq!(
+        said[..2],
+        [
+            (7, "K1ABC", "UR3PKI K1ABC R-15"),
+            (8, "UR3PKI", "K1ABC UR3PKI RR73")
+        ]
+    );
+    for (period, from, text) in &said[2..] {
+        if *from == "UR3PKI" {
+            assert_eq!(*text, "CQ UR3PKI KN29", "{period}");
+        }
+    }
+    assert!(said.contains(&(11, "K1ABC", "UR3PKI K1ABC -15")));
+    assert_eq!(air.stations[0].log.len(), 1);
+}
+
+#[test]
+fn the_operator_stops_in_the_middle_of_a_qso() {
+    let mut air = cq_and_caller();
+    air.run(0..3, no_loss);
+    air.stations[0].operator(Command::Stop);
+    assert_eq!(air.stations[0].halts, 1);
+    air.run(3..9, no_loss);
+    assert_eq!(
+        air.said_from(3),
+        [
+            (3, "K1ABC", "UR3PKI K1ABC R-15"),
+            (5, "K1ABC", "UR3PKI K1ABC R-15"),
+            (7, "K1ABC", "UR3PKI K1ABC R-15"),
+        ]
+    );
+    assert!(air.stations.iter().all(|s| s.log.is_empty()));
+    // Nothing but the operator gives the permission back: not the station calling, not a mode.
+    air.stations[0].operator(Command::Automation(Automation::AutoCq));
+    air.stations[0].operator(Command::TxFirst(true));
+    air.run(9..10, no_loss);
+    assert!(!air.stations[0].machine.tx_enabled());
+    // The QSO is still there to be taken up again.
+    air.stations[0].operator(Command::EnableTx);
+    air.run(10..13, no_loss);
+    assert_eq!(
+        air.said_from(9),
+        [
+            (9, "K1ABC", "UR3PKI K1ABC R-15"),
+            (10, "UR3PKI", "K1ABC UR3PKI RR73"),
+            (11, "K1ABC", "UR3PKI K1ABC 73"),
+            (12, "UR3PKI", "CQ UR3PKI KN29"),
+        ]
+    );
+    assert_eq!(
+        air.stations[0].log,
+        [contact("K1ABC", "FN42", "-12", "-15", 1, 10)]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 10)]
+    );
+}
+
+#[test]
+fn nothing_goes_out_until_the_operator_allows_it() {
+    let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+    settings.automation = Automation::AutoCq;
+    let mut m = QsoStateMachine::new(settings);
+    let caller = Heard {
+        message: over_the_air("UR3PKI K1ABC FN42").unwrap(),
+        snr: -10,
+        marks: Marks::default(),
+    };
+    assert!(m.handle(Event::Slot { period: 0 }).is_empty());
+    m.handle(Event::Decodes {
+        period: 1,
+        heard: vec![caller],
+    });
+    m.handle(Event::Operator(Command::Automation(Automation::AutoCq)));
+    assert!(m.handle(Event::Slot { period: 2 }).is_empty());
+    assert!(!m.tx_enabled());
+    m.handle(Event::Operator(Command::EnableTx));
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [Action::Transmit {
+            period: 4,
+            text: "CQ UR3PKI KN29".into()
+        }]
+    );
+    assert_eq!(m.handle(Event::Operator(Command::Stop)), [Action::Halt]);
+    assert!(m.handle(Event::Slot { period: 6 }).is_empty());
+}
+
+/// The station auto-call calls when these CQs are heard.
+fn called(heard: Vec<Heard>) -> String {
+    let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+    settings.automation = Automation::AutoCall;
+    let mut m = QsoStateMachine::new(settings);
+    m.handle(Event::Operator(Command::EnableTx));
+    m.handle(Event::Decodes { period: 0, heard });
+    match &m.handle(Event::Slot { period: 1 })[..] {
+        [Action::Transmit { text, .. }] => text.split(' ').next().unwrap().to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn cq(call: &str, snr: i32, marks: Marks) -> Heard {
+    Heard {
+        message: over_the_air(&format!("CQ {call}")).unwrap(),
+        snr,
+        marks,
+    }
+}
+
+#[test]
+fn auto_call_goes_by_country_square_distance_signal() {
+    let new_entity = Marks {
+        new_entity: true,
+        ..Marks::default()
+    };
+    let new_square = Marks {
+        new_square: true,
+        km: Some(15_000.0),
+        ..Marks::default()
+    };
+    let far = Marks {
+        km: Some(9_000.0),
+        ..Marks::default()
+    };
+    let near = Marks {
+        km: Some(500.0),
+        ..Marks::default()
+    };
+    assert_eq!(
+        called(vec![
+            cq("K1ABC", 10, new_square.clone()),
+            cq("JA1XYZ", -20, new_entity.clone())
+        ]),
+        "JA1XYZ"
+    );
+    assert_eq!(
+        called(vec![
+            cq("K1ABC", 10, far.clone()),
+            cq("W1AW", -20, new_square)
+        ]),
+        "W1AW"
+    );
+    assert_eq!(
+        called(vec![
+            cq("K1ABC", 10, near.clone()),
+            cq("W1AW", -20, far.clone())
+        ]),
+        "W1AW"
+    );
+    assert_eq!(
+        called(vec![
+            cq("K1ABC", -20, near.clone()),
+            cq("W1AW", 10, near.clone())
+        ]),
+        "W1AW"
+    );
+    // Of equals, the first decoded.
+    assert_eq!(
+        called(vec![
+            cq("K1ABC", 0, near.clone()),
+            cq("W1AW", 0, near.clone())
+        ]),
+        "K1ABC"
+    );
+    // Hidden, worked, a CQ for others: never called, however good.
+    for skip in [
+        Marks {
+            hidden: true,
+            ..new_entity.clone()
+        },
+        Marks {
+            worked: true,
+            ..new_entity.clone()
+        },
+        Marks {
+            cq_elsewhere: true,
+            ..new_entity.clone()
+        },
+    ] {
+        assert_eq!(
+            called(vec![cq("JA1XYZ", 10, skip), cq("W1AW", -20, near.clone())]),
+            "W1AW"
+        );
+    }
+    // A station calling us comes before every CQ.
+    let caller = Heard {
+        message: over_the_air("UR3PKI W1AW FN31").unwrap(),
+        snr: -20,
+        marks: near,
+    };
+    assert_eq!(called(vec![cq("JA1XYZ", 10, new_entity), caller]), "W1AW");
+}
+
+#[test]
+fn a_called_station_that_answers_another_is_left() {
+    let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+    settings.automation = Automation::AutoCall;
+    let mut m = QsoStateMachine::new(settings);
+    m.handle(Event::Operator(Command::EnableTx));
+    m.handle(Event::Decodes {
+        period: 0,
+        heard: vec![cq("K1ABC", -10, Marks::default())],
+    });
+    assert_eq!(
+        m.handle(Event::Slot { period: 1 }),
+        [Action::Transmit {
+            period: 1,
+            text: "K1ABC UR3PKI KN29".into()
+        }]
+    );
+    m.handle(Event::Decodes {
+        period: 2,
+        heard: vec![Heard {
+            message: over_the_air("DL1ABC K1ABC -05").unwrap(),
+            snr: -10,
+            marks: Marks::default(),
+        }],
+    });
+    assert!(m.handle(Event::Slot { period: 3 }).is_empty());
+    assert!(m.partner().is_none());
+}
+
+#[test]
+fn a_caller_that_skips_tx1_gets_the_roger_at_once() {
+    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCq, -12);
+    a.operator(Command::EnableTx);
+    let mut air = Air::new(vec![
+        a,
+        Station::new("K1ABC", "FN42", Automation::Manual, -15),
+    ]);
+    air.run(0..1, no_loss);
+    let cq = Heard {
+        message: over_the_air("CQ UR3PKI KN29").unwrap(),
+        snr: -15,
+        marks: Marks::default(),
+    };
+    air.stations[1].operator(Command::Call {
+        heard: cq,
+        period: 0,
+    });
+    air.stations[1].operator(Command::Select(Tx::Tx2));
+    air.stations[1].operator(Command::EnableTx);
+    air.run(1..8, no_loss);
+    assert_eq!(
+        air.said_from(0),
+        [
+            (0, "UR3PKI", "CQ UR3PKI KN29"),
+            (1, "K1ABC", "UR3PKI K1ABC -15"),
+            (2, "UR3PKI", "K1ABC UR3PKI R-12"),
+            (3, "K1ABC", "UR3PKI K1ABC RR73"),
+            (4, "UR3PKI", "K1ABC UR3PKI 73"),
+            (6, "UR3PKI", "CQ UR3PKI KN29"),
+        ]
+    );
+    assert_eq!(
+        air.stations[0].log,
+        [contact("K1ABC", "", "-12", "-15", 1, 3)]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 3)]
+    );
+    assert!(!air.stations[1].machine.tx_enabled());
+}
+
+#[test]
+fn a_reply_the_background_wave_finds_moves_the_qso_on() {
+    let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+    settings.automation = Automation::AutoCq;
+    let mut m = QsoStateMachine::new(settings);
+    m.handle(Event::Operator(Command::EnableTx));
+    let heard = |text: &str| Heard {
+        message: over_the_air(text).unwrap(),
+        snr: -12,
+        marks: Marks::default(),
+    };
+    let sent = |actions: Vec<Action>| -> Vec<String> {
+        actions
+            .into_iter()
+            .map(|a| match a {
+                Action::Transmit { text, .. } => text,
+                Action::Log(c) => format!("log {}", c.call),
+                Action::Halt => "halt".into(),
+            })
+            .collect()
+    };
+    assert_eq!(
+        sent(m.handle(Event::Slot { period: 0 })),
+        ["CQ UR3PKI KN29"]
+    );
+    m.handle(Event::Decodes {
+        period: 1,
+        heard: vec![heard("UR3PKI K1ABC FN42")],
+    });
+    assert_eq!(
+        sent(m.handle(Event::Slot { period: 2 })),
+        ["K1ABC UR3PKI -12"]
+    );
+    // The fast wave misses the R-report: the report goes again.
+    m.handle(Event::Decodes {
+        period: 3,
+        heard: vec![],
+    });
+    assert_eq!(
+        sent(m.handle(Event::Slot { period: 4 })),
+        ["K1ABC UR3PKI -12"]
+    );
+    // The background wave finds it while the report is on the air; the next period is silent.
+    assert!(
+        m.handle(Event::Decodes {
+            period: 3,
+            heard: vec![heard("UR3PKI K1ABC R-15")],
+        })
+        .is_empty()
+    );
+    m.handle(Event::Decodes {
+        period: 5,
+        heard: vec![],
+    });
+    assert_eq!(
+        sent(m.handle(Event::Slot { period: 6 })),
+        ["K1ABC UR3PKI RR73", "log K1ABC"]
+    );
+}
+
+#[test]
+fn a_station_left_at_the_limit_is_not_answered_again_by_itself() {
+    let mut air = cq_and_caller();
+    // K1ABC calls on and on; UR3PKI's reports never reach it.
+    let b = &mut air.stations[1];
+    let settings = Settings {
+        limits: Limits {
+            calls: 20,
+            repeats: 6,
+        },
+        ..b.machine.settings().clone()
+    };
+    b.machine = QsoStateMachine::new(settings);
+    b.operator(Command::EnableTx);
+    air.run(0..18, |period, from, _| period >= 2 && from == "UR3PKI");
+    let from_a: Vec<(u64, &str)> = air
+        .said_from(0)
+        .into_iter()
+        .filter(|(_, from, _)| *from == "UR3PKI")
+        .map(|(period, _, text)| (period, text))
+        .collect();
+    let report = "K1ABC UR3PKI -12";
+    let cq = "CQ UR3PKI KN29";
+    assert_eq!(
+        from_a,
+        [
+            (0, cq),
+            (2, report),
+            (4, report),
+            (6, report),
+            (8, report),
+            (10, report),
+            (12, report),
+            (14, cq),
+            (16, cq),
+        ]
+    );
+    // The operator can still pick it.
+    let call = Heard {
+        message: over_the_air("UR3PKI K1ABC FN42").unwrap(),
+        snr: -12,
+        marks: Marks::default(),
+    };
+    air.stations[0].operator(Command::Call {
+        heard: call,
+        period: 17,
+    });
+    air.run(18..19, no_loss);
+    assert_eq!(air.said_from(18), [(18, "UR3PKI", report)]);
+}
+
+#[test]
+fn whatever_is_lost_the_two_logs_never_disagree() {
+    let mut outcomes = [0; 3];
+    for seed in 1..=200u64 {
+        let mut air = cq_and_caller();
+        let rate = seed % 5 + 1; // a tenth to a half of the transmissions lost
+        let lost = |period: u64, from: &str, _: &str| {
+            let mut x = seed ^ (period << 8) ^ from.len() as u64;
+            x = x
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (x >> 33) % 10 < rate
+        };
+        air.run(0..40, lost);
+        let (a, b) = (&air.stations[0].log, &air.stations[1].log);
+        assert!(a.len() <= 1 && b.len() <= 1, "seed {seed}: {a:?} {b:?}");
+        // K1ABC logs on UR3PKI's RR73, which UR3PKI logs as it sends.
+        assert!(b.is_empty() || !a.is_empty(), "seed {seed}");
+        if let ([a], [b]) = (&a[..], &b[..]) {
+            assert_eq!(
+                (&a.rst_sent, &a.rst_rcvd),
+                (&b.rst_rcvd, &b.rst_sent),
+                "seed {seed}"
+            );
+        }
+        outcomes[a.len() + b.len()] += 1;
+        // Nothing but the six messages and the CQ went out.
+        for (_, from, text) in air.said_from(0) {
+            let known = if from == "UR3PKI" {
+                ["CQ UR3PKI KN29", "K1ABC UR3PKI -12", "K1ABC UR3PKI RR73"].contains(&text)
+            } else {
+                ["UR3PKI K1ABC FN42", "UR3PKI K1ABC R-15", "UR3PKI K1ABC 73"].contains(&text)
+            };
+            assert!(known, "seed {seed}: {from} {text}");
+        }
+    }
+    // No QSO, a QSO only UR3PKI logged, a QSO both logged: each happens.
+    assert!(outcomes.iter().all(|&n| n > 0), "{outcomes:?}");
+}

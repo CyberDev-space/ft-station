@@ -1,0 +1,431 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The messages of a QSO in the form the automaton reads them, and the texts it sends.
+//!
+//! `mfsk-core` unpacks a decode into its fields ([`Wsjt77Fields`]); [`Message::from_fields`] keeps
+//! the kinds a standard FT8 or FT4 QSO is made of (a CQ, a call, a report, a report with a roger,
+//! RRR, RR73 and 73) and leaves the rest (free text, contest exchanges, telemetry) to be shown and
+//! not answered. The texts the station sends are made as WSJT-X 3.0.2 makes them
+//! (`widgets/mainwindow.cpp`: `genStdMsgs`, `genCQMsg`), compound callsigns included, and a
+//! callsign is told from its prefix or suffix as `Radio.cpp` (`base_callsign`) tells it.
+
+use mfsk_core::msg::wsjt77::{Wsjt77Fields, is_standard_callsign};
+
+use crate::grid::Grid;
+
+/// A hash the decoder could not resolve, as `mfsk-core` writes it. It names no station.
+pub const UNRESOLVED: &str = "<...>";
+
+/// What a message says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Message {
+    /// `CQ K1ABC FN42`, `CQ DX K1ABC FN42`, `QRZ K1ABC`, `CQ PJ4/K1ABC`. `to` is what follows the
+    /// CQ: `DX`, `EU`, `POTA`, a frequency to answer on (`290`); `None` for a plain CQ or a QRZ.
+    Cq {
+        from: String,
+        to: Option<String>,
+        grid: Option<Grid>,
+    },
+    /// A message from one station to another: `UR3PKI K1ABC -10`. A callsign sent as a hash is
+    /// here without its brackets; one the decoder could not resolve is [`UNRESOLVED`].
+    To {
+        to: String,
+        from: String,
+        exchange: Exchange,
+    },
+}
+
+/// What a message from one station to another carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exchange {
+    /// A call, with the square or without it: `UR3PKI K1ABC FN42`, `<UR3PKI> PJ4/K1ABC`.
+    Call(Option<Grid>),
+    /// A report: `-10`.
+    Report(i8),
+    /// A report with a roger: `R-10`.
+    RogerReport(i8),
+    Rrr,
+    Rr73,
+    SeventyThree,
+}
+
+impl Message {
+    /// The message a decode's fields carry, if it is one of a standard QSO.
+    pub fn from_fields(fields: &Wsjt77Fields) -> Option<Message> {
+        let (first, second, exchange) = match fields {
+            Wsjt77Fields::Standard {
+                call1,
+                call2,
+                exchange,
+            } => (call1.as_str(), call2.as_str(), exchange.as_str()),
+            Wsjt77Fields::Nonstandard {
+                call1,
+                call2: Some(call2),
+                exchange,
+            } => (call1.as_str(), call2.as_str(), *exchange),
+            _ => return None,
+        };
+        let from = callsign(second)?;
+        if first == "CQ" || first == "QRZ" || first.starts_with("CQ ") {
+            let grid = match exchange {
+                "" => None,
+                g => Some(Grid::parse(g)?),
+            };
+            let to = first.strip_prefix("CQ ").map(str::to_string);
+            return Some(Message::Cq { from, to, grid });
+        }
+        if first == "DE" {
+            return None;
+        }
+        let to = callsign(first).unwrap_or_else(|| UNRESOLVED.to_string());
+        let exchange = match exchange {
+            "" => Exchange::Call(None),
+            "RRR" => Exchange::Rrr,
+            "RR73" => Exchange::Rr73,
+            "73" => Exchange::SeventyThree,
+            e => match (Grid::parse(e), e.strip_prefix('R')) {
+                (Some(grid), _) => Exchange::Call(Some(grid)),
+                // `R FN42`, a contest's roger with a square: not a standard QSO.
+                (None, Some(r)) if r.starts_with(' ') => return None,
+                (None, Some(r)) => Exchange::RogerReport(r.parse().ok()?),
+                (None, None) => Exchange::Report(e.parse().ok()?),
+            },
+        };
+        Some(Message::To { to, from, exchange })
+    }
+
+    /// The station that sent the message.
+    pub fn from(&self) -> &str {
+        match self {
+            Message::Cq { from, .. } | Message::To { from, .. } => from,
+        }
+    }
+}
+
+/// A callsign field: the brackets of a resolved hash taken off, `None` for an unresolved one.
+fn callsign(field: &str) -> Option<String> {
+    if field == UNRESOLVED || field.is_empty() {
+        return None;
+    }
+    let call = field
+        .strip_prefix('<')
+        .and_then(|f| f.strip_suffix('>'))
+        .unwrap_or(field);
+    Some(call.to_string())
+}
+
+/// The callsign without the prefix or suffix a slash adds: `K1ABC` of `PJ4/K1ABC` and of `K1ABC/P`.
+/// As `Radio::base_callsign`: at the first slash the longer side wins, the right one on a tie.
+pub fn base_call(call: &str) -> &str {
+    match call.split_once('/') {
+        Some((left, right)) if right.len() >= left.len() => right,
+        Some((left, _)) => left,
+        None => call,
+    }
+}
+
+/// Whether two callsigns name one station: `PJ4/K1ABC` and `K1ABC` do.
+pub fn same_station(a: &str, b: &str) -> bool {
+    base_call(a).eq_ignore_ascii_case(base_call(b))
+}
+
+/// A report as a message carries it: `-10`, `+05`, `+00`.
+pub fn report_text(report: i8) -> String {
+    format!("{report:+03}")
+}
+
+/// The CQ, Tx6: `CQ UR3PKI KN29`. A compound callsign leaves no room for the square.
+pub fn cq_message(my_call: &str, my_grid: Option<Grid>) -> String {
+    match my_grid {
+        Some(grid) if is_standard_callsign(my_call) => format!("CQ {my_call} {}", grid.square()),
+        _ => format!("CQ {my_call}"),
+    }
+}
+
+/// The six messages of WSJT-X's "1" tab for a QSO of `my_call` with `his_call`: Tx1 the call, Tx2
+/// the report, Tx3 the report with a roger, Tx4 RR73 (RRR when `rr73` is off), Tx5 73, Tx6 the CQ.
+/// A compound callsign goes in full where the message has room for it and as a hash where it has
+/// not, as `genStdMsgs` writes them.
+pub fn standard_messages(
+    my_call: &str,
+    my_grid: Option<Grid>,
+    his_call: &str,
+    report: i8,
+    rr73: bool,
+) -> [String; 6] {
+    let (me, him) = (
+        is_standard_callsign(my_call),
+        is_standard_callsign(his_call),
+    );
+    let full = format!("{his_call} {my_call}");
+    let his_hashed = format!("<{his_call}> {my_call}");
+    let my_hashed = format!("{his_call} <{my_call}>");
+    let with_grid = |head: &str| match my_grid {
+        Some(grid) => format!("{head} {}", grid.square()),
+        None => head.to_string(),
+    };
+    let tx1 = if !him {
+        with_grid(&his_hashed)
+    } else if !me {
+        his_hashed.clone()
+    } else {
+        with_grid(&full)
+    };
+    let to_him = if !him {
+        &his_hashed
+    } else if !me {
+        &my_hashed
+    } else {
+        &full
+    };
+    let signoff = match (him, me) {
+        (true, true) => full.clone(),
+        (false, true) => my_hashed.clone(),
+        (true, false) => his_hashed.clone(),
+        (false, false) => format!("{} {}", base_call(his_call), base_call(my_call)),
+    };
+    let rpt = report_text(report);
+    [
+        tx1,
+        format!("{to_him} {rpt}"),
+        format!("{to_him} R{rpt}"),
+        format!("{signoff} {}", if rr73 { "RR73" } else { "RRR" }),
+        format!("{signoff} 73"),
+        cq_message(my_call, my_grid),
+    ]
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use mfsk_core::msg::CallsignHashTable;
+    use mfsk_core::msg::wsjt77::{Pack77Options, pack77_message, unpack77_fields};
+
+    /// A text packed as a transmitter packs it and unpacked as a receiver that knows its
+    /// callsigns unpacks it.
+    pub(crate) fn over_the_air(text: &str) -> Option<Message> {
+        let packed =
+            pack77_message(text, &Pack77Options::new()).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let mut table = CallsignHashTable::new();
+        table.learn(text);
+        Message::from_fields(&unpack77_fields(&packed.bits, &table)?)
+    }
+
+    fn to(to: &str, from: &str, exchange: Exchange) -> Option<Message> {
+        Some(Message::To {
+            to: to.into(),
+            from: from.into(),
+            exchange,
+        })
+    }
+
+    #[test]
+    fn the_messages_of_a_qso_read_as_what_they_say() {
+        let fn42 = Grid::parse("FN42");
+        assert_eq!(
+            over_the_air("CQ K1ABC FN42"),
+            Some(Message::Cq {
+                from: "K1ABC".into(),
+                to: None,
+                grid: fn42
+            })
+        );
+        assert_eq!(
+            over_the_air("CQ DX K1ABC FN42"),
+            Some(Message::Cq {
+                from: "K1ABC".into(),
+                to: Some("DX".into()),
+                grid: fn42
+            })
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC FN42"),
+            to("UR3PKI", "K1ABC", Exchange::Call(fn42))
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC -10"),
+            to("UR3PKI", "K1ABC", Exchange::Report(-10))
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC +05"),
+            to("UR3PKI", "K1ABC", Exchange::Report(5))
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC R-10"),
+            to("UR3PKI", "K1ABC", Exchange::RogerReport(-10))
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC R+00"),
+            to("UR3PKI", "K1ABC", Exchange::RogerReport(0))
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC RRR"),
+            to("UR3PKI", "K1ABC", Exchange::Rrr)
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC RR73"),
+            to("UR3PKI", "K1ABC", Exchange::Rr73)
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC 73"),
+            to("UR3PKI", "K1ABC", Exchange::SeventyThree)
+        );
+        assert_eq!(
+            over_the_air("UR3PKI K1ABC"),
+            to("UR3PKI", "K1ABC", Exchange::Call(None))
+        );
+        assert_eq!(
+            over_the_air("UR3PKI/P K1ABC FN42"),
+            to("UR3PKI/P", "K1ABC", Exchange::Call(fn42))
+        );
+        // A square in the far east of field R is a square, not a roger.
+        assert_eq!(
+            over_the_air("UR3PKI ZL1ABC RF73"),
+            to("UR3PKI", "ZL1ABC", Exchange::Call(Grid::parse("RF73")))
+        );
+        // What is not a standard QSO is not answered.
+        assert_eq!(over_the_air("TNX BOB 73 GL"), None);
+        assert_eq!(over_the_air("UR3PKI K1ABC R FN42"), None);
+    }
+
+    #[test]
+    fn compound_callsigns_come_through_as_sent() {
+        assert_eq!(
+            over_the_air("CQ PJ4/K1ABC"),
+            Some(Message::Cq {
+                from: "PJ4/K1ABC".into(),
+                to: None,
+                grid: None
+            })
+        );
+        assert_eq!(
+            over_the_air("<PJ4/K1ABC> UR3PKI"),
+            to("PJ4/K1ABC", "UR3PKI", Exchange::Call(None))
+        );
+        assert_eq!(
+            over_the_air("<PJ4/K1ABC> UR3PKI KN29"),
+            to("PJ4/K1ABC", "UR3PKI", Exchange::Call(Grid::parse("KN29")))
+        );
+        assert_eq!(
+            over_the_air("UR3PKI <PJ4/K1ABC> -10"),
+            to("UR3PKI", "PJ4/K1ABC", Exchange::Report(-10))
+        );
+        assert_eq!(
+            over_the_air("PJ4/K1ABC <UR3PKI> RR73"),
+            to("PJ4/K1ABC", "UR3PKI", Exchange::Rr73)
+        );
+        assert_eq!(
+            over_the_air("<UR3PKI> PJ4/K1ABC 73"),
+            to("UR3PKI", "PJ4/K1ABC", Exchange::SeventyThree)
+        );
+    }
+
+    #[test]
+    fn an_unresolved_hash_names_no_station() {
+        // The receiver never heard the call behind the hash.
+        let packed = pack77_message("UR3PKI <PJ4/K1ABC> -10", &Pack77Options::new()).unwrap();
+        let fields = unpack77_fields(&packed.bits, &CallsignHashTable::new()).unwrap();
+        assert_eq!(Message::from_fields(&fields), None);
+        let packed = pack77_message("<PJ4/K1ABC> UR3PKI -10", &Pack77Options::new()).unwrap();
+        let fields = unpack77_fields(&packed.bits, &CallsignHashTable::new()).unwrap();
+        assert_eq!(
+            Message::from_fields(&fields),
+            to(UNRESOLVED, "UR3PKI", Exchange::Report(-10))
+        );
+    }
+
+    #[test]
+    fn a_callsign_is_told_from_its_prefix_and_suffix() {
+        assert_eq!(base_call("K1ABC"), "K1ABC");
+        assert_eq!(base_call("PJ4/K1ABC"), "K1ABC");
+        assert_eq!(base_call("K1ABC/P"), "K1ABC");
+        assert_eq!(base_call("W1AW/KG4"), "W1AW");
+        assert_eq!(base_call("EA3/F1UGD/P"), "F1UGD/P");
+        assert!(same_station("PJ4/K1ABC", "k1abc"));
+        assert!(!same_station("K1ABC", "K1ABD"));
+        assert!(!same_station(UNRESOLVED, "K1ABC"));
+    }
+
+    #[test]
+    fn the_six_messages_are_wsjtx_s() {
+        let kn29 = Grid::parse("KN29");
+        assert_eq!(
+            standard_messages("UR3PKI", kn29, "K1ABC", -10, true),
+            [
+                "K1ABC UR3PKI KN29",
+                "K1ABC UR3PKI -10",
+                "K1ABC UR3PKI R-10",
+                "K1ABC UR3PKI RR73",
+                "K1ABC UR3PKI 73",
+                "CQ UR3PKI KN29"
+            ]
+        );
+        assert_eq!(
+            standard_messages("UR3PKI", kn29, "K1ABC", 5, false)[3],
+            "K1ABC UR3PKI RRR"
+        );
+        assert_eq!(
+            standard_messages("UR3PKI", kn29, "K1ABC", 5, false)[2],
+            "K1ABC UR3PKI R+05"
+        );
+        // Theirs compound.
+        assert_eq!(
+            standard_messages("UR3PKI", kn29, "PJ4/K1ABC", -10, true),
+            [
+                "<PJ4/K1ABC> UR3PKI KN29",
+                "<PJ4/K1ABC> UR3PKI -10",
+                "<PJ4/K1ABC> UR3PKI R-10",
+                "PJ4/K1ABC <UR3PKI> RR73",
+                "PJ4/K1ABC <UR3PKI> 73",
+                "CQ UR3PKI KN29"
+            ]
+        );
+        // Mine compound.
+        assert_eq!(
+            standard_messages("EA8/UR3PKI", kn29, "K1ABC", -10, true),
+            [
+                "<K1ABC> EA8/UR3PKI",
+                "K1ABC <EA8/UR3PKI> -10",
+                "K1ABC <EA8/UR3PKI> R-10",
+                "<K1ABC> EA8/UR3PKI RR73",
+                "<K1ABC> EA8/UR3PKI 73",
+                "CQ EA8/UR3PKI"
+            ]
+        );
+        // With no square of my own the call goes without one.
+        assert_eq!(
+            standard_messages("UR3PKI", None, "K1ABC", -10, true)[0],
+            "K1ABC UR3PKI"
+        );
+    }
+
+    #[test]
+    fn every_message_sent_reaches_the_other_side_as_meant() {
+        let kn29 = Grid::parse("KN29");
+        for (me, him) in [
+            ("UR3PKI", "K1ABC"),
+            ("UR3PKI", "PJ4/K1ABC"),
+            ("EA8/UR3PKI", "K1ABC"),
+        ] {
+            let m = standard_messages(me, kn29, him, -10, true);
+            let kinds = [
+                Exchange::Call(if me.contains('/') { None } else { kn29 }),
+                Exchange::Report(-10),
+                Exchange::RogerReport(-10),
+                Exchange::Rr73,
+                Exchange::SeventyThree,
+            ];
+            for (text, kind) in m.iter().zip(kinds) {
+                let got = over_the_air(text).unwrap_or_else(|| panic!("{text}"));
+                let Message::To { to, from, exchange } = got else {
+                    panic!("{text}")
+                };
+                assert!(same_station(&to, him) && same_station(&from, me), "{text}");
+                assert_eq!(exchange, kind, "{text}");
+            }
+            assert_eq!(
+                over_the_air(&m[5]).map(|m| m.from().to_string()),
+                Some(me.to_string())
+            );
+        }
+    }
+}

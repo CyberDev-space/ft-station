@@ -74,6 +74,9 @@ version = "0.1.0"
 [[package]]
 name = "fts-core"
 version = "0.1.0"
+dependencies = [
+ "mfsk-core",
+]
 
 [[package]]
 name = "fts-decode"
