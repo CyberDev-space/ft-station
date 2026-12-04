@@ -24,6 +24,10 @@ rustfft.workspace = true
 dirs = "7.0"
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
-cpal = { version = "0.18", optional = true }
+# `realtime`: the sound threads at real-time priority on Windows (MMCSS, the "Audio" task), as
+# WSJT-X runs its own at `TimeCriticalPriority`. The decoder keeps every core busy for most of a
+# period, and Windows' default input buffer holds some tens of milliseconds: a thread at normal
+# priority loses audio. On Linux, without D-Bus (RtKit), it does nothing.
+cpal = { version = "0.18", optional = true, features = ["realtime"] }
 # Hamlib, loaded while the program runs rather than linked: building needs no Hamlib.
 libloading = "0.8"

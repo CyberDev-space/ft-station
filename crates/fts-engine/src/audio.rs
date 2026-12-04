@@ -60,6 +60,15 @@ fn find(host: &cpal::Host, id: Option<&str>, input: bool) -> Result<cpal::Device
     }
 }
 
+/// What the operator is told of the input's trouble after its start: lost audio in plain words
+/// (WASAPI's data discontinuity, an ALSA or PipeWire overrun), the rest as cpal says it.
+fn input_trouble(e: &cpal::Error) -> String {
+    match e.kind() {
+        cpal::ErrorKind::Xrun => "some received audio was lost".into(),
+        _ => e.to_string(),
+    }
+}
+
 /// A stream kept on its own thread until dropped.
 struct Kept {
     stop: Option<mpsc::Sender<()>>,
@@ -199,7 +208,7 @@ impl Capture {
                 on_level,
             };
             let mut on_error = on_error;
-            let err = move |e: cpal::Error| on_error(e.to_string());
+            let err = move |e: cpal::Error| on_error(input_trouble(&e));
             let c = config.config();
             let stream = match config.sample_format() {
                 SampleFormat::F32 => {
@@ -395,6 +404,15 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lost input is told in plain words, the rest as cpal says it.
+    #[test]
+    fn lost_input_is_told_in_plain_words() {
+        let xrun = cpal::Error::from(cpal::ErrorKind::Xrun);
+        assert_eq!(input_trouble(&xrun), "some received audio was lost");
+        let gone = cpal::Error::from(cpal::ErrorKind::DeviceNotAvailable);
+        assert_eq!(input_trouble(&gone), gone.to_string());
+    }
 
     #[test]
     fn a_signal_starts_at_its_moment_and_a_late_one_leaves_out_what_is_past() {
