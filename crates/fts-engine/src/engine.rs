@@ -1543,6 +1543,7 @@ impl State {
                 self.qso_event(Event::Decodes {
                     period: period as u64,
                     heard,
+                    under_way: self.tx.as_ref().map(|r| r.period as u64),
                 });
                 self.hound_reply(fox);
                 self.pounce(period);
@@ -1559,11 +1560,14 @@ impl State {
                 let fox = self.fox_report(&decodes);
                 let heard = self.take(period, decodes, Wave::Background);
                 if !heard.is_empty() {
+                    // The Fox's frequency first: a late reply changes the transmission under way,
+                    // and the new message goes out where the Fox wants it.
+                    self.hound_reply(fox);
                     self.qso_event(Event::Decodes {
                         period: period as u64,
                         heard,
+                        under_way: self.tx.as_ref().map(|r| r.period as u64),
                     });
-                    self.hound_reply(fox);
                     self.pounce(period);
                 }
             }
@@ -3323,6 +3327,41 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             "on the air all along"
         );
         assert!(state.tx.as_ref().is_some_and(|r| r.on));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A reply the background wave finds while the transmission of the period after is on the air:
+    /// the QSO moves on, and the new message takes the old one's place at once, PTT held and the
+    /// interfaces told, as WSJT-X restarts it from `processMessage` (`m_restart`).
+    #[test]
+    fn a_late_reply_changes_the_transmission_on_the_air() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-late-reply", Settings::default());
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+        state.command(EngineCommand::EnableTx);
+        state.slot(period);
+        state.tick(state.timing.start_ms(period) as f64 + 100.0);
+        state.decoded(decoder::Output::Background {
+            generation: state.generation,
+            period: period - 1,
+            decode: decode("UR3PKI K1ABC -12", 1500.0, -10.0),
+        });
+        let told = ev_rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Transmit(t) => Some((t.on, t.text)),
+            _ => None,
+        });
+        assert_eq!(
+            told.collect::<Vec<_>>(),
+            [
+                (true, "K1ABC UR3PKI KN29".to_string()),
+                (true, "K1ABC UR3PKI R-10".to_string())
+            ],
+            "on the air all along"
+        );
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.period, run.on), (period, true));
+        assert_eq!(state.tx_periods.iter().filter(|&&p| p == period).count(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -283,10 +283,14 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// What the decoder found in `period`. More can come for the same period later, from the
-    /// background wave: it moves a QSO on but starts none.
+    /// background wave: it moves a QSO on but starts none. `under_way` is the period of our
+    /// transmission under way or decided on, as the engine has it: a decode that comes late and
+    /// moves the QSO on puts the next message in its place, as WSJT-X restarts a transmission
+    /// from `processMessage` (`m_restart`).
     Decodes {
         period: u64,
         heard: Vec<Heard>,
+        under_way: Option<u64>,
     },
     /// Time to decide what goes out in `period`: the engine sends it once the fast decodes of the
     /// period before are in.
@@ -625,7 +629,11 @@ impl QsoStateMachine {
     pub fn handle(&mut self, event: Event) -> Vec<Action> {
         let mut out = Vec::new();
         match event {
-            Event::Decodes { period, heard } => self.decodes(period, heard, &mut out),
+            Event::Decodes {
+                period,
+                heard,
+                under_way,
+            } => self.decodes(period, heard, under_way, &mut out),
             Event::Slot { period } => self.slot(period, &mut out),
             Event::Operator(command) => self.command(command, &mut out),
         }
@@ -834,7 +842,15 @@ impl QsoStateMachine {
             .map(|(.., exchange)| exchange)
     }
 
-    fn decodes(&mut self, period: u64, heard: Vec<Heard>, out: &mut Vec<Action>) {
+    fn decodes(
+        &mut self,
+        period: u64,
+        heard: Vec<Heard>,
+        under_way: Option<u64>,
+        out: &mut Vec<Action>,
+    ) {
+        // The partner answered in this period's decodes.
+        let mut answered = false;
         for h in &heard {
             for (to, from, exchange) in h.message.exchanges() {
                 if self.is_me(from) {
@@ -870,6 +886,7 @@ impl QsoStateMachine {
                     .is_some_and(|p| same_station(&p.call, from))
                 {
                     self.answer(exchange, h.snr, period, out);
+                    answered = true;
                 }
             }
         }
@@ -880,6 +897,21 @@ impl QsoStateMachine {
                 self.heard = heard;
                 self.heard_period = Some(period);
             }
+        }
+        // The reply came after the period after was decided on, and the transmission of it is
+        // under way: the message the QSO moved on to goes in its place, at once. WSJT-X's
+        // modulator carries on with the new tones (`m_restart`); a message to the same partner
+        // starts as the old one did, with the two callsigns, so up to the report it is the new
+        // one that goes out whole.
+        let now = period + 1;
+        if answered
+            && under_way == Some(now)
+            && self.now == Some(now)
+            && self.tx_enabled
+            && !self.pounce
+            && self.last_sent.as_ref() != Some(&self.messages()[self.next as usize])
+        {
+            self.transmit(now, out);
         }
     }
 

@@ -139,7 +139,11 @@ impl Air {
                         marks,
                     });
                 }
-                let actions = s.machine.handle(Event::Decodes { period, heard });
+                let actions = s.machine.handle(Event::Decodes {
+                    period,
+                    heard,
+                    under_way: None,
+                });
                 s.take(actions, Some(&self.cty));
             }
         }
@@ -485,6 +489,7 @@ fn nothing_goes_out_until_the_operator_allows_it() {
     m.handle(Event::Decodes {
         period: 1,
         heard: vec![caller],
+        under_way: None,
     });
     m.handle(Event::Operator(Command::Automation(Automation::AutoCq)));
     assert!(m.handle(Event::Slot { period: 2 }).is_empty());
@@ -512,7 +517,11 @@ fn called_by(priority: Priority, heard: Vec<Heard>) -> String {
     settings.priority = priority;
     let mut m = QsoStateMachine::new(settings);
     m.handle(Event::Operator(Command::EnableTx));
-    m.handle(Event::Decodes { period: 0, heard });
+    m.handle(Event::Decodes {
+        period: 0,
+        heard,
+        under_way: None,
+    });
     match &m.handle(Event::Slot { period: 1 })[..] {
         [Action::Transmit { text, .. }] => text.split(' ').next().unwrap().to_string(),
         other => format!("{other:?}"),
@@ -544,7 +553,11 @@ fn auto_call_calls_who_signed_off_with_treat_73s_as_cq() {
             snr: -10,
             marks,
         }];
-        m.handle(Event::Decodes { period: 0, heard });
+        m.handle(Event::Decodes {
+            period: 0,
+            heard,
+            under_way: None,
+        });
         m.handle(Event::Slot { period: 1 })
     };
     let calls = [Action::Transmit {
@@ -776,6 +789,7 @@ fn a_called_station_that_answers_another_is_left() {
     m.handle(Event::Decodes {
         period: 0,
         heard: vec![cq("K1ABC", -10, Marks::default())],
+        under_way: None,
     });
     assert_eq!(
         m.handle(Event::Slot { period: 1 }),
@@ -791,6 +805,7 @@ fn a_called_station_that_answers_another_is_left() {
             snr: -10,
             marks: Marks::default(),
         }],
+        under_way: None,
     });
     assert!(m.handle(Event::Slot { period: 3 }).is_empty());
     assert!(m.partner().is_none());
@@ -868,6 +883,7 @@ fn a_reply_the_background_wave_finds_moves_the_qso_on() {
     m.handle(Event::Decodes {
         period: 1,
         heard: vec![heard("UR3PKI K1ABC FN42")],
+        under_way: None,
     });
     assert_eq!(
         sent(m.handle(Event::Slot { period: 2 })),
@@ -877,6 +893,7 @@ fn a_reply_the_background_wave_finds_moves_the_qso_on() {
     m.handle(Event::Decodes {
         period: 3,
         heard: vec![],
+        under_way: None,
     });
     assert_eq!(
         sent(m.handle(Event::Slot { period: 4 })),
@@ -887,12 +904,14 @@ fn a_reply_the_background_wave_finds_moves_the_qso_on() {
         m.handle(Event::Decodes {
             period: 3,
             heard: vec![heard("UR3PKI K1ABC R-15")],
+            under_way: None,
         })
         .is_empty()
     );
     m.handle(Event::Decodes {
         period: 5,
         heard: vec![],
+        under_way: None,
     });
     assert_eq!(
         sent(m.handle(Event::Slot { period: 6 })),
@@ -1181,6 +1200,7 @@ fn only_a_roger_that_went_out_lets_the_qso_into_the_log() {
     m.handle(Event::Decodes {
         period: 2,
         heard: vec![heard("UR3PKI K1ABC -12", -10)],
+        under_way: None,
     });
     assert_eq!(
         m.handle(Event::Slot { period: 3 }),
@@ -1189,6 +1209,7 @@ fn only_a_roger_that_went_out_lets_the_qso_into_the_log() {
     let rr73 = m.handle(Event::Decodes {
         period: 4,
         heard: vec![heard("UR3PKI K1ABC RR73", -10)],
+        under_way: None,
     });
     assert_eq!(rr73, []);
     // Tx3 has its standard text back: the roger goes out, and the RR73 to it completes the QSO.
@@ -1200,10 +1221,63 @@ fn only_a_roger_that_went_out_lets_the_qso_into_the_log() {
     let done = m.handle(Event::Decodes {
         period: 6,
         heard: vec![heard("UR3PKI K1ABC RR73", -10)],
+        under_way: None,
     });
     assert_eq!(
         done,
         [Action::Log(contact("K1ABC", "FN42", "-10", "-12", 1, 6))]
+    );
+}
+
+/// A reply that comes late, from the background wave, while the transmission of the period after
+/// is under way: the QSO moves on, and the next message goes out in place of the one under way,
+/// as WSJT-X restarts the transmission from `processMessage` (`m_restart`). Once the transmission
+/// is over, the message waits for our next period.
+#[test]
+fn a_late_reply_changes_the_message_under_way() {
+    let late = |m: &mut QsoStateMachine, text: &str, under_way: Option<u64>| {
+        m.handle(Event::Decodes {
+            period: 4,
+            heard: vec![heard(text, -10)],
+            under_way,
+        })
+    };
+    let calling = || {
+        let mut m = ur3pki();
+        operator(
+            &mut m,
+            Command::Call {
+                heard: heard("CQ K1ABC FN42", -10),
+                period: 0,
+            },
+        );
+        operator(&mut m, Command::EnableTx);
+        m.handle(Event::Slot { period: 1 });
+        decodes(&mut m, 2, &[("UR3PKI K1ABC -12", -10)]);
+        m.handle(Event::Slot { period: 3 });
+        // K1ABC's RR73 is not among the fast decodes: the roger goes out again.
+        decodes(&mut m, 4, &[]);
+        assert_eq!(
+            m.handle(Event::Slot { period: 5 }),
+            [transmit(5, "K1ABC UR3PKI R-10")]
+        );
+        m
+    };
+    let log = Action::Log(contact("K1ABC", "FN42", "-10", "-12", 1, 4));
+    let mut m = calling();
+    // Another station's decode leaves the transmission be.
+    assert_eq!(late(&mut m, "UR3PKI W9XYZ EN52", Some(5)), []);
+    assert_eq!(
+        late(&mut m, "UR3PKI K1ABC RR73", Some(5)),
+        [log.clone(), transmit(5, "K1ABC UR3PKI 73")]
+    );
+    assert_eq!(m.handle(Event::Slot { period: 7 }), []);
+    assert!(m.partner().is_none());
+    let mut m = calling();
+    assert_eq!(late(&mut m, "UR3PKI K1ABC RR73", None), [log]);
+    assert_eq!(
+        m.handle(Event::Slot { period: 7 }),
+        [transmit(7, "K1ABC UR3PKI 73")]
     );
 }
 
@@ -1357,6 +1431,7 @@ fn pounce_waits_for_the_partner_to_call_cq() {
     m.handle(Event::Decodes {
         period: 10,
         heard: vec![rr73.clone()],
+        under_way: None,
     });
     assert!(m.pounces_on(&rr73.message));
     // The engine calls it as a double-click would, and that ends the pounce; the square typed
@@ -1422,6 +1497,7 @@ fn the_report_box_sets_the_report_for_the_qso() {
     m.handle(Event::Decodes {
         period: 2,
         heard: vec![heard("UR3PKI K1ABC -12", -20)],
+        under_way: None,
     });
     assert_eq!(m.messages()[2], "K1ABC UR3PKI R-03");
     operator(&mut m, Command::Report(99));
@@ -1459,7 +1535,11 @@ fn hound() -> QsoStateMachine {
 
 fn decodes(m: &mut QsoStateMachine, period: u64, texts: &[(&str, i32)]) -> Vec<Action> {
     let heard = texts.iter().map(|&(t, snr)| heard(t, snr)).collect();
-    m.handle(Event::Decodes { period, heard })
+    m.handle(Event::Decodes {
+        period,
+        heard,
+        under_way: None,
+    })
 }
 
 /// The Hound's side of FT8's DXpedition mode, as WSJT-X's: Tx1 to the Fox in the odd periods
