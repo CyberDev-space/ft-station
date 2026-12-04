@@ -56,7 +56,7 @@ fn main() -> ExitCode {
     };
     let (engine, events) = match Engine::start(Options {
         config_dir: args.config_dir,
-        cty_fallbacks: fts_engine::settings::wsjtx_cty_files(),
+        cty_fallbacks: fts_engine::settings::cty_files(),
     }) {
         Ok(started) => started,
         Err(e) => {

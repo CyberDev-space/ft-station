@@ -29,9 +29,16 @@ pub const CTY_FILE: &str = "cty.dat";
 /// folder: WSJT-X's `save` in its data folder.
 pub const SAVE_DIR: &str = "save";
 
+/// Where `cty.dat` is looked for when the configuration folder has none: beside the program, then
+/// where WSJT-X keeps its own ([`wsjtx_cty_files`]).
+pub fn cty_files() -> Vec<PathBuf> {
+    let exe = std::env::current_exe().ok();
+    let beside = exe.and_then(|exe| Some(exe.parent()?.join(CTY_FILE)));
+    beside.into_iter().chain(wsjtx_cty_files()).collect()
+}
+
 /// Where WSJT-X keeps the `cty.dat` it reads (`AD1CCty`), in its order: the one downloaded into
-/// its data folder, then the one it was installed with. The program reads it when its own
-/// folder has none.
+/// its data folder, then the one it was installed with.
 pub fn wsjtx_cty_files() -> Vec<PathBuf> {
     // Qt's `DataLocation`: `%LOCALAPPDATA%\WSJT-X`, `~/.local/share/WSJT-X`,
     // `~/Library/Application Support/WSJT-X`.
@@ -783,6 +790,15 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::tests::temp_dir;
+
+    /// `cty.dat` beside the program comes before WSJT-X's.
+    #[test]
+    fn cty_dat_is_looked_for_beside_the_program_first() {
+        let exe = std::env::current_exe().unwrap();
+        let files = cty_files();
+        assert_eq!(files[0], exe.parent().unwrap().join(CTY_FILE));
+        assert_eq!(files[1..], wsjtx_cty_files());
+    }
 
     #[test]
     fn settings_survive_a_save_and_a_load() {

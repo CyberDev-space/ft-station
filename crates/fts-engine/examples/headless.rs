@@ -30,7 +30,7 @@ fn main() {
             _ => files.push(PathBuf::from(a)),
         }
     }
-    let cty_fallbacks = fts_engine::settings::wsjtx_cty_files();
+    let cty_fallbacks = fts_engine::settings::cty_files();
     let (engine, events) = Engine::start(Options {
         config_dir,
         cty_fallbacks,

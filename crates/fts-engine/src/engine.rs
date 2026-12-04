@@ -54,7 +54,8 @@ pub struct Options {
     /// ([`settings::default_config_dir`]).
     pub config_dir: Option<PathBuf>,
     /// Where else `cty.dat` is looked for when the configuration folder has none and the settings
-    /// name none: WSJT-X's ([`settings::wsjtx_cty_files`]) for the programs, nowhere for tests.
+    /// name none: beside the program and WSJT-X's ([`settings::cty_files`]) for the programs,
+    /// nowhere for tests.
     pub cty_fallbacks: Vec<PathBuf>,
 }
 
@@ -696,24 +697,24 @@ impl State {
             .unwrap_or_else(|| self.dir.join(settings::LOG_FILE))
     }
 
-    /// `cty.dat`: the one the settings name, else the configuration folder's, else WSJT-X's, as
-    /// WSJT-X itself finds it.
+    /// `cty.dat`: the one the settings name, else the configuration folder's, else the first of
+    /// [`Options::cty_fallbacks`] there is.
     fn load_cty(&mut self) {
         let own = self
             .settings
             .cty_file
             .clone()
             .unwrap_or_else(|| self.dir.join(settings::CTY_FILE));
-        let wsjtx = (self.settings.cty_file.is_none() && !own.exists())
+        let elsewhere = (self.settings.cty_file.is_none() && !own.exists())
             .then(|| self.cty_fallbacks.iter().find(|f| f.is_file()).cloned())
             .flatten();
-        if let Some(file) = &wsjtx {
+        if let Some(file) = &elsewhere {
             self.notices.push(Notice {
                 level: Level::Info,
-                text: format!("countries from WSJT-X's {}", file.display()),
+                text: format!("countries from {}", file.display()),
             });
         }
-        let path = wsjtx.unwrap_or(own);
+        let path = elsewhere.unwrap_or(own);
         self.cty = match fs::read_to_string(&path) {
             Ok(text) => match Cty::parse(&text) {
                 Ok(cty) => cty,
@@ -2897,7 +2898,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         );
         state.cty_fallbacks = vec![installed.join("downloaded.dat"), wsjtx.clone()];
         state.load_cty();
-        let from = format!("countries from WSJT-X's {}", wsjtx.display());
+        let from = format!("countries from {}", wsjtx.display());
         assert!(state.notices.iter().any(|n| n.text == from), "said where");
         let country = |state: &mut State, text: &str| {
             let _ = ev_rx.try_iter().count();
