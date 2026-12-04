@@ -62,6 +62,10 @@ pub enum EngineCommand {
     ResetCounters,
     /// Look a callsign up on QRZ.com.
     Lookup(String),
+    /// The operator is at the station: a key or a click in the window or on the page. It
+    /// restarts the Tx watchdog, as every key and click in WSJT-X's main window does, and allows
+    /// nothing.
+    Activity,
     /// Stop everything, PTT released, and end the engine.
     Shutdown,
 }
@@ -249,6 +253,12 @@ pub struct QsoStatus {
     /// Tx1–Tx6.
     pub messages: [String; 6],
     pub partner: Option<Partner>,
+    /// WSJT-X's "WD:Nm": whole minutes left on the Tx watchdog; none while it is off. They run
+    /// only while transmitting is allowed.
+    pub watchdog_minutes: Option<u32>,
+    /// The watchdog took the permission to transmit ("Runaway Tx watchdog"), and the operator
+    /// has not been back since.
+    pub watchdog_tripped: bool,
 }
 
 /// The station of the QSO under way.

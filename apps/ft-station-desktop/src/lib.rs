@@ -51,6 +51,8 @@ const MONITOR_ON: Color32 = Color32::from_rgb(0x1d, 0x5a, 0x33);
 const TX_ON: Color32 = Color32::from_rgb(0x6a, 0x1f, 0x1b);
 const WARNING: Color32 = Color32::from_rgb(0xff, 0xcf, 0x66);
 const ERROR: Color32 = Color32::from_rgb(0xff, 0x8a, 0x80);
+/// The Tx watchdog's alarm, the web page's.
+const ALARM: Color32 = Color32::from_rgb(0xc6, 0x28, 0x28);
 const METER_BG: Color32 = Color32::from_rgb(0x0a, 0x0e, 0x14);
 
 /// WSJT-X's heading over the decodes, its last word translated as WSJT-X translates it.
@@ -118,6 +120,10 @@ pub struct Station {
     last_tx: Option<String>,
     /// When "Erase" was last clicked, egui's time.
     erased_at: f64,
+    /// When the engine was last told of the operator's activity, egui's time.
+    active_at: f64,
+    /// The watchdog's alarm is up, and the system was asked for attention.
+    runaway: bool,
     /// The dial frequency as typed, while it is.
     dial: Option<String>,
     rx_edit: Option<u32>,
@@ -161,6 +167,8 @@ impl Station {
             said: None,
             last_tx: None,
             erased_at: f64::NEG_INFINITY,
+            active_at: f64::NEG_INFINITY,
+            runaway: false,
             dial: None,
             rx_edit: None,
             tx_edit: None,
@@ -224,6 +232,8 @@ impl Station {
         self.pump();
         self.waterfall.flush(&ctx, &self.view);
         let t = self.lang().text();
+        self.alert(&ctx);
+        self.activity(&ctx);
         self.keys(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui, t));
@@ -252,6 +262,37 @@ impl Station {
         // The waterfall moves 15 to 20 lines a second; the clock needs a few frames a second.
         let busy = self.view.listening != Listening::Off || self.view.transmitting.is_some();
         ctx.request_repaint_after(Duration::from_millis(if busy { 50 } else { 250 }));
+    }
+
+    /// When the watchdog takes the permission, WSJT-X asks the system for attention
+    /// (`QApplication::alert`): the window's entry in the taskbar flashes until it is looked at.
+    fn alert(&mut self, ctx: &egui::Context) {
+        let tripped = self.view.qso.as_ref().is_some_and(|q| q.watchdog_tripped);
+        if tripped && !self.runaway {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+        self.runaway = tripped;
+    }
+
+    /// WSJT-X restarts its Tx watchdog on every key and click in its main window; so does the
+    /// window, telling the engine at most once a second.
+    fn activity(&mut self, ctx: &egui::Context) {
+        let (pressed, now) = ctx.input(|i| {
+            let pressed = i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key { pressed: true, .. }
+                        | egui::Event::PointerButton { pressed: true, .. }
+                )
+            });
+            (pressed, i.time)
+        });
+        if pressed && now - self.active_at >= 1.0 {
+            self.active_at = now;
+            self.outbox.push(EngineCommand::Activity);
+        }
     }
 
     /// WSJT-X's keys: Esc halts Tx, F2 opens the settings; and Ctrl+O the recordings, as WSJT-X's
@@ -684,6 +725,9 @@ impl Station {
                     }
                     indicator(ui, text, Some(TX_ON), Color32::WHITE);
                 }
+                None if v.qso.as_ref().is_some_and(|q| q.watchdog_tripped) => {
+                    indicator(ui, t.runaway, Some(ALARM), Color32::WHITE);
+                }
                 None => {
                     let (text, bg) = match v.listening {
                         Listening::SoundCard => (t.receiving, Some(CQ)),
@@ -714,6 +758,20 @@ impl Station {
                 };
                 let colour = if v.site.error.is_some() { ERROR } else { TEXT };
                 indicator(ui, text, None, colour);
+            }
+            // WSJT-X's "WD:Nm": yellow in the last minute while transmitting is allowed, red when
+            // the watchdog has taken the permission.
+            if let Some(q) = &v.qso
+                && let Some(n) = q.watchdog_minutes
+            {
+                let (bg, colour) = if q.watchdog_tripped {
+                    (Some(ALARM), Color32::WHITE)
+                } else if n == 1 && q.tx_enabled {
+                    (Some(WARNING), Color32::BLACK)
+                } else {
+                    (None, TEXT)
+                };
+                indicator(ui, fill(t.watchdog_label, &[&n]), bg, colour);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 period_bar(ui, v);
@@ -788,6 +846,7 @@ impl Station {
                             text_row(ui, t.my_call, &mut d.settings.my_call);
                             text_row(ui, t.my_grid, &mut d.settings.my_grid);
                             check_row(ui, &mut d.settings.rr73, t.rr73);
+                            watchdog_row(ui, &mut d.settings.tx_watchdog, t);
                         });
                         audio_section(ui, &mut d.settings, &devices, t);
                         radio_section(ui, &mut d.settings, t);
@@ -1351,6 +1410,38 @@ fn number_row<N: egui::emath::Numeric>(
     ui.end_row();
 }
 
+/// WSJT-X's "Tx watchdog:" spin box: minutes, "Disabled" at 0.
+fn watchdog_row(ui: &mut egui::Ui, minutes: &mut u32, t: &Text) {
+    let label = ui.label(t.tx_watchdog);
+    let field = egui::DragValue::new(minutes)
+        .range(0..=99)
+        .custom_formatter(|n, _| watchdog_text(n, t))
+        .custom_parser(|text| watchdog_minutes(text, t));
+    ui.add(field).labelled_by(label.id);
+    ui.end_row();
+}
+
+/// The watchdog's minutes as WSJT-X's spin box shows them.
+fn watchdog_text(minutes: f64, t: &Text) -> String {
+    if minutes == 0.0 {
+        t.disabled.to_string()
+    } else {
+        format!("{minutes}{}", t.minutes)
+    }
+}
+
+/// What is typed into the watchdog's field: a number, with the suffix or without; "Disabled" or
+/// nothing is 0.
+fn watchdog_minutes(text: &str, t: &Text) -> Option<f64> {
+    let text = text.trim();
+    let text = text.strip_suffix(t.minutes.trim()).unwrap_or(text).trim();
+    if text.is_empty() || text.to_lowercase() == t.disabled.to_lowercase() {
+        Some(0.0)
+    } else {
+        text.parse().ok()
+    }
+}
+
 fn check_row(ui: &mut egui::Ui, value: &mut bool, name: &str) {
     ui.label("");
     ui.checkbox(value, name);
@@ -1523,5 +1614,21 @@ mod tests {
         let list = [h];
         assert!(highlight(&list, "UR3PKI <k1abc> -10").is_some());
         assert!(highlight(&list, "CQ K1ABCD FN42").is_none());
+    }
+
+    #[test]
+    fn the_watchdog_field_reads_as_wsjtx_writes_it() {
+        let t = Lang::En.text();
+        assert_eq!(watchdog_text(6.0, t), "6 minutes");
+        assert_eq!(watchdog_text(0.0, t), "Disabled");
+        assert_eq!(watchdog_minutes("8 minutes", t), Some(8.0));
+        assert_eq!(watchdog_minutes(" 12 ", t), Some(12.0));
+        assert_eq!(watchdog_minutes("disabled", t), Some(0.0));
+        assert_eq!(watchdog_minutes("soon", t), None);
+        let t = Lang::Uk.text();
+        assert_eq!(watchdog_text(6.0, t), "6 хвилин");
+        assert_eq!(watchdog_text(0.0, t), "Вимкнено");
+        assert_eq!(watchdog_minutes("10 хвилин", t), Some(10.0));
+        assert_eq!(watchdog_minutes("вимкнено", t), Some(0.0));
     }
 }

@@ -42,11 +42,13 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Erase(_) => "erase",
         EngineCommand::ResetCounters => "reset_counters",
         EngineCommand::Lookup(_) => "lookup",
+        EngineCommand::Activity => "activity",
         EngineCommand::Shutdown => "shutdown",
     }
 }
 
-/// All but `shutdown`: that one is the window closing, and the engine ends with it.
+/// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
+/// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
 const FROM_THE_WINDOW: [&str; 19] = [
     "settings",
     "qrz_password",
@@ -119,6 +121,17 @@ fn qso() -> QsoStatus {
             rst_sent: Some("-10".into()),
             rst_rcvd: None,
         }),
+        watchdog_minutes: Some(6),
+        watchdog_tripped: false,
+    }
+}
+
+/// The watchdog has taken the permission to transmit.
+fn runaway() -> QsoStatus {
+    QsoStatus {
+        watchdog_minutes: Some(0),
+        watchdog_tripped: true,
+        ..qso()
     }
 }
 
@@ -160,8 +173,12 @@ fn window(lang: Lang, events: &[EngineEvent]) -> (Harness<'static, Station>, Sen
     (harness(station), sent)
 }
 
+/// What the window sent since the last look, but the operator's activity: every key and click
+/// sends that too, once a second at most.
 fn taken(sent: &Sent) -> Vec<EngineCommand> {
-    std::mem::take(&mut *sent.borrow_mut())
+    let mut commands = std::mem::take(&mut *sent.borrow_mut());
+    commands.retain(|c| *c != EngineCommand::Activity);
+    commands
 }
 
 #[test]
@@ -294,6 +311,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
     h.get_by_label("Password:")
         .set_text_value_accesskit("secret");
+    h.get_by_label("Tx watchdog:").set_value_accesskit(0.0);
     h.run();
     h.get_by_label("Save").click();
     h.run();
@@ -323,6 +341,11 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         _ => None,
     });
     assert!(held.is_some(), "Hold Tx Freq: {rest:?}");
+    let watchdog = rest.iter().rev().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.tx_watchdog),
+        _ => None,
+    });
+    assert_eq!(watchdog, Some(0), "the watchdog off: {rest:?}");
     let saved = rest.last();
     assert!(
         matches!(saved, Some(EngineCommand::QrzPassword(_))),
@@ -391,6 +414,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     h.get_by_label("K1ABC");
     h.get_by_label("FN42");
     h.get_by_label("sent -10, rcvd —");
+    h.get_by_label("WD:6m");
 
     let mut filtering = settings();
     filtering.filter.mode = FilterMode::Hide;
@@ -459,6 +483,59 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     }));
     h.run();
     h.get_by_label("Receiving");
+
+    // The watchdog took the permission: WSJT-X's alarm instead of "Receiving", and the system
+    // asked for attention once.
+    let asked = |h: &Harness<'_, Station>| {
+        let output = &h.output().viewport_output;
+        let mut commands = output.values().flat_map(|v| &v.commands);
+        commands.any(|c| matches!(c, egui::ViewportCommand::RequestUserAttention(_)))
+    };
+    h.state_mut().apply(&EngineEvent::Qso(runaway()));
+    h.step();
+    assert!(asked(&h));
+    h.step();
+    assert!(!asked(&h), "once");
+    h.run();
+    h.get_by_label("Runaway Tx watchdog");
+    h.get_by_label("WD:0m");
+    assert!(h.query_by_label("Receiving").is_none());
+    let mut off = qso();
+    off.watchdog_minutes = None;
+    h.state_mut().apply(&EngineEvent::Qso(off));
+    h.run();
+    h.get_by_label("Receiving");
+    assert!(
+        h.query_by_label_contains("WD:").is_none(),
+        "no watchdog, no label"
+    );
+}
+
+/// WSJT-X restarts its Tx watchdog on every key and click in its main window: the window tells
+/// the engine, once a second at most.
+#[test]
+fn a_key_or_a_click_tells_the_engine_the_operator_is_there() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    let active = |sent: &Sent| {
+        let all = sent.borrow();
+        all.iter()
+            .filter(|c| **c == EngineCommand::Activity)
+            .count()
+    };
+    assert_eq!(active(&sent), 0);
+    h.key_press(Key::A);
+    h.run();
+    assert_eq!(active(&sent), 1);
+    h.key_press(Key::B);
+    h.get_by_label("Band Activity").click();
+    h.run();
+    assert_eq!(active(&sent), 1, "once a second at most");
+    h.run_steps(61);
+    h.get_by_label("Band Activity").click();
+    h.run();
+    assert_eq!(active(&sent), 2, "a click a second later");
+    assert!(taken(&sent).is_empty(), "nothing but the activity");
 }
 
 /// A shorter tab keeps the room the tallest took: the windows above do not jump when the tabs
@@ -519,6 +596,9 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     h.run();
     h.get_by_label("Фільтр країн:");
     h.get_by_label("лише обрані — 5 країн");
+    h.state_mut().apply(&EngineEvent::Qso(runaway()));
+    h.run();
+    h.get_by_label("Сторож передачі спрацював");
 }
 
 /// A recording through the engine itself, as the operator plays it with File → Open.

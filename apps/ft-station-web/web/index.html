@@ -103,6 +103,7 @@
   <span id="st-level" class="indicator level"><span class="meter"><span id="level-bar"></span><span id="peak-mark"></span></span> <span id="level-text"></span></span>
   <span id="st-filter" class="indicator" hidden></span>
   <span id="st-site" class="indicator" hidden></span>
+  <span id="st-wd" class="indicator" hidden></span>
   <span id="st-notice" class="notice"></span>
 </footer>
 
@@ -128,6 +129,7 @@
         <label><span data-i18n="my_call">My Call:</span> <input data-path="my_call" name="my_call" size="12" spellcheck="false"></label>
         <label><span data-i18n="my_grid">My Grid:</span> <input data-path="my_grid" name="my_grid" size="8" spellcheck="false"></label>
         <label><input type="checkbox" data-path="rr73" name="rr73"> <span data-i18n="rr73">RR73 rather than RRR</span></label>
+        <label><span data-i18n="tx_watchdog">Tx watchdog, minutes:</span> <input type="number" data-path="tx_watchdog" name="tx_watchdog" data-kind="number" min="0" max="99"> <span class="hint" data-i18n="watchdog_off">0 is off</span></label>
       </fieldset>
       <fieldset>
         <legend data-i18n="audio">Audio</legend>

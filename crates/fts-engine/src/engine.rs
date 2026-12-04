@@ -306,7 +306,21 @@ fn qso_settings(s: &Settings) -> qso::Settings {
     q.automation = s.automation;
     q.rr73 = s.rr73;
     q.limits = s.limits;
+    q.watchdog = watchdog_periods(s);
     q
+}
+
+/// The Tx watchdog's minutes in the periods of the mode the automaton counts: 6 minutes are 24
+/// periods of FT8 and 48 of FT4.
+fn watchdog_periods(s: &Settings) -> u32 {
+    let ms = i64::from(s.tx_watchdog) * 60_000;
+    (ms / Timing::of(s.mode).period_ms) as u32
+}
+
+/// The automaton's periods left on the watchdog as WSJT-X's whole minutes: 6 until a minute has
+/// gone, 1 in the last minute, 0 when it has run out.
+fn watchdog_minutes(periods: u64, t: Timing) -> u32 {
+    (periods * t.period_ms as u64).div_ceil(60_000) as u32
 }
 
 fn decoder_config(s: &Settings) -> decoder::Config {
@@ -665,6 +679,8 @@ impl State {
                     .send(EngineEvent::Site(self.site_status.clone()));
             }
             EngineCommand::Lookup(call) => self.qrz.lookup(&call),
+            // Not as the operator's other words: it starts no transmission late in the period.
+            EngineCommand::Activity => self.qso_event(Event::Operator(Command::Activity)),
             EngineCommand::Shutdown => {}
         }
     }
@@ -698,6 +714,9 @@ impl State {
             self.qso = QsoStateMachine::new(qso_settings(&s));
         } else if old.automation != s.automation {
             self.qso_event(Event::Operator(Command::Automation(s.automation)));
+        }
+        if old.mode == s.mode && !station && old.tx_watchdog != s.tx_watchdog {
+            self.qso.set_watchdog(watchdog_periods(&s));
         }
         if old.mode == s.mode && old.decoding != s.decoding {
             self.reconfigure();
@@ -1403,6 +1422,8 @@ impl State {
                 rst_sent: p.rst_sent.map(report_text),
                 rst_rcvd: p.rst_rcvd.map(report_text),
             }),
+            watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),
+            watchdog_tripped: q.watchdog_tripped(),
         };
         // The station worked is looked up on QRZ.com as soon as it is the partner, as the fork
         // does for whatever lands in the DX Call box (`MainWindow::uahamLookupDxCall`).
@@ -1646,7 +1667,7 @@ impl State {
                 .and_then(|p| p.grid)
                 .map(|g| g.to_string())
                 .unwrap_or_default(),
-            tx_watchdog: false,
+            tx_watchdog: q.watchdog_tripped(),
             sub_mode: String::new(),
             fast_mode: false,
             special_op: 0,
@@ -1718,6 +1739,83 @@ mod tests {
     use super::*;
     use crate::tests::temp_dir;
     use fts_core::grid::Grid;
+
+    #[test]
+    fn the_watchdog_minutes_are_periods_of_the_mode() {
+        let mut s = Settings::default();
+        assert_eq!(watchdog_periods(&s), 24, "WSJT-X's 6 minutes of FT8");
+        s.mode = Mode::Ft4;
+        assert_eq!(watchdog_periods(&s), 48);
+        s.tx_watchdog = 0;
+        assert_eq!(watchdog_periods(&s), 0);
+        let ft8 = Timing::of(Mode::Ft8);
+        assert_eq!(watchdog_minutes(24, ft8), 6);
+        assert_eq!(
+            watchdog_minutes(21, ft8),
+            6,
+            "6 until a whole minute has gone"
+        );
+        assert_eq!(watchdog_minutes(20, ft8), 5);
+        assert_eq!(watchdog_minutes(1, ft8), 1);
+        assert_eq!(watchdog_minutes(0, ft8), 0);
+    }
+
+    /// The watchdog, from the settings to what an interface sees: the minutes run down while
+    /// transmitting is allowed, the permission goes when they are out, and the operator's
+    /// activity clears the alarm without allowing anything.
+    #[test]
+    fn the_tx_watchdog_takes_the_permission_and_says_so() {
+        let dir = temp_dir("engine-watchdog");
+        let s = Settings {
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            automation: Automation::AutoCq,
+            tx_watchdog: 1,
+            ..Settings::default()
+        };
+        settings::save(&dir, &s, "").unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events);
+        let status = |rx: &mpsc::Receiver<EngineEvent>| {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Qso(q) => Some(q),
+                    _ => None,
+                })
+                .last()
+        };
+        state.command(EngineCommand::EnableTx);
+        let q = status(&ev_rx).unwrap();
+        assert!(q.tx_enabled && !q.watchdog_tripped);
+        assert_eq!(q.watchdog_minutes, Some(1));
+        // A minute of FT8 is four periods, two of them with a CQ; the fifth is the watchdog's.
+        for period in 100..104 {
+            state.slot(period);
+        }
+        // Still a minute in WSJT-X's whole minutes, so no change to tell.
+        assert!(state.qso.tx_enabled() && status(&ev_rx).is_none());
+        state.slot(104);
+        let q = status(&ev_rx).unwrap();
+        assert!(!q.tx_enabled && q.watchdog_tripped);
+        assert_eq!(q.watchdog_minutes, Some(0));
+
+        state.command(EngineCommand::Activity);
+        let q = status(&ev_rx).unwrap();
+        assert!(!q.tx_enabled && !q.watchdog_tripped);
+        assert_eq!(q.watchdog_minutes, Some(1));
+
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            tx_watchdog: 0,
+            ..state.settings.clone()
+        })));
+        assert_eq!(status(&ev_rx).unwrap().watchdog_minutes, None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// A QSO made on the air goes into the log, to the programs on UDP and to the site, as WSJT-X
     /// sends it.

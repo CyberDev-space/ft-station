@@ -47,6 +47,9 @@ pub struct Settings {
     /// RR73 rather than RRR in Tx4.
     pub rr73: bool,
     pub limits: Limits,
+    /// WSJT-X's "Tx watchdog", minutes: this long with transmitting allowed and nothing from the
+    /// operator or a partner, and the permission goes. 0 is off; WSJT-X's default is 6.
+    pub tx_watchdog: u32,
     pub decoding: Decoding,
     pub audio: Audio,
     pub rig: Rig,
@@ -76,6 +79,7 @@ impl Default for Settings {
             automation: Automation::Manual,
             rr73: true,
             limits: Limits::default(),
+            tx_watchdog: 6,
             decoding: Decoding::default(),
             audio: Audio::default(),
             rig: Rig::default(),

@@ -11,7 +11,15 @@
 //! and touches no radio, file or socket, so every case can be played in a test.
 //!
 //! Only the operator allows transmitting ([`Command::EnableTx`]). The machine can take the
-//! permission away (at the end of a QSO in manual mode, at an attempt limit) and never gives it.
+//! permission away (at the end of a QSO in manual mode, at an attempt limit, when the Tx watchdog
+//! runs out) and never gives it.
+//!
+//! The Tx watchdog is WSJT-X's (`MainWindow::tx_watchdog`): with transmitting allowed and nothing
+//! from the operator for [`Settings::watchdog`] periods, the permission goes. The operator's
+//! every command restarts it, as WSJT-X restarts it on every key and click, and so does a message
+//! that moves a QSO on, as WSJT-X restarts it on a new message (`m_msgSent0`). A call or a CQ does
+//! not, however often it changes: WSJT-X has no auto-call, and an auto-call that called one new
+//! station after another would never stop without the operator.
 //!
 //! Where it differs from WSJT-X, on purpose:
 //! * a QSO is logged when the exchange is complete: both reports through and both acknowledged,
@@ -94,10 +102,13 @@ pub struct Settings {
     /// RR73 rather than RRR in Tx4.
     pub rr73: bool,
     pub limits: Limits,
+    /// The Tx watchdog, in periods: this many with transmitting allowed and the operator away
+    /// take the permission. 0 is off. The engine makes it of WSJT-X's minutes.
+    pub watchdog: u32,
 }
 
 impl Settings {
-    /// Manual mode, RR73, the default limits.
+    /// Manual mode, RR73, the default limits, no watchdog.
     pub fn new(my_call: &str, my_grid: Option<Grid>) -> Self {
         Settings {
             my_call: my_call.trim().to_ascii_uppercase(),
@@ -105,6 +116,7 @@ impl Settings {
             automation: Automation::Manual,
             rr73: true,
             limits: Limits::default(),
+            watchdog: 0,
         }
     }
 }
@@ -139,6 +151,9 @@ pub enum Command {
     /// Transmit in the even periods (`true`, WSJT-X's "Tx even/1st") or in the odd ones.
     TxFirst(bool),
     Automation(Automation),
+    /// The operator is at the station: a key or a click in the program (WSJT-X's
+    /// `MainWindow::eventFilter`). It restarts the Tx watchdog and allows nothing.
+    Activity,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -243,6 +258,14 @@ pub struct QsoStateMachine {
     /// The stations left at the attempt limit, by base callsign: none is started with again
     /// until the operator picks it or changes the mode.
     given_up: BTreeSet<String>,
+    /// The latest period decided on: where "now" is for the watchdog.
+    now: Option<u64>,
+    /// The period the Tx watchdog counts from.
+    watchdog_from: Option<u64>,
+    /// The watchdog took the permission, and the operator has not been back since.
+    watchdog_tripped: bool,
+    /// The text that went out last: a QSO that moves on changes it.
+    last_sent: Option<String>,
 }
 
 impl QsoStateMachine {
@@ -257,6 +280,10 @@ impl QsoStateMachine {
             heard: Vec::new(),
             heard_period: None,
             given_up: BTreeSet::new(),
+            now: None,
+            watchdog_from: None,
+            watchdog_tripped: false,
+            last_sent: None,
         }
     }
 
@@ -280,6 +307,33 @@ impl QsoStateMachine {
 
     pub fn partner(&self) -> Option<&Partner> {
         self.partner.as_ref()
+    }
+
+    /// WSJT-X's "WD:Nm" in periods: how many are left on the Tx watchdog, none while it is off.
+    /// It runs only while transmitting is allowed.
+    pub fn watchdog_left(&self) -> Option<u64> {
+        let limit = u64::from(self.settings.watchdog);
+        if limit == 0 {
+            return None;
+        }
+        if self.watchdog_tripped {
+            return Some(0);
+        }
+        match (self.tx_enabled, self.watchdog_from, self.now) {
+            (true, Some(from), Some(now)) => Some((from + limit).saturating_sub(now)),
+            _ => Some(limit),
+        }
+    }
+
+    /// The watchdog took the permission to transmit ("Runaway Tx watchdog"), and the operator has
+    /// not been back since.
+    pub fn watchdog_tripped(&self) -> bool {
+        self.watchdog_tripped
+    }
+
+    /// A new limit for the Tx watchdog, in periods; the QSO is not touched.
+    pub fn set_watchdog(&mut self, periods: u32) {
+        self.settings.watchdog = periods;
     }
 
     /// Tx1–Tx6 as the "1" tab shows them: Tx1–Tx5 empty with no partner.
@@ -311,6 +365,9 @@ impl QsoStateMachine {
     }
 
     fn command(&mut self, command: Command, out: &mut Vec<Action>) {
+        if command != Command::Stop {
+            self.restart_watchdog();
+        }
         match command {
             Command::EnableTx => self.tx_enabled = true,
             Command::Stop => {
@@ -332,7 +389,14 @@ impl QsoStateMachine {
                 self.settings.automation = automation;
                 self.given_up.clear();
             }
+            Command::Activity => {}
         }
+    }
+
+    /// The operator is back, or a partner moved the QSO on: the watchdog counts afresh.
+    fn restart_watchdog(&mut self) {
+        self.watchdog_from = self.now;
+        self.watchdog_tripped = false;
     }
 
     /// The operator picked a decode: `processMessage` after a double-click.
@@ -487,7 +551,18 @@ impl QsoStateMachine {
     }
 
     fn slot(&mut self, period: u64, out: &mut Vec<Action>) {
+        self.now = Some(period);
         if !self.tx_enabled {
+            // No countdown while transmitting is not allowed (`update_watchdog_label`).
+            self.watchdog_from = Some(period);
+            return;
+        }
+        let limit = u64::from(self.settings.watchdog);
+        let from = *self.watchdog_from.get_or_insert(period);
+        if limit > 0 && period >= from + limit {
+            // `MainWindow::tx_watchdog (true)`: the permission goes, the QSO stays.
+            self.tx_enabled = false;
+            self.watchdog_tripped = true;
             return;
         }
         let ours = period.is_multiple_of(2) == self.tx_first;
@@ -613,6 +688,10 @@ impl QsoStateMachine {
             }
         }
         let text = self.messages()[tx as usize].clone();
+        if !matches!(tx, Tx::Tx1 | Tx::Tx6) && self.last_sent.as_ref() != Some(&text) {
+            self.restart_watchdog();
+        }
+        self.last_sent = Some(text.clone());
         out.push(Action::Transmit { period, text });
         self.complete(period, out);
     }

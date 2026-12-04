@@ -27,6 +27,8 @@ const STRINGS = {
     cancel: 'Cancel', play: 'Play', save: 'Save',
     station_details: 'Station Details', my_call: 'My Call:', my_grid: 'My Grid:',
     rr73: 'RR73 rather than RRR',
+    tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
+    watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
     audio: 'Audio', input: 'Input:', output: 'Output:', channel: 'Channel:',
     mono: 'Mono', left: 'Left', right: 'Right', tx_level: 'Tx level, dB:',
     system_default: 'System default',
@@ -79,6 +81,8 @@ const STRINGS = {
     cancel: 'Скасувати', play: 'Відтворити', save: 'Зберегти',
     station_details: 'Дані станції', my_call: 'Мій позивний:', my_grid: 'Мій локатор:',
     rr73: 'RR73 замість RRR',
+    tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
+    watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
     audio: 'Звук', input: 'Вхід:', output: 'Вихід:', channel: 'Канал:',
     mono: 'Моно', left: 'Лівий', right: 'Правий', tx_level: 'Рівень передачі, дБ:',
     system_default: 'Системний',
@@ -162,6 +166,16 @@ function connect() {
 
 function send(command) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command));
+}
+
+// WSJT-X restarts its Tx watchdog on every key and click in its main window; the page does the
+// same, telling the engine at most once a second.
+let activityAt = 0;
+function activity() {
+  const now = Date.now();
+  if (now - activityAt < 1000) return;
+  activityAt = now;
+  send('activity');
 }
 
 // ---------------------------------------------------------------- events
@@ -524,6 +538,9 @@ function renderTx() {
   if (tx) {
     st.textContent = t('tx_status', tx.text) + (tx.simulated ? ' ' + t('simulated') : '');
     st.className = 'indicator transmitting';
+  } else if (view.qso && view.qso.watchdog_tripped) {
+    st.textContent = t('runaway');
+    st.className = 'indicator runaway';
   } else {
     const key = { sound_card: 'receiving', recordings: 'playback' }[view.listening] || 'monitor_off';
     st.textContent = t(key);
@@ -564,9 +581,24 @@ function renderRig() {
   }
 }
 
+// WSJT-X's "WD:Nm": yellow in the last minute while transmitting is allowed, red when it has
+// taken the permission.
+function renderWatchdog() {
+  const st = $('st-wd');
+  const q = view.qso;
+  const n = q ? q.watchdog_minutes : null;
+  st.hidden = n == null;
+  if (n == null) return;
+  st.textContent = t('watchdog_label', n);
+  st.classList.toggle('warn', n === 1 && q.tx_enabled);
+  st.classList.toggle('alarm', q.watchdog_tripped);
+}
+
 function renderQso() {
   const q = view.qso;
   if (!q) return;
+  renderWatchdog();
+  renderTx();
   $('enable-tx').classList.toggle('on', q.tx_enabled);
   $('tx-first').checked = q.tx_first;
   const p = q.partner;
@@ -753,6 +785,9 @@ function wire() {
     el.addEventListener('contextmenu', clickFrequency);
   }
   window.addEventListener('resize', drawScale);
+  // Captured, so a key or a click anywhere counts, whatever handles it after.
+  document.addEventListener('keydown', activity, true);
+  document.addEventListener('pointerdown', activity, true);
 
   for (const tab of document.querySelectorAll('.tab')) {
     tab.addEventListener('click', () => {

@@ -138,6 +138,8 @@ dl.form dd { margin: 0; }
 .indicator { padding: 1px 8px; border: 1px solid var(--line); border-radius: 3px; white-space: nowrap; }
 #st-tx.receiving { background: #17391f; }
 #st-tx.transmitting { background: #6a1f1b; color: #fff; }
+#st-tx.runaway, #st-wd.alarm { background: #c62828; color: #fff; }
+#st-wd.warn { background: #ffcf66; color: #111; }
 #st-rig.error, .indicator.error { color: #ff8a80; }
 .level { display: inline-flex; align-items: center; gap: 6px; }
 .meter { position: relative; display: inline-block; width: 90px; height: 8px; background: #0a0e14; border-radius: 2px; overflow: hidden; }

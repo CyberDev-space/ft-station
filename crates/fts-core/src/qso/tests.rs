@@ -813,3 +813,72 @@ fn whatever_is_lost_the_two_logs_never_disagree() {
     // No QSO, a QSO only UR3PKI logged, a QSO both logged: each happens.
     assert!(outcomes.iter().all(|&n| n > 0), "{outcomes:?}");
 }
+
+/// WSJT-X's Tx watchdog: a CQ nobody answers goes out until the watchdog runs out, and then
+/// transmitting is off until the operator allows it again; their being back alone allows nothing.
+#[test]
+fn the_watchdog_stops_a_cq_nobody_answers() {
+    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCq, -12);
+    a.machine.set_watchdog(4);
+    a.operator(Command::EnableTx);
+    let mut air = Air::new(vec![a]);
+    air.run(0..3, no_loss);
+    assert_eq!(air.stations[0].machine.watchdog_left(), Some(2));
+    air.run(3..10, no_loss);
+    let cq = "CQ UR3PKI KN29";
+    assert_eq!(air.said_from(0), [(0, "UR3PKI", cq), (2, "UR3PKI", cq)]);
+    let m = &air.stations[0].machine;
+    assert!(!m.tx_enabled() && m.watchdog_tripped());
+    assert_eq!(m.watchdog_left(), Some(0));
+
+    air.stations[0].operator(Command::Activity);
+    let m = &air.stations[0].machine;
+    assert!(!m.tx_enabled() && !m.watchdog_tripped());
+    assert_eq!(
+        m.watchdog_left(),
+        Some(4),
+        "it does not run with transmitting off"
+    );
+    air.run(10..12, no_loss);
+    assert_eq!(air.said_from(10), []);
+
+    air.stations[0].operator(Command::EnableTx);
+    air.run(12..20, no_loss);
+    assert_eq!(air.said_from(12), [(12, "UR3PKI", cq), (14, "UR3PKI", cq)]);
+}
+
+/// A message that moves a QSO on restarts the watchdog, as a new message does in WSJT-X; the CQs
+/// after the QSO do not.
+#[test]
+fn a_qso_that_moves_on_restarts_the_watchdog() {
+    let mut air = cq_and_caller();
+    air.stations[0].machine.set_watchdog(4);
+    air.run(0..7, no_loss);
+    // The RR73 went out in period 4.
+    assert_eq!(air.stations[0].machine.watchdog_left(), Some(2));
+    air.run(7..12, no_loss);
+    assert_eq!(air.said_from(0), QSO.to_vec());
+    assert_eq!(air.stations[0].log.len(), 1);
+    assert!(air.stations[0].machine.watchdog_tripped());
+}
+
+/// A call does not restart the watchdog: an auto-call nobody answers stops with it.
+#[test]
+fn an_auto_call_nobody_answers_stops_with_the_watchdog() {
+    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCq, -12);
+    a.operator(Command::EnableTx);
+    let mut b = Station::new("K1ABC", "FN42", Automation::AutoCall, -15);
+    b.machine.set_watchdog(6);
+    b.operator(Command::EnableTx);
+    let mut air = Air::new(vec![a, b]);
+    // UR3PKI never hears K1ABC.
+    air.run(0..12, |_, from, to| from == "K1ABC" && to == "UR3PKI");
+    let calls: Vec<u64> = air
+        .said
+        .iter()
+        .filter(|(_, call, _)| call == "K1ABC")
+        .map(|(period, _, _)| *period)
+        .collect();
+    assert_eq!(calls, [1, 3, 5], "the fourth call is the watchdog's");
+    assert!(air.stations[1].machine.watchdog_tripped());
+}
