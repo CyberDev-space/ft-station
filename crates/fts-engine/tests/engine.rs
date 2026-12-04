@@ -265,6 +265,101 @@ fn period_audio(text: Option<&str>, seed: u32) -> Vec<i16> {
         .collect()
 }
 
+/// WSJT-X's "Decode": the last period once more, around the Rx frequency, here beyond the band
+/// the decoder searches. The decoder is busy meanwhile, and a notice says what it found.
+#[test]
+fn decode_takes_the_last_period_again_where_rx_is() {
+    let dir = temp_dir("decode-again");
+    let rec = dir.join("rec");
+    std::fs::create_dir_all(&rec).unwrap();
+    let path = rec.join("261204_101500.wav");
+    let audio = period_audio(Some("CQ K1ABC FN42"), 1);
+    write_wav(&path, &audio);
+    let mut settings = Settings {
+        rx_hz: 1200,
+        ..Settings::default()
+    };
+    // The band searched stops short of the station.
+    settings.decoding.low_hz = 200;
+    settings.decoding.high_hz = 1000;
+    let (engine, events) = start(&dir, settings);
+    let notice = |got: &[EngineEvent]| {
+        got.iter().rev().find_map(|e| match e {
+            EngineEvent::Notice(n) => Some(n.text.clone()),
+            _ => None,
+        })
+    };
+    let busy = |got: &[EngineEvent]| {
+        got.iter()
+            .filter_map(|e| match e {
+                EngineEvent::Decoding(b) => Some(*b),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let again = |rx_hz: Option<u32>| {
+        if let Some(hz) = rx_hz {
+            engine.send(EngineCommand::RxFrequency(hz));
+        }
+        engine.send(EngineCommand::DecodeAgain);
+        until(
+            &events,
+            |e| matches!(e, EngineEvent::Notice(n) if n.text.contains("decoded again") || n.text.contains("to decode")),
+        )
+    };
+
+    let got = again(None);
+    assert_eq!(notice(&got).as_deref(), Some("Nothing to decode yet"));
+    assert_eq!(busy(&got), [true, false]);
+
+    engine.send(EngineCommand::Playback {
+        files: vec![path],
+        realtime: false,
+    });
+    let got = until(&events, |e| *e == EngineEvent::PlaybackDone);
+    assert!(!got.iter().any(|e| matches!(e, EngineEvent::Decode(_))));
+    assert_eq!(busy(&got), [true, false], "the fast phase");
+
+    // Away from the station, and then on it, where a double-click on the waterfall puts Rx.
+    let got = again(None);
+    let said = notice(&got);
+    assert_eq!(
+        said.as_deref(),
+        Some("10:15:00 decoded again at 1200 Hz: nothing new")
+    );
+    let got = again(Some(1500));
+    let found: Vec<_> = got
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::Decode(d) => Some(d.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{got:?}");
+    let d = &found[0];
+    assert_eq!(
+        (d.text.as_str(), d.wave, d.rx_window, d.time.as_str()),
+        ("CQ K1ABC FN42", Wave::Background, true, "101500")
+    );
+    assert_eq!(
+        notice(&got).as_deref(),
+        Some("10:15:00 decoded again at 1500 Hz: 1 new message")
+    );
+    assert_eq!(busy(&got), [true, false]);
+    // Its SNR is the one the whole band gives, and not the one 40 Hz of it would.
+    let whole = Ft8Session::new().decode(0, &audio);
+    assert_eq!(whole.len(), 1);
+    let snr = whole[0].snr_db.round() as i32;
+    assert!((d.snr - snr).abs() <= 2, "{} dB, {snr} dB", d.snr);
+
+    let got = again(None);
+    let said = notice(&got);
+    assert_eq!(
+        said.as_deref(),
+        Some("10:15:00 decoded again at 1500 Hz: nothing new")
+    );
+}
+
 fn write_wav(path: &Path, samples: &[i16]) {
     let spec = hound::WavSpec {
         channels: 1,

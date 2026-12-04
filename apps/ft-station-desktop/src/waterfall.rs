@@ -36,12 +36,15 @@ const TICK_TEXT: Color32 = Color32::from_rgb(0xaa, 0xb6, 0xc6);
 const RX_MARK: Color32 = Color32::from_rgb(0x2f, 0xbf, 0x5c);
 const TX_MARK: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
 
-/// A click on the waterfall: the frequency under it, and which of Rx and Tx it moves.
+/// A click on the waterfall: the frequency under it, which of Rx and Tx it moves, and whether
+/// it is the second of a double click, which decodes the last period again there as WSJT-X's
+/// does (`CPlotter::mouseDoubleClickEvent`, `freezeDecode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Click {
     pub hz: u32,
     pub rx: bool,
     pub tx: bool,
+    pub decode: bool,
 }
 
 /// What the columns of the picture show: `columns` of `hz_per_pixel` from `start_hz`.
@@ -208,7 +211,7 @@ impl Waterfall {
 
     /// The scale and the lines under it, `height` high, with WSJT-X's "Controls" box in the
     /// corner. A click picks the frequencies as on WSJT-X's waterfall: Rx; Tx with Shift or the
-    /// right button; both with Ctrl.
+    /// right button; both with Ctrl. A double click with the left button decodes too.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -317,6 +320,7 @@ impl Waterfall {
             hz: span.hz_at(pos.x - rect.left(), width),
             rx: m.command || !tx,
             tx: m.command || tx,
+            decode: response.double_clicked(),
         })
     }
 

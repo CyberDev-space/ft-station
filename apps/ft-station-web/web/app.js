@@ -26,6 +26,7 @@ const STRINGS = {
     tune: 'Tune', tune_tip: 'Toggle a pure Tx tone On/Off', seconds_left: '%1 s',
     pwr: 'Pwr', pwr_tip: 'Transmit digital gain %1 dB',
     erase_tip: 'Erase right window. Double-click to erase both windows.',
+    decode: 'Decode', decode_tip: 'Decode most recent Rx period at QSO Frequency',
     auto_cq: 'Auto CQ', auto_call: 'Auto Call',
     dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
     dx_call_tip: 'Callsign of station to be worked', dx_grid_tip: 'Locator of station to be worked',
@@ -157,6 +158,7 @@ const STRINGS = {
     gain: 'Підсилення', gain_tip: 'Підсилення водоспаду', zero: 'Нуль', zero_tip: 'Нуль водоспаду',
     monitor: 'Прослуховування', erase: 'Очистити',
     erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
+    decode: 'Декодувати', decode_tip: 'Декодувати останній період прийому на частоті зв\'язку',
     enable_tx: 'Дозволити передачу', halt_tx: 'Припинити передачу',
     tune: 'Налаштування тоном', tune_tip: 'Увімкнути або вимкнути чистий тон передачі',
     seconds_left: '%1 с', pwr: 'Пот.', pwr_tip: 'Цифрове підсилення при передачі %1 дБ',
@@ -373,6 +375,7 @@ function event(msg) {
     case 'devices': view.devices = data; fillDevices(); break;
     case 'listening': view.listening = data; renderListening(); break;
     case 'period': view.period = data; break;
+    case 'decoding': view.decoding = data; renderDecoding(); break;
     case 'decode':
       // WSJT-Z leaves an ignored station out of Band Activity unless it calls me.
       if (!data.marks.ignored || data.to_me) {
@@ -426,6 +429,7 @@ function event(msg) {
     case 'stopped':
       view.running = false;
       view.transmitting = null;
+      view.decoding = false;
       view.listening = 'off';
       renderAll();
       break;
@@ -790,6 +794,7 @@ function renderAll() {
   renderRig();
   renderQso();
   renderTune();
+  renderDecoding();
   renderPwr();
   renderTx();
   renderUaham();
@@ -874,6 +879,13 @@ function renderTune() {
   const tune = view.tuning;
   b.classList.toggle('on', !!tune);
   b.textContent = tune && tune.left_s != null ? t('seconds_left', tune.left_s) : t('tune');
+}
+
+// WSJT-X's "Decode": lit while the decoder is busy, and not to be pressed then (`decodeBusy`).
+function renderDecoding() {
+  const b = $('decode');
+  b.classList.toggle('on', !!view.decoding);
+  b.disabled = !!view.decoding;
 }
 
 // WSJT-X's "Pwr": the transmit level of the settings.
@@ -1395,6 +1407,7 @@ function wire() {
   });
   // "Enable Tx" lit, a click takes the permission away, as WSJT-X's button does.
   $('enable-tx').addEventListener('click', () => send(view.qso && view.qso.tx_enabled ? 'halt_tx' : 'enable_tx'));
+  $('decode').addEventListener('click', () => send('decode_again'));
   $('halt-tx').addEventListener('click', () => send('halt_tx'));
   $('tune').addEventListener('click', () => send({ tune: !view.tuning }));
   // WSJT-X's "Pwr": sent when let go, so the settings are not written at every step.
@@ -1459,6 +1472,8 @@ function wire() {
   for (const el of [waterfall, $('scale')]) {
     el.addEventListener('click', clickFrequency);
     el.addEventListener('contextmenu', clickFrequency);
+    // A double click decodes the last period again where its clicks put Rx (`freezeDecode`).
+    el.addEventListener('dblclick', () => { if (view && !view.decoding) send('decode_again'); });
   }
   window.addEventListener('resize', setupWaterfall);
   $('wf-controls').addEventListener('change', (e) => sendWaterfall({ controls: e.target.checked }));

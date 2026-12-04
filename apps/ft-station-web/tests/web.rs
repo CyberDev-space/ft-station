@@ -90,9 +90,13 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
     assert_eq!(first["view"]["version"], "0.1.0");
     assert_eq!(first["view"]["band_activity"][0]["text"], "CQ K1ABC FN42");
     assert_eq!(first["view"]["rx_frequency"][0]["decode"]["id"], 1);
+    assert_eq!(first["view"]["decoding"], false);
 
     hub.publish(EngineEvent::Hidden(3));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 3 }));
+    // WSJT-X's "Decode" lit.
+    hub.publish(EngineEvent::Decoding(true));
+    assert_eq!(next_json(&mut page).await, json!({ "decoding": true }));
     hub.publish(EngineEvent::PlaybackDone);
     assert_eq!(next_json(&mut page).await, json!("playback_done"));
     hub.publish(EngineEvent::Spectrum(SpectrumRow {
@@ -110,6 +114,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""activity""#,
         r#"{"tune":true}"#,
         r#"{"tx_level":-12.5}"#,
+        // "Decode", and a double click on the waterfall.
+        r#""decode_again""#,
         // What tab "1", DX Call, DX Grid, Report and Pounce send.
         r#"{"dx_call":"k1abc"}"#,
         r#"{"dx_grid":"FN42"}"#,
@@ -145,6 +151,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             EngineCommand::Activity,
             EngineCommand::Tune(true),
             EngineCommand::TxLevel(-12.5),
+            EngineCommand::DecodeAgain,
             EngineCommand::DxCall("k1abc".into()),
             EngineCommand::DxGrid(Grid::parse("FN42")),
             EngineCommand::DxGrid(None),

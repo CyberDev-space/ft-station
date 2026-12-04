@@ -414,6 +414,10 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// before, with only its own callsign known.
     #[doc(hidden)]
     const TO_ANYONE: bool;
+    /// The band [`Session::decode_again`] decodes, Hz, the operator listening at `rx_hz` and the
+    /// session searching `band`.
+    #[doc(hidden)]
+    fn again_band(rx_hz: f32, band: (f32, f32)) -> (f32, f32);
     /// Set `decoder` up for `unit`. With `listed` it also looks, where the mode can, for what
     /// the stations heard one cycle earlier may be sending now, and remembers what it finds as
     /// the period's.
@@ -422,6 +426,16 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// Take the signal of `found` out of `audio`.
     #[doc(hidden)]
     fn subtract(audio: &mut [i16], found: &DecodeResult);
+    /// The SNR of `found` with the band the decoder is set to behind it. FT8 decodes it again
+    /// where it was found; FT4 has it already, its band taking in the session's. `None` when it
+    /// does not decode there.
+    #[doc(hidden)]
+    fn snr_in_band(
+        decoder: &mut Decoder<Self>,
+        audio: &[i16],
+        found: &DecodeResult,
+        keep_going: KeepGoing<'_>,
+    ) -> Option<f32>;
     /// Decode `audio` where `station` was heard, taking `hint` as known. The decoder is set up
     /// for [`Unit::Heard`].
     #[doc(hidden)]
@@ -463,6 +477,11 @@ impl Mode for Ft8 {
     // On 362 periods of 20 m the station's own callsign finds 138 messages that the callsign it
     // called does not, and neither finds any in the 1086 periods that hold no signal.
     const TO_ANYONE: bool = true;
+    // WSJT-X's own: `ifa=nfqso-20`, `ifb=nfqso+20` when it decodes a period again
+    // (`lib/ft8_decode.f90`, `nagain`).
+    fn again_band(rx_hz: f32, _: (f32, f32)) -> (f32, f32) {
+        ((rx_hz - 20.0).max(0.0), rx_hz + 20.0)
+    }
 
     fn configure(decoder: &mut Decoder<Self>, unit: Unit, listed: bool) {
         let mut tuning = Tuning::default();
@@ -491,6 +510,30 @@ impl Mode for Ft8 {
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
         mfsk_core::ft8::subtract::subtract_signal_lpf(audio, found);
+    }
+
+    fn snr_in_band(
+        decoder: &mut Decoder<Self>,
+        audio: &[i16],
+        found: &DecodeResult,
+        keep_going: KeepGoing<'_>,
+    ) -> Option<f32> {
+        let strategy = decoder
+            .extras_mut()
+            .tuning
+            .strategy
+            .replace(Ft8Strategy::SinglePass);
+        let result = decoder.decode_candidates(
+            &SlotInput::i16(audio).budget(keep_going),
+            &[Ft8Candidate::new(found.freq_hz, found.dt_sec)],
+        );
+        decoder.extras_mut().tuning.strategy = strategy;
+        result
+            .expect("a single pass takes the candidates it is given")
+            .rows
+            .into_iter()
+            .find(|row| row.native.message77() == found.message77())
+            .map(|row| row.native.snr_db)
     }
 
     fn look_for(
@@ -560,6 +603,18 @@ impl Mode for Ft4 {
     // With only the station's own callsign known FT4 takes noise for a message of it, 11 times
     // in 6525 periods that hold no signal, and none with the callsign it called known.
     const TO_ANYONE: bool = false;
+    // WSJT-X decodes all of FT4's band again (`lib/ft4_decode.f90` has no `nagain`); here as
+    // far as 300 Hz past Rx too, when Rx lies outside it. Not a narrow band around Rx: FT4's
+    // noise baseline is one curve over the band decoded, which a signal in a few hundred hertz
+    // lifts, and its SNR came out 10 dB low in 600 Hz.
+    fn again_band(rx_hz: f32, band: (f32, f32)) -> (f32, f32) {
+        if rx_hz < band.0 || rx_hz > band.1 {
+            let near = ((rx_hz - FT4_SEARCH_HZ).max(0.0), rx_hz + FT4_SEARCH_HZ);
+            (band.0.min(near.0), band.1.max(near.1))
+        } else {
+            band
+        }
+    }
 
     // FT4 has no list decoder, in WSJT-X or in the library: `listed` changes nothing.
     fn configure(decoder: &mut Decoder<Self>, unit: Unit, _listed: bool) {
@@ -580,6 +635,15 @@ impl Mode for Ft4 {
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
         mfsk_core::ft4::subtract::subtract_signal_lpf(audio, found);
+    }
+
+    fn snr_in_band(
+        _: &mut Decoder<Self>,
+        _: &[i16],
+        found: &DecodeResult,
+        _: KeepGoing<'_>,
+    ) -> Option<f32> {
+        Some(found.snr_db)
     }
 
     fn look_for(
@@ -772,6 +836,117 @@ impl<P: Mode> Session<P> {
         decodes
     }
 
+    /// The number of the period in hand, as the caller gave it: the one
+    /// [`decode_again`](Self::decode_again) decodes. `None` before the first period and after
+    /// [`discard_period`](Self::discard_period).
+    pub fn period_in_hand(&self) -> Option<i64> {
+        (!self.audio.is_empty()).then_some(self.period - self.shift)
+    }
+
+    /// WSJT-X's "Decode": the period in hand once more, where the operator listens, and every
+    /// message it had not had yet handed to `on_decode`, once, as the background phase does.
+    ///
+    /// FT8 is decoded 20 Hz either side of `rx_hz`, as WSJT-X decodes a period again
+    /// (`lib/ft8_decode.f90`, `nagain`); FT4 over the session's band, as WSJT-X decodes all of
+    /// FT4's band again. The band may lie outside the one the session searches, the operator
+    /// listening wherever the passband goes: FT8's band then lies outside it, and FT4's reaches
+    /// 300 Hz past `rx_hz`. In it the audio as recorded is decoded at full depth, as WSJT-X
+    /// does, and with the preset's residual also what is left of it once every message found in
+    /// the period is subtracted, which takes the neighbours out.
+    ///
+    /// The decoder's list of the period, which the period's own decode made, is neither read nor
+    /// replaced: the period gets no hints from itself, and the next one is looked for in as it
+    /// would have been. What is found is heard, as anything found in the period is. The
+    /// background phase, if it is not over, goes on after this as after a stop.
+    ///
+    /// Returns `false` when `keep_going` stopped it, with what it had found by then handed on.
+    pub fn decode_again(
+        &mut self,
+        rx_hz: f32,
+        keep_going: KeepGoing<'_>,
+        on_decode: &mut dyn FnMut(Decode),
+    ) -> bool {
+        if self.audio.is_empty() {
+            return true;
+        }
+        let near = P::again_band(rx_hz, self.decoder.params().band_hz);
+        let mut units = vec![Unit::Deep];
+        if self.preset.residual {
+            units.push(Unit::Residual);
+        }
+        for unit in units {
+            P::configure(&mut self.decoder, unit, false);
+            let residual;
+            let audio = if unit == Unit::Residual {
+                match self.less_everything_found(keep_going) {
+                    Some(a) => {
+                        residual = a;
+                        &residual
+                    }
+                    None => return false,
+                }
+            } else {
+                &self.audio
+            };
+            let band = self.decoder.params_mut().band_hz;
+            self.decoder.params_mut().band_hz = near;
+            let result = self
+                .decoder
+                .decode(&SlotInput::i16(audio).budget(keep_going));
+            // The SNR is taken again over the session's band and this one together. In 40 Hz
+            // the signal itself lifts the noise baseline the decoder measures it against, and
+            // it comes out at up to +56 dB; WSJT-X takes another estimate when it decodes again
+            // (`xsnr` for `xsnr2`, `lib/ft8/ft8b.f90`, `nagain`), which the library does not
+            // have. A message that does not decode there with the wider baseline is left out:
+            // the decoder's own check (`nsync`, -25 dB) has turned it down.
+            self.decoder.params_mut().band_hz = (band.0.min(near.0), band.1.max(near.1));
+            let mut stopped = result.budget.exhausted;
+            let mut rows = Vec::new();
+            for mut row in result.rows {
+                if self.has(&row.native) {
+                    continue;
+                }
+                let Some(snr) = P::snr_in_band(&mut self.decoder, audio, &row.native, keep_going)
+                else {
+                    stopped |= !keep_going();
+                    continue;
+                };
+                row.native.snr_db = snr;
+                row.decoded.snr_db = snr;
+                rows.push(row);
+            }
+            self.decoder.params_mut().band_hz = band;
+            self.keep_new(rows, unit, on_decode);
+            if stopped {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether the period has had this message.
+    fn has(&self, found: &DecodeResult) -> bool {
+        let message = found.message77();
+        self.found.iter().any(|f| f.message77() == message)
+    }
+
+    /// The audio less every message found in it, apart from the residual the background phase
+    /// works on, which keeps what it has. `None` when `keep_going` stopped it.
+    fn less_everything_found(&self, keep_going: KeepGoing<'_>) -> Option<Vec<i16>> {
+        let (mut audio, done) = if self.subtracted > 0 {
+            (self.residual.clone(), self.subtracted)
+        } else {
+            (self.audio.clone(), 0)
+        };
+        for found in &self.found[done..] {
+            if !keep_going() {
+                return None;
+            }
+            P::subtract(&mut audio, found);
+        }
+        Some(audio)
+    }
+
     /// Remember `call` in full, so that a hash of it decodes as the callsign: a compound callsign
     /// the station itself sends hashed. `false` when it is not a callsign the table can hold.
     pub fn learn_callsign(&mut self, call: &str) -> bool {
@@ -950,8 +1125,7 @@ impl<P: Mode> Session<P> {
             _ => Wave::Background,
         };
         for row in rows {
-            let message = row.native.message77();
-            if self.found.iter().any(|f| f.message77() == message) {
+            if self.has(&row.native) {
                 continue;
             }
             let method = row.detail.method;

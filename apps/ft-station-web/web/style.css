@@ -113,6 +113,8 @@ label { white-space: nowrap; }
 .panel { align-items: flex-start; }
 #monitor.on { background: #1d5a33; border-color: var(--rx); }
 #enable-tx.on, #tune.on { background: #6a1f1b; border-color: var(--tx); }
+/* WSJT-X's "Decode" while the decoder is busy: cyan, the text black. */
+#decode.on, #decode.on:disabled { background: #00ffff; border-color: #000; color: #000; }
 /* WSJT-X's Hound: "H" red while on, and the red label by the frequencies. */
 #hound.on, #hound-label { background: #c62828; border-color: var(--tx); color: #fff; }
 #hound-label { padding: 1px 8px; border-radius: 3px; }

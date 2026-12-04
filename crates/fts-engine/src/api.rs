@@ -107,6 +107,11 @@ pub enum EngineCommand {
     /// (`MainWindow::on_EraseButton_clicked`). With the band activity go its decodes: they can no
     /// longer be answered, here or by the programs listening over UDP.
     Erase(u8),
+    /// WSJT-X's "Decode" (`on_DecodeButton_clicked`): the last period heard, decoded once more
+    /// where the operator listens, around the Rx frequency. What it had not had comes as
+    /// [`EngineEvent::Decode`], and a notice says how much. Nothing while the decoder is busy
+    /// ([`EngineEvent::Decoding`]): WSJT-X's button cannot be pressed then.
+    DecodeAgain,
     /// "Reset counters" of the UaHam tab: the decodes hidden and the QSOs sent count from now.
     ResetCounters,
     /// Look a callsign up on QRZ.com.
@@ -137,6 +142,9 @@ pub enum EngineEvent {
     Listening(Listening),
     /// A period was heard to its decoding moment, or transmitted in and so not decoded.
     Period(PeriodEvent),
+    /// The decoder is busy, or no longer: with the fast phase of a period, or decoding one again.
+    /// WSJT-X lights its "Decode" button then and lets no one press it (`decodeBusy`).
+    Decoding(bool),
     /// One decoded message.
     Decode(DecodeEvent),
     /// One line of the waterfall.

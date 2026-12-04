@@ -36,6 +36,9 @@ pub enum Job {
     Discard,
     /// A callsign the station sends hashed.
     Learn(String),
+    /// WSJT-X's "Decode": the period in hand again around `rx_hz`, until the next job. A
+    /// background phase it comes in goes on after it.
+    Again { generation: u64, rx_hz: u32 },
 }
 
 pub enum Output {
@@ -53,6 +56,16 @@ pub enum Output {
     },
     /// The background phase of a period of `generation` is over, run to the end or stopped.
     Idle { generation: u64 },
+    /// [`Job::Again`] is over: the period it decoded, `None` when there was none in hand, how
+    /// many messages it found, each sent before as [`Output::Background`], and whether it ran
+    /// to the end rather than give way to the next job.
+    Again {
+        generation: u64,
+        rx_hz: u32,
+        period: Option<i64>,
+        found: usize,
+        finished: bool,
+    },
 }
 
 enum Session {
@@ -176,6 +189,28 @@ fn run(
                 }
                 Job::Learn(call) => {
                     each!(&mut session, s => s.learn_callsign(&call));
+                }
+                // Like a callsign to learn, it leaves the period in hand: a background phase it
+                // stopped is taken up again after it.
+                Job::Again { generation, rx_hz } => {
+                    let keep_going =
+                        || pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed);
+                    let period = each!(&session, s => s.period_in_hand());
+                    let mut found = 0;
+                    let mut finished = true;
+                    if let Some(period) = period {
+                        finished = each!(&mut session, s => s.decode_again(rx_hz as f32, &keep_going, &mut |decode| {
+                            found += 1;
+                            out(Output::Background { generation, period, decode });
+                        }));
+                    }
+                    out(Output::Again {
+                        generation,
+                        rx_hz,
+                        period,
+                        found,
+                        finished,
+                    });
                 }
                 Job::Decode {
                     generation,

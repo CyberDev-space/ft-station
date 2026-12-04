@@ -52,6 +52,8 @@ const NEW_SQUARE: Color32 = Color32::from_rgb(0x5f, 0xd0, 0xe6);
 const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
 const MONITOR_ON: Color32 = Color32::from_rgb(0x1d, 0x5a, 0x33);
 const TX_ON: Color32 = Color32::from_rgb(0x6a, 0x1f, 0x1b);
+/// WSJT-X's "Decode" while the decoder is busy: cyan, the text black.
+const DECODING: Color32 = Color32::from_rgb(0x00, 0xff, 0xff);
 const WARNING: Color32 = Color32::from_rgb(0xff, 0xcf, 0x66);
 const ERROR: Color32 = Color32::from_rgb(0xff, 0x8a, 0x80);
 /// The Tx watchdog's alarm, the web page's.
@@ -316,6 +318,9 @@ impl Station {
                     if c.tx {
                         self.outbox.push(EngineCommand::TxFrequency(c.hz));
                     }
+                    if c.decode && !self.view.decoding {
+                        self.outbox.push(EngineCommand::DecodeAgain);
+                    }
                 }
                 let mut new = (controls != current.controls).then(|| WideGraph {
                     controls,
@@ -521,6 +526,25 @@ impl Station {
                 self.erased_at = now;
                 self.outbox
                     .push(EngineCommand::Erase(if both { 2 } else { 1 }));
+            }
+            // WSJT-X's "Decode": cyan while the decoder is busy, and not to be pressed then
+            // (`decodeBusy`).
+            let busy = self.view.decoding;
+            let mut name = egui::RichText::new(t.decode);
+            if busy {
+                name = name.color(Color32::BLACK);
+            }
+            let decode = egui::Button::new(name).selected(busy);
+            let decode = if busy {
+                decode
+                    .fill(DECODING)
+                    .stroke(Stroke::new(1.0, Color32::BLACK))
+            } else {
+                decode
+            };
+            let decode = ui.add_enabled(!busy, decode.min_size(size));
+            if decode.on_hover_text(t.decode_tip).clicked() {
+                self.outbox.push(EngineCommand::DecodeAgain);
             }
             let enabled = self.view.qso.as_ref().is_some_and(|q| q.tx_enabled);
             if ui

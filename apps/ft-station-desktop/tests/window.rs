@@ -55,6 +55,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::ClearIgnored => "clear_ignored",
         EngineCommand::KeepIgnored => "keep_ignored",
         EngineCommand::Erase(_) => "erase",
+        EngineCommand::DecodeAgain => "decode_again",
         EngineCommand::ResetCounters => "reset_counters",
         EngineCommand::Lookup(_) => "lookup",
         EngineCommand::Activity => "activity",
@@ -64,7 +65,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 34] = [
+const FROM_THE_WINDOW: [&str; 35] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -97,6 +98,7 @@ const FROM_THE_WINDOW: [&str; 34] = [
     "clear_ignored",
     "keep_ignored",
     "erase",
+    "decode_again",
     "reset_counters",
     "lookup",
 ];
@@ -229,7 +231,15 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     let mut all = Vec::new();
 
     // The row of buttons under the two windows, and WSJT-Z's "Pounce" after them.
-    for name in ["Monitor", "Stop", "Enable Tx", "Halt Tx", "Tune", "Pounce"] {
+    for name in [
+        "Monitor",
+        "Stop",
+        "Decode",
+        "Enable Tx",
+        "Halt Tx",
+        "Tune",
+        "Pounce",
+    ] {
         h.get_by_label(name).click();
     }
     h.run();
@@ -238,6 +248,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         [
             EngineCommand::Monitor(true),
             EngineCommand::Monitor(false),
+            EngineCommand::DecodeAgain,
             EngineCommand::EnableTx,
             EngineCommand::HaltTx,
             EngineCommand::Tune(true),
@@ -283,8 +294,9 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     assert_eq!(ignored, [EngineCommand::IgnoreDecode(42)]);
     all.extend(ignored);
 
-    // The waterfall: a click Rx, Shift Tx, as in WSJT-X.
+    // The waterfall: a click Rx, Shift Tx, as in WSJT-X; apart, or they are a double click.
     h.get_by_label("Waterfall").click();
+    h.run_steps(30);
     h.get_by_label("Waterfall")
         .click_modifiers(Modifiers::SHIFT);
     h.run();
@@ -298,6 +310,21 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         "the middle of the waterfall from 0 Hz, a column four of WSJT-X's bins"
     );
     all.extend(picked);
+    // A double click decodes the last period again there (`freezeDecode`).
+    h.run_steps(30);
+    h.get_by_label("Waterfall").click();
+    h.get_by_label("Waterfall").click();
+    h.run();
+    let decoded = taken(&sent);
+    assert_eq!(
+        decoded,
+        [
+            EngineCommand::RxFrequency(2027),
+            EngineCommand::RxFrequency(2027),
+            EngineCommand::DecodeAgain
+        ]
+    );
+    all.extend(decoded);
 
     // A control of WSJT-X's "Wide Graph" under it.
     h.get_by_label("Flatten").click();
@@ -525,6 +552,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     all.extend(rest);
     all.extend([
         EngineCommand::Monitor(true),
+        EngineCommand::DecodeAgain,
         EngineCommand::EnableTx,
         EngineCommand::HaltTx,
         EngineCommand::Tune(true),
@@ -1090,6 +1118,38 @@ fn tune_counts_its_seconds_on_its_button() {
     h.run();
     h.get_by_label("Tune");
     h.get_by_label("Not listening");
+}
+
+/// While the decoder is busy WSJT-X's "Decode" is lit and cannot be pressed (`decodeBusy`), and a
+/// double click on the waterfall moves Rx but decodes nothing.
+#[test]
+fn decode_waits_while_the_decoder_is_busy() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Decoding(true)]);
+    h.run();
+    let disabled =
+        |h: &Harness<'_, Station>| h.get_by_label("Decode").accesskit_node().is_disabled();
+    assert!(disabled(&h));
+    h.get_by_label("Decode").click();
+    h.get_by_label("Waterfall").click();
+    h.get_by_label("Waterfall").click();
+    h.run();
+    assert_eq!(
+        taken(&sent),
+        [
+            EngineCommand::RxFrequency(2027),
+            EngineCommand::RxFrequency(2027)
+        ]
+    );
+    h.state_mut().apply(&EngineEvent::Decoding(false));
+    h.run();
+    assert!(!disabled(&h));
+    h.get_by_label("Decode").click();
+    h.run_steps(2);
+    assert_eq!(taken(&sent), [EngineCommand::DecodeAgain]);
+
+    let (mut h, _) = window(Lang::Uk, &[]);
+    h.run();
+    h.get_by_label("Декодувати");
 }
 
 /// WSJT-X restarts its Tx watchdog on every key and click in its main window: the window tells

@@ -42,6 +42,8 @@ pub struct View {
     pub listening: Listening,
     /// The last period heard or transmitted in.
     pub period: Option<PeriodEvent>,
+    /// The decoder is busy: WSJT-X's "Decode" is lit and cannot be pressed.
+    pub decoding: bool,
     pub level: Option<AudioLevel>,
     pub rig: RigStatus,
     pub qso: Option<QsoStatus>,
@@ -79,6 +81,7 @@ impl Default for View {
             devices: None,
             listening: Listening::Off,
             period: None,
+            decoding: false,
             level: None,
             rig: RigStatus::default(),
             qso: None,
@@ -127,6 +130,7 @@ impl View {
             EngineEvent::Devices(d) => self.devices = Some(d.clone()),
             EngineEvent::Listening(l) => self.listening = *l,
             EngineEvent::Period(p) => self.period = Some(p.clone()),
+            EngineEvent::Decoding(busy) => self.decoding = *busy,
             EngineEvent::Decode(d) => {
                 if d.rx_window {
                     push(
@@ -179,6 +183,7 @@ impl View {
                 self.running = false;
                 self.transmitting = None;
                 self.tuning = None;
+                self.decoding = false;
                 self.listening = Listening::Off;
             }
         }
@@ -269,8 +274,11 @@ mod tests {
         assert_eq!(v.band_activity.front().map(|d| d.id), Some(5));
         assert_eq!(v.rx_frequency.len(), RX_FREQUENCY_LINES);
 
+        v.apply(&EngineEvent::Decoding(true));
+        assert!(v.decoding);
         v.apply(&EngineEvent::Stopped);
         assert!(!v.running);
+        assert!(!v.decoding, "a stopped engine decodes nothing");
     }
 
     /// WSJT-Z leaves an ignored station out of Band Activity unless it calls me; Rx Frequency

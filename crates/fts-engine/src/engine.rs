@@ -294,7 +294,12 @@ struct State {
     timing: Timing,
     decoder: Decoder,
     generation: u64,
+    /// The fast phase of a period is under way.
     decoding: bool,
+    /// A decode again ([`EngineCommand::DecodeAgain`]) is under way.
+    again: bool,
+    /// Whether the interfaces were last told the decoder is busy.
+    busy_said: bool,
     assembler: Assembler,
     spectrum: Spectrum,
     source: Source,
@@ -509,6 +514,8 @@ impl State {
             decoder,
             generation: 0,
             decoding: false,
+            again: false,
+            busy_said: false,
             assembler: Assembler::new(timing),
             spectrum: Spectrum::new(Look::of(&settings)),
             source: Source::None,
@@ -866,6 +873,17 @@ impl State {
                 }
                 self.events.send(EngineEvent::Cleared(window));
             }
+            // WSJT-X's button cannot be pressed while the decoder is busy (`decodeBusy`).
+            EngineCommand::DecodeAgain if self.busy() => {}
+            EngineCommand::DecodeAgain => {
+                self.again = true;
+                self.tell_busy();
+                self.decoder.send(Job::Again {
+                    generation: self.generation,
+                    rx_hz: self.settings.rx_hz,
+                });
+                self.udp_status();
+            }
             EngineCommand::ResetCounters => {
                 self.hidden = 0;
                 self.site_status.sent = 0;
@@ -976,7 +994,10 @@ impl State {
         if old.mode == s.mode && decoder_config(&old) != decoder_config(&s) {
             self.reconfigure();
         } else if old.mode == s.mode && old.dial_hz != s.dial_hz {
+            // The fast phase under way answers for the old generation, which is not listened to.
             self.generation += 1;
+            self.decoding = false;
+            self.tell_busy();
             self.decoder.send(Job::Discard);
         }
         if old.dial_hz != s.dial_hz
@@ -1037,6 +1058,7 @@ impl State {
     fn reconfigure(&mut self) {
         self.generation += 1;
         self.decoding = false;
+        self.tell_busy();
         self.decoder
             .send(Job::Configure(decoder_config(&self.settings)));
         self.learned = None;
@@ -1248,6 +1270,7 @@ impl State {
                 *busy = true;
             }
             self.decoding = true;
+            self.tell_busy();
             self.decoder.send(Job::Decode {
                 generation: self.generation,
                 period,
@@ -1386,6 +1409,7 @@ impl State {
             Some(Instant::now() + Duration::from_secs_f64(((ms - now) / 1000.0).max(0.0)))
         };
         self.decoding = true;
+        self.tell_busy();
         self.decoder.send(Job::Decode {
             generation: self.generation,
             period,
@@ -1406,6 +1430,7 @@ impl State {
                 decodes,
             } if generation == self.generation => {
                 self.decoding = false;
+                self.tell_busy();
                 if !decodes.is_empty() {
                     self.decoded_for_save(period);
                 }
@@ -1446,7 +1471,58 @@ impl State {
                     self.next_file();
                 }
             }
+            // Of any generation, so that the button does not stay lit; what it found was shown
+            // as it came. WSJT-X says nothing, but shows what it decodes again a second time,
+            // so its button never seems to do nothing.
+            decoder::Output::Again {
+                generation,
+                rx_hz,
+                period,
+                found,
+                finished,
+            } => {
+                self.again = false;
+                self.tell_busy();
+                self.udp_status();
+                if generation != self.generation {
+                    return;
+                }
+                let Some(period) = period else {
+                    self.notice(Level::Info, "Nothing to decode yet");
+                    return;
+                };
+                let t = UtcTime::from_unix(self.timing.start_ms(period).div_euclid(1000));
+                let what = match found {
+                    0 => "nothing new".to_string(),
+                    1 => "1 new message".to_string(),
+                    n => format!("{n} new messages"),
+                };
+                let how = if finished { "" } else { ", stopped" };
+                self.notice(
+                    Level::Info,
+                    format!(
+                        "{:02}:{:02}:{:02} decoded again at {rx_hz} Hz{how}: {what}",
+                        t.hour, t.minute, t.second
+                    ),
+                );
+            }
             _ => {}
+        }
+    }
+
+    /// The decoder is busy with the fast phase of a period or a decode again: WSJT-X's
+    /// `m_decoderBusy`. The background phase does not count: WSJT-X has none, and a decode again
+    /// steps in before it.
+    fn busy(&self) -> bool {
+        self.decoding || self.again
+    }
+
+    /// Tell the interfaces when the decoder became busy or no longer is.
+    fn tell_busy(&mut self) {
+        let busy = self.busy();
+        if busy != self.busy_said {
+            self.busy_said = busy;
+            self.events.send(EngineEvent::Decoding(busy));
         }
     }
 
@@ -2386,6 +2462,7 @@ impl State {
     }
 
     fn udp_status(&mut self) {
+        let busy = self.busy();
         let Some(u) = &mut self.udp else { return };
         let s = &self.settings;
         let q = &self.qso;
@@ -2399,7 +2476,7 @@ impl State {
             tx_mode: s.mode.name().into(),
             tx_enabled: q.tx_enabled(),
             transmitting: self.tx.as_ref().is_some_and(|r| r.on) || self.tune.is_some(),
-            decoding: self.decoding,
+            decoding: busy,
             rx_df: s.rx_hz,
             tx_df: s.tx_hz,
             de_call: s.call(),
@@ -2555,6 +2632,41 @@ mod tests {
         state.command(EngineCommand::Tune(false));
         state.command(EngineCommand::EnableTx);
         assert!(state.qso.tx_enabled(), "allowed again after Tune");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Decode" cannot be pressed while the decoder is busy (`decodeBusy`), and is free
+    /// again when a new dial leaves the fast phase under way to an old generation.
+    #[test]
+    fn decode_waits_for_the_decoder() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-decode-busy", Settings::default());
+        let busy = |rx: &mpsc::Receiver<EngineEvent>| {
+            let told = rx.try_iter().filter_map(|e| match e {
+                EngineEvent::Decoding(b) => Some(b),
+                _ => None,
+            });
+            told.collect::<Vec<_>>()
+        };
+        state.decoding = true;
+        state.tell_busy();
+        state.command(EngineCommand::DecodeAgain);
+        assert!(!state.again, "not while the fast phase is under way");
+        assert_eq!(busy(&ev_rx), [true]);
+        state.command(EngineCommand::Dial(14_080_000));
+        assert_eq!(busy(&ev_rx), [false], "the old generation's fast phase");
+        state.command(EngineCommand::DecodeAgain);
+        assert!(state.again);
+        state.command(EngineCommand::DecodeAgain);
+        assert_eq!(busy(&ev_rx), [true], "once");
+        state.decoded(decoder::Output::Again {
+            generation: state.generation + 1,
+            rx_hz: 1500,
+            period: None,
+            found: 0,
+            finished: true,
+        });
+        assert!(!state.again, "an answer of any generation frees it");
+        assert_eq!(busy(&ev_rx), [false]);
         let _ = fs::remove_dir_all(&dir);
     }
 

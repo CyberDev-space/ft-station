@@ -181,6 +181,103 @@ fn with_a_shallow_fast_phase_it_is_found_in_the_background() {
     assert_eq!(background[0].wave, Wave::Background);
 }
 
+#[test]
+fn decoding_a_period_again_leaves_the_list_as_it_was() {
+    // Were the decode again to replace the period's list, which the period's own decode made,
+    // with what it found away from the station, nothing would be listed for period 12, and
+    // the station would be found there only by the search, as a9.
+    let mut session = heard();
+    for rx in [500.0, 1500.0] {
+        let mut again = Vec::new();
+        assert!(session.decode_again(rx, &unlimited, &mut |d| again.push(d)));
+        assert!(again.is_empty(), "{rx} Hz: {again:?}");
+    }
+    let found = session.decode(12, &on_air(TEXT, FAINT, 101));
+    assert_eq!(texts(&found), [TEXT]);
+    assert_eq!(found[0].apriori, Some(7));
+}
+
+#[test]
+fn a_period_is_decoded_again_around_rx_wherever_the_band_ends() {
+    let audio = on_air(TEXT, LOUD, 1);
+    let whole = Ft8Session::new().decode(10, &audio);
+    let band_ends = || {
+        let mut session = Ft8Session::with_band((200.0, 1000.0));
+        assert!(session.decode(10, &audio).is_empty());
+        assert_eq!(session.period_in_hand(), Some(10));
+        session
+    };
+    let again = |session: &mut Ft8Session, rx: f32| {
+        let mut found = Vec::new();
+        assert!(session.decode_again(rx, &unlimited, &mut |d| found.push(d)));
+        found
+    };
+    // WSJT-X's 20 Hz either side of Rx; the station's lowest tone is at 1500 Hz.
+    assert!(again(&mut band_ends(), 1525.0).is_empty());
+    let mut session = band_ends();
+    let found = again(&mut session, 1515.0);
+    assert_eq!(texts(&found), [TEXT]);
+    assert_eq!(found[0].wave, Wave::Background);
+    // The SNR the whole band gives it: in 40 Hz of it the decoder alone would give much more.
+    assert!(
+        (found[0].snr_db - whole[0].snr_db).abs() <= 2.0,
+        "{} dB again, {} dB over the band",
+        found[0].snr_db,
+        whole[0].snr_db
+    );
+    assert!(again(&mut session, 1515.0).is_empty(), "nothing new");
+
+    // Stopped, it hands on nothing and leaves the period to a decode again that is not.
+    let mut session = band_ends();
+    let mut found = Vec::new();
+    assert!(!session.decode_again(1515.0, &|| false, &mut |d| found.push(d)));
+    assert!(found.is_empty());
+    assert_eq!(texts(&again(&mut session, 1515.0)), [TEXT]);
+
+    // There is none before the first period, and none after one is discarded.
+    let mut session = Ft8Session::new();
+    assert_eq!(session.period_in_hand(), None);
+    assert!(again(&mut session, 1500.0).is_empty());
+    let mut session = band_ends();
+    session.discard_period();
+    assert_eq!(session.period_in_hand(), None);
+    assert!(again(&mut session, 1515.0).is_empty());
+}
+
+#[test]
+fn ft4_is_decoded_again_over_its_band_and_as_far_as_rx() {
+    // WSJT-X decodes all of FT4's band again; a narrow band around Rx would put the station
+    // itself under the noise baseline.
+    let audio = on_air_in(CoreMode::Ft4, TEXT, 4 * LOUD, 1);
+    let whole = Ft4Session::new().decode(10, &audio);
+    // The station is at 1500 Hz: within the band, and 300 Hz past an Rx below or above it.
+    for (band, rx, expected) in [
+        ((200.0, 3000.0), 700.0, 0),
+        ((200.0, 1000.0), 700.0, 0),
+        ((200.0, 1000.0), 2000.0, 1),
+        ((2000.0, 3000.0), 1700.0, 1),
+        ((2000.0, 3000.0), 1950.0, 0),
+    ] {
+        let mut session = Ft4Session::with_band(band);
+        let first = session.decode(10, &audio);
+        let mut found = Vec::new();
+        assert!(session.decode_again(rx, &unlimited, &mut |d| found.push(d)));
+        assert_eq!(
+            found.len(),
+            expected,
+            "{band:?} {rx} Hz: {found:?}, first {first:?}"
+        );
+        for d in &found {
+            assert!(
+                (d.snr_db - whole[0].snr_db).abs() <= 2.0,
+                "{} dB again, {} dB over the band",
+                d.snr_db,
+                whole[0].snr_db
+            );
+        }
+    }
+}
+
 /// Period `n` of a busy band, 38 periods of one receiver.
 fn busy(n: usize) -> Vec<i16> {
     let path = format!(
