@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
-use fts_decode::{Decode, FastDepth, Ft4Session, Ft8Session, Wave, unlimited};
+use fts_decode::{Decode, FastDepth, Ft4Session, Ft8Session, Preset, Wave, unlimited};
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/ft8/ft8_lib/");
 
@@ -48,7 +48,7 @@ fn plain_all(decodes: Vec<Decode>) -> Vec<Decode> {
 fn the_background_adds_to_the_fast_wave_and_repeats_nothing() {
     let audio = load(FIRST);
     let mut session = quick_session();
-    let fast = session.decode_fast(&audio, &unlimited);
+    let fast = session.decode_fast(0, &audio, &unlimited);
     let mut background = Vec::new();
     assert!(session.decode_background(&unlimited, &mut |d| background.push(d)));
 
@@ -75,7 +75,7 @@ fn the_background_adds_to_the_fast_wave_and_repeats_nothing() {
 fn the_background_wave_goes_through_a_channel_from_another_thread() {
     let audio = load(FIRST);
     let mut session = quick_session();
-    let fast = session.decode_fast(&audio, &unlimited);
+    let fast = session.decode_fast(0, &audio, &unlimited);
 
     let (sender, receiver) = std::sync::mpsc::channel();
     let worker = std::thread::spawn(move || {
@@ -102,7 +102,7 @@ fn the_fast_depth_moves_messages_between_the_waves_not_out_of_the_period() {
     for depth in [FastDepth::Quick, FastDepth::Normal, FastDepth::Deep] {
         let mut session = Ft8Session::new();
         session.set_fast_depth(depth);
-        let decodes = session.decode(&audio);
+        let decodes = session.decode(0, &audio);
         fasts.push(decodes.iter().filter(|d| d.wave == Wave::Fast).count());
         totals.push(decodes.len());
     }
@@ -125,7 +125,7 @@ fn a_fast_phase_cut_short_leaves_the_rest_to_the_background() {
         true
     };
     let whole: Vec<String> = Ft8Session::new()
-        .decode_fast(&audio, &counting)
+        .decode_fast(0, &audio, &counting)
         .into_iter()
         .map(|d| plain(d).text)
         .collect();
@@ -136,7 +136,7 @@ fn a_fast_phase_cut_short_leaves_the_rest_to_the_background() {
     let deadline = || asked.fetch_add(1, Ordering::Relaxed) < questions / 10;
     let mut session = Ft8Session::new();
     let fast: Vec<String> = session
-        .decode_fast(&audio, &deadline)
+        .decode_fast(0, &audio, &deadline)
         .into_iter()
         .map(|d| plain(d).text)
         .collect();
@@ -169,7 +169,7 @@ fn stopping_the_background_leaves_the_session_whole() {
     // Never stopped. How many times the background asks whether to go on says where it can be
     // stopped.
     let mut session = quick_session();
-    let mut whole_first = session.decode_fast(&first, &unlimited);
+    let mut whole_first = session.decode_fast(0, &first, &unlimited);
     let asked = AtomicUsize::new(0);
     let counting = || {
         asked.fetch_add(1, Ordering::Relaxed);
@@ -179,7 +179,7 @@ fn stopping_the_background_leaves_the_session_whole() {
     let questions = asked.load(Ordering::Relaxed);
     assert!(questions > 100, "{questions} questions");
     let whole_first = plain_all(whole_first);
-    let whole_second = plain_all(session.decode(&second));
+    let whole_second = plain_all(session.decode(1, &second));
 
     // Stopped before anything, at the first candidate, then across the full-depth decode, the
     // subtraction and the residual pass, down to the last candidate of all.
@@ -199,7 +199,7 @@ fn stopping_the_background_leaves_the_session_whole() {
         };
 
         let mut session = quick_session();
-        let mut found = session.decode_fast(&first, &unlimited);
+        let mut found = session.decode_fast(0, &first, &unlimited);
         let done = session.decode_background(&stop_after(polls), &mut |d| found.push(d));
         assert!(!done, "{polls} of {questions} questions did not stop it");
         for d in plain_all(found.clone()) {
@@ -215,10 +215,10 @@ fn stopping_the_background_leaves_the_session_whole() {
 
         // A session stopped at the same place decodes the next period as if it had not been.
         let mut session = quick_session();
-        session.decode_fast(&first, &unlimited);
+        session.decode_fast(0, &first, &unlimited);
         session.decode_background(&stop_after(polls), &mut |_| {});
         assert_eq!(
-            plain_all(session.decode(&second)),
+            plain_all(session.decode(1, &second)),
             whole_second,
             "the period after a stop at {polls}"
         );
@@ -231,13 +231,13 @@ fn a_raised_flag_ends_the_background_long_before_it_is_done() {
 
     // How long the whole of it takes here.
     let mut session = quick_session();
-    session.decode_fast(&audio, &unlimited);
+    session.decode_fast(0, &audio, &unlimited);
     let started = Instant::now();
     assert!(session.decode_background(&unlimited, &mut |_| {}));
     let whole = started.elapsed();
 
     let mut session = quick_session();
-    session.decode_fast(&audio, &unlimited);
+    session.decode_fast(0, &audio, &unlimited);
     let stop = AtomicBool::new(false);
     let (done, took) = std::thread::scope(|scope| {
         let worker = scope
@@ -266,7 +266,11 @@ fn one_thread_and_many_give_the_same_decodes() {
             .install(|| {
                 files
                     .iter()
-                    .map(|f| quick_session().decode(&load(f)))
+                    .map(|f| {
+                        let mut session = quick_session();
+                        session.set_preset(Preset::MAXIMUM);
+                        session.decode(0, &load(f))
+                    })
                     .collect()
             })
     };
@@ -293,14 +297,49 @@ fn noise(samples: usize, mut seed: u64) -> Vec<i16> {
 }
 
 #[test]
-fn noise_alone_decodes_to_nothing() {
-    for seed in 1..=3 {
-        let found = quick_session().decode(&noise(180_000, seed));
-        assert!(found.is_empty(), "FT8, seed {seed}: {found:?}");
+fn noise_alone_decodes_to_nothing_in_any_preset() {
+    for preset in [Preset::ECONOMY, Preset::RECOMMENDED, Preset::MAXIMUM] {
+        for seed in 1..=3 {
+            let mut ft8 = quick_session();
+            ft8.set_preset(preset);
+            let found = ft8.decode(0, &noise(180_000, seed));
+            assert!(found.is_empty(), "FT8, {preset:?}, seed {seed}: {found:?}");
 
-        let mut ft4 = Ft4Session::new();
-        ft4.set_fast_depth(FastDepth::Quick);
-        let found = ft4.decode(&noise(90_000, seed));
-        assert!(found.is_empty(), "FT4, seed {seed}: {found:?}");
+            let mut ft4 = Ft4Session::new();
+            ft4.set_fast_depth(FastDepth::Quick);
+            ft4.set_preset(preset);
+            let found = ft4.decode(0, &noise(90_000, seed));
+            assert!(found.is_empty(), "FT4, {preset:?}, seed {seed}: {found:?}");
+        }
     }
+}
+
+#[test]
+fn each_preset_adds_to_the_one_before() {
+    let audio = load(FIRST);
+    let texts = |preset: Preset| -> Vec<String> {
+        let mut session = Ft8Session::new();
+        session.set_preset(preset);
+        session
+            .decode(0, &audio)
+            .into_iter()
+            .map(|d| plain(d).text)
+            .collect()
+    };
+    let (economy, recommended, maximum) = (
+        texts(Preset::ECONOMY),
+        texts(Preset::RECOMMENDED),
+        texts(Preset::MAXIMUM),
+    );
+    // On this recording the residual adds nothing and the ensemble two messages.
+    assert!(
+        economy.len() <= recommended.len() && recommended.len() < maximum.len(),
+        "{} {} {}",
+        economy.len(),
+        recommended.len(),
+        maximum.len()
+    );
+    // What a lighter preset finds, a heavier one finds first, in the same order.
+    assert_eq!(recommended[..economy.len()], economy[..]);
+    assert_eq!(maximum[..recommended.len()], recommended[..]);
 }

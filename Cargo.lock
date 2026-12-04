@@ -82,6 +82,7 @@ dependencies = [
  "hound",
  "mfsk-core",
  "rayon",
+ "rustfft",
 ]
 
 [[package]]

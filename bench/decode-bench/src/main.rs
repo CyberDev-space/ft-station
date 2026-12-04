@@ -2,8 +2,9 @@
 //! Compares decoders on recorded periods: this project's, and WSJT-X's `jt9` in its file mode.
 //!
 //! ```text
-//! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--deadline SECONDS]
-//!              [--cut SECONDS] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE]
+//! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep]
+//!              [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS]
+//!              [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE]
 //!              [--diff] DIR_OR_WAV...
 //! ```
 //!
@@ -11,15 +12,27 @@
 //! decoded and how long it took, then a summary against `jt9` (when `--jt9` is given) or alone.
 //! For this project's decoder it also says what the fast phase alone found, how long that took
 //! and in how many periods it was done within `--deadline` (1 s unless given); `--fast` sets the
-//! depth of the fast phase. `--cut` stops the fast phase after that many seconds, as a station
-//! on the air does when the deadline comes: what the phase had not found by then is left to the
-//! background.
+//! depth of the fast phase and `--preset` how much the background phase does. `--cut` stops the
+//! fast phase after that many seconds, as a station on the air does when the deadline comes:
+//! what the phase had not found by then is left to the background.
 //!
 //! `--band` is the audio band every decoder searches, in Hz: 200 to 3000 unless given.
 //!
+//! `--series` takes the recordings for consecutive periods of one receiver: one session of
+//! this project's decoder and one `jt9` process decode them all, so what a decoder remembers
+//! from one period it has in the next. The number of a period is the time in the name of its
+//! file (`261203_072115.wav`), or, when no name carries one, the place of the file in the order
+//! given. Without it every recording gets a new session and a new process, and nothing is
+//! remembered.
+//!
 //! `--false` counts false decodes. Instead of each recording it decodes three versions of it
 //! that hold no signal: reversed in time, mirrored in frequency, and both. The band is as busy
-//! as it was, but nothing in it is a valid transmission, so every message is a false one.
+//! as it was, but nothing in it is a valid transmission, so every message is a false one. With
+//! `--series` it counts what the decoder makes up from what it remembers: the series is decoded
+//! six times by this project's decoder alone, each time with every second period of either
+//! sequence replaced by one of its versions without a signal, so that the session comes to
+//! such a period having heard real stations one and three cycles earlier, and only those
+//! periods are counted.
 //!
 //! `--csv` writes one line per decoder, file and message; `--times` one line per decoder and file,
 //! with the number of messages and the seconds it took. `--diff` lists the messages only one
@@ -32,7 +45,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use fts_decode::{DEFAULT_BAND, FastDepth, Ft4, Ft8, SAMPLE_RATE, Session, Wave, unlimited};
+use fts_decode::{
+    DEFAULT_BAND, FastDepth, Ft4, Ft8, Preset, SAMPLE_RATE, Session, Wave, unlimited,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -44,9 +59,11 @@ struct Args {
     mode: Mode,
     band: (f32, f32),
     fast: FastDepth,
+    preset: Preset,
     deadline: f64,
     cut: Option<f64>,
     no_signal: bool,
+    series: bool,
     jt9: Option<PathBuf>,
     threads: u32,
     csv: Option<PathBuf>,
@@ -57,7 +74,7 @@ struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--deadline SECONDS] [--cut SECONDS] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
+        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
     );
     std::process::exit(2);
 }
@@ -67,9 +84,11 @@ fn parse_args() -> Args {
         mode: Mode::Ft8,
         band: DEFAULT_BAND,
         fast: FastDepth::default(),
+        preset: Preset::default(),
         deadline: 1.0,
         cut: None,
         no_signal: false,
+        series: false,
         jt9: None,
         threads: 4,
         csv: None,
@@ -103,6 +122,14 @@ fn parse_args() -> Args {
                     _ => usage(),
                 }
             }
+            "--preset" => {
+                args.preset = match it.next().as_deref() {
+                    Some("economy") => Preset::ECONOMY,
+                    Some("recommended") => Preset::RECOMMENDED,
+                    Some("maximum") => Preset::MAXIMUM,
+                    _ => usage(),
+                }
+            }
             "--deadline" => {
                 args.deadline = it
                     .next()
@@ -117,6 +144,7 @@ fn parse_args() -> Args {
                 )
             }
             "--false" => args.no_signal = true,
+            "--series" => args.series = true,
             "--jt9" => args.jt9 = Some(it.next().unwrap_or_else(|| usage()).into()),
             "--threads" => {
                 args.threads = it
@@ -259,6 +287,9 @@ struct Message {
     text: String,
     /// This project's decoder only: which phase found it.
     wave: Option<Wave>,
+    /// What the decoder assumed about the message to arrive at it: the number WSJT-X prints after
+    /// the text as `a1` or `a7`.
+    apriori: Option<u8>,
 }
 
 /// One decoder's result on one file.
@@ -269,23 +300,63 @@ struct FileResult {
     fast_seconds: Option<f64>,
 }
 
+/// The number of the period a recording holds, from the time WSJT-X puts in its name
+/// (`261203_072115.wav`): the index of the period in the day. FT4's names carry the time rounded
+/// down to a second, 7 for 7.5.
+fn period_of(path: &Path, mode: Mode) -> Option<i64> {
+    let time = path.file_stem()?.to_str()?.rsplit('_').next()?;
+    if time.len() != 6 || !time.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let field = |i: usize| time[i..i + 2].parse::<i64>().unwrap();
+    let seconds = field(0) * 3600 + field(2) * 60 + field(4);
+    Some(match mode {
+        Mode::Ft8 => seconds / 15,
+        Mode::Ft4 => (2 * seconds + 7) / 15,
+    })
+}
+
+/// This project's decoder for the mode in hand.
+enum Fts {
+    Ft8(Session<Ft8>),
+    Ft4(Session<Ft4>),
+}
+
+impl Fts {
+    fn new(args: &Args) -> Self {
+        fn session<P: fts_decode::Mode>(args: &Args) -> Session<P> {
+            let mut session = Session::with_band(args.band);
+            session.set_fast_depth(args.fast);
+            session.set_preset(args.preset);
+            session
+        }
+        match args.mode {
+            Mode::Ft8 => Fts::Ft8(session(args)),
+            Mode::Ft4 => Fts::Ft4(session(args)),
+        }
+    }
+
+    fn run(&mut self, period: i64, cut: Option<f64>, audio: &[i16]) -> FileResult {
+        match self {
+            Fts::Ft8(session) => run_fts(session, period, cut, audio),
+            Fts::Ft4(session) => run_fts(session, period, cut, audio),
+        }
+    }
+}
+
 /// This project's decoder: the fast phase, then the background phase to its end.
-///
-/// A new session per file, as `jt9` run once per file starts fresh each time: single periods are
-/// compared, with nothing remembered from one to the next. That is a choice: some of the
-/// recordings are consecutive periods of one receiver.
 fn run_fts<P: fts_decode::Mode>(
-    band: (f32, f32),
-    fast: FastDepth,
+    session: &mut Session<P>,
+    period: i64,
     cut: Option<f64>,
     audio: &[i16],
 ) -> FileResult {
-    let mut session = Session::<P>::with_band(band);
-    session.set_fast_depth(fast);
     let t = Instant::now();
     let mut decodes = match cut {
-        Some(seconds) => session.decode_fast(audio, &|| t.elapsed().as_secs_f64() < seconds),
-        None => session.decode_fast(audio, &unlimited),
+        Some(seconds) => {
+            session.decode_fast(period, audio, &|| t.elapsed().as_secs_f64() < seconds)
+        }
+        None => session.decode_fast(period, audio, &unlimited),
     };
     let fast_seconds = t.elapsed().as_secs_f64();
     session.decode_background(&unlimited, &mut |d| decodes.push(d));
@@ -299,6 +370,7 @@ fn run_fts<P: fts_decode::Mode>(
                 snr_db: d.snr_db,
                 text: d.text,
                 wave: Some(d.wave),
+                apriori: d.apriori,
             })
             .collect(),
         seconds,
@@ -306,19 +378,14 @@ fn run_fts<P: fts_decode::Mode>(
     }
 }
 
-/// `jt9` in its file mode, in a scratch directory (it writes `decoded.txt`, `timer.out` and FFTW
-/// wisdom where it runs). `multithread` selects WSJT-X 3's multithreaded FT8 decoder.
-fn run_jt9(
-    jt9: &Path,
-    scratch: &Path,
-    mode: Mode,
-    band: (f32, f32),
-    multithread: Option<u32>,
-    wav: &Path,
-) -> FileResult {
+/// `jt9` in its file mode, about to be given its files. It runs in a scratch directory: it
+/// writes `decoded.txt`, `timer.out` and FFTW wisdom where it runs. `multithread` selects WSJT-X
+/// 3's multithreaded FT8 decoder.
+fn jt9_command(args: &Args, scratch: &Path, multithread: bool) -> Command {
+    let jt9 = args.jt9.as_ref().unwrap();
     let mut cmd = Command::new(jt9);
     cmd.current_dir(scratch)
-        .arg(match mode {
+        .arg(match args.mode {
             Mode::Ft8 => "-8",
             Mode::Ft4 => "-5",
         })
@@ -326,37 +393,82 @@ fn run_jt9(
             "-d",
             "3",
             "-L",
-            &band.0.to_string(),
+            &args.band.0.to_string(),
             "-H",
-            &band.1.to_string(),
+            &args.band.1.to_string(),
         ]);
-    if let Some(n) = multithread {
-        cmd.arg("-M").arg("-N").arg(n.to_string());
+    if multithread {
+        cmd.arg("-M").arg("-N").arg(args.threads.to_string());
     }
+    cmd
+}
+
+/// What `jt9` printed, with its files run, and how long it took.
+fn jt9_output(args: &Args, mut cmd: Command) -> (String, f64) {
     let t = Instant::now();
     let out = cmd
-        .arg(wav)
         .output()
-        .unwrap_or_else(|e| panic!("{}: {e}", jt9.display()));
+        .unwrap_or_else(|e| panic!("{}: {e}", args.jt9.as_ref().unwrap().display()));
     let seconds = t.elapsed().as_secs_f64();
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    (String::from_utf8_lossy(&out.stdout).into_owned(), seconds)
+}
+
+/// The messages among the lines `jt9` printed for one file, each text once.
+fn jt9_messages(lines: &str) -> Vec<Message> {
     let mut messages: Vec<Message> = Vec::new();
-    for line in stdout.lines() {
+    for line in lines.lines() {
         if let Some(m) = parse_jt9_line(line)
             && !messages.iter().any(|o| o.text == m.text)
         {
             messages.push(m);
         }
     }
+    messages
+}
+
+/// `jt9` on one file.
+fn run_jt9(args: &Args, scratch: &Path, multithread: bool, wav: &Path) -> FileResult {
+    let mut cmd = jt9_command(args, scratch, multithread);
+    cmd.arg(wav);
+    let (stdout, seconds) = jt9_output(args, cmd);
     FileResult {
-        messages,
+        messages: jt9_messages(&stdout),
         seconds,
         fast_seconds: None,
     }
 }
 
+/// `jt9` on a series of files in one process, where it keeps from one file to the next what it
+/// keeps from one period to the next on the air. It prints `<DecodeFinished>` after each file.
+/// The time is the mean of the run.
+fn run_jt9_series(
+    args: &Args,
+    scratch: &Path,
+    multithread: bool,
+    wavs: &[PathBuf],
+) -> Vec<FileResult> {
+    let mut cmd = jt9_command(args, scratch, multithread);
+    cmd.args(wavs);
+    let (stdout, seconds) = jt9_output(args, cmd);
+    let files: Vec<FileResult> = stdout
+        .split("<DecodeFinished>")
+        .take(wavs.len())
+        .map(|lines| FileResult {
+            messages: jt9_messages(lines),
+            seconds: seconds / wavs.len() as f64,
+            fast_seconds: None,
+        })
+        .collect();
+    assert!(
+        stdout.matches("<DecodeFinished>").count() == wavs.len(),
+        "jt9 did not finish every one of {} files",
+        wavs.len()
+    );
+    files
+}
+
 /// `110115  11  0.9 1234 ~  GJ0KYZ RK9AX MO05                     a1`: time, SNR, DT, frequency,
-/// a mode marker (`~` FT8, `+` FT4), the message in a 37-character field, then AP markers.
+/// a mode marker (`~` FT8, `+` FT4), the message in a 37-character field, then the AP marker.
 fn parse_jt9_line(line: &str) -> Option<Message> {
     let (head, tail) = line
         .split_once(" ~  ")
@@ -367,6 +479,7 @@ fn parse_jt9_line(line: &str) -> Option<Message> {
     let dt_sec = f.next()?.parse().ok()?;
     let freq_hz = f.next()?.parse().ok()?;
     let text: String = tail.chars().take(37).collect();
+    let marker: String = tail.chars().skip(37).collect();
     // The multithreaded decoder marks a low-confidence decode with `?` at the end of the field.
     let text = text.trim();
     let text = text
@@ -379,33 +492,26 @@ fn parse_jt9_line(line: &str) -> Option<Message> {
         snr_db,
         text: text.to_string(),
         wave: None,
+        apriori: marker.trim().strip_prefix('a').and_then(|n| n.parse().ok()),
     })
 }
 
-fn main() {
-    let args = parse_args();
-    let mut wavs = Vec::new();
-    for i in &args.inputs {
-        find_wavs(i, &mut wavs);
-    }
+/// What the decoders found: `results[engine][period]`, the periods as `names` has them.
+struct Found {
+    names: Vec<String>,
+    results: Vec<Vec<FileResult>>,
+    /// How many recordings the periods were made from.
+    recordings: usize,
+}
 
-    let mut engines = vec!["fts".to_string()];
-    if args.jt9.is_some() {
-        engines.push("jt9".into());
-        if args.mode == Mode::Ft8 {
-            engines.push(format!("jt9-mt{}", args.threads));
-        }
-    }
-    let scratch = std::env::temp_dir().join(format!("decode-bench-{}", std::process::id()));
-    if args.jt9.is_some() {
-        std::fs::create_dir_all(&scratch).unwrap();
-    }
-
-    // results[engine][period]
+/// Every recording on its own, or the versions of it that hold no signal: a new session of this
+/// project's decoder and a new `jt9` process for each, with nothing remembered from one to the
+/// next.
+fn each_alone(args: &Args, wavs: &[PathBuf], engines: &[String], scratch: &Path) -> Found {
     let mut names: Vec<String> = Vec::new();
     let mut results: Vec<Vec<FileResult>> = engines.iter().map(|_| Vec::new()).collect();
     let mut recordings = 0;
-    for wav in &wavs {
+    for wav in wavs {
         let recorded = match load(wav) {
             Ok(a) => a,
             Err(why) => {
@@ -432,44 +538,177 @@ fn main() {
                 save(&path, &audio);
             }
             for (e, engine) in engines.iter().enumerate() {
-                let r = match engine.as_str() {
-                    "fts" => match args.mode {
-                        Mode::Ft8 => run_fts::<Ft8>(args.band, args.fast, args.cut, &audio),
-                        Mode::Ft4 => run_fts::<Ft4>(args.band, args.fast, args.cut, &audio),
-                    },
-                    "jt9" => run_jt9(
-                        args.jt9.as_ref().unwrap(),
-                        &scratch,
-                        args.mode,
-                        args.band,
-                        None,
-                        &path,
-                    ),
-                    _ => run_jt9(
-                        args.jt9.as_ref().unwrap(),
-                        &scratch,
-                        args.mode,
-                        args.band,
-                        Some(args.threads),
-                        &path,
-                    ),
-                };
-                results[e].push(r);
+                results[e].push(match engine.as_str() {
+                    "fts" => Fts::new(args).run(0, args.cut, &audio),
+                    "jt9" => run_jt9(args, scratch, false, &path),
+                    _ => run_jt9(args, scratch, true, &path),
+                });
             }
         }
     }
-    if args.jt9.is_some() {
+    Found {
+        names,
+        results,
+        recordings,
+    }
+}
+
+/// The recordings that can be read, each with the number of its period: from the time in its
+/// name, or, when no name carries one (`test_01.wav`), from its place in the order given.
+fn series_of(args: &Args, wavs: &[PathBuf]) -> Vec<(PathBuf, i64, Vec<i16>)> {
+    let timed: Vec<Option<i64>> = wavs.iter().map(|w| period_of(w, args.mode)).collect();
+    let in_order = timed.iter().all(Option::is_none);
+    let mut series = Vec::new();
+    for (place, (wav, time)) in wavs.iter().zip(timed).enumerate() {
+        let period = match time {
+            Some(period) => period,
+            None if in_order => place as i64,
+            None => {
+                eprintln!(
+                    "{}: --series takes the period from the time in the name, as in 261203_072115.wav, and the other names have one",
+                    wav.display()
+                );
+                std::process::exit(2);
+            }
+        };
+        match load(wav) {
+            Ok(audio) => series.push((wav.clone(), period, audio)),
+            Err(why) => eprintln!("skipped {}: {why}", wav.display()),
+        }
+    }
+    series
+}
+
+/// The recordings as the periods of one receiver, in the order given: one session of this
+/// project's decoder and one `jt9` process for all of them.
+fn in_series(args: &Args, wavs: &[PathBuf], engines: &[String], scratch: &Path) -> Found {
+    let series = series_of(args, wavs);
+    let mut fts = Fts::new(args);
+    let mut results = vec![
+        series
+            .iter()
+            .map(|(_, period, audio)| fts.run(*period, args.cut, audio))
+            .collect::<Vec<_>>(),
+    ];
+    let paths: Vec<PathBuf> = series
+        .iter()
+        .map(|(wav, ..)| std::fs::canonicalize(wav).unwrap())
+        .collect();
+    for engine in &engines[1..] {
+        results.push(run_jt9_series(args, scratch, engine != "jt9", &paths));
+    }
+    Found {
+        names: series
+            .iter()
+            .map(|(wav, ..)| wav.display().to_string())
+            .collect(),
+        results,
+        recordings: series.len(),
+    }
+}
+
+/// What this project's decoder makes up from what it remembers. The series is decoded six
+/// times, each time with every second period of either sequence replaced by one of its versions
+/// that hold no signal: the session comes to such a period remembering what the stations sent
+/// one cycle earlier, and none of them is there.
+///
+/// The six passes run side by side, so the times are not those of a free machine.
+fn no_signal_in_series(args: &Args, wavs: &[PathBuf]) -> Found {
+    let series = series_of(args, wavs);
+    let passes: Vec<(i64, usize)> = (0..2)
+        .flat_map(|phase| (0..NO_SIGNAL.len()).map(move |version| (phase, version)))
+        .collect();
+    let (series, passes) = (&series, &passes);
+    // found[pass]: the periods without a signal in that pass, as (place in the series, result).
+    let found: Vec<Vec<(usize, FileResult)>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = passes
+            .iter()
+            .map(|&(phase, version)| {
+                scope.spawn(move || {
+                    let mut fts = Fts::new(args);
+                    let mut out = Vec::new();
+                    for (place, (_, period, recorded)) in series.iter().enumerate() {
+                        if (period / 2) % 2 == phase {
+                            let audio = NO_SIGNAL[version].1(recorded);
+                            out.push((place, fts.run(*period, args.cut, &audio)));
+                        } else {
+                            fts.run(*period, args.cut, recorded);
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    let mut all: Vec<(usize, usize, FileResult)> = Vec::new();
+    for (&(_, version), periods) in passes.iter().zip(found) {
+        for (place, result) in periods {
+            all.push((place, version, result));
+        }
+    }
+    all.sort_by_key(|&(place, version, _)| (place, version));
+    let (mut names, mut own) = (Vec::new(), Vec::new());
+    for (place, version, result) in all {
+        let what = NO_SIGNAL[version].0;
+        names.push(format!("{} [{what}]", series[place].0.display()));
+        own.push(result);
+    }
+    Found {
+        names,
+        results: vec![own],
+        recordings: series.len(),
+    }
+}
+
+/// `a7`, or nothing.
+fn marker(apriori: Option<u8>) -> String {
+    apriori.map_or(String::new(), |n| format!("a{n}"))
+}
+
+fn main() {
+    let args = parse_args();
+    let mut wavs = Vec::new();
+    for i in &args.inputs {
+        find_wavs(i, &mut wavs);
+    }
+
+    let mut engines = vec!["fts".to_string()];
+    if args.series && args.no_signal {
+        if args.jt9.is_some() {
+            eprintln!("--series --false runs this project's decoder alone");
+        }
+    } else if args.jt9.is_some() {
+        engines.push("jt9".into());
+        if args.mode == Mode::Ft8 {
+            engines.push(format!("jt9-mt{}", args.threads));
+        }
+    }
+    let scratch = std::env::temp_dir().join(format!("decode-bench-{}", std::process::id()));
+    if engines.len() > 1 {
+        std::fs::create_dir_all(&scratch).unwrap();
+    }
+    let Found {
+        names,
+        results,
+        recordings,
+    } = match (args.series, args.no_signal) {
+        (false, _) => each_alone(&args, &wavs, &engines, &scratch),
+        (true, false) => in_series(&args, &wavs, &engines, &scratch),
+        (true, true) => no_signal_in_series(&args, &wavs),
+    };
+    if engines.len() > 1 {
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
     if let Some(path) = &args.csv {
-        let mut csv = String::from("engine,file,freq_hz,dt_s,snr_db,message,wave\n");
+        let mut csv = String::from("engine,file,freq_hz,dt_s,snr_db,message,wave,ap\n");
         for (e, engine) in engines.iter().enumerate() {
             for (f, name) in names.iter().enumerate() {
                 for m in &results[e][f].messages {
                     writeln!(
                         csv,
-                        "{engine},\"{name}\",{:.1},{:.2},{:.0},\"{}\",{}",
+                        "{engine},\"{name}\",{:.1},{:.2},{:.0},\"{}\",{},{}",
                         m.freq_hz,
                         m.dt_sec,
                         m.snr_db,
@@ -478,7 +717,8 @@ fn main() {
                             Some(Wave::Fast) => "fast",
                             Some(Wave::Background) => "background",
                             None => "",
-                        }
+                        },
+                        marker(m.apriori)
                     )
                     .unwrap();
                 }
@@ -532,6 +772,9 @@ fn main() {
         );
     } else {
         println!("{} files", names.len());
+    }
+    if args.series {
+        println!("the recordings are one series: what a decoder remembers, it remembers");
     }
     println!(
         "{:<10} {:>9} {:>9} {:>9} {:>9} {:>9} {:>8} {:>9} {:>8}",
@@ -591,16 +834,39 @@ fn main() {
         .cut
         .map_or(String::new(), |s| format!(", stopped after {s} s"));
     println!(
-        "fts: fast phase {}{cut}, slowest {slowest_fast:.2} s; in time: periods whose fast phase took no more than {} s",
+        "fts: fast phase {}{cut}, slowest {slowest_fast:.2} s; in time: periods whose fast phase took no more than {} s; preset {}",
         match args.fast {
             FastDepth::Quick => "quick",
             FastDepth::Normal => "normal",
             FastDepth::Deep => "deep",
         },
-        args.deadline
+        args.deadline,
+        if args.preset == Preset::ECONOMY {
+            "economy"
+        } else if args.preset == Preset::RECOMMENDED {
+            "recommended"
+        } else {
+            "maximum"
+        }
     );
+    if args.series && args.no_signal {
+        println!("six passes ran side by side: the times are not those of a free machine");
+    }
     if reference.is_some() {
         println!("shared, only own and missed are against jt9");
+    }
+    // How many messages each decoder arrived at with something assumed about them.
+    for (e, engine) in engines.iter().enumerate() {
+        let mut assumed = std::collections::BTreeMap::<u8, usize>::new();
+        for m in results[e].iter().flat_map(|r| &r.messages) {
+            if let Some(n) = m.apriori {
+                *assumed.entry(n).or_default() += 1;
+            }
+        }
+        if !assumed.is_empty() {
+            let counts: Vec<String> = assumed.iter().map(|(n, c)| format!("a{n} {c}")).collect();
+            println!("{engine}: {}", counts.join(", "));
+        }
     }
 
     if args.no_signal {
@@ -609,8 +875,11 @@ fn main() {
             for (f, name) in names.iter().enumerate() {
                 for m in &results[e][f].messages {
                     println!(
-                        "  {name}\t{:.0} Hz\t{:.0} dB\t{}",
-                        m.freq_hz, m.snr_db, m.text
+                        "  {name}\t{:.0} Hz\t{:.0} dB\t{}\t{}",
+                        m.freq_hz,
+                        m.snr_db,
+                        m.text,
+                        marker(m.apriori)
                     );
                 }
             }
@@ -651,6 +920,28 @@ mod tests {
         let d = parse_jt9_line("000000  -5  0.6 1481 ~  CQ DO6AZ JO50                         a1")
             .unwrap();
         assert_eq!(d.text, "CQ DO6AZ JO50");
+        assert_eq!(d.apriori, Some(1));
+        let d = parse_jt9_line("072315 -22  0.2  333 ~  CQ US3EW KN78                         a7")
+            .unwrap();
+        assert_eq!(d.apriori, Some(7));
+        let d = parse_jt9_line("110115  11  0.9 1234 ~  GJ0KYZ RK9AX MO05                       ")
+            .unwrap();
+        assert_eq!(d.apriori, None);
+    }
+
+    #[test]
+    fn the_period_is_numbered_from_the_time_in_the_name() {
+        let ft8 = |name: &str| period_of(Path::new(name), Mode::Ft8);
+        assert_eq!(ft8("save/261203_072115.wav"), Some(1765));
+        assert_eq!(ft8("save/261203_072130.wav"), Some(1766));
+        assert_eq!(ft8("20m_busy/test_01.wav"), None);
+        assert_eq!(ft8("websdr_test1.wav"), None);
+        // FT4's names round 7.5 s down to 7.
+        let ft4 = |name: &str| period_of(Path::new(name), Mode::Ft4);
+        assert_eq!(ft4("261203_085200.wav"), Some(4256));
+        assert_eq!(ft4("261203_085207.wav"), Some(4257));
+        assert_eq!(ft4("261203_085215.wav"), Some(4258));
+        assert_eq!(ft4("261203_085222.wav"), Some(4259));
     }
 
     #[test]

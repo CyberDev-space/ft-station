@@ -108,7 +108,7 @@ fn every_jt9_decode_is_in_the_fast_wave_and_nothing_unattested_is_added() {
     let mut missed = Vec::new();
     let mut phantoms = Vec::new();
     for file in &files {
-        let found = session().decode(&load(file));
+        let found = session().decode(0, &load(file));
         let fast: BTreeSet<&str> = found
             .iter()
             .filter(|d| d.wave == Wave::Fast)
@@ -145,7 +145,7 @@ fn recordings_played_backwards_decode_to_nothing_new() {
     for file in &files {
         let mut audio = load(file);
         audio.reverse();
-        for d in session().decode(&audio) {
+        for d in session().decode(0, &audio) {
             if !FALSE_WHEN_REVERSED.contains(&(*file, d.text.as_str())) {
                 unexpected.push(format!("{file}: {} ({:?})", d.text, d.wave));
             }
