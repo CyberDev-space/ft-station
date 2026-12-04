@@ -1337,6 +1337,40 @@ fn changing_tabs_leaves_the_windows_where_they_are() {
     }
 }
 
+/// WSJT-X's "CQ only" in the row of buttons: "CQ/73" while 73s count too, gone for a Hound.
+#[test]
+fn cq_only_is_first_in_the_row_as_in_wsjtx() {
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    let box_ = h.get_by_label("CQ/73");
+    assert_eq!(
+        box_.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    box_.click();
+    h.run();
+    let saved = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s),
+        _ => None,
+    });
+    assert!(saved.expect("the box sends the settings").cq_only);
+    let mut s = settings();
+    s.cq_only = true;
+    s.highlighting.also_73 = false;
+    h.state_mut().apply(&EngineEvent::Settings(s.clone()));
+    h.run();
+    let box_ = h.get_by_label("CQ only");
+    assert_eq!(
+        box_.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    assert!(h.query_by_label("CQ/73").is_none());
+    s.hound = true;
+    h.state_mut().apply(&EngineEvent::Settings(s));
+    h.run();
+    assert!(h.query_by_label("CQ only").is_none(), "a Hound has none");
+}
+
 /// The settings window has WSJT-X's tabs, in its order, then the fork's and WSJT-Z's, each named
 /// as WSJT-X and its translation name it; it keeps what was changed from tab to tab, opens on the
 /// tab it was closed on, and "Cancel" sends nothing.

@@ -124,11 +124,7 @@ impl Marker<'_> {
         let h = self.highlighting;
         let mut colours = Colours::default();
         let mut note = None;
-        let signs_off = message
-            .exchanges()
-            .iter()
-            .any(|(.., e)| matches!(e, Exchange::Rr73 | Exchange::SeventyThree));
-        if matches!(message, Message::Cq { .. }) || (signs_off && h.also_73) {
+        if matches!(message, Message::Cq { .. }) || (message.signs_off() && h.also_73) {
             let mut kinds = self.news(call, grid, place);
             kinds.push(Kind::Cq);
             let top = h.paint(&kinds, &mut colours);

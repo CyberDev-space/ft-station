@@ -326,7 +326,8 @@ pub struct DecodeEvent {
     /// It goes to the "Rx Frequency" window too: it is to the station's own callsign, or within
     /// 10 Hz of the Rx frequency (`MainWindow::readFromStdout`).
     pub rx_window: bool,
-    /// It goes to "Band Activity": WSJT-Z leaves an ignored station out unless it calls me.
+    /// It goes to "Band Activity": WSJT-Z leaves an ignored station out unless it calls me, and
+    /// "CQ only" all but CQs and what calls me.
     pub band_activity: bool,
     /// WSJT-X's "Blank line between decoding periods": the line "Band Activity" shows before this
     /// decode, the first of its period it shows.

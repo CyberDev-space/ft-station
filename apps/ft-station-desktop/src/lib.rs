@@ -515,6 +515,22 @@ impl Station {
     fn controls(&mut self, ui: &mut egui::Ui, t: &Text) {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
+            // WSJT-X's "CQ only", first in the row, which says "CQ/73" when 73s count too and
+            // which a Hound does not have.
+            let s = &self.view.settings;
+            if !s.hound {
+                let (name, tip) = match s.highlighting.also_73 {
+                    true => (t.cq_73, t.cq_73_tip),
+                    false => (t.cq_only, t.cq_only_tip),
+                };
+                let mut on = s.cq_only;
+                if ui.checkbox(&mut on, name).on_hover_text(tip).changed() {
+                    self.outbox.push(EngineCommand::Settings(Box::new(Settings {
+                        cq_only: on,
+                        ..s.clone()
+                    })));
+                }
+            }
             let size = vec2(118.0, 24.0);
             let stop = ui.add(egui::Button::new(t.stop).min_size(size));
             if stop.on_hover_text(t.stop_tip).clicked() {

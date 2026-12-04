@@ -33,6 +33,8 @@ const STRINGS = {
     report: 'Report', db: 'dB',
     report_tip: 'Signal report: Signal-to-noise ratio in 2500 Hz reference bandwidth (dB).',
     pounce: 'Pounce',
+    cq_only: 'CQ only', cq_only_tip: 'CQ messages only.',
+    cq_73: 'CQ/73', cq_73_tip: 'CQ or 73 messages only.',
     pounce_tip: 'If this option is selected and a callsign is entered in the DX Call text box, the station is called as soon as it is heard calling CQ or 73. Enable Tx must be on: nothing goes out until then.',
     hold_tx: 'Hold Tx Freq', tx_first: 'Tx even/1st',
     hound_button_tip: 'Toggle FT8 hound mode On/Off.',
@@ -208,6 +210,8 @@ const STRINGS = {
     report: 'Рапорт', db: 'дБ',
     report_tip: 'Рапорт: відношення сигнал/шум у смузі 2500 Гц (дБ).',
     pounce: 'Полювання',
+    cq_only: 'Лише CQ', cq_only_tip: 'Лише повідомлення CQ.',
+    cq_73: 'CQ/73', cq_73_tip: 'Лише повідомлення CQ або 73.',
     pounce_tip: 'Якщо позначено й у полі «Позивний DX» є позивний, станцію почнуть кликати, щойно почують її CQ чи 73. Передачу має бути дозволено: доти нічого не йде в ефір.',
     hold_tx: 'Утримувати частоту передачі', tx_first: 'Передача в парні/1-ші',
     hound_button_tip: 'Увімкнути або вимкнути режим мисливця FT8.',
@@ -920,6 +924,7 @@ function renderSettings() {
   setIfIdle($('rx-hz'), s.rx_hz);
   setIfIdle($('tx-hz'), s.tx_hz);
   $('hold-tx').checked = s.hold_tx;
+  renderCqOnly();
   $('save').value = s.save.periods;
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
@@ -1026,6 +1031,16 @@ function renderRig() {
     st.textContent = t('rig_off') + (r.error ? ': ' + r.error : '');
     st.classList.add('error');
   }
+}
+
+// WSJT-X's "CQ only", which says "CQ/73" when 73s count too and which a Hound does not have.
+function renderCqOnly() {
+  const s = view.settings;
+  const name = s.highlighting.also_73 ? 'cq_73' : 'cq_only';
+  $('cq-only-box').hidden = s.hound;
+  $('cq-only-box').title = t(`${name}_tip`);
+  $('cq-only-name').textContent = t(name);
+  $('cq-only').checked = s.cq_only;
 }
 
 // WSJT-X's Hound: "H" red while on; "Rx All Freqs" and the red "Hound" by the frequencies; and the
@@ -1590,6 +1605,7 @@ function wire() {
   $('rx-hz').addEventListener('change', (e) => send({ rx_frequency: Number(e.target.value) }));
   $('tx-hz').addEventListener('change', (e) => send({ tx_frequency: Number(e.target.value) }));
   $('hold-tx').addEventListener('change', (e) => send({ settings: { ...view.settings, hold_tx: e.target.checked } }));
+  $('cq-only').addEventListener('change', (e) => send({ settings: { ...view.settings, cq_only: e.target.checked } }));
   $('hound').addEventListener('click', () => send({ settings: { ...view.settings, hound: !view.settings.hound } }));
   $('rx-all').addEventListener('change', (e) => send({ settings: { ...view.settings, rx_all_freqs: e.target.checked } }));
   $('special-op').addEventListener('change', renderSpecialOp);

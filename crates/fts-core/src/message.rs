@@ -160,6 +160,13 @@ impl Message {
         }
     }
 
+    /// Whether the message signs off: an RR73 or a 73, the DXpedition message's RR73 among them.
+    pub fn signs_off(&self) -> bool {
+        self.exchanges()
+            .iter()
+            .any(|(.., e)| matches!(e, Exchange::Rr73 | Exchange::SeventyThree))
+    }
+
     /// Whether the message is to `call`, or to its station under another prefix or suffix.
     pub fn is_to(&self, call: &str) -> bool {
         self.exchanges()

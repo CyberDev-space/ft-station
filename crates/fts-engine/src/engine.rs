@@ -1655,6 +1655,8 @@ impl State {
         let start = self.timing.start_ms(period);
         let mode = self.settings.mode;
         let separator = separator(&self.settings.display, start, band, mode);
+        let cq_only = self.settings.cq_only && !self.settings.hound;
+        let also_73 = self.settings.highlighting.also_73;
         let dial = self.settings.dial_hz;
         let rx_hz = self.settings.rx_hz;
         let hound = self.settings.hound;
@@ -1676,8 +1678,11 @@ impl State {
                 let low_confidence = matches!(d.apriori, Some(7 | 9));
                 let to_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
                 let cq = matches!(message, Some(Message::Cq { .. }));
-                // WSJT-Z leaves an ignored station out of Band Activity unless it calls me.
-                let band_activity = !marks.ignored || to_me;
+                // What WSJT-X colours as a CQ, which is what its "CQ only" keeps.
+                let cq_like = cq || (also_73 && message.as_ref().is_some_and(Message::signs_off));
+                // WSJT-Z leaves an ignored station out of Band Activity unless it calls me, and
+                // keeps what calls me with "CQ only".
+                let band_activity = to_me || (!marks.ignored && (!cq_only || cq_like));
                 let separator = separator
                     .clone()
                     .filter(|_| band_activity && self.separated != Some(period));
@@ -3432,6 +3437,74 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = lines(&ev_rx);
         heard(&mut state, period + 2, &["CQ K1ABC FN42"]);
         assert_eq!(lines(&ev_rx), [None]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "CQ only": Band Activity keeps CQ and QRZ, the messages that sign off while
+    /// "Highlight also messages with 73 or RR73" is on ("CQ/73"), and with WSJT-Z what calls me.
+    /// Rx Frequency keeps its own; a Hound has no such box. The line between periods goes before
+    /// the first decode left.
+    #[test]
+    fn cq_only_leaves_cqs_and_what_calls_me() {
+        let s = Settings {
+            cq_only: true,
+            dial_hz: 7_074_000,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-cq-only", s);
+        let texts = [
+            "K1ABC DL1ABC -10",
+            "CQ K1ABC FN42",
+            "QRZ W1AW",
+            "K1ABC DL1ABC RR73",
+            "W9XYZ OH3NIV 73",
+            "UR3PKI K1ABC -12",
+            "TNX 73 GL",
+        ];
+        let mut period = state.timing.period_at(now_ms() as i64);
+        let mut heard = |state: &mut State| {
+            let _ = ev_rx.try_iter().count();
+            let decodes = (texts.iter().enumerate())
+                .map(|(i, t)| decode(t, 1500.0 + 100.0 * i as f32, -5.0))
+                .collect();
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes,
+            });
+            period += 1;
+            ev_rx
+                .try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Decode(d) => Some(d),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let decodes = heard(&mut state);
+        let shown: Vec<_> = decodes.iter().map(|d| d.band_activity).collect();
+        assert_eq!(shown, [false, true, true, true, true, true, false]);
+        assert!(
+            decodes[0].rx_window,
+            "Rx Frequency shows what is at its frequency"
+        );
+        let lines: Vec<_> = decodes.iter().map(|d| d.separator.is_some()).collect();
+        assert_eq!(lines, [false, true, false, false, false, false, false]);
+
+        let mut s = state.settings.clone();
+        s.highlighting.also_73 = false;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        let shown: Vec<_> = heard(&mut state).iter().map(|d| d.band_activity).collect();
+        assert_eq!(
+            shown,
+            [false, true, true, false, false, true, false],
+            "CQ only"
+        );
+
+        let mut s = state.settings.clone();
+        s.hound = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert!(heard(&mut state).iter().all(|d| d.band_activity), "a Hound");
         let _ = fs::remove_dir_all(&dir);
     }
 
