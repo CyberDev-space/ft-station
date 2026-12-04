@@ -73,6 +73,8 @@ fn main() -> ExitCode {
             .with_inner_size([1280.0, 860.0])
             .with_min_inner_size([980.0, 640.0])
             .with_icon(Arc::new(icon())),
+        #[cfg(windows)]
+        wgpu_options: direct3d(),
         ..Default::default()
     };
     let run = eframe::run_native(
@@ -102,6 +104,22 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Windows: the window drawn with Direct3D 12, and OpenGL behind it, rather than with wgpu's
+/// first choice, Vulkan. The Vulkan driver of the lab machine's Intel UHD 630 (31.0.101.2140)
+/// crashed the program at its start in a remote desktop session. `WGPU_BACKEND` still chooses.
+#[cfg(windows)]
+fn direct3d() -> eframe::WgpuConfiguration {
+    use eframe::egui_wgpu::WgpuSetup;
+    use eframe::wgpu::Backends;
+    let mut options = eframe::WgpuConfiguration::default();
+    if Backends::from_env().is_none()
+        && let WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup
+    {
+        setup.instance_descriptor.backends = Backends::DX12 | Backends::GL;
+    }
+    options
 }
 
 /// The program's own icon, the web page's: a trace across a dark square.
