@@ -20,6 +20,11 @@ use crate::message::{Exchange, Message, same_station};
 pub struct Marks {
     /// The DXCC entity of the sender, by primary prefix, when `cty.dat` places it.
     pub entity: Option<String>,
+    /// What WSJT-X writes after the message for the sender's entity (`DisplayText::appendWorkedB4`):
+    /// its name in `cty.dat` shortened as WSJT-X shortens it, or with "Show principal prefix
+    /// instead of country name" its primary prefix; with "Include extra WAE entities" the WAE
+    /// entity's own (Sicily, `IT9`).
+    pub country: Option<String>,
     /// No QSO with the entity on this band in this mode.
     pub new_entity: bool,
     /// The message carries a square with no QSO on this band in this mode.
@@ -39,8 +44,7 @@ pub struct Marks {
     /// The colours of WSJT-X's "Colors" tab.
     pub colours: Colours,
     /// What WSJT-X writes after a CQ in place of the country when a new continent or zone
-    /// coloured it: `EU`, `CQ Zone 14`, `ITU Zone 28`; and with "Include extra WAE entities" a
-    /// WAE entity's own prefix (`IT9`).
+    /// coloured it: `EU`, `CQ Zone 14`, `ITU Zone 28`.
     pub note: Option<String>,
 }
 
@@ -57,6 +61,8 @@ pub struct Marker<'a> {
     pub band: &'a str,
     pub mode: Mode,
     pub highlighting: &'a Highlighting,
+    /// WSJT-X's "Show principal prefix instead of country name".
+    pub principal_prefix: bool,
 }
 
 impl Marker<'_> {
@@ -72,6 +78,18 @@ impl Marker<'_> {
         };
         let place = self.cty.lookup(call);
         let entity = place.as_ref().map(|p| p.entity.primary_prefix.clone());
+        let country = place.as_ref().map(|p| {
+            let e = if self.highlighting.wae {
+                p.listed
+            } else {
+                p.entity
+            };
+            if self.principal_prefix {
+                e.primary_prefix.clone()
+            } else {
+                country_name(&e.name)
+            }
+        });
         let here = On::band_mode(self.band, self.mode.name());
         let (colours, note) = self.colours(message, call, grid, place);
         Marks {
@@ -87,6 +105,7 @@ impl Marker<'_> {
             ignored: self.ignored.contains(call),
             cq_elsewhere: cq_to.is_some_and(|to| self.elsewhere(to, place.map(|p| p.continent))),
             entity,
+            country,
             colours,
             note,
         }
@@ -117,7 +136,6 @@ impl Marker<'_> {
                 Some(Kind::Continent | Kind::ContinentBand) => Some(p.continent.code().into()),
                 Some(Kind::CqZone | Kind::CqZoneBand) => Some(format!("CQ Zone {}", p.cq_zone)),
                 Some(Kind::ItuZone | Kind::ItuZoneBand) => Some(format!("ITU Zone {}", p.itu_zone)),
-                _ if h.wae && p.listed.wae_only => Some(p.listed.primary_prefix.clone()),
                 _ => None,
             });
         }
@@ -202,6 +220,35 @@ impl Marker<'_> {
     }
 }
 
+/// A country as WSJT-X writes it after a message (`DisplayText::appendWorkedB4`): `cty.dat`'s
+/// name with WSJT-X's "obvious abbreviations", in its order.
+fn country_name(name: &str) -> String {
+    const SHORTER: [(&str, &str); 19] = [
+        ("Islands", "Is."),
+        ("Island", "Is."),
+        ("North ", "N. "),
+        ("Northern ", "N. "),
+        ("South ", "S. "),
+        ("East ", "E. "),
+        ("Eastern ", "E. "),
+        ("West ", "W. "),
+        ("Western ", "W. "),
+        ("Central ", "C. "),
+        (" and ", " & "),
+        ("Republic", "Rep."),
+        ("United States of America", "U.S.A."),
+        ("United States", "U.S.A."),
+        ("Fed. Rep. of ", ""),
+        ("French ", "Fr."),
+        ("Asiatic", "AS"),
+        ("European", "EU"),
+        ("African", "AF"),
+    ];
+    SHORTER
+        .iter()
+        .fold(name.to_string(), |n, (long, short)| n.replace(long, short))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,6 +275,7 @@ mod tests {
             band: "20m",
             mode: Mode::Ft8,
             highlighting: &highlighting,
+            principal_prefix: false,
         };
         let m = marker.marks(&over_the_air("CQ K1ABC FN42").unwrap());
         assert_eq!(m.entity.as_deref(), Some("K"));
@@ -271,6 +319,7 @@ mod tests {
             band: "20m",
             mode: Mode::Ft8,
             highlighting: &highlighting,
+            principal_prefix: false,
         };
         let elsewhere = |text: &str| marker.marks(&over_the_air(text).unwrap()).cq_elsewhere;
         // DX from Europe is not for a European; from North America it is.
@@ -281,6 +330,63 @@ mod tests {
         assert!(elsewhere("CQ 290 K1ABC FN42"));
         assert!(!elsewhere("CQ POTA K1ABC FN42"));
         assert!(!elsewhere("CQ K1ABC FN42"));
+    }
+
+    /// The country after the message, as WSJT-X writes it: the name shortened, the primary prefix
+    /// with "Show principal prefix instead of country name", the WAE entity with "Include extra
+    /// WAE entities".
+    #[test]
+    fn the_country_is_written_as_wsjtx_writes_it() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let (worked, filter) = (Worked::default(), CountryFilter::default());
+        let ignored = IgnoreList::default();
+        let country = |h: &Highlighting, principal_prefix: bool, text: &str| {
+            Marker {
+                cty: &cty,
+                worked: &worked,
+                filter: &filter,
+                ignored: &ignored,
+                my_call: "UR3PKI",
+                my_grid: None,
+                band: "40m",
+                mode: Mode::Ft8,
+                highlighting: h,
+                principal_prefix,
+            }
+            .marks(&over_the_air(text).unwrap())
+            .country
+        };
+        let mut h = Highlighting::default();
+        let name = |h: &Highlighting, text: &str| country(h, false, text).unwrap_or_default();
+        assert_eq!(name(&h, "CQ DL1ABC JO62"), "Germany");
+        assert_eq!(name(&h, "CQ K1ABC FN42"), "U.S.A.");
+        // Not only after a CQ.
+        assert_eq!(name(&h, "UR3PKI EA1ABC -10"), "Spain");
+        assert_eq!(name(&h, "CQ IT9ABC JM78"), "Italy");
+        assert_eq!(country(&h, true, "CQ IT9ABC JM78").as_deref(), Some("I"));
+        h.wae = true;
+        assert_eq!(name(&h, "CQ IT9ABC JM78"), "Sicily");
+        assert_eq!(country(&h, true, "CQ IT9ABC JM78").as_deref(), Some("IT9"));
+        // A callsign `cty.dat` does not place.
+        assert_eq!(country(&h, false, "CQ ZS6ABC KG33"), None);
+    }
+
+    /// WSJT-X's list as it is, "Fr." with no space included.
+    #[test]
+    fn country_names_are_shortened_as_wsjtx_shortens_them() {
+        for (name, short) in [
+            ("Cocos (Keeling) Islands", "Cocos (Keeling) Is."),
+            ("Northern Ireland", "N. Ireland"),
+            ("Central African Republic", "C. AF Rep."),
+            ("Fed. Rep. of Germany", "Germany"),
+            ("United States", "U.S.A."),
+            ("Asiatic Russia", "AS Russia"),
+            ("St. Kitts and Nevis", "St. Kitts & Nevis"),
+            ("French Polynesia", "Fr.Polynesia"),
+            ("Ukraine", "Ukraine"),
+        ] {
+            assert_eq!(country_name(name), short);
+        }
     }
 
     const CQ: Option<Rgb> = Some([0x66, 0xff, 0x66]);
@@ -307,6 +413,7 @@ mod tests {
             band,
             mode: Mode::Ft8,
             highlighting: h,
+            principal_prefix: false,
         };
         let m = marker.marks(&over_the_air(text).unwrap());
         (m.colours.background, m.note)
@@ -372,10 +479,7 @@ mod tests {
         let mut h = Highlighting::default();
         assert_eq!(lit(italy, &h, "40m", "CQ IT9ABC JM78"), (CQ, None));
         h.wae = true;
-        assert_eq!(
-            lit(italy, &h, "40m", "CQ IT9ABC JM78"),
-            (DXCC, Some("IT9".into()))
-        );
+        assert_eq!(lit(italy, &h, "40m", "CQ IT9ABC JM78"), (DXCC, None));
         assert_eq!(lit(italy, &h, "40m", "CQ I2ABC JN45"), (CQ, None));
         // "Highlight also messages with 73 or RR73".
         let mut h = Highlighting::default();

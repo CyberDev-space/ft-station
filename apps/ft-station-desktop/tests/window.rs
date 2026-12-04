@@ -672,6 +672,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     filtering.filter.entities = vec!["UA".into(), "R".into()];
     let mut new_country = decode(1, "CQ JA1XYZ PM95");
     new_country.marks.entity = Some("JA".into());
+    new_country.marks.country = Some("Japan".into());
     new_country.marks.new_entity = true;
     new_country.marks.new_square = true;
     new_country.marks.km = Some(8123.4);
@@ -709,7 +710,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     let line = h.get_by_label_contains("CQ JA1XYZ PM95");
     let text = line.accesskit_node().label().unwrap_or_default();
     assert!(
-        text.contains("JA") && text.contains("■") && text.contains("8123 km"),
+        text.contains("Japan") && text.contains("■") && text.contains("8123 km"),
         "{text}"
     );
     h.get_by_label_contains(" a7");
@@ -1514,6 +1515,7 @@ fn a_recording_played_by_the_engine_fills_the_window() {
     std::fs::create_dir_all(&dir).unwrap();
     let (engine, events) = Engine::start(Options {
         config_dir: Some(dir.clone()),
+        ..Options::default()
     })
     .unwrap();
     let recording = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1567,6 +1569,7 @@ fn pictures_of_the_window() {
     };
     let mut cq = decode(1, "CQ JA1XYZ PM95");
     cq.marks.entity = Some("JA".into());
+    cq.marks.country = Some("Japan".into());
     cq.marks.new_entity = true;
     cq.marks.new_square = true;
     cq.marks.km = Some(8123.0);
@@ -1579,17 +1582,20 @@ fn pictures_of_the_window() {
     let mut worked = decode(3, "CQ DL1ABC JO62");
     worked.marks.worked = true;
     worked.marks.entity = Some("DL".into());
+    worked.marks.country = Some("Germany".into());
     worked.marks.colours = lit([0x66, 0xff, 0x66]);
     let mut late = decode(4, "W9XYZ OH3NIV 73");
     late.wave = Wave::Background;
     late.apriori = Some(7);
     late.marks.entity = Some("OH".into());
+    late.marks.country = Some("Finland".into());
     late.marks.colours = lit([0x66, 0xff, 0x66]);
     let mut elsewhere = decode(5, "CQ NA W1AW FN31");
     elsewhere.marks.cq_elsewhere = true;
     elsewhere.marks.colours = lit([0x66, 0xff, 0x66]);
     let mut dxcc = decode(6, "CQ EA1ABC IN53");
     dxcc.marks.entity = Some("EA".into());
+    dxcc.marks.country = Some("Spain".into());
     dxcc.marks.new_entity = true;
     dxcc.marks.colours = lit([0xff, 0x00, 0xff]);
     let plain = decode(7, "DL2XYZ EA1ABC -08");
@@ -1765,6 +1771,7 @@ fn picture_of_a_recording_played() {
     std::fs::create_dir_all(&config).unwrap();
     let (engine, events) = Engine::start(Options {
         config_dir: Some(config.clone()),
+        ..Options::default()
     })
     .unwrap();
     let recording = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

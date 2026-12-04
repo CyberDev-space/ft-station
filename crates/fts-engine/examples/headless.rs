@@ -30,7 +30,12 @@ fn main() {
             _ => files.push(PathBuf::from(a)),
         }
     }
-    let (engine, events) = Engine::start(Options { config_dir }).expect("the engine starts");
+    let cty_fallbacks = fts_engine::settings::wsjtx_cty_files();
+    let (engine, events) = Engine::start(Options {
+        config_dir,
+        cty_fallbacks,
+    })
+    .expect("the engine starts");
     if files.is_empty() {
         engine.send(EngineCommand::Monitor(true));
     } else {

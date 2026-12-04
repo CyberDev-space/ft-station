@@ -328,6 +328,7 @@ async fn recordings_played_by_the_engine_reach_every_page() {
     fts_engine::settings::save(&dir, &settings, "").unwrap();
     let (engine, events) = Engine::start(Options {
         config_dir: Some(dir.clone()),
+        ..Options::default()
     })
     .unwrap();
     let hub = Hub::new({

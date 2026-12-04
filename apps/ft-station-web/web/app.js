@@ -73,6 +73,7 @@ const STRINGS = {
     realtime: 'At the pace of the air, waterfall and all',
     cancel: 'Cancel', play: 'Play', ok: 'OK',
     general: 'General', station_details: 'Station Details', my_call: 'My Call:', my_grid: 'My Grid:',
+    display: 'Display', principal_prefix: 'Show principal prefix instead of country name',
     behavior: 'Behavior', rr73: 'RR73 rather than RRR',
     tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
     watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
@@ -243,6 +244,7 @@ const STRINGS = {
     realtime: 'У темпі ефіру, з водоспадом',
     cancel: 'Скасувати', play: 'Відтворити', ok: 'Гаразд',
     general: 'Загальні', station_details: 'Дані станції', my_call: 'Мій позивний:', my_grid: 'Мій локатор:',
+    display: 'Відображення', principal_prefix: 'Показувати основний префікс замість назви країни',
     behavior: 'Поведінка', rr73: 'RR73 замість RRR',
     tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
     watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
@@ -540,8 +542,8 @@ function decodeLine(d) {
   if (d.apriori != null) msg.append(cell(`  a${d.apriori}${d.low_confidence ? ' ?' : ''}`, 'ap'));
   const info = cell('', 'info');
   // WSJT-X's continent or zone in place of the country when one of them coloured the line.
-  const entity = d.marks.note || d.marks.entity;
-  if (entity) info.append(cell(entity, d.marks.new_entity ? 'badge entity' : ''));
+  const country = d.marks.note || d.marks.country;
+  if (country) info.append(cell(country, d.marks.new_entity ? 'badge entity' : ''));
   if (d.marks.new_square) info.append(cell('■', 'badge square'));
   if (d.marks.km != null) info.append(` ${Math.round(d.marks.km)} km`);
   el.append(

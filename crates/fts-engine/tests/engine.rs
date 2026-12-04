@@ -34,6 +34,7 @@ fn start(dir: &Path, settings: Settings) -> (Engine, EngineEvents) {
     settings::save(dir, &quiet(settings), "").unwrap();
     Engine::start(Options {
         config_dir: Some(dir.to_path_buf()),
+        ..Options::default()
     })
     .unwrap()
 }

@@ -53,6 +53,9 @@ pub struct Options {
     /// Where the settings, the log and `cty.dat` are; `None` is the system's configuration folder
     /// ([`settings::default_config_dir`]).
     pub config_dir: Option<PathBuf>,
+    /// Where else `cty.dat` is looked for when the configuration folder has none and the settings
+    /// name none: WSJT-X's ([`settings::wsjtx_cty_files`]) for the programs, nowhere for tests.
+    pub cty_fallbacks: Vec<PathBuf>,
 }
 
 /// The engine, running on its own thread until dropped.
@@ -122,10 +125,11 @@ impl Engine {
             spectrum: pending.clone(),
         };
         let inputs = in_tx.clone();
+        let fallbacks = options.cty_fallbacks;
         let thread = std::thread::Builder::new()
             .name("engine".into())
             .spawn(move || {
-                let mut state = State::new(dir, inputs, events);
+                let mut state = State::new(dir, inputs, events, fallbacks);
                 state.run(in_rx);
             })?;
         Ok((
@@ -287,6 +291,8 @@ struct State {
     inputs: mpsc::Sender<Input>,
     events: Events,
     dir: PathBuf,
+    /// Where else `cty.dat` is looked for ([`Options::cty_fallbacks`]).
+    cty_fallbacks: Vec<PathBuf>,
     settings: Settings,
     qrz_password: String,
     notices: Vec<Notice>,
@@ -484,7 +490,12 @@ pub(crate) fn append_log(path: &Path, record: &str) -> io::Result<()> {
 }
 
 impl State {
-    fn new(dir: PathBuf, inputs: mpsc::Sender<Input>, events: Events) -> State {
+    fn new(
+        dir: PathBuf,
+        inputs: mpsc::Sender<Input>,
+        events: Events,
+        cty_fallbacks: Vec<PathBuf>,
+    ) -> State {
         let loaded = settings::load(&dir);
         let mut notices = Vec::new();
         if let Some(p) = loaded.problem {
@@ -562,6 +573,7 @@ impl State {
             split_sent: None,
             warned_split: false,
             settings,
+            cty_fallbacks,
         };
         state.load_cty();
         state.load_worked();
@@ -652,12 +664,24 @@ impl State {
             .unwrap_or_else(|| self.dir.join(settings::LOG_FILE))
     }
 
+    /// `cty.dat`: the one the settings name, else the configuration folder's, else WSJT-X's, as
+    /// WSJT-X itself finds it.
     fn load_cty(&mut self) {
-        let path = self
+        let own = self
             .settings
             .cty_file
             .clone()
             .unwrap_or_else(|| self.dir.join(settings::CTY_FILE));
+        let wsjtx = (self.settings.cty_file.is_none() && !own.exists())
+            .then(|| self.cty_fallbacks.iter().find(|f| f.is_file()).cloned())
+            .flatten();
+        if let Some(file) = &wsjtx {
+            self.notices.push(Notice {
+                level: Level::Info,
+                text: format!("countries from WSJT-X's {}", file.display()),
+            });
+        }
+        let path = wsjtx.unwrap_or(own);
         self.cty = match fs::read_to_string(&path) {
             Ok(text) => match Cty::parse(&text) {
                 Ok(cty) => cty,
@@ -1584,6 +1608,7 @@ impl State {
             band,
             mode: s.mode,
             highlighting: &s.highlighting,
+            principal_prefix: s.display.principal_prefix,
         };
         let marked: Vec<_> = decodes
             .into_iter()
@@ -2688,7 +2713,7 @@ mod tests {
             tx: ev_tx,
             spectrum: Arc::default(),
         };
-        let mut state = State::new(dir.clone(), tx, events);
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
         let tuning = |rx: &mpsc::Receiver<EngineEvent>| {
             let told = rx.try_iter().filter_map(|e| match e {
                 EngineEvent::Tuning(t) => Some(t.map(|t| t.left_s)),
@@ -2776,7 +2801,7 @@ mod tests {
             tx: ev_tx,
             spectrum: Arc::default(),
         };
-        let mut state = State::new(dir.clone(), tx, events);
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
         state.command(EngineCommand::TxLevel(-12.5));
         assert_eq!(state.settings.audio.tx_level_db, -12.5);
         let told = ev_rx
@@ -2793,6 +2818,64 @@ mod tests {
         state.command(EngineCommand::TxLevel(-99.0));
         assert_eq!(state.settings.audio.tx_level_db, -60.0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `cty.dat` from the configuration folder, else WSJT-X's, as WSJT-X finds its own. The
+    /// country after the message by its name, or by its prefix with "Show principal prefix
+    /// instead of country name".
+    #[test]
+    fn wsjtxs_cty_dat_names_the_countries_when_the_folder_has_none() {
+        let germany = "\
+Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:
+    DA,DB,DC,DD,DE,DF,DG,DH,DI,DJ,DK,DL,DM,DN,DO,DP,DQ,DR,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9;
+";
+        let usa = "\
+United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
+    AA,AB,AC,AD,AE,AF,AG,AI,AJ,AK,K,N,W;
+";
+        let installed = temp_dir("engine-cty-wsjtx");
+        let wsjtx = installed.join("cty.dat");
+        fs::write(&wsjtx, germany).unwrap();
+        let (mut state, ev_rx, dir) = ur3pki("engine-cty", Settings::default());
+        assert!(
+            state.cty.lookup("DL1ABC").is_none(),
+            "no cty.dat, no fallbacks"
+        );
+        state.cty_fallbacks = vec![installed.join("downloaded.dat"), wsjtx.clone()];
+        state.load_cty();
+        let from = format!("countries from WSJT-X's {}", wsjtx.display());
+        assert!(state.notices.iter().any(|n| n.text == from), "said where");
+        let country = |state: &mut State, text: &str| {
+            let _ = ev_rx.try_iter().count();
+            let period = state.timing.period_at(now_ms() as i64);
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes: vec![decode(text, 1500.0, -5.0)],
+            });
+            ev_rx
+                .try_iter()
+                .find_map(|e| match e {
+                    EngineEvent::Decode(d) => Some(d.marks.country),
+                    _ => None,
+                })
+                .flatten()
+        };
+        assert_eq!(
+            country(&mut state, "CQ DL1ABC JO62").as_deref(),
+            Some("Germany")
+        );
+        let mut s = state.settings.clone();
+        s.display.principal_prefix = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert_eq!(country(&mut state, "CQ DL2ABC JO62").as_deref(), Some("DL"));
+        // The folder's own comes first.
+        fs::write(dir.join(settings::CTY_FILE), usa).unwrap();
+        state.load_cty();
+        assert_eq!(country(&mut state, "CQ DL3ABC JO62"), None);
+        assert_eq!(country(&mut state, "CQ K1ABC FN42").as_deref(), Some("K"));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&installed);
     }
 
     /// WSJT-X's "Colors" tab: the decodes coloured as the settings say, by what the log and
@@ -2912,7 +2995,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             tx: ev_tx,
             spectrum: Arc::default(),
         };
-        let mut state = State::new(dir.clone(), tx, events);
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
         assert_eq!(state.settings.waterfall, Waterfall::default());
         state.command(EngineCommand::Waterfall(Waterfall {
             start_hz: 9999,
@@ -2991,7 +3074,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             tx: ev_tx,
             spectrum: Arc::default(),
         };
-        let mut state = State::new(dir.clone(), tx, events);
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
         let status = |rx: &mpsc::Receiver<EngineEvent>| {
             rx.try_iter()
                 .filter_map(|e| match e {
@@ -3051,7 +3134,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             tx: ev_tx,
             spectrum: Arc::default(),
         };
-        let mut state = State::new(dir.clone(), tx, events);
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
         state.start_udp();
         state.start_site();
         let port = state.site.as_ref().unwrap().port();
@@ -3124,7 +3207,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             tx: ev_tx,
             spectrum: Arc::default(),
         };
-        (State::new(dir.clone(), tx, events), ev_rx, dir)
+        (State::new(dir.clone(), tx, events, Vec::new()), ev_rx, dir)
     }
 
     /// A decode of `text`, as the decoder gives it.
@@ -3389,7 +3472,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             tx: ev_tx,
             spectrum: Arc::default(),
         };
-        let state = State::new(dir.clone(), tx, events);
+        let state = State::new(dir.clone(), tx, events, Vec::new());
         assert!(!state.settings.hound && state.settings.mode == Mode::Ft4);
         let _ = fs::remove_dir_all(&dir);
     }

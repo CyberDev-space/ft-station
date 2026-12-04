@@ -1534,7 +1534,7 @@ fn line(
                 job.append(&format!(" a{a}{guess}"), 0.0, format(dim));
             }
             // WSJT-X's continent or zone in place of the country when one of them coloured it.
-            if let Some(entity) = d.marks.note.as_ref().or(d.marks.entity.as_ref()) {
+            if let Some(country) = d.marks.note.as_ref().or(d.marks.country.as_ref()) {
                 let new = d.marks.new_entity;
                 let mut f = format(match (new, lit) {
                     (true, false) => NEW_ENTITY,
@@ -1545,7 +1545,7 @@ fn line(
                     f.background = fade(NEW_ENTITY.gamma_multiply(0.18));
                 }
                 job.append("  ", 0.0, format(dim));
-                job.append(entity, 0.0, f);
+                job.append(country, 0.0, f);
             }
             if d.marks.new_square {
                 job.append(" ■", 0.0, format(if lit { fg } else { NEW_SQUARE }));
@@ -2050,6 +2050,9 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
         text_row(ui, t.my_call, &mut s.my_call);
         text_row(ui, t.my_grid, &mut s.my_grid);
     });
+    section(ui, t.display, |ui| {
+        check_row(ui, &mut s.display.principal_prefix, t.principal_prefix);
+    });
     section(ui, t.behavior, |ui| {
         check_row(ui, &mut s.rr73, t.rr73);
         let tx = (t.tx_watchdog, t.minutes, 99);
@@ -2059,8 +2062,6 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
-/// WSJT-X's "Radio": "Rig:" on top, then "CAT Control", "Mode" and "Split Operation", which
-/// WSJT-X disables with no CAT.
 /// WSJT-X's name for `rigctld` among Hamlib's transceivers.
 const NET_RIGCTL: &str = "Hamlib NET rigctl";
 

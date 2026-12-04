@@ -29,6 +29,28 @@ pub const CTY_FILE: &str = "cty.dat";
 /// folder: WSJT-X's `save` in its data folder.
 pub const SAVE_DIR: &str = "save";
 
+/// Where WSJT-X keeps the `cty.dat` it reads (`AD1CCty`), in its order: the one downloaded into
+/// its data folder, then the one it was installed with. The program reads it when its own
+/// folder has none.
+pub fn wsjtx_cty_files() -> Vec<PathBuf> {
+    // Qt's `DataLocation`: `%LOCALAPPDATA%\WSJT-X`, `~/.local/share/WSJT-X`,
+    // `~/Library/Application Support/WSJT-X`.
+    let mut files: Vec<PathBuf> = dirs::data_local_dir()
+        .map(|d| d.join("WSJT-X").join(CTY_FILE))
+        .into_iter()
+        .collect();
+    // Its `share/wsjtx` beside `bin`, where its installer puts it.
+    #[cfg(windows)]
+    files.push(PathBuf::from(r"C:\WSJT\wsjtx\share\wsjtx").join(CTY_FILE));
+    #[cfg(target_os = "macos")]
+    files.push(PathBuf::from("/Applications/wsjtx.app/Contents/share/wsjtx").join(CTY_FILE));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    files.extend(
+        ["/usr/share/wsjtx", "/usr/local/share/wsjtx"].map(|d| PathBuf::from(d).join(CTY_FILE)),
+    );
+    files
+}
+
 /// The folder the program keeps its settings, log and `cty.dat` in: `~/.config/ft-station` on
 /// Linux, `%APPDATA%\ft-station` on Windows, `~/Library/Application Support/ft-station` on macOS.
 pub fn default_config_dir() -> Option<PathBuf> {
@@ -71,6 +93,7 @@ pub struct Settings {
     /// WSJT-X's "Tune watchdog", seconds: Tune stops after this long. 0 is off; WSJT-X's default
     /// is 90, and its field goes to 300.
     pub tune_watchdog: u32,
+    pub display: Display,
     pub decoding: Decoding,
     /// WSJT-X's "Wide Graph": what the waterfall shows and how.
     pub waterfall: Waterfall,
@@ -112,6 +135,7 @@ impl Default for Settings {
             limits: Limits::default(),
             tx_watchdog: 6,
             tune_watchdog: 90,
+            display: Display::default(),
             decoding: Decoding::default(),
             waterfall: Waterfall::default(),
             highlighting: Highlighting::default(),
@@ -128,6 +152,19 @@ impl Default for Settings {
             log_file: None,
         }
     }
+}
+
+/// WSJT-X's "Display" on its "General" tab: how "Band Activity" shows the decodes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Display {
+    /// "Blank line between decoding periods": a line before a period's first decode.
+    pub blank_line: bool,
+    /// "Show blank line with time stamp", of the operator's WSJT-X: the line carries the period's
+    /// date and time, the band and the mode.
+    pub blank_line_time: bool,
+    /// "Show principal prefix instead of country name".
+    pub principal_prefix: bool,
 }
 
 impl Settings {

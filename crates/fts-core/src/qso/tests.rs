@@ -120,6 +120,7 @@ impl Air {
                     band: "20m",
                     mode: Mode::Ft8,
                     highlighting: &highlighting,
+                    principal_prefix: false,
                 };
                 let mut heard = Vec::new();
                 for (j, text) in sent.iter().enumerate() {
