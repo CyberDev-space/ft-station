@@ -19,7 +19,7 @@ use eframe::egui::{
     StrokeKind, TextEdit, TextFormat, pos2, text::LayoutJob, vec2,
 };
 use fts_engine::api::{
-    AudioLevel, Automation, DecodeEvent, Device, Highlight, Level, Listening, Mode, Notice,
+    AudioLevel, Automation, DecodeEvent, Device, Grid, Highlight, Level, Listening, Mode, Notice,
     QrzAnswer, Transmission, Tx, Wave,
 };
 use fts_engine::settings::{Channel, Depth, FilterMode, Preset, RigKind, RigMode};
@@ -61,6 +61,8 @@ const HEADING: &str = "UTC     dB   DT Freq    ";
 const INDENT: f32 = 8.0;
 /// The column of the "Pwr" slider.
 const PWR_WIDTH: f32 = 40.0;
+/// WSJT-X's boxes of Tx1–Tx6: the longest standard message fits.
+const MESSAGE_WIDTH: f32 = 210.0;
 const TXS: [Tx; 6] = [Tx::Tx1, Tx::Tx2, Tx::Tx3, Tx::Tx4, Tx::Tx5, Tx::Tx6];
 /// Events taken in one frame: a window long hidden catches up over a few frames.
 const EVENTS_PER_FRAME: usize = 2000;
@@ -132,6 +134,11 @@ pub struct Station {
     dial: Option<String>,
     rx_edit: Option<u32>,
     tx_edit: Option<u32>,
+    /// "DX Call", "DX Grid", "Report" and Tx1–Tx6 as typed, while they are.
+    dx_call: Option<String>,
+    dx_grid: Option<String>,
+    report: Option<i8>,
+    written: [Option<String>; 6],
     lookup: String,
     draft: Option<Draft>,
     /// The path in the "Open recordings" window while it is open.
@@ -177,6 +184,10 @@ impl Station {
             dial: None,
             rx_edit: None,
             tx_edit: None,
+            dx_call: None,
+            dx_grid: None,
+            report: None,
+            written: Default::default(),
             lookup: String::new(),
             draft: None,
             open: None,
@@ -454,6 +465,12 @@ impl Station {
             if tune.on_hover_text(t.tune_tip).clicked() {
                 self.outbox.push(EngineCommand::Tune(tuning.is_none()));
             }
+            // WSJT-Z's "Pounce", where WSJT-Z has it.
+            let mut pounce = self.view.qso.as_ref().is_some_and(|q| q.pounce);
+            let check = ui.checkbox(&mut pounce, t.pounce);
+            if check.on_hover_text(t.pounce_tip).changed() {
+                self.outbox.push(EngineCommand::Pounce(pounce));
+            }
         });
         ui.separator();
         // The lines between the columns are drawn after them, as tall as they are: a separator
@@ -533,25 +550,46 @@ impl Station {
         });
     }
 
-    fn dx_column(&self, ui: &mut egui::Ui, t: &Text) {
+    /// WSJT-X's "DX Call" and "DX Grid", typed into, and the reports of the QSO.
+    fn dx_column(&mut self, ui: &mut egui::Ui, t: &Text) {
         let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
+        let call = partner.map_or(String::new(), |p| p.call.clone());
+        let grid = partner
+            .and_then(|p| p.grid.as_ref())
+            .map(|g| g.to_string())
+            .unwrap_or_default();
         ui.vertical(|ui| {
             egui::Grid::new("dx")
                 .num_columns(2)
                 .spacing([10.0, 2.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new(t.dx_call).color(DIM));
-                    ui.label(RichText::new(t.dx_grid).color(DIM));
+                    let call_label = ui.label(RichText::new(t.dx_call).color(DIM));
+                    let grid_label = ui.label(RichText::new(t.dx_grid).color(DIM));
                     ui.end_row();
-                    let call = partner.map_or("", |p| p.call.as_str());
-                    let grid = partner
-                        .and_then(|p| p.grid.as_ref())
-                        .map(|g| g.to_string())
-                        .unwrap_or_default();
-                    field(ui, call, 100.0);
-                    field(ui, &grid, 64.0);
+                    let (field, typed) = entry(ui, &mut self.dx_call, &call, 100.0);
+                    field
+                        .labelled_by(call_label.id)
+                        .on_hover_text(t.dx_call_tip);
+                    if let Some(call) = typed {
+                        self.outbox.push(EngineCommand::DxCall(call));
+                    }
+                    let (field, typed) = entry(ui, &mut self.dx_grid, &grid, 64.0);
+                    field
+                        .labelled_by(grid_label.id)
+                        .on_hover_text(t.dx_grid_tip);
+                    // What is not a square is not taken, as WSJT-X's box does not take it.
+                    match typed.as_deref().map(str::trim) {
+                        Some("") => self.outbox.push(EngineCommand::DxGrid(None)),
+                        Some(text) => {
+                            if let Some(grid) = Grid::parse(text) {
+                                self.outbox.push(EngineCommand::DxGrid(Some(grid)));
+                            }
+                        }
+                        None => {}
+                    }
                     ui.end_row();
                 });
+            let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
             ui.add_space(6.0);
             ui.label(RichText::new(t.reports).color(DIM));
             if let Some(p) = partner {
@@ -580,12 +618,24 @@ impl Station {
                 })));
             }
             egui::Grid::new("tx-rx").num_columns(2).show(ui, |ui| {
-                if let Some(hz) = hz_field(ui, "Tx", &mut self.tx_edit, s.tx_hz, t) {
+                let label = ui.label("Tx");
+                let hz = drag_field(ui, label.id, &mut self.tx_edit, s.tx_hz, 0..=5000, t.hz);
+                if let Some(hz) = hz {
                     self.outbox.push(EngineCommand::TxFrequency(hz));
                 }
                 ui.end_row();
-                if let Some(hz) = hz_field(ui, "Rx", &mut self.rx_edit, s.rx_hz, t) {
+                let label = ui.label("Rx");
+                let hz = drag_field(ui, label.id, &mut self.rx_edit, s.rx_hz, 0..=5000, t.hz);
+                if let Some(hz) = hz {
                     self.outbox.push(EngineCommand::RxFrequency(hz));
+                }
+                ui.end_row();
+                // WSJT-X's "Report", under the frequencies.
+                let label = ui.label(t.report).on_hover_text(t.report_tip);
+                let report = self.view.qso.as_ref().map_or(-15, |q| q.report);
+                let db = drag_field(ui, label.id, &mut self.report, report, -50..=49, t.db);
+                if let Some(db) = db {
+                    self.outbox.push(EngineCommand::Report(db));
                 }
                 ui.end_row();
             });
@@ -620,27 +670,54 @@ impl Station {
         });
     }
 
-    /// Tx1–Tx6, the one that goes out next marked, and "Call CQ".
+    /// WSJT-X's tab "1": Tx1–Tx6 to write in, the one that goes out next picked under "Next",
+    /// and "Now" to send one at once; "Generate Std Msgs" over them.
     fn tab_tx(&mut self, ui: &mut egui::Ui, t: &Text) {
         let Some(q) = &self.view.qso else {
             return;
         };
-        ui.label(RichText::new(t.next).color(DIM));
+        let (next, messages) = (q.next, q.messages.clone());
         egui::Grid::new("tx1-6")
-            .num_columns(2)
-            .spacing([8.0, 2.0])
+            .num_columns(3)
+            .spacing([6.0, 2.0])
             .show(ui, |ui| {
-                for (n, tx) in TXS.iter().enumerate() {
-                    if ui.radio(q.next == *tx, format!("Tx{}", n + 1)).clicked() {
-                        self.outbox.push(EngineCommand::Select(*tx));
+                let generate = ui.button(t.generate).on_hover_text(t.generate_tip);
+                if generate.clicked() {
+                    self.outbox.push(EngineCommand::GenerateMessages);
+                }
+                ui.label(RichText::new(t.next).color(DIM))
+                    .on_hover_text(t.next_tip);
+                ui.label(RichText::new(t.now).color(DIM))
+                    .on_hover_text(t.now_tip);
+                ui.end_row();
+                for (n, tx) in TXS.into_iter().enumerate() {
+                    // WSJT-X's boxes and radio buttons have no words: a screen reader is given
+                    // their names.
+                    let name = format!("Tx{}", n + 1);
+                    let (field, typed) =
+                        entry(ui, &mut self.written[n], &messages[n], MESSAGE_WIDTH);
+                    ui.ctx()
+                        .accesskit_node_builder(field.id, |node| node.set_label(name.as_str()));
+                    if tx == Tx::Tx5 {
+                        field.on_hover_text(t.free_text_tip);
                     }
-                    ui.label(RichText::new(&q.messages[n]).monospace());
+                    if let Some(text) = typed {
+                        self.outbox.push(EngineCommand::Message { tx, text });
+                    }
+                    let radio = ui.radio(next == tx, "");
+                    let label = fill(t.next_tx, &[&name]);
+                    ui.ctx()
+                        .accesskit_node_builder(radio.id, |node| node.set_label(label));
+                    if radio.on_hover_text(t.send_next_tip).clicked() {
+                        self.outbox.push(EngineCommand::Select(tx));
+                    }
+                    let now = ui.button(format!("Tx {}", n + 1));
+                    if now.on_hover_text(t.now_tip).clicked() {
+                        self.outbox.push(EngineCommand::Now(tx));
+                    }
                     ui.end_row();
                 }
             });
-        if ui.button(t.call_cq).clicked() {
-            self.outbox.push(EngineCommand::Cq);
-        }
     }
 
     /// The fork's "UaHam" tab (`wsjtx/UaHam/StatusWidget.cpp`).
@@ -1230,16 +1307,31 @@ fn gap(ui: &mut egui::Ui) -> f32 {
     x
 }
 
-/// A value shown in a box, as WSJT-X's DX Call and DX Grid.
-fn field(ui: &mut egui::Ui, text: &str, width: f32) {
-    egui::Frame::NONE
-        .fill(BG)
-        .stroke(Stroke::new(1.0, LINE))
-        .inner_margin(egui::Margin::symmetric(4, 2))
-        .show(ui, |ui| {
-            ui.set_width(width);
-            ui.label(RichText::new(text).monospace().size(15.0).strong());
-        });
+/// A box the operator types into, as WSJT-X's: it shows `current` until it is focused, and what
+/// is typed is set by Enter, a click elsewhere or a screen reader setting it; Esc leaves it as it
+/// was.
+fn entry(
+    ui: &mut egui::Ui,
+    edit: &mut Option<String>,
+    current: &str,
+    width: f32,
+) -> (egui::Response, Option<String>) {
+    let mut text = edit.clone().unwrap_or_else(|| current.to_string());
+    // At least as wide as asked: a column of a grid offers what its other cells take.
+    let field = ui.add(
+        TextEdit::singleline(&mut text)
+            .font(FontId::monospace(14.0))
+            .desired_width(width)
+            .min_size(vec2(width, 0.0)),
+    );
+    if field.has_focus() {
+        *edit = Some(text);
+        return (field, None);
+    }
+    let set = edit.take().is_some() || field.changed();
+    let escaped = ui.input(|i| i.key_pressed(Key::Escape));
+    let typed = (set && !escaped && text.trim() != current).then_some(text);
+    (field, typed)
 }
 
 /// A label in the status bar.
@@ -1252,26 +1344,27 @@ fn indicator(ui: &mut egui::Ui, text: impl Into<String>, bg: Option<Color32>, co
         .show(ui, |ui| ui.label(RichText::new(text.into()).color(colour)));
 }
 
-/// A frequency in the passband, sent once set: at the end of a drag, or of typing.
-fn hz_field(
+/// A number, as a frequency in the passband or the report, sent once set: at the end of a drag,
+/// or of typing.
+fn drag_field<N: egui::emath::Numeric>(
     ui: &mut egui::Ui,
-    name: &str,
-    edit: &mut Option<u32>,
-    current: u32,
-    t: &Text,
-) -> Option<u32> {
-    let label = ui.label(name);
-    let mut hz = edit.unwrap_or(current);
-    let value = egui::DragValue::new(&mut hz)
-        .range(0..=5000)
-        .suffix(format!(" {}", t.hz));
-    let field = ui.add(value).labelled_by(label.id);
+    label: egui::Id,
+    edit: &mut Option<N>,
+    current: N,
+    range: std::ops::RangeInclusive<N>,
+    unit: &str,
+) -> Option<N> {
+    let mut value = edit.unwrap_or(current);
+    let drag = egui::DragValue::new(&mut value)
+        .range(range)
+        .suffix(format!(" {unit}"));
+    let field = ui.add(drag).labelled_by(label);
     if field.dragged() || field.has_focus() {
-        *edit = Some(hz);
+        *edit = Some(value);
         return None;
     }
     let set = edit.take().is_some() || field.changed();
-    (set && hz != current).then_some(hz)
+    (set && value != current).then_some(value)
 }
 
 /// WSJT-X's "Pwr": the transmit level, dB below full scale, sent once set: at the end of a drag,

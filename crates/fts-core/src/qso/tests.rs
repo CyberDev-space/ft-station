@@ -116,7 +116,10 @@ impl Air {
                     if j == i || lost(period, &calls[j], &calls[i]) {
                         continue;
                     }
-                    let message = over_the_air(text).unwrap_or_else(|| panic!("{text}"));
+                    // Free text is shown, and the automaton never sees it.
+                    let Some(message) = over_the_air(text) else {
+                        continue;
+                    };
                     let marks = marker.marks(&message);
                     heard.push(Heard {
                         message,
@@ -881,4 +884,363 @@ fn an_auto_call_nobody_answers_stops_with_the_watchdog() {
         .collect();
     assert_eq!(calls, [1, 3, 5], "the fourth call is the watchdog's");
     assert!(air.stations[1].machine.watchdog_tripped());
+}
+
+fn heard(text: &str, snr: i32) -> Heard {
+    Heard {
+        message: over_the_air(text).unwrap(),
+        snr,
+        marks: Marks::default(),
+    }
+}
+
+fn operator(m: &mut QsoStateMachine, command: Command) -> Vec<Action> {
+    m.handle(Event::Operator(command))
+}
+
+fn write(m: &mut QsoStateMachine, tx: Tx, text: &str) {
+    operator(
+        m,
+        Command::Message {
+            tx,
+            text: text.into(),
+        },
+    );
+}
+
+fn transmit(period: u64, text: &str) -> Action {
+    Action::Transmit {
+        period,
+        text: text.into(),
+    }
+}
+
+fn ur3pki() -> QsoStateMachine {
+    QsoStateMachine::new(Settings::new("UR3PKI", Grid::parse("KN29")))
+}
+
+/// WSJT-X's DX Call and DX Grid typed in: the station is called with Tx1 and worked. The log
+/// has the square typed, and the QSO from the first call.
+#[test]
+fn a_callsign_typed_into_dx_call_is_called_and_worked() {
+    let mut a = Station::new("K1ABC", "FN42", Automation::AutoCq, -12);
+    a.operator(Command::EnableTx);
+    let mut b = Station::new("UR3PKI", "KN29", Automation::Manual, -9);
+    b.operator(Command::DxCall(" k1abc ".into()));
+    b.operator(Command::DxGrid(Grid::parse("FN42")));
+    b.operator(Command::TxFirst(false));
+    b.operator(Command::EnableTx);
+    let m = &b.machine;
+    assert_eq!(m.next(), Tx::Tx1);
+    assert_eq!(m.messages()[0], "K1ABC UR3PKI KN29");
+    assert_eq!(m.report(), -15, "WSJT-X's Report starts at -15");
+    let mut air = Air::new(vec![a, b]);
+    air.run(0..8, no_loss);
+    assert_eq!(
+        air.said_from(0),
+        [
+            (0, "K1ABC", "CQ K1ABC FN42"),
+            (1, "UR3PKI", "K1ABC UR3PKI KN29"),
+            (2, "K1ABC", "UR3PKI K1ABC -12"),
+            (3, "UR3PKI", "K1ABC UR3PKI R-09"),
+            (4, "K1ABC", "UR3PKI K1ABC RR73"),
+            (5, "UR3PKI", "K1ABC UR3PKI 73"),
+            (6, "K1ABC", "CQ K1ABC FN42"),
+        ]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("K1ABC", "FN42", "-09", "-12", 1, 4)]
+    );
+    assert!(!air.stations[1].machine.tx_enabled());
+}
+
+/// A message written into a box goes out as written, and a roger counts for the log only once
+/// one has gone out (rule 6): free text in Tx3 acknowledges nothing.
+#[test]
+fn only_a_roger_that_went_out_lets_the_qso_into_the_log() {
+    let mut m = ur3pki();
+    operator(
+        &mut m,
+        Command::Call {
+            heard: heard("CQ K1ABC FN42", -10),
+            period: 0,
+        },
+    );
+    operator(&mut m, Command::EnableTx);
+    write(&mut m, Tx::Tx3, "tnx for call");
+    assert_eq!(m.messages()[2], "TNX FOR CALL");
+    assert_eq!(
+        m.handle(Event::Slot { period: 1 }),
+        [transmit(1, "K1ABC UR3PKI KN29")]
+    );
+    m.handle(Event::Decodes {
+        period: 2,
+        heard: vec![heard("UR3PKI K1ABC -12", -10)],
+    });
+    assert_eq!(
+        m.handle(Event::Slot { period: 3 }),
+        [transmit(3, "TNX FOR CALL")]
+    );
+    let rr73 = m.handle(Event::Decodes {
+        period: 4,
+        heard: vec![heard("UR3PKI K1ABC RR73", -10)],
+    });
+    assert_eq!(rr73, []);
+    // Tx3 has its standard text back: the roger goes out, and the RR73 to it completes the QSO.
+    write(&mut m, Tx::Tx3, "");
+    assert_eq!(
+        m.handle(Event::Slot { period: 5 }),
+        [transmit(5, "K1ABC UR3PKI R-10")]
+    );
+    let done = m.handle(Event::Decodes {
+        period: 6,
+        heard: vec![heard("UR3PKI K1ABC RR73", -10)],
+    });
+    assert_eq!(
+        done,
+        [Action::Log(contact("K1ABC", "FN42", "-10", "-12", 1, 6))]
+    );
+}
+
+/// WSJT-X's "Now": the message goes out next, and in place of the one under way if there is one
+/// (`m_restart`).
+#[test]
+fn now_puts_the_message_in_place_of_the_one_under_way() {
+    let mut m = ur3pki();
+    operator(&mut m, Command::DxCall("K1ABC".into()));
+    let now = |m: &mut QsoStateMachine, tx, under_way| operator(m, Command::Now { tx, under_way });
+    assert_eq!(now(&mut m, Tx::Tx2, Some(4)), [], "not allowed to transmit");
+    assert_eq!(m.next(), Tx::Tx2);
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [transmit(4, "K1ABC UR3PKI -15")]
+    );
+    assert_eq!(
+        now(&mut m, Tx::Tx3, Some(4)),
+        [transmit(4, "K1ABC UR3PKI R-15")]
+    );
+    assert_eq!(now(&mut m, Tx::Tx4, None), [], "nothing under way");
+    assert_eq!(m.next(), Tx::Tx4);
+    assert_eq!(
+        now(&mut m, Tx::Tx6, Some(6)),
+        [transmit(6, "CQ UR3PKI KN29")]
+    );
+    assert!(m.partner().is_none());
+}
+
+/// Free text in Tx5 with no partner goes out in the station's periods, as WSJT-X sends whichever
+/// box is picked, cut to its 13 characters; emptied, the CQ comes back.
+#[test]
+fn free_text_with_no_partner_goes_out_in_the_cq_periods() {
+    let mut m = ur3pki();
+    operator(&mut m, Command::Select(Tx::Tx5));
+    assert_eq!(m.next(), Tx::Tx6, "an empty box cannot be picked");
+    write(&mut m, Tx::Tx5, "tnx fb qso 73 gl");
+    assert_eq!(m.messages()[4], "TNX FB QSO 73");
+    operator(&mut m, Command::Select(Tx::Tx5));
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(
+        m.handle(Event::Slot { period: 0 }),
+        [transmit(0, "TNX FB QSO 73")]
+    );
+    assert_eq!(m.handle(Event::Slot { period: 1 }), []);
+    assert_eq!(
+        m.handle(Event::Slot { period: 2 }),
+        [transmit(2, "TNX FB QSO 73")]
+    );
+    write(&mut m, Tx::Tx5, " ");
+    assert_eq!(m.next(), Tx::Tx6);
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [transmit(4, "CQ UR3PKI KN29")]
+    );
+}
+
+/// A written text stays as long as WSJT-X's box keeps it: Tx1–Tx4 until the messages are made
+/// again (another partner, "Generate Std Msgs", "Report"), Tx5 until another callsign, and a
+/// directed CQ in Tx6 until the operator writes another.
+#[test]
+fn written_texts_stay_as_long_as_wsjtx_keeps_them() {
+    let mut m = ur3pki();
+    operator(&mut m, Command::DxCall("K1ABC".into()));
+    write(&mut m, Tx::Tx2, "K1ABC UR3PKI -01");
+    write(&mut m, Tx::Tx5, "TNX 73 GL");
+    write(&mut m, Tx::Tx6, "cq dx ur3pki kn29");
+    operator(&mut m, Command::Select(Tx::Tx2));
+    assert_eq!(
+        m.messages(),
+        [
+            "K1ABC UR3PKI KN29",
+            "K1ABC UR3PKI -01",
+            "K1ABC UR3PKI R-15",
+            "K1ABC UR3PKI RR73",
+            "TNX 73 GL",
+            "CQ DX UR3PKI KN29"
+        ]
+    );
+    operator(&mut m, Command::Report(-5));
+    assert_eq!(
+        m.messages()[1..5],
+        [
+            "K1ABC UR3PKI -05",
+            "K1ABC UR3PKI R-05",
+            "K1ABC UR3PKI RR73",
+            "TNX 73 GL"
+        ]
+    );
+    assert_eq!(m.next(), Tx::Tx2, "the report changes no choice");
+    write(&mut m, Tx::Tx1, "K1ABC UR3PKI");
+    operator(&mut m, Command::Generate);
+    assert_eq!(m.messages()[0], "K1ABC UR3PKI KN29");
+    assert_eq!(m.next(), Tx::Tx1);
+    // The same callsign keeps the QSO and Tx5; another does not.
+    operator(&mut m, Command::DxCall("k1abc".into()));
+    assert_eq!(m.messages()[4], "TNX 73 GL");
+    operator(&mut m, Command::DxCall("W9XYZ".into()));
+    assert_eq!(
+        m.messages(),
+        [
+            "W9XYZ UR3PKI KN29",
+            "W9XYZ UR3PKI -05",
+            "W9XYZ UR3PKI R-05",
+            "W9XYZ UR3PKI RR73",
+            "W9XYZ UR3PKI 73",
+            "CQ DX UR3PKI KN29"
+        ]
+    );
+    assert_eq!(m.report(), -5, "the box keeps the report");
+    operator(&mut m, Command::Select(Tx::Tx6));
+    assert_eq!(m.messages(), ["", "", "", "", "", "CQ DX UR3PKI KN29"]);
+    write(&mut m, Tx::Tx6, "");
+    assert_eq!(m.messages()[5], "CQ UR3PKI KN29");
+}
+
+/// WSJT-Z's "Pounce": nothing goes out while it waits, and the watchdog rests. The partner's CQ,
+/// or its sign-off to another station, is what the engine calls it on.
+#[test]
+fn pounce_waits_for_the_partner_to_call_cq() {
+    let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+    settings.watchdog = 4;
+    let mut m = QsoStateMachine::new(settings);
+    operator(&mut m, Command::DxCall("K1ABC".into()));
+    operator(&mut m, Command::DxGrid(Grid::parse("FN42")));
+    operator(&mut m, Command::Pounce(true));
+    let rr73 = heard("W9XYZ K1ABC RR73", -7);
+    assert!(
+        !m.pounces_on(&rr73.message),
+        "not without the permission to transmit"
+    );
+    operator(&mut m, Command::EnableTx);
+    for period in 0..10 {
+        assert_eq!(m.handle(Event::Slot { period }), []);
+    }
+    assert_eq!(m.watchdog_left(), Some(4));
+    for (text, pounces) in [
+        ("CQ K1ABC FN42", true),
+        ("CQ DX K1ABC FN42", true),
+        ("W9XYZ K1ABC RR73", true),
+        ("W9XYZ K1ABC 73", true),
+        ("W9XYZ K1ABC -10", false),
+        ("UR3PKI K1ABC 73", false),
+        ("CQ W9XYZ EN37", false),
+    ] {
+        let message = over_the_air(text).unwrap();
+        assert_eq!(m.pounces_on(&message), pounces, "{text}");
+    }
+    // Its sign-off to another, heard as the engine hears it: the station is still the one to call.
+    m.handle(Event::Decodes {
+        period: 10,
+        heard: vec![rr73.clone()],
+    });
+    assert!(m.pounces_on(&rr73.message));
+    // The engine calls it as a double-click would, and that ends the pounce; the square typed
+    // stays, for the log.
+    operator(
+        &mut m,
+        Command::Call {
+            heard: rr73,
+            period: 10,
+        },
+    );
+    assert!(!m.pounce());
+    assert_eq!(m.partner().and_then(|p| p.grid), Grid::parse("FN42"));
+    assert_eq!(
+        m.handle(Event::Slot { period: 11 }),
+        [transmit(11, "K1ABC UR3PKI KN29")]
+    );
+    // Auto CQ and auto-call end it, and so does Tx6 under "Next" or "Now".
+    for end in [
+        Command::Automation(Automation::AutoCq),
+        Command::Select(Tx::Tx6),
+        Command::Now {
+            tx: Tx::Tx6,
+            under_way: None,
+        },
+    ] {
+        operator(&mut m, Command::Pounce(true));
+        operator(&mut m, end.clone());
+        assert!(!m.pounce(), "{end:?}");
+    }
+}
+
+/// An empty DX Call ends the QSO as its end does, the permission gone in manual mode; with no QSO
+/// there is nothing to end.
+#[test]
+fn an_empty_dx_call_ends_the_qso() {
+    let mut m = ur3pki();
+    operator(&mut m, Command::EnableTx);
+    operator(&mut m, Command::DxCall(String::new()));
+    assert!(m.tx_enabled(), "no QSO to end");
+    operator(&mut m, Command::DxCall("K1ABC".into()));
+    operator(&mut m, Command::DxCall("not a call".into()));
+    assert_eq!(m.partner().map(|p| p.call.as_str()), Some("K1ABC"));
+    operator(&mut m, Command::DxCall(" ".into()));
+    assert!(m.partner().is_none() && !m.tx_enabled());
+    assert_eq!(m.next(), Tx::Tx6);
+}
+
+/// "Report" sets what our messages report for the rest of the QSO: a signal heard later does not
+/// change it. With no partner the box keeps the last one.
+#[test]
+fn the_report_box_sets_the_report_for_the_qso() {
+    let mut m = ur3pki();
+    operator(
+        &mut m,
+        Command::Call {
+            heard: heard("CQ K1ABC FN42", -7),
+            period: 0,
+        },
+    );
+    assert_eq!(m.report(), -7);
+    operator(&mut m, Command::Report(-3));
+    m.handle(Event::Decodes {
+        period: 2,
+        heard: vec![heard("UR3PKI K1ABC -12", -20)],
+    });
+    assert_eq!(m.messages()[2], "K1ABC UR3PKI R-03");
+    operator(&mut m, Command::Report(99));
+    assert_eq!(m.report(), 49, "a report carries -50 to 49");
+    operator(&mut m, Command::Select(Tx::Tx6));
+    assert_eq!(m.report(), 49);
+}
+
+/// The operator's pick of a message counts its attempts afresh: a station called four times is
+/// called four times more when the operator picks Tx1 again.
+#[test]
+fn the_operators_pick_counts_its_attempts_afresh() {
+    let mut m = ur3pki();
+    operator(&mut m, Command::DxCall("K1ABC".into()));
+    operator(&mut m, Command::TxFirst(false));
+    operator(&mut m, Command::EnableTx);
+    let calls = |m: &mut QsoStateMachine, periods: Range<u64>| {
+        periods
+            .filter(|&period| !m.handle(Event::Slot { period }).is_empty())
+            .count()
+    };
+    assert_eq!(calls(&mut m, 0..8), 4);
+    operator(&mut m, Command::Select(Tx::Tx1));
+    assert_eq!(calls(&mut m, 8..18), 4);
+    assert!(m.partner().is_none() && !m.tx_enabled());
 }

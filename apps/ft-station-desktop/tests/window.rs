@@ -37,8 +37,14 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::HaltTx => "halt_tx",
         EngineCommand::Tune(_) => "tune",
         EngineCommand::Call(_) => "call",
-        EngineCommand::Cq => "cq",
         EngineCommand::Select(_) => "select",
+        EngineCommand::Now(_) => "now",
+        EngineCommand::Message { .. } => "message",
+        EngineCommand::GenerateMessages => "generate_messages",
+        EngineCommand::DxCall(_) => "dx_call",
+        EngineCommand::DxGrid(_) => "dx_grid",
+        EngineCommand::Report(_) => "report",
+        EngineCommand::Pounce(_) => "pounce",
         EngineCommand::TxFirst(_) => "tx_first",
         EngineCommand::Automation(_) => "automation",
         EngineCommand::Erase(_) => "erase",
@@ -51,7 +57,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 21] = [
+const FROM_THE_WINDOW: [&str; 27] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -66,8 +72,14 @@ const FROM_THE_WINDOW: [&str; 21] = [
     "halt_tx",
     "tune",
     "call",
-    "cq",
     "select",
+    "now",
+    "message",
+    "generate_messages",
+    "dx_call",
+    "dx_grid",
+    "report",
+    "pounce",
     "tx_first",
     "automation",
     "erase",
@@ -125,6 +137,8 @@ fn qso() -> QsoStatus {
             rst_sent: Some("-10".into()),
             rst_rcvd: None,
         }),
+        report: -10,
+        pounce: false,
         watchdog_minutes: Some(6),
         watchdog_tripped: false,
     }
@@ -198,8 +212,8 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
     let mut all = Vec::new();
 
-    // The row of buttons under the two windows.
-    for name in ["Monitor", "Stop", "Enable Tx", "Halt Tx", "Tune"] {
+    // The row of buttons under the two windows, and WSJT-Z's "Pounce" after them.
+    for name in ["Monitor", "Stop", "Enable Tx", "Halt Tx", "Tune", "Pounce"] {
         h.get_by_label(name).click();
     }
     h.run();
@@ -211,6 +225,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
             EngineCommand::EnableTx,
             EngineCommand::HaltTx,
             EngineCommand::Tune(true),
+            EngineCommand::Pounce(true),
         ]
     );
 
@@ -274,9 +289,20 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.get_by_label("Pwr").set_value_accesskit(-12.5);
     h.run();
 
-    // Tab "1".
-    h.get_by_label("Tx3").click();
-    h.get_by_label("Call CQ").click();
+    // "DX Call", "DX Grid" and "Report", as typed.
+    h.get_by_label("DX Call").set_text_value_accesskit("w9xyz");
+    h.run();
+    h.get_by_label("DX Grid").set_text_value_accesskit("EN37");
+    h.run();
+    h.get_by_label("Report").set_value_accesskit(-5.0);
+    h.run();
+
+    // Tab "1": a box written in, "Next", "Now" and "Generate Std Msgs".
+    h.get_by_label("Tx5").set_text_value_accesskit("TNX 73 GL");
+    h.run();
+    h.get_by_label("Next Tx3").click();
+    h.get_by_label("Tx 2").click();
+    h.get_by_label("Generate Std Msgs").click();
     h.run();
 
     // Tab "UaHam".
@@ -333,8 +359,16 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         EngineCommand::Automation(Automation::AutoCq),
         EngineCommand::Automation(Automation::AutoCall),
         EngineCommand::TxLevel(-12.5),
+        EngineCommand::DxCall("w9xyz".into()),
+        EngineCommand::DxGrid(Grid::parse("EN37")),
+        EngineCommand::Report(-5),
+        EngineCommand::Message {
+            tx: Tx::Tx5,
+            text: "TNX 73 GL".into(),
+        },
         EngineCommand::Select(Tx::Tx3),
-        EngineCommand::Cq,
+        EngineCommand::Now(Tx::Tx2),
+        EngineCommand::GenerateMessages,
         EngineCommand::ResetCounters,
         EngineCommand::Lookup("K1ABC".into()),
         EngineCommand::Mode(Mode::Ft4),
@@ -368,6 +402,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         EngineCommand::EnableTx,
         EngineCommand::HaltTx,
         EngineCommand::Tune(true),
+        EngineCommand::Pounce(true),
     ]);
 
     let given: BTreeSet<&str> = all.iter().map(kind).collect();
@@ -405,6 +440,45 @@ fn the_dial_takes_what_is_typed_and_esc_halts_tx() {
     assert_eq!(taken(&sent), [EngineCommand::HaltTx]);
 }
 
+/// The boxes of tab "1" and "DX Call" take what is typed as WSJT-X's do: Enter or a click
+/// elsewhere sets it, and Esc leaves the box as it was.
+#[test]
+fn the_boxes_take_what_is_typed() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    let select_all = |h: &mut Harness<'static, Station>, name| {
+        h.get_by_label(name).click();
+        h.run();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run();
+    };
+    select_all(&mut h, "Tx3");
+    h.get_by_label("Tx3").type_text("tnx for call");
+    h.key_press(Key::Enter);
+    h.run();
+    let written = EngineCommand::Message {
+        tx: Tx::Tx3,
+        text: "tnx for call".into(),
+    };
+    assert_eq!(taken(&sent), [written]);
+
+    // Esc: nothing is set, and Tx halts, as WSJT-X's Esc halts it.
+    select_all(&mut h, "DX Call");
+    h.get_by_label("DX Call").type_text("W9XYZ");
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(taken(&sent), [EngineCommand::HaltTx]);
+    let call = h.get_by_label("DX Call").value();
+    assert_eq!(call.as_deref(), Some("K1ABC"));
+
+    // Emptied, DX Call ends the QSO.
+    select_all(&mut h, "DX Call");
+    h.key_press(Key::Backspace);
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(taken(&sent), [EngineCommand::DxCall(String::new())]);
+}
+
 #[test]
 fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     let mut quiet = settings();
@@ -423,8 +497,10 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     assert!(h.query_by_label_contains("UaHam:").is_none());
     h.get_by_label("Not listening");
     h.get_by_label("FT8  20m");
-    h.get_by_label("K1ABC");
-    h.get_by_label("FN42");
+    let value = |h: &Harness<'_, Station>, name| h.get_by_label(name).value();
+    assert_eq!(value(&h, "DX Call").as_deref(), Some("K1ABC"));
+    assert_eq!(value(&h, "DX Grid").as_deref(), Some("FN42"));
+    assert_eq!(value(&h, "Tx3").as_deref(), Some("K1ABC UR3PKI R-10"));
     h.get_by_label("sent -10, rcvd —");
     h.get_by_label("WD:6m");
 
@@ -618,6 +694,12 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
         "Утримувати частоту передачі",
         "Авто CQ",
         "Автовиклик",
+        "Полювання",
+        "Позивний DX",
+        "Локатор DX",
+        "Рапорт",
+        "Стандартні повідомлення",
+        "Наступне Tx1",
         "Активність на діапазоні",
         "Частота прийому",
         "Фільтр: лише обрані 5 (приховано 12)",

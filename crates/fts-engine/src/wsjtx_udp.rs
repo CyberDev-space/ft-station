@@ -131,7 +131,8 @@ pub enum Incoming {
     HaltTx { auto_only: bool },
     /// The server went away.
     Close,
-    /// A free text message for Tx5: read and not acted on, as the QSO logic has no free text.
+    /// A free text message for Tx5, to be sent at once with `send`; an empty one without `send`
+    /// clears it.
     FreeText { text: String, send: bool },
     /// The station's locator for this session: read and not acted on.
     Location(String),

@@ -113,18 +113,20 @@ label { white-space: nowrap; }
 #halt-tx { border-color: #6a4a1b; }
 .station, .freqs { display: grid; gap: 4px; min-width: 14em; }
 output { font-family: var(--mono); font-size: 15px; }
+#dx-call, #dx-grid { font-family: var(--mono); font-size: 15px; text-transform: uppercase; }
 #dx-call { color: var(--accent); font-weight: 700; }
+#report { width: 4.5em; }
 
 .tabs { flex: 1; min-width: 22em; }
 .tabs nav { display: flex; gap: 2px; }
 .tab { border-radius: 4px 4px 0 0; border-bottom: none; background: var(--panel); }
 .tab.active { background: var(--panel2); color: var(--accent); }
 .tab-page { background: var(--panel2); border: 1px solid var(--line); border-radius: 0 4px 4px 4px; padding: 6px 8px; min-height: 9.5em; }
-.tx-head { color: var(--dim); font-size: 12px; }
-.tx { display: flex; align-items: center; gap: 8px; font-family: var(--mono); }
-.tx label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
-.tx .name { color: var(--dim); width: 2.6em; }
-#cq { margin-top: 4px; }
+/* WSJT-X's tab "1": the boxes, "Next" and "Now" in three columns. */
+#tx-grid { display: grid; grid-template-columns: minmax(14em, 20em) auto auto; gap: 2px 8px; align-items: center; justify-content: start; }
+.tx-head { color: var(--dim); font-size: 12px; text-align: center; }
+#tx-grid .tx-text { font-family: var(--mono); text-transform: uppercase; }
+#tx-grid input[type="radio"] { justify-self: center; margin: 0; }
 dl.form { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0 0 8px; }
 dl.form dt { color: var(--dim); text-align: right; }
 dl.form dd { margin: 0; }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ft_station_web::{Access, Hub, router};
-use fts_engine::api::{DecodeEvent, Marks, Mode, SpectrumRow, Wave};
+use fts_engine::api::{DecodeEvent, Grid, Marks, Mode, SpectrumRow, Tx, Wave};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -109,6 +109,16 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""activity""#,
         r#"{"tune":true}"#,
         r#"{"tx_level":-12.5}"#,
+        // What tab "1", DX Call, DX Grid, Report and Pounce send.
+        r#"{"dx_call":"k1abc"}"#,
+        r#"{"dx_grid":"FN42"}"#,
+        r#"{"dx_grid":null}"#,
+        r#"{"report":-5}"#,
+        r#"{"message":{"tx":"Tx5","text":"TNX 73 GL"}}"#,
+        r#"{"select":"Tx3"}"#,
+        r#"{"now":"Tx2"}"#,
+        r#""generate_messages""#,
+        r#"{"pounce":true}"#,
         r#""shutdown""#,
     ] {
         page.send(Message::text(text)).await.unwrap();
@@ -123,7 +133,19 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             EngineCommand::EnableTx,
             EngineCommand::Activity,
             EngineCommand::Tune(true),
-            EngineCommand::TxLevel(-12.5)
+            EngineCommand::TxLevel(-12.5),
+            EngineCommand::DxCall("k1abc".into()),
+            EngineCommand::DxGrid(Grid::parse("FN42")),
+            EngineCommand::DxGrid(None),
+            EngineCommand::Report(-5),
+            EngineCommand::Message {
+                tx: Tx::Tx5,
+                text: "TNX 73 GL".into()
+            },
+            EngineCommand::Select(Tx::Tx3),
+            EngineCommand::Now(Tx::Tx2),
+            EngineCommand::GenerateMessages,
+            EngineCommand::Pounce(true),
         ]
     );
 }

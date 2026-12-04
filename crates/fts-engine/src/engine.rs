@@ -16,7 +16,7 @@ use fts_core::adif::{self, Qso, UtcTime, Worked};
 use fts_core::cty::Cty;
 use fts_core::filter::CountryFilter;
 use fts_core::marks::Marker;
-use fts_core::message::{Exchange, Message, report_text, same_station};
+use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, same_station};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
 use mfsk_core::encoder::{TxAudio, encode};
 
@@ -725,8 +725,27 @@ impl State {
             EngineCommand::Tune(true) => self.tune(),
             EngineCommand::Tune(false) => self.end_tune(),
             EngineCommand::Call(id) => self.call(id),
-            EngineCommand::Cq => self.operator(Command::Cq),
             EngineCommand::Select(tx) => self.operator(Command::Select(tx)),
+            EngineCommand::Now(tx) => self.now(tx),
+            EngineCommand::Message { tx, text } => self.message(tx, &text),
+            EngineCommand::GenerateMessages => self.operator(Command::Generate),
+            EngineCommand::DxCall(call) => {
+                let call = call.trim().to_ascii_uppercase();
+                if call.is_empty() || is_callsign(&call) {
+                    self.operator(Command::DxCall(call));
+                } else {
+                    self.notice(Level::Warning, format!("{call}: not a callsign"));
+                }
+            }
+            EngineCommand::DxGrid(grid) => self.operator(Command::DxGrid(grid)),
+            EngineCommand::Report(report) => self.operator(Command::Report(report)),
+            EngineCommand::Pounce(on) => {
+                // WSJT-Z: Pounce turns Auto CQ and Auto Call off (`on_cb_autoCallNext_toggled`).
+                if on {
+                    self.change(|s| s.automation = Automation::Manual);
+                }
+                self.operator(Command::Pounce(on));
+            }
             EngineCommand::TxFirst(first) => self.operator(Command::TxFirst(first)),
             EngineCommand::Erase(window) => {
                 if window != 1 {
@@ -1111,6 +1130,7 @@ impl State {
                     period: period as u64,
                     heard,
                 });
+                self.pounce(period);
                 self.slot(period + 1);
                 self.udp_status();
             }
@@ -1125,6 +1145,7 @@ impl State {
                         period: period as u64,
                         heard,
                     });
+                    self.pounce(period);
                 }
             }
             // Only the end of a recording's own decode: a background phase that a new session
@@ -1347,6 +1368,49 @@ impl State {
         }
     }
 
+    /// WSJT-X's "Now": the message goes in place of the transmission under way or decided on.
+    fn now(&mut self, tx: qso::Tx) {
+        let under_way = self.tx.as_ref().map(|r| r.period as u64);
+        self.operator(Command::Now { tx, under_way });
+    }
+
+    /// The operator wrote one of Tx1–Tx6. What is not a message goes as free text, cut as WSJT-X
+    /// cuts it, and the operator is told.
+    fn message(&mut self, tx: qso::Tx, text: &str) {
+        let written = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_ascii_uppercase();
+        let sent = on_air(&written);
+        if sent != written {
+            self.notice(
+                Level::Warning,
+                format!("free text is 13 characters of A–Z, 0–9, + - . / ?: \"{sent}\" goes out"),
+            );
+        }
+        self.operator(Command::Message { tx, text: sent });
+    }
+
+    /// WSJT-Z's "Pounce": the station in DX Call called CQ or signed off in `period`, and is
+    /// called as a double-click on that decode calls it.
+    fn pounce(&mut self, period: i64) {
+        let found = self
+            .recent
+            .iter()
+            .rev()
+            .take_while(|r| r.event.period == period)
+            .find(|r| {
+                r.heard
+                    .as_ref()
+                    .is_some_and(|h| self.qso.pounces_on(&h.message))
+            })
+            .map(|r| r.event.id);
+        if let Some(id) = found {
+            self.call(id);
+        }
+    }
+
     /// A double-click on a decode, or a server's Reply to one.
     fn call(&mut self, id: u64) {
         let Some(r) = self.recent.iter().find(|r| r.event.id == id) else {
@@ -1413,19 +1477,25 @@ impl State {
             }
             return;
         }
-        if now_ms() > start + LATE_START * t.period_ms as f64 {
-            self.notice(
-                Level::Warning,
-                format!("too late in the period to send {text}"),
-            );
-            return;
-        }
-        if self.tx.is_some() {
-            self.halt();
-        }
-        self.tx_periods.push_back(period);
-        while self.tx_periods.len() > 16 {
-            self.tx_periods.pop_front();
+        // "Now" for the period's own transmission (WSJT-X's `m_restart`): the new message takes the
+        // old one's place, at any moment of it, PTT held; the rest of it goes out where it falls
+        // in the period, as WSJT-X's modulator carries on with the new tones.
+        let replaced = self.tx.take_if(|r| r.period == period);
+        if replaced.is_none() {
+            if now_ms() > start + LATE_START * t.period_ms as f64 {
+                self.notice(
+                    Level::Warning,
+                    format!("too late in the period to send {text}"),
+                );
+                return;
+            }
+            if self.tx.is_some() {
+                self.halt();
+            }
+            self.tx_periods.push_back(period);
+            while self.tx_periods.len() > 16 {
+                self.tx_periods.pop_front();
+            }
         }
         let id = self.next_tx_id;
         self.next_tx_id += 1;
@@ -1441,6 +1511,22 @@ impl State {
         }
         #[cfg(not(feature = "audio"))]
         let _ = (TxAudio::new(12_000, 0.0), audio_start);
+        let on = replaced.as_ref().is_some_and(|r| r.on);
+        // The PTT a transmission keyed is released at the end of the one in its place.
+        if replaced.as_ref().is_some_and(|r| !r.simulated) {
+            simulated = false;
+        }
+        if on {
+            // On the air already: the interfaces see the new message go out, as WSJT-X shows it.
+            self.events.send(EngineEvent::Transmit(Transmission {
+                period,
+                time: hhmmss(t.start_ms(period)),
+                text: text.clone(),
+                freq,
+                on: true,
+                simulated,
+            }));
+        }
         self.tx = Some(TxRun {
             id,
             period,
@@ -1448,9 +1534,12 @@ impl State {
             freq,
             ptt_at: start,
             end_ms,
-            on: false,
+            on,
             simulated,
         });
+        if on {
+            self.udp_status();
+        }
         self.tick(now_ms());
     }
 
@@ -1574,6 +1663,8 @@ impl State {
                 rst_sent: p.rst_sent.map(report_text),
                 rst_rcvd: p.rst_rcvd.map(report_text),
             }),
+            report: q.report(),
+            pounce: q.pounce(),
             watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),
             watchdog_tripped: q.watchdog_tripped(),
         };
@@ -1791,6 +1882,17 @@ impl State {
                 self.operator(Command::Stop);
                 self.halt();
             }
+            // WSJT-X (`MessageClient::free_text`): a text for Tx5, and with `send` Tx5's "Now"; an
+            // empty text without `send` gives the standard message back. Like the operator's
+            // word, it restarts the Tx watchdog; it allows nothing.
+            Incoming::FreeText { text, send } if accept => {
+                if !text.is_empty() || !send {
+                    self.message(qso::Tx::Tx5, &text);
+                }
+                if send {
+                    self.now(qso::Tx::Tx5);
+                }
+            }
             _ => {}
         }
     }
@@ -1804,9 +1906,8 @@ impl State {
             dial_hz: s.dial_hz,
             mode: s.mode.name().into(),
             dx_call: partner.map(|p| p.call.clone()).unwrap_or_default(),
-            report: partner
-                .map(|p| p.rst_sent.map(i32::from).unwrap_or(p.snr).to_string())
-                .unwrap_or_default(),
+            // WSJT-X's `m_rpt`, the "Report" box.
+            report: q.report().to_string(),
             tx_mode: s.mode.name().into(),
             tx_enabled: q.tx_enabled(),
             transmitting: self.tx.as_ref().is_some_and(|r| r.on) || self.tune.is_some(),
@@ -2148,5 +2249,153 @@ mod tests {
         assert_eq!(p["activatorCallsign"], "UR3PKI");
         assert!(!p["rawAdif"].as_str().unwrap().contains("<eor>"));
         assert_eq!(state.site_status.sent, 1);
+    }
+
+    /// An engine of UR3PKI with these settings, its events, and its folder.
+    fn ur3pki(name: &str, s: Settings) -> (State, mpsc::Receiver<EngineEvent>, PathBuf) {
+        let dir = temp_dir(name);
+        let s = Settings {
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            ..s
+        };
+        settings::save(&dir, &s, "").unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        (State::new(dir.clone(), tx, events), ev_rx, dir)
+    }
+
+    /// A decode of `text`, as the decoder gives it.
+    fn decode(text: &str, freq_hz: f32, snr_db: f32) -> fts_decode::Decode {
+        use mfsk_core::msg::CallsignHashTable;
+        use mfsk_core::msg::wsjt77::{Pack77Options, pack77_message, unpack77_fields};
+        let packed = pack77_message(text, &Pack77Options::new()).unwrap();
+        let mut table = CallsignHashTable::new();
+        table.learn(text);
+        fts_decode::Decode {
+            freq_hz,
+            dt_sec: 0.1,
+            snr_db,
+            text: text.into(),
+            fields: unpack77_fields(&packed.bits, &table),
+            wave: fts_decode::Wave::Fast,
+            apriori: None,
+        }
+    }
+
+    /// WSJT-X's "Now": the transmission decided on for a period takes the new message, and one on
+    /// the air carries on with it, PTT held and the interfaces told (`m_restart`).
+    #[test]
+    fn now_puts_the_new_message_in_place_of_the_transmission() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-now", Settings::default());
+        let transmissions = |rx: &mpsc::Receiver<EngineEvent>| {
+            let told = rx.try_iter().filter_map(|e| match e {
+                EngineEvent::Transmit(t) => Some((t.on, t.text)),
+                _ => None,
+            });
+            told.collect::<Vec<_>>()
+        };
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+        state.command(EngineCommand::EnableTx);
+        state.slot(period);
+        assert_eq!(state.tx.as_ref().unwrap().text, "K1ABC UR3PKI KN29");
+        state.command(EngineCommand::Now(Tx::Tx2));
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!(
+            (run.period, run.text.as_str(), run.on),
+            (period, "K1ABC UR3PKI -15", false)
+        );
+        assert_eq!(state.tx_periods.iter().filter(|&&p| p == period).count(), 1);
+        state.tick(state.timing.start_ms(period) as f64 + 100.0);
+        state.command(EngineCommand::Now(Tx::Tx3));
+        assert_eq!(
+            transmissions(&ev_rx),
+            [
+                (true, "K1ABC UR3PKI -15".to_string()),
+                (true, "K1ABC UR3PKI R-15".to_string())
+            ],
+            "on the air all along"
+        );
+        assert!(state.tx.as_ref().is_some_and(|r| r.on));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-Z's "Pounce": with "Enable Tx" on, nothing goes out until the station in DX Call calls
+    /// CQ; then it is called as a double-click calls it, Rx and Tx on its frequency, in the next
+    /// period.
+    #[test]
+    fn pounce_calls_the_station_once_it_calls_cq() {
+        let s = Settings {
+            automation: Automation::AutoCq,
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-pounce", s);
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::Pounce(true));
+        assert_eq!(state.settings.automation, Automation::Manual, "WSJT-Z's");
+        state.command(EngineCommand::EnableTx);
+        let period = state.timing.period_at(now_ms() as i64);
+        let fast = |state: &mut State, decodes| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes,
+            })
+        };
+        let others = vec![
+            decode("CQ W9XYZ EN37", 900.0, -5.0),
+            decode("W9XYZ K1ABC -10", 1200.0, -8.0),
+        ];
+        fast(&mut state, others);
+        assert!(state.qso.pounce() && state.tx.is_none(), "nothing yet");
+        fast(&mut state, vec![decode("CQ K1ABC FN42", 1234.0, -7.0)]);
+        assert!(!state.qso.pounce());
+        assert_eq!((state.settings.rx_hz, state.settings.tx_hz), (1234, 1234));
+        let run = state.tx.as_ref().expect("a call decided on");
+        assert_eq!(
+            (run.period, run.text.as_str()),
+            (period + 1, "K1ABC UR3PKI KN29")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Free text, from the operator or over UDP as WSJT-X takes it: cut to 13 characters with a
+    /// notice, sent with Tx5's "Now", cleared by an empty text.
+    #[test]
+    fn free_text_comes_from_the_operator_and_over_udp() {
+        let mut s = Settings::default();
+        s.udp.accept_requests = true;
+        let (mut state, ev_rx, dir) = ur3pki("engine-free-text", s);
+        state.command(EngineCommand::Message {
+            tx: Tx::Tx5,
+            text: "tnx fb qso 73 gl".into(),
+        });
+        assert_eq!(state.qso.messages()[4], "TNX FB QSO 73");
+        let told = ev_rx.try_iter().any(|e| {
+            matches!(e, EngineEvent::Notice(n) if n.text.contains("\"TNX FB QSO 73\" goes out"))
+        });
+        assert!(told);
+        use wsjtx_udp::Incoming;
+        let free_text = |state: &mut State, text: &str, send| {
+            state.udp_request(Incoming::FreeText {
+                text: text.into(),
+                send,
+            })
+        };
+        free_text(&mut state, "QRT 73", false);
+        assert_eq!(state.qso.messages()[4], "QRT 73");
+        assert_eq!(state.qso.next(), Tx::Tx6);
+        free_text(&mut state, "", true);
+        assert_eq!(state.qso.next(), Tx::Tx5);
+        free_text(&mut state, "", false);
+        assert_eq!(state.qso.messages()[4], "");
+        assert_eq!(state.qso.next(), Tx::Tx6);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

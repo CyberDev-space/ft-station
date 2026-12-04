@@ -20,8 +20,18 @@ const STRINGS = {
     erase_tip: 'Erase right window. Double-click to erase both windows.',
     auto_cq: 'Auto CQ', auto_call: 'Auto Call',
     dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
+    dx_call_tip: 'Callsign of station to be worked', dx_grid_tip: 'Locator of station to be worked',
+    report: 'Report', db: 'dB',
+    report_tip: 'Signal report: Signal-to-noise ratio in 2500 Hz reference bandwidth (dB).',
+    pounce: 'Pounce',
+    pounce_tip: 'If this option is selected and a callsign is entered in the DX Call text box, the station is called as soon as it is heard calling CQ or 73. Enable Tx must be on: nothing goes out until then.',
     hold_tx: 'Hold Tx Freq', tx_first: 'Tx even/1st',
-    call_info: 'Call info', next: 'Next', call_cq: 'Call CQ',
+    call_info: 'Call info',
+    generate: 'Generate Std Msgs', generate_tip: 'Generate standard messages for minimal QSO',
+    next: 'Next', next_tip: 'Queue up the next Tx message', next_tx: 'Next %1',
+    send_next_tip: 'Send this message in next Tx interval',
+    now: 'Now', now_tip: 'Switch to this Tx message NOW',
+    free_text_tip: 'Enter a free text message (maximum 13 characters)',
     country_filter: 'Country filter:', decodes_hidden: 'Decodes hidden:',
     qsos_sent: 'QSOs sent:', reset_counters: 'Reset counters', lookup: 'Lookup',
     open_hint: 'A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.',
@@ -77,8 +87,19 @@ const STRINGS = {
     auto_cq: 'Авто CQ', auto_call: 'Автовиклик',
     dx_call: 'Позивний DX', dx_grid: 'Локатор DX', reports: 'Рапорти',
     sent_rcvd: 'надіслано %1, отримано %2',
+    dx_call_tip: 'Позивний станції, з якою проводиться зв’язок',
+    dx_grid_tip: 'Локатор станції, з якою проводиться зв’язок',
+    report: 'Рапорт', db: 'дБ',
+    report_tip: 'Рапорт: відношення сигнал/шум у смузі 2500 Гц (дБ).',
+    pounce: 'Полювання',
+    pounce_tip: 'Якщо позначено й у полі «Позивний DX» є позивний, станцію почнуть кликати, щойно почують її CQ чи 73. Передачу має бути дозволено: доти нічого не йде в ефір.',
     hold_tx: 'Утримувати частоту передачі', tx_first: 'Передача в парні/1-ші',
-    call_info: 'Дані позивного', next: 'Наступне', call_cq: 'Кликати CQ',
+    call_info: 'Дані позивного',
+    generate: 'Стандартні повідомлення', generate_tip: 'Створити стандартні повідомлення для мінімального QSO',
+    next: 'Наступне', next_tip: 'Поставити в чергу наступне повідомлення', next_tx: 'Наступне %1',
+    send_next_tip: 'Надіслати це повідомлення в наступному інтервалі передачі',
+    now: 'Зараз', now_tip: 'Перемкнутися на це повідомлення ЗАРАЗ',
+    free_text_tip: 'Введіть довільне повідомлення (не більше 13 символів)',
     country_filter: 'Фільтр країн:', decodes_hidden: 'Приховано декодів:',
     qsos_sent: 'Надіслано QSO:', reset_counters: 'Скинути лічильники', lookup: 'Пошук',
     open_hint: 'Тека з файлами «Зберегти все» WSJT-X або один файл .wav на машині, де працює програма.',
@@ -142,6 +163,7 @@ function translate() {
   document.documentElement.lang = lang;
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
+  for (const row of txRows) row.radio.setAttribute('aria-label', t('next_tx', row.radio.value));
   $('lang').value = lang;
   if (view) renderAll();
 }
@@ -629,26 +651,60 @@ function renderQso() {
   renderTx();
   $('enable-tx').classList.toggle('on', q.tx_enabled);
   $('tx-first').checked = q.tx_first;
+  $('pounce').checked = q.pounce;
   const p = q.partner;
-  $('dx-call').value = p ? p.call : '';
-  $('dx-grid').value = p && p.grid ? p.grid : '';
+  setIfIdle($('dx-call'), p ? p.call : '');
+  setIfIdle($('dx-grid'), p && p.grid ? p.grid : '');
+  setIfIdle($('report'), q.report);
   $('reports').value = p ? t('sent_rcvd', p.rst_sent ?? '—', p.rst_rcvd ?? '—') : '';
-  const list = $('tx-list');
-  list.replaceChildren();
   q.messages.forEach((text, i) => {
+    const row = txRows[i];
+    setIfIdle(row.text, text);
+    row.radio.checked = q.next === `Tx${i + 1}`;
+  });
+}
+
+// WSJT-X's tab "1", made once: a box being written in stays as the engine's word comes in.
+const txRows = [];
+function buildTxRows() {
+  const grid = $('tx-grid');
+  for (let i = 0; i < 6; i++) {
     const name = `Tx${i + 1}`;
-    const line = document.createElement('div');
-    line.className = 'tx';
-    const label = document.createElement('label');
+    const text = document.createElement('input');
+    text.className = 'tx-text';
+    text.name = name;
+    text.autocomplete = 'off';
+    text.spellcheck = false;
+    text.setAttribute('aria-label', name);
+    if (i === 4) text.dataset.i18nTitle = 'free_text_tip';
+    entry(text, () => (view.qso ? view.qso.messages[i] : ''), (value) => send({ message: { tx: name, text: value } }));
     const radio = document.createElement('input');
     radio.type = 'radio';
     radio.name = 'next';
     radio.value = name;
-    radio.checked = q.next === name;
+    radio.dataset.i18nTitle = 'send_next_tip';
     radio.addEventListener('change', () => send({ select: name }));
-    label.append(radio, cell(`Tx${i + 1}`, 'name'), cell(text));
-    line.append(label);
-    list.append(line);
+    const now = document.createElement('button');
+    now.textContent = `Tx ${i + 1}`;
+    now.dataset.i18nTitle = 'now_tip';
+    now.addEventListener('click', () => send({ now: name }));
+    grid.append(text, radio, now);
+    txRows.push({ text, radio });
+  }
+}
+
+// A box the operator types into, as WSJT-X's: what is typed is set by Enter or by leaving the
+// box, and Esc leaves it as it was.
+function entry(input, current, set) {
+  input.addEventListener('change', () => {
+    if (input.value.trim() !== current()) set(input.value);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+    if (e.key === 'Escape') {
+      input.value = current();
+      input.blur();
+    }
   });
 }
 
@@ -770,6 +826,7 @@ function dialFromText(text) {
 }
 
 function wire() {
+  buildTxRows();
   $('lang').addEventListener('change', (e) => {
     lang = e.target.value;
     localStorage.setItem('lang', lang);
@@ -804,7 +861,21 @@ function wire() {
   // WSJT-X's "Pwr": sent when let go, so the settings are not written at every step.
   $('pwr').addEventListener('input', (e) => { e.target.title = t('pwr_tip', Number(e.target.value).toFixed(1)); });
   $('pwr').addEventListener('change', (e) => send({ tx_level: Number(e.target.value) }));
-  $('cq').addEventListener('click', () => send('cq'));
+  $('pounce').addEventListener('change', (e) => send({ pounce: e.target.checked }));
+  $('generate').addEventListener('click', () => send('generate_messages'));
+  const partner = () => (view.qso && view.qso.partner) || null;
+  entry($('dx-call'), () => (partner() ? partner().call : ''), (call) => send({ dx_call: call }));
+  // What is not a square is not taken, as WSJT-X's box does not take it.
+  entry($('dx-grid'), () => (partner() && partner().grid) || '', (text) => {
+    const grid = text.trim();
+    if (!grid) send({ dx_grid: null });
+    else if (/^[A-R]{2}[0-9]{2}([A-X]{2})?$/i.test(grid)) send({ dx_grid: grid });
+    else renderQso();
+  });
+  $('report').addEventListener('change', (e) => {
+    const db = Math.round(Number(e.target.value));
+    if (Number.isFinite(db)) send({ report: Math.max(-50, Math.min(49, db)) });
+  });
   $('reset-counters').addEventListener('click', () => send('reset_counters'));
   $('lookup-form').addEventListener('submit', (e) => {
     e.preventDefault();

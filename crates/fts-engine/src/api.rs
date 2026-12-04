@@ -54,10 +54,30 @@ pub enum EngineCommand {
     Tune(bool),
     /// A double-click on the decode with this [`DecodeEvent::id`]: work its sender.
     Call(u64),
-    /// Leave the partner and call CQ.
-    Cq,
-    /// Send this message next: a click on Tx1–Tx6.
+    /// Send this message next: a click on Tx1–Tx6 under WSJT-X's "Next". Tx6 leaves the partner to
+    /// call CQ. With no partner only a message the operator wrote can be picked.
     Select(Tx),
+    /// WSJT-X's "Now" buttons (`on_txb1_clicked`…): send this message next, and if a transmission
+    /// is under way or decided on, in its place at once, PTT held (`m_restart`).
+    Now(Tx),
+    /// The operator wrote one of Tx1–Tx6. A text that is no message goes as WSJT-X sends it, free
+    /// text of its first 13 characters, and a notice says so; an empty one gives the standard
+    /// message back. Tx1–Tx4 keep it for the partner, Tx5 until another callsign, Tx6 for good.
+    Message { tx: Tx, text: String },
+    /// "Generate Std Msgs": Tx1–Tx4 are the standard messages again, and with a partner Tx1 goes
+    /// next.
+    GenerateMessages,
+    /// WSJT-X's "DX Call", typed in: another callsign is a new partner, to be called with Tx1; an
+    /// empty one ends the QSO, as its end does.
+    DxCall(String),
+    /// WSJT-X's "DX Grid", typed in: the partner's square, for the log.
+    DxGrid(Option<Grid>),
+    /// WSJT-X's "Report", dB: what our messages report to the partner, for the rest of the QSO.
+    Report(i8),
+    /// WSJT-Z's "Pounce": with "Enable Tx" on, nothing goes out until the station in DX Call calls
+    /// CQ or signs off to another; then it is called as a double-click on that decode calls it.
+    /// It turns Auto CQ and Auto Call off, and they turn it off.
+    Pounce(bool),
     /// Transmit in the even periods (`true`, "Tx even/1st") or in the odd ones.
     TxFirst(bool),
     /// Manual, auto-CQ or auto-call.
@@ -261,9 +281,13 @@ pub struct QsoStatus {
     pub automation: Automation,
     /// The message that goes out next.
     pub next: Tx,
-    /// Tx1–Tx6.
+    /// Tx1–Tx6, the operator's texts among them.
     pub messages: [String; 6],
     pub partner: Option<Partner>,
+    /// WSJT-X's "Report": what our messages report to the partner, dB.
+    pub report: i8,
+    /// WSJT-Z's "Pounce" waits for the station in DX Call.
+    pub pounce: bool,
     /// WSJT-X's "WD:Nm": whole minutes left on the Tx watchdog; none while it is off. They run
     /// only while transmitting is allowed.
     pub watchdog_minutes: Option<u32>,

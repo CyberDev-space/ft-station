@@ -8,7 +8,10 @@
 //! (`widgets/mainwindow.cpp`: `genStdMsgs`, `genCQMsg`), compound callsigns included, and a
 //! callsign is told from its prefix or suffix as `Radio.cpp` (`base_callsign`) tells it.
 
-use mfsk_core::msg::wsjt77::{Wsjt77Fields, is_standard_callsign};
+use mfsk_core::msg::CallsignHashTable;
+use mfsk_core::msg::wsjt77::{
+    Pack77Options, Wsjt77Fields, is_standard_callsign, pack77_message, unpack77_fields,
+};
 
 use crate::grid::Grid;
 
@@ -93,12 +96,53 @@ impl Message {
         Some(Message::To { to, from, exchange })
     }
 
+    /// What a text says once it is on the air: packed as a transmitter packs it, and read as a
+    /// receiver that knows its callsigns reads it. `None` for a text that does not pack or is
+    /// no message of a standard QSO, free text among them.
+    pub fn parse(text: &str) -> Option<Message> {
+        let packed = pack77_message(text, &Pack77Options::new()).ok()?;
+        let mut table = CallsignHashTable::new();
+        table.learn(text);
+        Message::from_fields(&unpack77_fields(&packed.bits, &table)?)
+    }
+
     /// The station that sent the message.
     pub fn from(&self) -> &str {
         match self {
             Message::Cq { from, .. } | Message::To { from, .. } => from,
         }
     }
+}
+
+/// The characters of free text (`packtext77`).
+const FREE_TEXT: &str = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?";
+
+/// What a text the operator wrote goes out as, as WSJT-X's `pack77` sends it: upper case with
+/// single blanks, as it is if it packs as a message; else free text, its first 13 characters,
+/// a character outside the free-text alphabet a blank.
+pub fn on_air(text: &str) -> String {
+    let text = single_blanks(&text.to_ascii_uppercase());
+    if text.is_empty() || pack77_message(&text, &Pack77Options::new()).is_ok() {
+        return text;
+    }
+    let free: String = text
+        .chars()
+        .take(13)
+        .map(|c| if FREE_TEXT.contains(c) { c } else { ' ' })
+        .collect();
+    single_blanks(&free)
+}
+
+fn single_blanks(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A callsign as WSJT-X's DX Call box takes one: letters, digits and slashes, a digit among them,
+/// at most 11 (the longest a message carries).
+pub fn is_callsign(text: &str) -> bool {
+    (3..=11).contains(&text.len())
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '/')
+        && text.chars().any(|c| c.is_ascii_digit())
 }
 
 /// A callsign field: the brackets of a resolved hash taken off, `None` for an unresolved one.
@@ -203,11 +247,10 @@ pub(crate) mod tests {
     /// A text packed as a transmitter packs it and unpacked as a receiver that knows its
     /// callsigns unpacks it.
     pub(crate) fn over_the_air(text: &str) -> Option<Message> {
-        let packed =
-            pack77_message(text, &Pack77Options::new()).unwrap_or_else(|e| panic!("{text}: {e:?}"));
-        let mut table = CallsignHashTable::new();
-        table.learn(text);
-        Message::from_fields(&unpack77_fields(&packed.bits, &table)?)
+        if let Err(e) = pack77_message(text, &Pack77Options::new()) {
+            panic!("{text}: {e:?}");
+        }
+        Message::parse(text)
     }
 
     fn to(to: &str, from: &str, exchange: Exchange) -> Option<Message> {
@@ -426,6 +469,35 @@ pub(crate) mod tests {
                 over_the_air(&m[5]).map(|m| m.from().to_string()),
                 Some(me.to_string())
             );
+        }
+    }
+
+    #[test]
+    fn a_text_goes_out_as_wsjtx_sends_it() {
+        // A message goes as written, in upper case and with single blanks.
+        assert_eq!(on_air(" k1abc  ur3pki r-10 "), "K1ABC UR3PKI R-10");
+        assert_eq!(on_air("CQ DX UR3PKI KN29"), "CQ DX UR3PKI KN29");
+        assert_eq!(on_air("TNX 73 GL"), "TNX 73 GL");
+        assert_eq!(on_air(""), "");
+        // Anything else is free text: its first 13 characters (`pack77`: `msg(14:)=' '`), and a
+        // blank for what the alphabet lacks (`packtext77`).
+        assert_eq!(on_air("tnx fb qso 73 gl"), "TNX FB QSO 73");
+        assert_eq!(on_air("QRT@HOME"), "QRT HOME");
+        for text in ["TNX FB QSO 73", "QRT HOME"] {
+            assert!(
+                pack77_message(text, &Pack77Options::new()).is_ok(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_dx_call_box_takes_callsigns() {
+        for call in ["K1ABC", "PJ4/K1ABC", "UR3PKI/P", "3DA0RU"] {
+            assert!(is_callsign(call), "{call}");
+        }
+        for text in ["", "K1", "K1 ABC", "KILO", "K1ABC/PJ4/QRP", "κ1abc"] {
+            assert!(!is_callsign(text), "{text}");
         }
     }
 }

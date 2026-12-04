@@ -31,7 +31,14 @@
 //!   most [`Limits::repeats`] times in a row; a station left at a limit is not started with again
 //!   until the operator picks it or changes the mode. WSJT-X has only its watchdog, by time;
 //! * a station the country filter hides is never answered when it starts a QSO, whatever it sends
-//!   (the case `wsjt-z/.uaham/CHANGELOG.md` describes); only a QSO under way is carried on.
+//!   (the case `wsjt-z/.uaham/CHANGELOG.md` describes); only a QSO under way is carried on;
+//! * what a message gives the partner for the log, a report or a roger, is read from its text as
+//!   it went out, whichever box it was written in: free text in Tx3 acknowledges nothing. WSJT-X
+//!   goes by the box;
+//! * a callsign typed into DX Call is the partner at once, Tx1 its call; WSJT-X makes the messages
+//!   only when "Generate Std Msgs" is clicked;
+//! * WSJT-Z's "Pounce" waits with the permission the operator gave and calls only with it; WSJT-Z
+//!   gives the permission itself (`auto_tx_mode (true)`).
 
 use std::collections::BTreeSet;
 
@@ -40,7 +47,8 @@ use serde::{Deserialize, Serialize};
 use crate::grid::Grid;
 use crate::marks::Marks;
 use crate::message::{
-    Exchange, Message, base_call, cq_message, report_text, same_station, standard_messages,
+    Exchange, Message, base_call, cq_message, is_callsign, on_air, report_text, same_station,
+    standard_messages,
 };
 
 /// One of the six messages of WSJT-X's "1" tab.
@@ -139,15 +147,46 @@ pub enum Command {
     /// to be taken up again with [`Command::EnableTx`].
     Stop,
     /// A double-click on a decode heard in `period`: work its sender, from where the message
-    /// leaves the exchange. It does not allow transmitting.
+    /// leaves the exchange. It does not allow transmitting. It ends [`Command::Pounce`].
     Call {
         heard: Heard,
         period: u64,
     },
-    /// Leave the partner and call CQ.
-    Cq,
-    /// Send this message next: a click on Tx1–Tx6. Tx6 is [`Command::Cq`].
+    /// Send this message next: a click on Tx1–Tx6 under "Next". Tx6 leaves the partner to call
+    /// CQ, and ends [`Command::Pounce`]. With no partner only a message the operator wrote can be
+    /// picked, the others being empty. The message's attempts count afresh.
     Select(Tx),
+    /// WSJT-X's "Now" buttons (`on_txb1_clicked`…): [`Command::Select`], and when `under_way`
+    /// names the period of a transmission under way or decided on, the message goes out in it at
+    /// once, in place of the one there (`m_restart`).
+    Now {
+        tx: Tx,
+        under_way: Option<u64>,
+    },
+    /// The operator wrote one of Tx1–Tx6 (WSJT-X's `tx1`…`tx6` boxes): it goes out as
+    /// [`on_air`] makes it, and an empty one gives the standard message back. Texts in Tx1–Tx4 go
+    /// with the partner, the one in Tx5 when another callsign comes (`genStdMsgs`: "only update
+    /// tx5 when forced or callsign changes"); one in Tx6, a directed CQ, stays.
+    Message {
+        tx: Tx,
+        text: String,
+    },
+    /// "Generate Std Msgs": Tx1–Tx4 are the standard messages again, and with a partner Tx1 goes
+    /// next (`on_genStdMsgsPushButton_clicked`).
+    Generate,
+    /// WSJT-X's "DX Call", typed in: another callsign is a new partner, to be called with Tx1, and
+    /// the partner's own leaves the QSO as it is. An empty one ends the QSO as the end of one
+    /// does: no partner, Tx6 next, and in manual mode no permission to transmit.
+    DxCall(String),
+    /// WSJT-X's "DX Grid", typed in: the partner's square, for the log.
+    DxGrid(Option<Grid>),
+    /// WSJT-X's "Report", dB: what our messages report to the partner, for the rest of the QSO;
+    /// Tx1–Tx4 are made again with it.
+    Report(i8),
+    /// WSJT-Z's "Pounce": nothing goes out while it waits; once the partner calls CQ or signs off
+    /// to another station ([`QsoStateMachine::pounces_on`]), the engine calls it with
+    /// [`Command::Call`], as a double-click would. Auto CQ and auto-call end it.
+    Pounce(bool),
     /// Transmit in the even periods (`true`, WSJT-X's "Tx even/1st") or in the odd ones.
     TxFirst(bool),
     Automation(Automation),
@@ -200,10 +239,13 @@ pub struct Contact {
 pub struct Partner {
     pub call: String,
     pub grid: Option<Grid>,
-    /// The signal our report is made of: the latest heard, until a report has gone out.
+    /// The signal our report is made of: the latest heard, until the report is fixed.
     pub snr: i32,
+    /// The report in our latest message that carried one, as it went out.
     pub rst_sent: Option<i8>,
     pub rst_rcvd: Option<i8>,
+    /// The report our messages give, fixed once one has gone out or the operator set it.
+    report: Option<i8>,
     /// They acknowledged our report: an R-report, RRR, RR73, or 73 to our R-report.
     pub acked: bool,
     /// We acknowledged theirs: our R-report, RRR or RR73 went out.
@@ -229,6 +271,7 @@ impl Partner {
             snr,
             rst_sent: None,
             rst_rcvd: None,
+            report: None,
             acked: false,
             rogered: false,
             logged: false,
@@ -266,6 +309,15 @@ pub struct QsoStateMachine {
     watchdog_tripped: bool,
     /// The text that went out last: a QSO that moves on changes it.
     last_sent: Option<String>,
+    /// The operator's texts for Tx1–Tx6, in place of the standard ones ([`Command::Message`]).
+    texts: [Option<String>; 6],
+    /// The base callsign of the latest partner: Tx5's text goes when another comes.
+    last_call: Option<String>,
+    /// WSJT-X's "Report" with no partner: what a callsign typed into DX Call starts with. Like
+    /// WSJT-X's box, it keeps the last partner's.
+    report: i8,
+    /// WSJT-Z's "Pounce" waits.
+    pounce: bool,
 }
 
 impl QsoStateMachine {
@@ -284,6 +336,11 @@ impl QsoStateMachine {
             watchdog_from: None,
             watchdog_tripped: false,
             last_sent: None,
+            texts: Default::default(),
+            last_call: None,
+            // WSJT-X's `rptSpinBox` starts at -15.
+            report: -15,
+            pounce: false,
         }
     }
 
@@ -336,16 +393,57 @@ impl QsoStateMachine {
         self.settings.watchdog = periods;
     }
 
-    /// Tx1–Tx6 as the "1" tab shows them: Tx1–Tx5 empty with no partner.
+    /// Tx1–Tx6 as the "1" tab shows them: the standard messages, Tx1–Tx5 empty with no partner,
+    /// and the operator's texts in their place.
     pub fn messages(&self) -> [String; 6] {
         let s = &self.settings;
-        match &self.partner {
+        let mut m = match &self.partner {
             Some(p) => standard_messages(&s.my_call, s.my_grid, &p.call, report_of(p), s.rr73),
             None => {
                 let mut m: [String; 6] = Default::default();
                 m[5] = cq_message(&s.my_call, s.my_grid);
                 m
             }
+        };
+        for (m, text) in m.iter_mut().zip(&self.texts) {
+            if let Some(text) = text {
+                m.clone_from(text);
+            }
+        }
+        m
+    }
+
+    /// WSJT-X's "Report": what our messages report to the partner; with none, what a callsign
+    /// typed into DX Call starts with.
+    pub fn report(&self) -> i8 {
+        self.partner.as_ref().map_or(self.report, report_of)
+    }
+
+    /// WSJT-Z's "Pounce" waits.
+    pub fn pounce(&self) -> bool {
+        self.pounce
+    }
+
+    /// Whether `heard` ends Pounce's wait: transmitting is allowed, and the partner calls CQ or
+    /// signs off to another station (WSJT-Z's `callsignFiltered`: "CQ or 73"). The engine then
+    /// calls it as a double-click on the decode would ([`Command::Call`]). Without the
+    /// permission Pounce waits on: WSJT-Z gives it (`auto_tx_mode (true)`), and here only the
+    /// operator does.
+    pub fn pounces_on(&self, heard: &Message) -> bool {
+        let Some(p) = &self.partner else {
+            return false;
+        };
+        if !self.pounce || !self.tx_enabled {
+            return false;
+        }
+        match heard {
+            Message::Cq { from, .. } => same_station(from, &p.call),
+            Message::To {
+                to,
+                from,
+                exchange: Exchange::Rr73 | Exchange::SeventyThree,
+            } => same_station(from, &p.call) && !self.is_me(to),
+            Message::To { .. } => false,
         }
     }
 
@@ -374,23 +472,124 @@ impl QsoStateMachine {
                 self.tx_enabled = false;
                 out.push(Action::Halt);
             }
-            Command::Call { heard, period } => self.call(&heard, period, out),
-            Command::Cq | Command::Select(Tx::Tx6) => {
-                self.partner = None;
-                self.next = Tx::Tx6;
+            Command::Call { heard, period } => {
+                self.pounce = false;
+                self.call(&heard, period, out);
             }
-            Command::Select(tx) => {
-                if self.partner.is_some() {
-                    self.next = tx;
+            Command::Select(tx) => self.choose(tx),
+            Command::Now { tx, under_way } => {
+                self.choose(tx);
+                if let Some(period) = under_way
+                    && self.next == tx
+                    && self.tx_enabled
+                    && !self.pounce
+                {
+                    self.transmit(period, out);
                 }
             }
+            Command::Message { tx, text } => {
+                let text = on_air(&text);
+                self.texts[tx as usize] = (!text.is_empty()).then_some(text);
+                // A text emptied that was to go out with no partner: the CQ instead.
+                if self.partner.is_none() && self.messages()[self.next as usize].is_empty() {
+                    self.next = Tx::Tx6;
+                }
+            }
+            Command::Generate => {
+                self.texts[..4].fill(None);
+                if self.partner.is_some() {
+                    self.choose(Tx::Tx1);
+                }
+            }
+            Command::DxCall(call) => self.dx_call(&call),
+            Command::DxGrid(grid) => {
+                if let Some(p) = &mut self.partner {
+                    p.grid = grid;
+                }
+            }
+            Command::Report(report) => {
+                // `on_rptSpinBox_valueChanged`: the messages are made again with the new report.
+                let report = report.clamp(-50, 49);
+                self.report = report;
+                if let Some(p) = &mut self.partner {
+                    p.report = Some(report);
+                }
+                self.texts[..4].fill(None);
+            }
+            Command::Pounce(on) => self.pounce = on,
             Command::TxFirst(first) => self.tx_first = first,
             Command::Automation(automation) => {
                 self.settings.automation = automation;
                 self.given_up.clear();
+                // WSJT-Z: Pounce turns Auto CQ and Auto Call off, so they turn it off here.
+                if automation != Automation::Manual {
+                    self.pounce = false;
+                }
             }
             Command::Activity => {}
         }
+    }
+
+    /// The operator's choice of the next message ("Next", "Now"). Tx6 leaves the partner to call
+    /// CQ and ends Pounce; another is taken if it has a text, and its attempts count afresh.
+    fn choose(&mut self, tx: Tx) {
+        if tx == Tx::Tx6 {
+            self.pounce = false;
+            self.drop_partner();
+            self.next = Tx::Tx6;
+        } else if !self.messages()[tx as usize].is_empty() {
+            self.next = tx;
+            if let Some(p) = &mut self.partner {
+                p.repeats = 0;
+            }
+        }
+    }
+
+    /// A callsign typed into DX Call.
+    fn dx_call(&mut self, call: &str) {
+        let call = call.trim().to_ascii_uppercase();
+        if call.is_empty() {
+            // Ending a QSO that is there; with none there is nothing to end.
+            if self.partner.is_some() {
+                self.pounce = false;
+                self.drop_partner();
+                self.next = Tx::Tx6;
+                if self.settings.automation == Automation::Manual {
+                    self.tx_enabled = false;
+                }
+            }
+            return;
+        }
+        if !is_callsign(&call) || self.partner.as_ref().is_some_and(|p| p.call == call) {
+            return;
+        }
+        self.given_up.remove(base_call(&call));
+        // Not heard yet: the report is "Report"'s, and the QSO starts when the first call goes
+        // out (`transmit`).
+        let report = i32::from(self.report());
+        self.set_partner(Partner::new(&call, None, report, u64::MAX));
+        self.next = Tx::Tx1;
+    }
+
+    /// The partner goes: Tx1–Tx4 are the standard messages again, and "Report" keeps its report.
+    fn drop_partner(&mut self) -> Option<Partner> {
+        self.texts[..4].fill(None);
+        let p = self.partner.take();
+        if let Some(p) = &p {
+            self.report = report_of(p);
+        }
+        p
+    }
+
+    /// A new partner. The text in Tx5 goes too if the callsign is another (`genStdMsgs`).
+    fn set_partner(&mut self, p: Partner) {
+        self.drop_partner();
+        let call = base_call(&p.call).to_ascii_uppercase();
+        if self.last_call.as_ref() != Some(&call) {
+            self.texts[4] = None;
+            self.last_call = Some(call);
+        }
+        self.partner = Some(p);
     }
 
     /// The operator is back, or a partner moved the QSO on: the watchdog counts afresh.
@@ -421,15 +620,21 @@ impl QsoStateMachine {
             } => *grid,
             Message::To { .. } => None,
         };
+        // The partner called again, as Pounce calls it, keeps the square it had: one typed into
+        // DX Grid goes to the log.
+        let grid = grid.or_else(|| {
+            let p = self.partner.as_ref()?;
+            same_station(&p.call, &from).then_some(p.grid?)
+        });
         self.given_up.remove(&base_call(&from).to_ascii_uppercase());
         self.tx_first = (period + 1).is_multiple_of(2);
         match to_me {
             Some(exchange) => {
-                self.partner = Some(Partner::new(&from, grid, heard.snr, period));
+                self.set_partner(Partner::new(&from, grid, heard.snr, period));
                 self.answer(exchange, heard.snr, period, out);
             }
             None => {
-                self.partner = Some(Partner::new(&from, grid, heard.snr, period + 1));
+                self.set_partner(Partner::new(&from, grid, heard.snr, period + 1));
                 self.next = Tx::Tx1;
             }
         }
@@ -460,7 +665,7 @@ impl QsoStateMachine {
                     .last
                     .take_if(|l| same_station(&l.call, from) && l.sent == Some(Tx::Tx4))
             {
-                self.partner = Some(Partner {
+                self.set_partner(Partner {
                     done: false,
                     ..last
                 });
@@ -493,7 +698,7 @@ impl QsoStateMachine {
         }
         p.heard = Some(period);
         p.busy = false;
-        if p.rst_sent.is_none() {
+        if p.report.is_none() {
             p.snr = snr;
         }
         match exchange {
@@ -545,15 +750,16 @@ impl QsoStateMachine {
             grid: p.grid,
             rst_sent: report_text(sent),
             rst_rcvd: report_text(rcvd),
-            first: p.first,
+            first: p.first.min(period),
             last: period,
         }));
     }
 
     fn slot(&mut self, period: u64, out: &mut Vec<Action>) {
         self.now = Some(period);
-        if !self.tx_enabled {
-            // No countdown while transmitting is not allowed (`update_watchdog_label`).
+        if !self.tx_enabled || self.pounce {
+            // No countdown while transmitting is not allowed (`update_watchdog_label`), nor while
+            // Pounce waits with nothing going out: WSJT-Z waits with "Enable Tx" off.
             self.watchdog_from = Some(period);
             return;
         }
@@ -606,15 +812,22 @@ impl QsoStateMachine {
             self.start(h, period - 1, out);
             self.tx_first = period.is_multiple_of(2);
             self.transmit(period, out);
-        } else if ours && self.settings.automation != Automation::AutoCall {
-            self.next = Tx::Tx6;
+        } else if ours {
+            // A message the operator wrote and picked goes out as it is, as WSJT-X sends whichever
+            // box is picked; else the CQ, which auto-call never sends.
+            if self.next == Tx::Tx6 || self.messages()[self.next as usize].is_empty() {
+                if self.settings.automation == Automation::AutoCall {
+                    return;
+                }
+                self.next = Tx::Tx6;
+            }
             self.transmit(period, out);
         }
     }
 
     /// The QSO is over. In manual mode the permission goes with it.
     fn leave(&mut self, end: End) {
-        let p = self.partner.take();
+        let p = self.drop_partner();
         match (end, p) {
             (End::Done, p) => self.last = p,
             (End::Spent, Some(p)) if self.settings.automation != Automation::Manual => {
@@ -661,11 +874,11 @@ impl QsoStateMachine {
     fn start(&mut self, h: Heard, period: u64, out: &mut Vec<Action>) {
         match h.message {
             Message::Cq { from, grid, .. } => {
-                self.partner = Some(Partner::new(&from, grid, h.snr, period + 1));
+                self.set_partner(Partner::new(&from, grid, h.snr, period + 1));
                 self.next = Tx::Tx1;
             }
             Message::To { from, exchange, .. } => {
-                self.partner = Some(Partner::new(&from, None, h.snr, period));
+                self.set_partner(Partner::new(&from, None, h.snr, period));
                 self.answer(exchange, h.snr, period, out);
             }
         }
@@ -673,12 +886,29 @@ impl QsoStateMachine {
 
     fn transmit(&mut self, period: u64, out: &mut Vec<Action>) {
         let tx = self.next;
+        let text = self.messages()[tx as usize].clone();
+        // What the message tells the partner, read as the partner will read it: a report or a
+        // roger counts for the log only if it went out (rule 6), whichever box it was written in.
+        let told = match Message::parse(&text) {
+            Some(Message::To { to, from, exchange }) if self.is_me(&from) => Some((to, exchange)),
+            _ => None,
+        };
         if let Some(p) = &mut self.partner {
-            if matches!(tx, Tx::Tx2 | Tx::Tx3) && p.rst_sent.is_none() {
-                p.rst_sent = Some(report_of(p));
-            }
-            if matches!(tx, Tx::Tx3 | Tx::Tx4) {
-                p.rogered = true;
+            // A QSO with a callsign typed in starts with the first call.
+            p.first = p.first.min(period);
+            if let Some((to, exchange)) = &told
+                && same_station(to, &p.call)
+            {
+                if let Exchange::Report(r) | Exchange::RogerReport(r) = *exchange {
+                    p.rst_sent = Some(r);
+                    p.report.get_or_insert(r);
+                }
+                if matches!(
+                    exchange,
+                    Exchange::RogerReport(_) | Exchange::Rrr | Exchange::Rr73
+                ) {
+                    p.rogered = true;
+                }
             }
             if p.sent == Some(tx) {
                 p.repeats = p.repeats.saturating_add(1);
@@ -687,7 +917,6 @@ impl QsoStateMachine {
                 p.repeats = 1;
             }
         }
-        let text = self.messages()[tx as usize].clone();
         if !matches!(tx, Tx::Tx1 | Tx::Tx6) && self.last_sent.as_ref() != Some(&text) {
             self.restart_watchdog();
         }
@@ -708,9 +937,9 @@ enum End {
     Busy,
 }
 
-/// The report for the partner: the one sent, or their signal as a report can carry it.
+/// The report for the partner: the one fixed, or their signal as a report can carry it.
 fn report_of(p: &Partner) -> i8 {
-    p.rst_sent.unwrap_or(p.snr.clamp(-50, 49) as i8)
+    p.report.unwrap_or(p.snr.clamp(-50, 49) as i8)
 }
 
 /// The station the plan's order puts first: a new country, a new square, the farther, the

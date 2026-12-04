@@ -50,6 +50,7 @@
     <button id="enable-tx" data-i18n="enable_tx">Enable Tx</button>
     <button id="halt-tx" data-i18n="halt_tx">Halt Tx</button>
     <button id="tune" data-i18n="tune" data-i18n-title="tune_tip">Tune</button>
+    <label data-i18n-title="pounce_tip"><input type="checkbox" id="pounce"> <span data-i18n="pounce">Pounce</span></label>
     <label class="pwr"><span data-i18n="pwr">Pwr</span> <input type="range" id="pwr" min="-60" max="0" step="0.1"></label>
     <span class="spacer"></span>
     <label><input type="checkbox" id="auto-cq"> <span data-i18n="auto_cq">Auto CQ</span></label>
@@ -57,13 +58,14 @@
   </div>
   <div class="row panel">
     <div class="station">
-      <div><span class="label" data-i18n="dx_call">DX Call</span> <output id="dx-call"></output></div>
-      <div><span class="label" data-i18n="dx_grid">DX Grid</span> <output id="dx-grid"></output></div>
+      <label data-i18n-title="dx_call_tip"><span class="label" data-i18n="dx_call">DX Call</span> <input id="dx-call" size="11" autocomplete="off" spellcheck="false"></label>
+      <label data-i18n-title="dx_grid_tip"><span class="label" data-i18n="dx_grid">DX Grid</span> <input id="dx-grid" size="6" autocomplete="off" spellcheck="false"></label>
       <div><span class="label" data-i18n="reports">Reports</span> <output id="reports"></output></div>
     </div>
     <div class="freqs">
       <label><span class="label">Rx</span> <input type="number" id="rx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></label>
       <label><span class="label">Tx</span> <input type="number" id="tx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></label>
+      <label data-i18n-title="report_tip"><span class="label" data-i18n="report">Report</span> <input type="number" id="report" min="-50" max="49" step="1"> <span data-i18n="db">dB</span></label>
       <label><input type="checkbox" id="hold-tx"> <span data-i18n="hold_tx">Hold Tx Freq</span></label>
       <label><input type="checkbox" id="tx-first"> <span data-i18n="tx_first">Tx even/1st</span></label>
     </div>
@@ -74,9 +76,11 @@
         <button class="tab" data-tab="tab-callinfo" data-i18n="call_info">Call info</button>
       </nav>
       <div class="tab-page" id="tab-1">
-        <div class="tx-head"><span data-i18n="next">Next</span></div>
-        <div id="tx-list"></div>
-        <button id="cq" data-i18n="call_cq">Call CQ</button>
+        <div id="tx-grid">
+          <button id="generate" data-i18n="generate" data-i18n-title="generate_tip">Generate Std Msgs</button>
+          <span class="tx-head" data-i18n="next" data-i18n-title="next_tip">Next</span>
+          <span class="tx-head" data-i18n="now" data-i18n-title="now_tip">Now</span>
+        </div>
       </div>
       <div class="tab-page" id="tab-uaham" hidden>
         <dl class="form">
