@@ -73,7 +73,11 @@ const STRINGS = {
     realtime: 'At the pace of the air, waterfall and all',
     cancel: 'Cancel', play: 'Play', ok: 'OK',
     general: 'General', station_details: 'Station Details', my_call: 'My Call:', my_grid: 'My Grid:',
-    display: 'Display', principal_prefix: 'Show principal prefix instead of country name',
+    display: 'Display', blank_line: 'Blank line between decoding periods',
+    blank_line_tip: 'Include a separator line between periods in the band activity window.',
+    blank_line_time: 'Show blank line with time stamp',
+    blank_line_time_tip: 'Show the separator line between periods with time stamp of the decode period.',
+    principal_prefix: 'Show principal prefix instead of country name',
     behavior: 'Behavior', rr73: 'RR73 rather than RRR',
     tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
     watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
@@ -244,7 +248,11 @@ const STRINGS = {
     realtime: 'У темпі ефіру, з водоспадом',
     cancel: 'Скасувати', play: 'Відтворити', ok: 'Гаразд',
     general: 'Загальні', station_details: 'Дані станції', my_call: 'Мій позивний:', my_grid: 'Мій локатор:',
-    display: 'Відображення', principal_prefix: 'Показувати основний префікс замість назви країни',
+    display: 'Відображення', blank_line: 'Порожній рядок між періодами декодування',
+    blank_line_tip: 'Додавати рядок-роздільник між періодами у вікні активності діапазону.',
+    blank_line_time: 'Порожній рядок із позначкою часу',
+    blank_line_time_tip: 'Показувати в рядку-роздільнику час періоду декодування.',
+    principal_prefix: 'Показувати основний префікс замість назви країни',
     behavior: 'Поведінка', rr73: 'RR73 замість RRR',
     tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
     watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
@@ -445,11 +453,10 @@ function event(msg) {
     case 'period': view.period = data; break;
     case 'decoding': view.decoding = data; renderDecoding(); break;
     case 'decode':
-      // WSJT-Z leaves an ignored station out of Band Activity unless it calls me.
-      if (!data.marks.ignored || data.to_me) {
+      if (data.band_activity) {
         view.band_activity.push(data);
         trim(view.band_activity, BAND_ACTIVITY_LINES);
-        append($('band-activity'), decodeLine(data), BAND_ACTIVITY_LINES);
+        bandActivityLines($('band-activity'), data);
       }
       if (data.rx_window) {
         view.rx_frequency.push({ decode: data });
@@ -600,6 +607,19 @@ function txLine(tx) {
   return el;
 }
 
+// A decode in Band Activity, after WSJT-X's line between periods when it is the first of its
+// period there.
+function bandActivityLines(box, d) {
+  if (d.separator) {
+    const line = document.createElement('div');
+    line.className = 'separator';
+    line.dataset.period = d.period;
+    line.textContent = d.separator;
+    append(box, line, BAND_ACTIVITY_LINES);
+  }
+  append(box, decodeLine(d), BAND_ACTIVITY_LINES);
+}
+
 // Add a line at the bottom, following it down if the window was at its bottom.
 function append(box, el, limit) {
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
@@ -615,7 +635,7 @@ function renderWindows() {
   const rx = $('rx-frequency');
   band.replaceChildren();
   rx.replaceChildren();
-  for (const d of view.band_activity) append(band, decodeLine(d), BAND_ACTIVITY_LINES);
+  for (const d of view.band_activity) bandActivityLines(band, d);
   for (const line of view.rx_frequency) {
     append(rx, line.decode ? decodeLine(line.decode) : txLine(line.transmit), RX_FREQUENCY_LINES);
   }

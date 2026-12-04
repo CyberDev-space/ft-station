@@ -155,16 +155,27 @@ impl Default for Settings {
 }
 
 /// WSJT-X's "Display" on its "General" tab: how "Band Activity" shows the decodes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Display {
     /// "Blank line between decoding periods": a line before a period's first decode.
     pub blank_line: bool,
-    /// "Show blank line with time stamp", of the operator's WSJT-X: the line carries the period's
-    /// date and time, the band and the mode.
+    /// "Show blank line with time stamp": the line carries the period's date and time, the band
+    /// and the mode.
     pub blank_line_time: bool,
     /// "Show principal prefix instead of country name".
     pub principal_prefix: bool,
+}
+
+/// WSJT-X 3.0's: both lines on (`Configuration.cpp`, "InsertBlank" and "DetailedBlank").
+impl Default for Display {
+    fn default() -> Self {
+        Display {
+            blank_line: true,
+            blank_line_time: true,
+            principal_prefix: false,
+        }
+    }
 }
 
 impl Settings {

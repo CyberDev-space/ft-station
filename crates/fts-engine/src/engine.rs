@@ -293,6 +293,8 @@ struct State {
     dir: PathBuf,
     /// Where else `cty.dat` is looked for ([`Options::cty_fallbacks`]).
     cty_fallbacks: Vec<PathBuf>,
+    /// The period "Band Activity" last had a separator line for (WSJT-X's `m_tBlankLine`).
+    separated: Option<i64>,
     settings: Settings,
     qrz_password: String,
     notices: Vec<Notice>,
@@ -468,6 +470,34 @@ fn mfsk_mode(mode: Mode) -> mfsk_core::Mode {
     }
 }
 
+/// WSJT-X's "Blank line between decoding periods" (`MainWindow::readFromStdout`): the band
+/// right-aligned in 40 dashes, or with "Show blank line with time stamp" the period's start, the
+/// band and the mode. WSJT-X closes the line with dashes when it shows the country, as here.
+fn separator(display: &settings::Display, start_ms: i64, band: &str, mode: Mode) -> Option<String> {
+    if !display.blank_line {
+        return None;
+    }
+    if display.blank_line_time {
+        let t = UtcTime::from_unix(start_ms.div_euclid(1000));
+        return Some(format!(
+            "------ {:04}-{:02}-{:02} - {:02}:{:02}:{:02} UTC - {band} - {} ------",
+            t.year,
+            t.month,
+            t.day,
+            t.hour,
+            t.minute,
+            t.second,
+            mode.name()
+        ));
+    }
+    let band = if band.is_empty() {
+        String::new()
+    } else {
+        format!(" {band}")
+    };
+    Some(format!("{band:->40}"))
+}
+
 fn hhmmss(ms: i64) -> String {
     let t = UtcTime::from_unix(ms.div_euclid(1000));
     format!("{:02}{:02}{:02}", t.hour, t.minute, t.second)
@@ -574,6 +604,7 @@ impl State {
             warned_split: false,
             settings,
             cty_fallbacks,
+            separated: None,
         };
         state.load_cty();
         state.load_worked();
@@ -1623,6 +1654,7 @@ impl State {
             .collect();
         let start = self.timing.start_ms(period);
         let mode = self.settings.mode;
+        let separator = separator(&self.settings.display, start, band, mode);
         let dial = self.settings.dial_hz;
         let rx_hz = self.settings.rx_hz;
         let hound = self.settings.hound;
@@ -1644,6 +1676,14 @@ impl State {
                 let low_confidence = matches!(d.apriori, Some(7 | 9));
                 let to_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
                 let cq = matches!(message, Some(Message::Cq { .. }));
+                // WSJT-Z leaves an ignored station out of Band Activity unless it calls me.
+                let band_activity = !marks.ignored || to_me;
+                let separator = separator
+                    .clone()
+                    .filter(|_| band_activity && self.separated != Some(period));
+                if separator.is_some() {
+                    self.separated = Some(period);
+                }
                 let id = self.next_decode_id;
                 self.next_decode_id += 1;
                 let freq = d.freq_hz.round().max(0.0) as u32;
@@ -1664,6 +1704,8 @@ impl State {
                     cq,
                     // A Hound's Rx Frequency shows only what is for it (`readFromStdout`).
                     rx_window: to_me || (!hound && freq.abs_diff(rx_hz) <= 10),
+                    band_activity,
+                    separator,
                 };
                 let udp = wsjtx_udp::Decode {
                     new: true,
@@ -3306,6 +3348,93 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// WSJT-X's "Blank line between decoding periods", and its line "with time stamp".
+    #[test]
+    fn the_line_between_periods_is_wsjtxs() {
+        // The first QSO's period: 2026-12-04 19:41:00 UTC.
+        let start = 1_796_413_260_000;
+        let stamped = settings::Display::default();
+        assert_eq!(
+            separator(&stamped, start, "40m", Mode::Ft8).as_deref(),
+            Some("------ 2026-12-04 - 19:41:00 UTC - 40m - FT8 ------")
+        );
+        let plain = settings::Display {
+            blank_line_time: false,
+            ..stamped.clone()
+        };
+        assert_eq!(
+            separator(&plain, start, "40m", Mode::Ft4).as_deref(),
+            Some("------------------------------------ 40m")
+        );
+        // Out of the bands.
+        assert_eq!(
+            separator(&plain, start, "", Mode::Ft8),
+            Some("-".repeat(40))
+        );
+        let off = settings::Display {
+            blank_line: false,
+            ..stamped
+        };
+        assert_eq!(separator(&off, start, "40m", Mode::Ft8), None);
+    }
+
+    /// The line goes before the first decode Band Activity shows of a period: not before a station
+    /// it leaves out, not again for the period's late decodes; none once the box is off.
+    #[test]
+    fn band_activity_has_a_line_before_each_period() {
+        let mut s = Settings {
+            dial_hz: 7_074_000,
+            ..Settings::default()
+        };
+        s.ignore.permanent = IgnoreList::new(["W1AW"]);
+        let (mut state, ev_rx, dir) = ur3pki("engine-separator", s);
+        let lines = |rx: &mpsc::Receiver<EngineEvent>| {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Decode(d) => Some(d.separator),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let heard = |state: &mut State, period: i64, texts: &[&str]| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes: texts.iter().map(|t| decode(t, 1500.0, -5.0)).collect(),
+            });
+        };
+        let period = state.timing.period_at(now_ms() as i64);
+        let start = state.timing.start_ms(period);
+        let line = separator(&state.settings.display, start, "40m", Mode::Ft8);
+        assert!(
+            line.as_ref()
+                .is_some_and(|l| l.ends_with(" UTC - 40m - FT8 ------"))
+        );
+        let _ = lines(&ev_rx);
+        heard(
+            &mut state,
+            period,
+            &["CQ W1AW FN31", "CQ K1ABC FN42", "CQ DL1ABC JO62"],
+        );
+        assert_eq!(lines(&ev_rx), [None, line, None], "W1AW is not shown");
+        state.decoded(decoder::Output::Background {
+            generation: state.generation,
+            period,
+            decode: decode("CQ JA1XYZ PM95", 900.0, -15.0),
+        });
+        assert_eq!(lines(&ev_rx), [None], "a late decode of the same period");
+        heard(&mut state, period + 1, &["CQ K1ABC FN42", "CQ DL1ABC JO62"]);
+        let next = lines(&ev_rx);
+        assert!(next[0].is_some() && next[1].is_none(), "{next:?}");
+        let mut s = state.settings.clone();
+        s.display.blank_line = false;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        let _ = lines(&ev_rx);
+        heard(&mut state, period + 2, &["CQ K1ABC FN42"]);
+        assert_eq!(lines(&ev_rx), [None]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// WSJT-Z's ignore list: the permanent one to start with; a station put on it from a decode,
     /// from DX Call, as written, or by "Auto ignore" with a notice; "Add to permaIgnore", "Clear"
     /// and the reset interval. Never this station itself.
@@ -3346,6 +3475,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let (decodes, ..) = told(&ev_rx);
         let ignored = decodes.iter().map(|d| d.marks.ignored);
         assert_eq!(ignored.collect::<Vec<_>>(), [true, true, false]);
+        // Band Activity shows W1AW only when it calls me.
+        let shown = decodes.iter().map(|d| d.band_activity);
+        assert_eq!(shown.collect::<Vec<_>>(), [true, false, true]);
         let partner = state.qso.partner().map(|p| p.call.clone());
         assert_eq!(partner.as_deref(), Some("K1ABC"), "W1AW is ignored");
 

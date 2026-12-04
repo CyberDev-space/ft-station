@@ -51,6 +51,8 @@ const CQ: Color32 = Color32::from_rgb(0x17, 0x39, 0x1f);
 const NEW_ENTITY: Color32 = Color32::from_rgb(0xe2, 0x7b, 0xf0);
 const NEW_SQUARE: Color32 = Color32::from_rgb(0x5f, 0xd0, 0xe6);
 const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
+/// WSJT-X's line between periods in its dark style.
+const SEPARATOR: Color32 = Color32::from_rgb(0xa2, 0xa2, 0xa2);
 const MONITOR_ON: Color32 = Color32::from_rgb(0x1d, 0x5a, 0x33);
 const TX_ON: Color32 = Color32::from_rgb(0x6a, 0x1f, 0x1b);
 /// WSJT-X's "Decode" while the decoder is busy: cyan, the text black.
@@ -474,16 +476,20 @@ impl Station {
         let v = &self.view;
         let mut pick = None;
         ui.columns(2, |cols| {
-            let band = &v.band_activity;
+            // WSJT-X's line between periods before the first decode of each.
+            let band: Vec<Row> = v
+                .band_activity
+                .iter()
+                .flat_map(|d| {
+                    let separator = d.separator.as_deref().map(|text| Row::Separator {
+                        period: d.period,
+                        text,
+                    });
+                    separator.into_iter().chain([Row::Decode(d)])
+                })
+                .collect();
             let rx = &v.rx_frequency;
-            let left = decode_window(
-                &mut cols[0],
-                t.band_activity,
-                band.len(),
-                |i| Row::Decode(&band[i]),
-                v,
-                t,
-            );
+            let left = decode_window(&mut cols[0], t.band_activity, band.len(), |i| band[i], v, t);
             let right = decode_window(
                 &mut cols[1],
                 t.rx_frequency,
@@ -1424,6 +1430,11 @@ fn style(ctx: &egui::Context) {
 enum Row<'a> {
     Decode(&'a DecodeEvent),
     Transmit(&'a Transmission),
+    /// WSJT-X's "Blank line between decoding periods".
+    Separator {
+        period: i64,
+        text: &'a str,
+    },
 }
 
 impl Row<'_> {
@@ -1431,6 +1442,7 @@ impl Row<'_> {
         match self {
             Row::Decode(d) => d.period,
             Row::Transmit(x) => x.period,
+            Row::Separator { period, .. } => *period,
         }
     }
 }
@@ -1577,13 +1589,19 @@ fn line(
                 job.append(&format!("  {}", t.simulated), 0.0, format(dim_on(fg, bg)));
             }
         }
+        // As WSJT-X's dark style draws it, grey right across the window (`insertText`).
+        Row::Separator { text, .. } => {
+            bg = Some(SEPARATOR);
+            fg = Color32::BLACK;
+            job.append(text, 0.0, format(fg));
+        }
     }
     let label = job.text.clone();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect_filled(rect, 0.0, fade(bg.unwrap_or(Color32::TRANSPARENT)));
-        if starts {
+        if starts && !matches!(row, Row::Separator { .. }) {
             painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, LINE));
         }
         if background_wave {
@@ -2051,7 +2069,20 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
         text_row(ui, t.my_grid, &mut s.my_grid);
     });
     section(ui, t.display, |ui| {
-        check_row(ui, &mut s.display.principal_prefix, t.principal_prefix);
+        let d = &mut s.display;
+        for (value, name, tip) in [
+            (&mut d.blank_line, t.blank_line, t.blank_line_tip),
+            (
+                &mut d.blank_line_time,
+                t.blank_line_time,
+                t.blank_line_time_tip,
+            ),
+        ] {
+            ui.label("");
+            ui.checkbox(value, name).on_hover_text(tip);
+            ui.end_row();
+        }
+        check_row(ui, &mut d.principal_prefix, t.principal_prefix);
     });
     section(ui, t.behavior, |ui| {
         check_row(ui, &mut s.rr73, t.rr73);

@@ -326,6 +326,11 @@ pub struct DecodeEvent {
     /// It goes to the "Rx Frequency" window too: it is to the station's own callsign, or within
     /// 10 Hz of the Rx frequency (`MainWindow::readFromStdout`).
     pub rx_window: bool,
+    /// It goes to "Band Activity": WSJT-Z leaves an ignored station out unless it calls me.
+    pub band_activity: bool,
+    /// WSJT-X's "Blank line between decoding periods": the line "Band Activity" shows before this
+    /// decode, the first of its period it shows.
+    pub separator: Option<String>,
 }
 
 /// One line of the waterfall: brightness from 0 Hz up, `hz_per_bin` apart.

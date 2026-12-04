@@ -137,6 +137,8 @@ fn decode(id: u64, text: &str) -> DecodeEvent {
         to_me: false,
         cq: text.starts_with("CQ "),
         rx_window: false,
+        band_activity: true,
+        separator: None,
     }
 }
 
@@ -679,6 +681,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     let mut to_me = decode(2, "UR3PKI K1ABC -12");
     to_me.to_me = true;
     to_me.rx_window = true;
+    to_me.separator = Some("------ 1970-01-01 - 10:15:00 UTC - 20m - FT8 ------".into());
     let mut found_late = decode(3, "W9XYZ K1ABC RR73");
     found_late.wave = Wave::Background;
     found_late.apriori = Some(7);
@@ -718,6 +721,12 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
         h.get_all_by_label_contains("UR3PKI K1ABC -12").count(),
         2,
         "a message to this station is in both windows"
+    );
+    let separator = "------ 1970-01-01 - 10:15:00 UTC - 20m - FT8 ------";
+    assert_eq!(
+        h.get_all_by_label(separator).count(),
+        1,
+        "WSJT-X's line between periods is in Band Activity only"
     );
     h.get_by_label_contains("Tx      1500 ~  K1ABC UR3PKI R-12");
 
@@ -1400,6 +1409,12 @@ fn the_settings_are_in_wsjtxs_tabs() {
     h.run();
     h.get_by_label("USB").click();
     h.run();
+    h.get_by_label("General").click();
+    h.run();
+    h.get_by_label("Blank line between decoding periods");
+    h.get_by_label("Show principal prefix instead of country name");
+    h.get_by_label("Show blank line with time stamp").click();
+    h.run();
     h.get_by_label("OK").click();
     h.run();
     let saved = taken(&sent).into_iter().find_map(|c| match c {
@@ -1410,6 +1425,8 @@ fn the_settings_are_in_wsjtxs_tabs() {
     assert_eq!(saved.my_call, "UR3PKI", "the call typed before Cancel");
     assert_eq!(saved.filter.mode, FilterMode::Off);
     assert_eq!(saved.rig.mode, fts_engine::settings::RigMode::Usb);
+    let display = &saved.display;
+    assert!(display.blank_line && !display.blank_line_time && !display.principal_prefix);
     assert!(
         !saved.udp.enabled,
         "the group's box turns the UDP server off"
@@ -1573,6 +1590,7 @@ fn pictures_of_the_window() {
     cq.marks.new_entity = true;
     cq.marks.new_square = true;
     cq.marks.km = Some(8123.0);
+    cq.separator = Some("------ 2026-12-04 - 19:41:00 UTC - 40m - FT8 ------".into());
     cq.marks.colours = lit([0xff, 0x00, 0x63]);
     cq.marks.note = Some("AS".into());
     let mut to_me = decode(2, "UR3PKI K1ABC -12");

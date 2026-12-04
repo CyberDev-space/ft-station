@@ -93,6 +93,11 @@ label { white-space: nowrap; }
 .line span:nth-child(2), .line span:nth-child(3), .line span:nth-child(4) { text-align: right; }
 .line .info { color: var(--dim); }
 .line.period-start { border-top: 1px solid var(--line); }
+/* WSJT-X's line between periods, as its dark style draws it. */
+.separator {
+  padding: 0 8px; border-left: 3px solid transparent; white-space: pre;
+  background: #a2a2a2; color: #000;
+}
 .line.background { border-left-color: var(--background-wave); }
 .line.dim { opacity: 0.55; }
 .line.worked .msg { color: var(--dim); }

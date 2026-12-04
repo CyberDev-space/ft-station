@@ -143,8 +143,7 @@ impl View {
                         RX_FREQUENCY_LINES,
                     );
                 }
-                // WSJT-Z leaves an ignored station out of Band Activity unless it calls me.
-                if !d.marks.ignored || d.to_me {
+                if d.band_activity {
                     push(&mut self.band_activity, d.clone(), BAND_ACTIVITY_LINES);
                 }
             }
@@ -215,6 +214,8 @@ mod tests {
             to_me: false,
             cq: true,
             rx_window,
+            band_activity: true,
+            separator: None,
         })
     }
 
@@ -285,22 +286,21 @@ mod tests {
         assert!(!v.decoding, "a stopped engine decodes nothing");
     }
 
-    /// WSJT-Z leaves an ignored station out of Band Activity unless it calls me; Rx Frequency
-    /// shows it as ever.
+    /// Band Activity has what the engine puts there (an ignored station that does not call me
+    /// stays out of it); Rx Frequency shows what is near the Rx frequency as ever.
     #[test]
-    fn an_ignored_station_is_out_of_band_activity_unless_it_calls_me() {
+    fn band_activity_has_what_the_engine_puts_there() {
         let mut v = View::default();
-        let ignored = |id, to_me| {
+        let out = |id| {
             let EngineEvent::Decode(mut d) = decode(id, 1500, true) else {
                 unreachable!()
             };
-            d.marks.ignored = true;
-            d.to_me = to_me;
+            d.band_activity = false;
             EngineEvent::Decode(d)
         };
-        v.apply(&ignored(1, false));
+        v.apply(&out(1));
         v.apply(&decode(2, 1000, false));
-        v.apply(&ignored(3, true));
+        v.apply(&decode(3, 1500, true));
         let ids = |list: &VecDeque<DecodeEvent>| list.iter().map(|d| d.id).collect::<Vec<_>>();
         assert_eq!(ids(&v.band_activity), [2, 3]);
         assert_eq!(v.rx_frequency.len(), 2);
