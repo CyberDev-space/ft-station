@@ -49,6 +49,11 @@ pub struct Settings {
     pub tx_hz: u32,
     /// "Hold Tx Freq": picking a decode moves the Rx frequency only.
     pub hold_tx: bool,
+    /// WSJT-X's Hound ("Special operating activity: Hound", the "H" button): FT8's DXpedition
+    /// mode on the side of the stations that call the Fox. FT8 only, with no Auto CQ or auto-call.
+    pub hound: bool,
+    /// WSJT-X's "Rx All Freqs": a Hound decodes above 1000 Hz too, where the other Hounds call.
+    pub rx_all_freqs: bool,
     pub automation: Automation,
     /// Whom auto-call calls first: the plan's order or one of WSJT-Z's "Priority".
     pub priority: Priority,
@@ -92,6 +97,8 @@ impl Default for Settings {
             rx_hz: 1500,
             tx_hz: 1500,
             hold_tx: false,
+            hound: false,
+            rx_all_freqs: false,
             automation: Automation::Manual,
             priority: Priority::default(),
             mode_switch: ModeSwitch::default(),

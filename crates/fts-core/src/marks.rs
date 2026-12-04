@@ -59,7 +59,7 @@ impl Marker<'_> {
                 exchange: Exchange::Call(grid),
                 ..
             } => (from, *grid, None),
-            Message::To { from, .. } => (from, None, None),
+            Message::To { from, .. } | Message::DxPedition { from, .. } => (from, None, None),
         };
         let place = self.cty.lookup(call);
         let entity = place.as_ref().map(|p| p.entity.primary_prefix.clone());

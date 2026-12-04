@@ -3,8 +3,9 @@
 //!
 //! `mfsk-core` unpacks a decode into its fields ([`Wsjt77Fields`]); [`Message::from_fields`] keeps
 //! the kinds a standard FT8 or FT4 QSO is made of (a CQ, a call, a report, a report with a roger,
-//! RRR, RR73 and 73) and leaves the rest (free text, contest exchanges, telemetry) to be shown and
-//! not answered. The texts the station sends are made as WSJT-X 3.0.2 makes them
+//! RRR, RR73 and 73) and the Fox's DXpedition message a Hound answers, and leaves the rest (free
+//! text, contest exchanges, telemetry) to be shown and not answered. The texts the station sends
+//! are made as WSJT-X 3.0.2 makes them
 //! (`widgets/mainwindow.cpp`: `genStdMsgs`, `genCQMsg`), compound callsigns included, and a
 //! callsign is told from its prefix or suffix as `Radio.cpp` (`base_callsign`) tells it.
 
@@ -35,6 +36,17 @@ pub enum Message {
         from: String,
         exchange: Exchange,
     },
+    /// The DXpedition message (`i3=0, n3=1`), which a Fox sends: `K1ABC RR73; W9XYZ <KH1/KH7Z> -08`
+    /// signs off with one Hound and gives the next its report. The Fox's callsign comes as a hash:
+    /// one the decoder could not resolve is [`UNRESOLVED`].
+    DxPedition {
+        /// The Hound the Fox is done with.
+        rr73: String,
+        /// The Hound that gets the report.
+        to: String,
+        from: String,
+        report: i8,
+    },
 }
 
 /// What a message from one station to another carries.
@@ -54,6 +66,20 @@ pub enum Exchange {
 impl Message {
     /// The message a decode's fields carry, if it is one of a standard QSO.
     pub fn from_fields(fields: &Wsjt77Fields) -> Option<Message> {
+        if let Wsjt77Fields::DxPedition {
+            call1,
+            call2,
+            call3,
+            report,
+        } = fields
+        {
+            return Some(Message::DxPedition {
+                rr73: callsign(call1)?,
+                to: callsign(call2)?,
+                from: callsign(call3).unwrap_or_else(|| UNRESOLVED.to_string()),
+                report: report.parse().ok()?,
+            });
+        }
         let (first, second, exchange) = match fields {
             Wsjt77Fields::Standard {
                 call1,
@@ -109,8 +135,36 @@ impl Message {
     /// The station that sent the message.
     pub fn from(&self) -> &str {
         match self {
-            Message::Cq { from, .. } | Message::To { from, .. } => from,
+            Message::Cq { from, .. }
+            | Message::To { from, .. }
+            | Message::DxPedition { from, .. } => from,
         }
+    }
+
+    /// What the message carries from one station to another, as (to, from, exchange): one for a
+    /// message to a station, two for the DXpedition message (its RR73 and its report), none for a
+    /// CQ.
+    pub fn exchanges(&self) -> Vec<(&str, &str, Exchange)> {
+        match self {
+            Message::Cq { .. } => Vec::new(),
+            Message::To { to, from, exchange } => vec![(to, from, *exchange)],
+            Message::DxPedition {
+                rr73,
+                to,
+                from,
+                report,
+            } => vec![
+                (rr73, from, Exchange::Rr73),
+                (to, from, Exchange::Report(*report)),
+            ],
+        }
+    }
+
+    /// Whether the message is to `call`, or to its station under another prefix or suffix.
+    pub fn is_to(&self, call: &str) -> bool {
+        self.exchanges()
+            .iter()
+            .any(|(to, ..)| same_station(to, call))
     }
 }
 
@@ -374,6 +428,35 @@ pub(crate) mod tests {
             Message::from_fields(&fields),
             to(UNRESOLVED, "UR3PKI", Exchange::Report(-10))
         );
+    }
+
+    #[test]
+    fn the_foxs_dxpedition_message_carries_an_rr73_and_a_report() {
+        let fox = over_the_air("K1ABC RR73; UR3PKI <KH7Z> -08").unwrap();
+        assert_eq!(
+            fox,
+            Message::DxPedition {
+                rr73: "K1ABC".into(),
+                to: "UR3PKI".into(),
+                from: "KH7Z".into(),
+                report: -8,
+            }
+        );
+        assert_eq!(fox.from(), "KH7Z");
+        assert_eq!(
+            fox.exchanges(),
+            [
+                ("K1ABC", "KH7Z", Exchange::Rr73),
+                ("UR3PKI", "KH7Z", Exchange::Report(-8))
+            ]
+        );
+        assert!(fox.is_to("UR3PKI") && fox.is_to("k1abc/p") && !fox.is_to("W9XYZ"));
+        // A Fox's hash the receiver has no callsign for.
+        let text = "K1ABC RR73; UR3PKI <KH1/KH7Z> +04";
+        let packed = pack77_message(text, &Pack77Options::new()).unwrap();
+        let fields = unpack77_fields(&packed.bits, &CallsignHashTable::new()).unwrap();
+        let fox = Message::from_fields(&fields).unwrap();
+        assert_eq!((fox.from(), fox.is_to("UR3PKI")), (UNRESOLVED, true));
     }
 
     #[test]

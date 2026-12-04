@@ -1407,3 +1407,195 @@ fn the_operators_pick_counts_its_attempts_afresh() {
     assert_eq!(calls(&mut m, 8..18), 4);
     assert!(m.partner().is_none() && !m.tx_enabled());
 }
+
+/// UR3PKI as WSJT-X's Hound.
+fn hound() -> QsoStateMachine {
+    let mut s = Settings::new("UR3PKI", Grid::parse("KN29"));
+    s.hound = true;
+    s.automation = Automation::AutoCq;
+    QsoStateMachine::new(s)
+}
+
+fn decodes(m: &mut QsoStateMachine, period: u64, texts: &[(&str, i32)]) -> Vec<Action> {
+    let heard = texts.iter().map(|&(t, snr)| heard(t, snr)).collect();
+    m.handle(Event::Decodes { period, heard })
+}
+
+/// The Hound's side of FT8's DXpedition mode, as WSJT-X's: Tx1 to the Fox in the odd periods
+/// through the Fox's work with others, Tx3 to its report in the DXpedition message, the log on
+/// its RR73 and no 73 after it.
+#[test]
+fn a_hound_works_the_fox_as_wsjtx_does() {
+    let mut m = hound();
+    assert_eq!(m.settings().automation, Automation::Manual, "no Auto CQ");
+    assert!(!m.tx_first(), "Hound must not transmit first");
+    assert_eq!(m.next(), Tx::Tx1);
+    operator(
+        &mut m,
+        Command::Call {
+            heard: heard("CQ KH7Z BL01", -12),
+            period: 0,
+        },
+    );
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(
+        m.handle(Event::Slot { period: 1 }),
+        [transmit(1, "KH7Z UR3PKI KN29")]
+    );
+    // The Fox works others, which does not leave it for a busy station.
+    decodes(&mut m, 2, &[("K1ABC RR73; W9XYZ <KH7Z> -10", -11)]);
+    assert_eq!(
+        m.handle(Event::Slot { period: 3 }),
+        [transmit(3, "KH7Z UR3PKI KN29")]
+    );
+    decodes(&mut m, 4, &[("W9XYZ RR73; UR3PKI <KH7Z> -12", -9)]);
+    assert_eq!(m.next(), Tx::Tx3);
+    assert_eq!(
+        m.handle(Event::Slot { period: 5 }),
+        [transmit(5, "KH7Z UR3PKI R-09")]
+    );
+    let done = decodes(&mut m, 6, &[("UR3PKI RR73; K1ABC <KH7Z> -16", -9)]);
+    assert_eq!(
+        done,
+        [Action::Log(contact("KH7Z", "BL01", "-09", "-12", 1, 6))]
+    );
+    assert_eq!(m.handle(Event::Slot { period: 7 }), []);
+    assert!(!m.tx_enabled() && m.partner().is_none());
+    assert_eq!(m.next(), Tx::Tx1);
+}
+
+/// A Fox's report and RR73 in standard messages do as well.
+#[test]
+fn a_hound_takes_the_foxs_standard_messages_too() {
+    let mut m = hound();
+    operator(&mut m, Command::DxCall("KH7Z".into()));
+    operator(&mut m, Command::EnableTx);
+    m.handle(Event::Slot { period: 1 });
+    decodes(&mut m, 2, &[("UR3PKI KH7Z -05", -14)]);
+    assert_eq!(
+        m.handle(Event::Slot { period: 3 }),
+        [transmit(3, "KH7Z UR3PKI R-14")]
+    );
+    let done = decodes(&mut m, 4, &[("UR3PKI KH7Z RR73", -14)]);
+    assert_eq!(done, [Action::Log(contact("KH7Z", "", "-14", "-05", 1, 4))]);
+}
+
+/// Only Tx1 and Tx3 go out, in the odd periods, and nothing at all with no Fox picked: a Hound
+/// neither calls CQ nor answers anyone by itself.
+#[test]
+fn a_hound_sends_only_tx1_and_tx3() {
+    let mut m = hound();
+    operator(&mut m, Command::EnableTx);
+    for period in 0..4 {
+        assert_eq!(m.handle(Event::Slot { period }), [], "{period}");
+    }
+    decodes(&mut m, 4, &[("UR3PKI K1ABC FN42", -10)]);
+    assert_eq!(m.handle(Event::Slot { period: 5 }), []);
+    for refused in [
+        Command::Select(Tx::Tx6),
+        Command::Select(Tx::Tx2),
+        Command::TxFirst(true),
+        Command::Automation(Automation::AutoCall),
+    ] {
+        operator(&mut m, refused);
+    }
+    assert_eq!(m.next(), Tx::Tx1);
+    assert!(!m.tx_first());
+    assert_eq!(m.settings().automation, Automation::Manual);
+    operator(&mut m, Command::DxCall("KH7Z".into()));
+    operator(
+        &mut m,
+        Command::Now {
+            tx: Tx::Tx4,
+            under_way: Some(5),
+        },
+    );
+    assert_eq!(m.next(), Tx::Tx1);
+    assert_eq!(m.handle(Event::Slot { period: 6 }), []);
+    assert_eq!(
+        m.handle(Event::Slot { period: 7 }),
+        [transmit(7, "KH7Z UR3PKI KN29")]
+    );
+}
+
+/// WSJT-X's Hound watchdog: the calls go on past the four of an ordinary QSO, and 300 s after
+/// "Enable Tx" the permission goes, with "HWD:0m" until the operator is back.
+#[test]
+fn the_hound_watchdog_stops_the_calls_after_300_s() {
+    let mut m = hound();
+    operator(&mut m, Command::DxCall("KH7Z".into()));
+    m.handle(Event::Slot { period: 0 });
+    assert_eq!(m.hound_left(), None, "nothing to count without Enable Tx");
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(m.hound_left(), Some(HOUND_WATCHDOG));
+    let calls = (1..=HOUND_WATCHDOG)
+        .filter(|&period| !m.handle(Event::Slot { period }).is_empty())
+        .count();
+    assert_eq!(calls, 10);
+    assert!(!m.tx_enabled());
+    assert_eq!(m.hound_left(), Some(0));
+    assert_eq!(m.partner().map(|p| p.call.as_str()), Some("KH7Z"));
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(m.hound_left(), Some(HOUND_WATCHDOG));
+    assert_eq!(
+        m.handle(Event::Slot { period: 21 }),
+        [transmit(21, "KH7Z UR3PKI KN29")]
+    );
+    assert_eq!(m.hound_left(), Some(HOUND_WATCHDOG - 1));
+    // Answering the Fox's report is no calling: the Hound watchdog is not shown, and not counted.
+    decodes(&mut m, 22, &[("W9XYZ RR73; UR3PKI <KH7Z> -12", -9)]);
+    assert_eq!(m.hound_left(), None);
+}
+
+/// The Fox's report again, when it did not hear our R-report: the R-reports count afresh, as
+/// WSJT-X starts its Tx3 timeout afresh. Without it the Hound stops after six.
+#[test]
+fn the_foxs_every_report_starts_the_r_reports_afresh() {
+    let mut m = hound();
+    operator(&mut m, Command::DxCall("KH7Z".into()));
+    operator(&mut m, Command::EnableTx);
+    m.handle(Event::Slot { period: 1 });
+    decodes(&mut m, 2, &[("W9XYZ RR73; UR3PKI <KH7Z> -12", -9)]);
+    let sent = |m: &mut QsoStateMachine, periods: Range<u64>| {
+        periods
+            .filter(|&period| !m.handle(Event::Slot { period }).is_empty())
+            .count()
+    };
+    assert_eq!(sent(&mut m, 3..8), 3);
+    decodes(&mut m, 8, &[("UR3PKI KH7Z -12", -9)]);
+    assert_eq!(sent(&mut m, 9..30), 6);
+    assert!(m.partner().is_none() && !m.tx_enabled());
+}
+
+/// WSJT-Z's Pounce for a Hound waits for anything from the Fox; a Fox whose callsign did not come
+/// through is no one's.
+#[test]
+fn a_hound_pounces_on_whatever_the_fox_sends() {
+    let mut m = hound();
+    operator(&mut m, Command::DxCall("KH7Z".into()));
+    operator(&mut m, Command::Pounce(true));
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(m.handle(Event::Slot { period: 1 }), []);
+    let fox = heard("K1ABC RR73; W9XYZ <KH7Z> -10", -11);
+    assert!(m.pounces_on(&fox.message));
+    assert!(!m.pounces_on(&heard("CQ W1AW FN31", -3).message));
+    let unknown = Heard {
+        message: Message::DxPedition {
+            rr73: "UR3PKI".into(),
+            to: "W9XYZ".into(),
+            from: crate::message::UNRESOLVED.into(),
+            report: -10,
+        },
+        snr: -11,
+        marks: Marks::default(),
+    };
+    assert!(!m.pounces_on(&unknown.message));
+    operator(
+        &mut m,
+        Command::Call {
+            heard: unknown,
+            period: 2,
+        },
+    );
+    assert_eq!(m.partner().map(|p| p.call.as_str()), Some("KH7Z"));
+}

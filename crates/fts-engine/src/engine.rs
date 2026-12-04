@@ -42,6 +42,9 @@ const RECENT: usize = 2000;
 /// A transmission starts only in the first three quarters of its period, as in WSJT-X
 /// (`MainWindow::guiUpdate`, `fTR < 0.75`); what is late of it is left out.
 const LATE_START: f64 = 0.75;
+/// A Hound decodes up to here unless "Rx All Freqs": the Fox sends below it, the Hounds call
+/// above it (WSJT-X's `nfb=1000`).
+const HOUND_TOP_HZ: u32 = 1000;
 
 /// How the engine is started.
 #[derive(Clone, Debug, Default)]
@@ -322,6 +325,17 @@ struct State {
     saver: Saver,
     /// The UTC day old saved files were last looked for.
     save_cleaned: Option<i64>,
+    /// A Hound's Fox, once it gave us our report.
+    fox: Option<Fox>,
+    /// The callsign in DX Call the decoder was last told.
+    learned: Option<String>,
+}
+
+/// Where the Fox gave a Hound its report, and how many R-reports went out since (WSJT-X's
+/// `m_nFoxFreq`, `m_nSentFoxRrpt`).
+struct Fox {
+    hz: u32,
+    sent: u32,
 }
 
 fn qso_settings(s: &Settings) -> qso::Settings {
@@ -333,6 +347,7 @@ fn qso_settings(s: &Settings) -> qso::Settings {
     q.priority = s.priority;
     q.mode_switch = s.mode_switch;
     q.auto_ignore = s.ignore.auto;
+    q.hound = s.hound;
     q
 }
 
@@ -370,12 +385,40 @@ fn watchdog_minutes(periods: u64, t: Timing) -> u32 {
 }
 
 fn decoder_config(s: &Settings) -> decoder::Config {
+    let mut high = s.decoding.high_hz;
+    if s.hound && !s.rx_all_freqs && s.decoding.low_hz < HOUND_TOP_HZ {
+        high = high.min(HOUND_TOP_HZ);
+    }
     decoder::Config {
         mode: s.mode,
-        band: (s.decoding.low_hz as f32, s.decoding.high_hz as f32),
+        band: (s.decoding.low_hz as f32, high as f32),
         depth: s.decoding.depth.into(),
         preset: s.decoding.preset.into(),
     }
+}
+
+/// WSJT-X's Hound is FT8's: "H" goes to FT8 (`on_houndButton_clicked`), and FT4 turns it off
+/// (`on_actionFT4_triggered`), as it does when WSJT-X starts in FT4. Auto CQ and auto-call are
+/// not a Hound's.
+fn hound_rules(s: &mut Settings, was_hound: bool) {
+    if s.hound && s.mode != Mode::Ft8 {
+        if was_hound {
+            s.hound = false;
+        } else {
+            s.mode = Mode::Ft8;
+        }
+    }
+    if s.hound {
+        s.automation = Automation::Manual;
+    }
+}
+
+/// Where a Hound calls when Tx is below 1000 Hz: at random in 1000–2998 Hz, as WSJT-X's
+/// `QRandomGenerator::bounded (1000, 2999)`.
+fn random_hound_hz() -> u32 {
+    use std::hash::BuildHasher;
+    let r = std::collections::hash_map::RandomState::new().hash_one(now_ms().to_bits());
+    1000 + (r % 1999) as u32
 }
 
 fn mfsk_mode(mode: Mode) -> mfsk_core::Mode {
@@ -416,7 +459,8 @@ impl State {
                 text: format!("settings: {p}; the defaults are used"),
             });
         }
-        let settings = loaded.settings;
+        let mut settings = loaded.settings;
+        hound_rules(&mut settings, true);
         let timing = Timing::of(settings.mode);
         let tx = inputs.clone();
         let decoder = Decoder::start(decoder_config(&settings), move |out| {
@@ -472,6 +516,8 @@ impl State {
             last_listening: Listening::Off,
             saver: Saver::default(),
             save_cleaned: None,
+            fox: None,
+            learned: None,
             settings,
         };
         state.load_cty();
@@ -836,7 +882,8 @@ impl State {
         self.apply_settings(s);
     }
 
-    fn apply_settings(&mut self, new: Settings) {
+    fn apply_settings(&mut self, mut new: Settings) {
+        hound_rules(&mut new, self.settings.hound);
         if new == self.settings {
             return;
         }
@@ -846,7 +893,11 @@ impl State {
         let station = old.call() != s.call()
             || old.my_grid != s.my_grid
             || old.rr73 != s.rr73
-            || old.limits != s.limits;
+            || old.limits != s.limits
+            || old.hound != s.hound;
+        if old.hound != s.hound {
+            self.fox = None;
+        }
         if old.mode != s.mode {
             self.halt();
             self.timing = Timing::of(s.mode);
@@ -879,7 +930,7 @@ impl State {
         if self.ignored.merge(&IgnoreList::new(made_permanent)) {
             self.ignored_changed();
         }
-        if old.mode == s.mode && old.decoding != s.decoding {
+        if old.mode == s.mode && decoder_config(&old) != decoder_config(&s) {
             self.reconfigure();
         } else if old.mode == s.mode && old.dial_hz != s.dial_hz {
             self.generation += 1;
@@ -943,6 +994,21 @@ impl State {
         self.decoding = false;
         self.decoder
             .send(Job::Configure(decoder_config(&self.settings)));
+        self.learned = None;
+        self.learn_partner();
+    }
+
+    /// The decoder knows the station in DX Call in full, as WSJT-X's does (`ft8apset`,
+    /// `save_hash_call`): a Fox sends its own callsign hashed, `<KH7Z>`, and a Hound that never
+    /// heard its CQ still tells it.
+    fn learn_partner(&mut self) {
+        let call = self.qso.partner().map(|p| p.call.clone());
+        if call != self.learned {
+            if let Some(c) = &call {
+                self.decoder.send(Job::Learn(c.clone()));
+            }
+            self.learned = call;
+        }
     }
 
     // ---- sources ----
@@ -1298,11 +1364,13 @@ impl State {
                 if !decodes.is_empty() {
                     self.decoded_for_save(period);
                 }
+                let fox = self.fox_report(&decodes);
                 let heard = self.take(period, decodes, Wave::Fast);
                 self.qso_event(Event::Decodes {
                     period: period as u64,
                     heard,
                 });
+                self.hound_reply(fox);
                 self.pounce(period);
                 self.slot(period + 1);
                 self.udp_status();
@@ -1313,12 +1381,15 @@ impl State {
                 decode,
             } if generation == self.generation => {
                 self.decoded_for_save(period);
-                let heard = self.take(period, vec![decode], Wave::Background);
+                let decodes = vec![decode];
+                let fox = self.fox_report(&decodes);
+                let heard = self.take(period, decodes, Wave::Background);
                 if !heard.is_empty() {
                     self.qso_event(Event::Decodes {
                         period: period as u64,
                         heard,
                     });
+                    self.hound_reply(fox);
                     self.pounce(period);
                 }
             }
@@ -1365,6 +1436,7 @@ impl State {
         let mode = self.settings.mode;
         let dial = self.settings.dial_hz;
         let rx_hz = self.settings.rx_hz;
+        let hound = self.settings.hound;
         let spot = self.settings.psk_reporter.enabled
             && !self.simulating
             && !matches!(self.source, Source::None);
@@ -1381,8 +1453,7 @@ impl State {
                 self.hidden += 1;
             } else {
                 let low_confidence = matches!(d.apriori, Some(7 | 9));
-                let to_me =
-                    matches!(&message, Some(Message::To { to, .. }) if same_station(to, &my_call));
+                let to_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
                 let cq = matches!(message, Some(Message::Cq { .. }));
                 let id = self.next_decode_id;
                 self.next_decode_id += 1;
@@ -1402,7 +1473,8 @@ impl State {
                     marks,
                     to_me,
                     cq,
-                    rx_window: to_me || freq.abs_diff(rx_hz) <= 10,
+                    // A Hound's Rx Frequency shows only what is for it (`readFromStdout`).
+                    rx_window: to_me || (!hound && freq.abs_diff(rx_hz) <= 10),
                 };
                 let udp = wsjtx_udp::Decode {
                     new: true,
@@ -1504,6 +1576,7 @@ impl State {
     fn qso_event(&mut self, event: Event) {
         let actions = self.qso.handle(event);
         self.apply(actions);
+        self.learn_partner();
         self.follow_automation();
         self.qso_status();
     }
@@ -1607,10 +1680,16 @@ impl State {
         let (Some(heard), period) = (r.heard.clone(), r.event.period) else {
             return;
         };
+        // A Hound picks nothing the other Hounds send (`MainWindow::doubleClickOnCall`: "ignore
+        // stations calling in the wrong time slot").
+        if self.settings.hound && period.rem_euclid(2) == 1 {
+            return;
+        }
         // As WSJT-X does (`MainWindow::processMessage`): Rx goes to the station, and Tx with it,
         // unless "Hold Tx Freq" holds it or the station is calling us, which is answered where
-        // we are.
-        let (freq, hold) = (r.event.freq, self.settings.hold_tx || r.event.to_me);
+        // we are. A Hound's Tx is held as WSJT-X holds it, and goes where the Fox wants it.
+        let hold = self.settings.hold_tx || self.settings.hound || r.event.to_me;
+        let freq = r.event.freq;
         self.change(|s| {
             s.rx_hz = freq;
             if !hold {
@@ -1664,7 +1743,57 @@ impl State {
         self.events.send(EngineEvent::Ignored(calls));
     }
 
+    /// A Hound's Tx frequency, as WSJT-X's `guiUpdate` sets it when a transmission starts: the
+    /// calls go above 1000 Hz, where the Fox listens for them, at random unless the operator put
+    /// Tx there; the first R-report goes where the Fox gave the report (`hound_reply`), the next
+    /// ones 300 Hz off it, below 900 Hz.
+    fn hound_tx(&mut self) {
+        if !self.settings.hound {
+            return;
+        }
+        let hz = match self.qso.next() {
+            Tx::Tx1 => {
+                self.fox = None;
+                (self.settings.tx_hz < 999).then(random_hound_hz)
+            }
+            Tx::Tx3 => self.fox.as_mut().and_then(|f| {
+                f.sent += 1;
+                let off = if f.hz > 600 { f.hz - 300 } else { f.hz + 300 };
+                (f.sent > 1).then_some(off)
+            }),
+            _ => None,
+        };
+        if let Some(hz) = hz {
+            self.change(|s| s.tx_hz = hz);
+        }
+    }
+
+    /// Where the Fox gave this Hound its report in these decodes, if it did.
+    fn fox_report(&self, decodes: &[fts_decode::Decode]) -> Option<u32> {
+        if !self.settings.hound {
+            return None;
+        }
+        let fox = &self.qso.partner()?.call;
+        let me = self.settings.call();
+        decodes.iter().find_map(|d| {
+            let message = Message::from_fields(d.fields.as_ref()?)?;
+            let report = message.exchanges().into_iter().any(|(to, from, e)| {
+                same_station(to, &me) && same_station(from, fox) && matches!(e, Exchange::Report(_))
+            });
+            report.then(|| d.freq_hz.round().max(0.0) as u32)
+        })
+    }
+
+    /// WSJT-X's `hound_reply`: the R-report goes where the Fox gave the report.
+    fn hound_reply(&mut self, hz: Option<u32>) {
+        if let Some(hz) = hz {
+            self.fox = Some(Fox { hz, sent: 0 });
+            self.change(|s| s.tx_hz = hz);
+        }
+    }
+
     fn transmit(&mut self, period: i64, text: String) {
+        self.hound_tx();
         let encoded = match encode(mfsk_mode(self.settings.mode), &text) {
             Ok(e) => e,
             Err(e) => {
@@ -1887,6 +2016,7 @@ impl State {
             watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),
             watchdog_tripped: q.watchdog_tripped(),
             mode_switch: q.mode_switch(),
+            hound_minutes: q.hound_left().map(|n| watchdog_minutes(n, self.timing)),
         };
         // The station worked is looked up on QRZ.com as soon as it is the partner, as the fork
         // does for whatever lands in the DX Call box (`MainWindow::uahamLookupDxCall`).
@@ -2143,7 +2273,8 @@ impl State {
             tx_watchdog: q.watchdog_tripped(),
             sub_mode: String::new(),
             fast_mode: false,
-            special_op: 0,
+            // WSJT-X's `SpecialOperatingActivity`: 7 is HOUND.
+            special_op: if self.settings.hound { 7 } else { 0 },
             freq_tolerance: u32::MAX,
             tr_period: u32::MAX,
             config_name: "Default".into(),
@@ -2710,6 +2841,136 @@ mod tests {
         assert_eq!(ms, Some(Some((3, 3))));
         let saved = settings::load(&dir).settings.automation;
         assert_eq!(saved, Automation::AutoCq);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's Hound in the settings: "H" goes to FT8 and FT4 turns it off; no Auto CQ or
+    /// auto-call; the decoder stops at 1000 Hz unless "Rx All Freqs".
+    #[test]
+    fn hound_keeps_to_ft8_and_the_foxs_part_of_the_band() {
+        let s = Settings {
+            mode: Mode::Ft4,
+            automation: Automation::AutoCq,
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-hound-settings", s);
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            hound: true,
+            ..state.settings.clone()
+        })));
+        let s = &state.settings;
+        assert!(s.hound && s.mode == Mode::Ft8, "H goes to FT8");
+        assert_eq!(s.automation, Automation::Manual);
+        assert!(state.qso.settings().hound);
+        assert_eq!(decoder_config(s).band, (200.0, 1000.0));
+        state.command(EngineCommand::Automation(Automation::AutoCall));
+        assert_eq!(state.settings.automation, Automation::Manual);
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            rx_all_freqs: true,
+            ..state.settings.clone()
+        })));
+        assert_eq!(decoder_config(&state.settings).band, (200.0, 3000.0));
+        state.command(EngineCommand::Mode(Mode::Ft4));
+        assert!(!state.settings.hound, "FT4 turns it off");
+        assert!(!state.qso.settings().hound);
+        // A Hound in FT4 in the file starts as WSJT-X starts: in FT4, with no Hound.
+        let mut s = state.settings.clone();
+        s.hound = true;
+        settings::save(&dir, &s, "").unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, _ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let state = State::new(dir.clone(), tx, events);
+        assert!(!state.settings.hound && state.settings.mode == Mode::Ft4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A Hound's QSO with the Fox, as WSJT-X makes it: calls above 1000 Hz, the R-report where the
+    /// Fox gave the report and 300 Hz off it after, the Rx Frequency window for its own messages,
+    /// the Fox's hashed callsign known to the decoder, the log on the Fox's RR73.
+    #[test]
+    fn a_hound_calls_the_fox_where_wsjtx_calls_it() {
+        let s = Settings {
+            hound: true,
+            tx_hz: 500,
+            rx_hz: 600,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-hound", s);
+        state.command(EngineCommand::DxCall("KH7Z".into()));
+        assert_eq!(state.learned.as_deref(), Some("KH7Z"));
+        state.command(EngineCommand::EnableTx);
+        let q = ev_rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Qso(q) => Some(q),
+            _ => None,
+        });
+        assert_eq!(q.last().unwrap().hound_minutes, Some(5));
+        let mut period = state.timing.period_at(now_ms() as i64) + 1;
+        period += period.rem_euclid(2) ^ 1;
+        state.slot(period - 1);
+        assert!(state.tx.is_none(), "a Hound never transmits first");
+        state.slot(period);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!(run.text, "KH7Z UR3PKI KN29");
+        assert!((1000..2999).contains(&run.freq), "{}", run.freq);
+        let called_at = run.freq;
+        let fast = |state: &mut State, period, decodes| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes,
+            })
+        };
+        let others = decode("K1ABC RR73; W9XYZ <KH7Z> -10", 600.0, -11.0);
+        fast(&mut state, period + 1, vec![others]);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!(
+            (run.text.as_str(), run.freq),
+            ("KH7Z UR3PKI KN29", called_at)
+        );
+        let report = decode("W9XYZ RR73; UR3PKI <KH7Z> -12", 660.0, -9.0);
+        fast(&mut state, period + 3, vec![report]);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.text.as_str(), run.freq), ("KH7Z UR3PKI R-09", 660));
+        let others = decode("K1ABC RR73; W9XYZ <KH7Z> -10", 600.0, -11.0);
+        fast(&mut state, period + 5, vec![others]);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.text.as_str(), run.freq), ("KH7Z UR3PKI R-09", 360));
+        let rr73 = decode("UR3PKI RR73; K1ABC <KH7Z> -16", 660.0, -9.0);
+        fast(&mut state, period + 7, vec![rr73]);
+        assert!(!state.qso.tx_enabled() && state.qso.partner().is_none());
+        let log = fs::read_to_string(dir.join(settings::LOG_FILE)).unwrap();
+        assert!(log.contains("<call:4>KH7Z"), "{log}");
+        assert!(log.contains("<rst_sent:3>-09 <rst_rcvd:3>-12"), "{log}");
+        // Only what is for this station is in Rx Frequency; what the other Hounds send is not
+        // to be picked.
+        let decodes: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Decode(d) => Some(d),
+                _ => None,
+            })
+            .collect();
+        let right = decodes.iter().map(|d| (d.to_me, d.rx_window));
+        let right: Vec<_> = right.collect();
+        assert_eq!(
+            right,
+            [(false, false), (true, true), (false, false), (true, true)]
+        );
+        fast(
+            &mut state,
+            period + 8,
+            vec![decode("KH7Z W9XYZ EN37", 1500.0, -3.0)],
+        );
+        let hound = ev_rx.try_iter().find_map(|e| match e {
+            EngineEvent::Decode(d) => Some(d.id),
+            _ => None,
+        });
+        state.command(EngineCommand::Call(hound.unwrap()));
+        assert!(state.qso.partner().is_none() && state.settings.rx_hz == 600);
         let _ = fs::remove_dir_all(&dir);
     }
 

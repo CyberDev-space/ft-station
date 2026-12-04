@@ -18,6 +18,7 @@
     <select id="mode"><option value="FT8">FT8</option><option value="FT4">FT4</option></select>
   </label>
   <label><span data-i18n="band">Band</span> <select id="band"></select></label>
+  <button id="hound" type="button" aria-pressed="false" data-i18n-title="hound_button_tip">H</button>
   <label class="dial"><input id="dial" inputmode="decimal" size="11" autocomplete="off"> <span data-i18n="mhz">MHz</span></label>
   <span id="clock" class="clock">--:--:--</span>
   <span class="period"><span id="period-bar"></span></span>
@@ -74,6 +75,8 @@
       <label data-i18n-title="report_tip"><span class="label" data-i18n="report">Report</span> <input type="number" id="report" min="-50" max="49" step="1"> <span data-i18n="db">dB</span></label>
       <label><input type="checkbox" id="hold-tx"> <span data-i18n="hold_tx">Hold Tx Freq</span></label>
       <label><input type="checkbox" id="tx-first"> <span data-i18n="tx_first">Tx even/1st</span></label>
+      <label id="rx-all-box" data-i18n-title="rx_all_freqs_tip" hidden><input type="checkbox" id="rx-all"> <span data-i18n="rx_all_freqs">Rx All Freqs</span></label>
+      <span id="hound-label" data-i18n="hound" hidden>Hound</span>
     </div>
     <div class="tabs">
       <nav>
@@ -276,6 +279,13 @@
             </select></label>
           <label><span data-i18n="band_from">From, Hz:</span> <input type="number" data-path="decoding.low_hz" name="decoding.low_hz" data-kind="number" min="0" max="5000"></label>
           <label><span data-i18n="band_to">To, Hz:</span> <input type="number" data-path="decoding.high_hz" name="decoding.high_hz" data-kind="number" min="0" max="5000"></label>
+        </div>
+        <!-- WSJT-X's checkable group "Special operating activity", with the one activity of it there is here. -->
+        <div class="group" role="group" aria-labelledby="g-special_activity">
+          <label class="legend" id="g-special_activity"><input type="checkbox" id="special-op" data-path="hound" name="hound"> <span data-i18n="special_activity">Special operating activity</span></label>
+          <div class="radios column">
+            <label data-i18n-title="hound_tip"><input type="radio" id="special-hound" name="special-op-activity" value="hound"> <span data-i18n="hound">Hound</span></label>
+          </div>
         </div>
       </div>
       <div class="settings-page" id="set-filter" role="tabpanel" hidden>

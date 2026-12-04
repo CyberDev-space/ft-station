@@ -22,6 +22,13 @@
 //! not, however often it changes: WSJT-X has no auto-call, and an auto-call that called one new
 //! station after another would never stop without the operator.
 //!
+//! A Hound is WSJT-X's side of FT8's DXpedition mode ("Special operating activity: Hound",
+//! `SpecOp::HOUND`): it calls the Fox with Tx1 in the odd periods, answers the Fox's report, in a
+//! standard message or in its DXpedition message, with Tx3, and the Fox's RR73 ends the QSO with
+//! no 73. Only Tx1 and Tx3 go out, never a CQ, and only to the Fox the operator picked; the calls
+//! have no limit but the Hound watchdog's ([`HOUND_WATCHDOG`]), and the Fox's every report starts
+//! the count of R-reports afresh, as WSJT-X starts its Tx3 timeout afresh (`hound_reply`).
+//!
 //! Where it differs from WSJT-X, on purpose:
 //! * a QSO is logged when the exchange is complete: both reports through and both acknowledged,
 //!   at whichever message completes it. WSJT-X logs when its first 73 goes out, and it sends one
@@ -47,7 +54,10 @@
 //!   other periods than the last one did. WSJT-Z turns "Tx even/1st" over whenever Auto CQ is
 //!   checked, so its turns start one period late rather than alternate;
 //! * the Tx watchdog takes the permission in Auto CQ too; WSJT-Z goes back to its CQ and transmits
-//!   on.
+//!   on;
+//! * a Hound answers the Fox's report only with the permission the operator gave; WSJT-X turns
+//!   "Enable Tx" on itself (`hound_reply`). And the Fox's RR73 logs the QSO only once our R-report
+//!   went out, as for any QSO; WSJT-X logs on the RR73 alone.
 
 use std::collections::BTreeSet;
 
@@ -56,8 +66,8 @@ use serde::{Deserialize, Serialize};
 use crate::grid::Grid;
 use crate::marks::Marks;
 use crate::message::{
-    Exchange, Message, base_call, cq_message, is_callsign, on_air, report_text, same_station,
-    standard_messages,
+    Exchange, Message, UNRESOLVED, base_call, cq_message, is_callsign, on_air, report_text,
+    same_station, standard_messages,
 };
 
 /// One of the six messages of WSJT-X's "1" tab.
@@ -172,10 +182,14 @@ pub struct Settings {
     /// WSJT-Z's "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called
     /// goes on the ignore list ([`Action::Ignore`]).
     pub auto_ignore: bool,
+    /// WSJT-X's Hound, of FT8's DXpedition mode: see the module's notes. A Hound has no Auto CQ
+    /// and no auto-call.
+    pub hound: bool,
 }
 
 impl Settings {
-    /// Manual mode, RR73, the default limits, no watchdog; WSJT-Z's defaults for its options.
+    /// Manual mode, RR73, the default limits, no watchdog, no Hound; WSJT-Z's defaults for its
+    /// options.
     pub fn new(my_call: &str, my_grid: Option<Grid>) -> Self {
         Settings {
             my_call: my_call.trim().to_ascii_uppercase(),
@@ -187,9 +201,14 @@ impl Settings {
             priority: Priority::default(),
             mode_switch: ModeSwitch::default(),
             auto_ignore: true,
+            hound: false,
         }
     }
 }
+
+/// WSJT-X's Hound watchdog, periods: a Hound still calling the Fox 300 s after the operator's
+/// "Enable Tx" loses the permission (`tHound`). Twenty periods of FT8, Hound's one mode.
+pub const HOUND_WATCHDOG: u64 = 20;
 
 /// One decode as the machine sees it.
 #[derive(Clone, Debug, PartialEq)]
@@ -387,14 +406,23 @@ pub struct QsoStateMachine {
     /// Whether the latest CQ of Auto CQ went out in the even periods: the next Auto CQ turn
     /// takes the other ones with "AutoCQ alternate even/odd".
     cq_first: Option<bool>,
+    /// The period the Hound watchdog counts from: the operator's latest "Enable Tx" (WSJT-X's
+    /// `m_tAutoOn`).
+    hound_from: Option<u64>,
+    /// The Hound watchdog took the permission, and the operator has not been back since.
+    hound_tripped: bool,
 }
 
 impl QsoStateMachine {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(mut settings: Settings) -> Self {
+        if settings.hound {
+            settings.automation = Automation::Manual;
+        }
         let mut machine = QsoStateMachine {
+            // "Hound must not transmit first" (`processMessage`).
+            tx_first: !settings.hound,
             settings,
             tx_enabled: false,
-            tx_first: true,
             next: Tx::Tx6,
             partner: None,
             last: None,
@@ -412,9 +440,22 @@ impl QsoStateMachine {
             pounce: false,
             turn_left: 0,
             cq_first: None,
+            hound_from: None,
+            hound_tripped: false,
         };
         machine.turn_left = machine.turn();
+        machine.next = machine.idle();
         machine
+    }
+
+    /// The message to go out with no partner: the CQ; a Hound, which never calls CQ, has Tx1
+    /// (WSJT-X's `clearDX`).
+    fn idle(&self) -> Tx {
+        if self.settings.hound {
+            Tx::Tx1
+        } else {
+            Tx::Tx6
+        }
     }
 
     pub fn settings(&self) -> &Settings {
@@ -459,6 +500,25 @@ impl QsoStateMachine {
     /// not been back since.
     pub fn watchdog_tripped(&self) -> bool {
         self.watchdog_tripped
+    }
+
+    /// WSJT-X's "HWD:Nm" in periods: while a Hound calls the Fox with transmitting allowed, how
+    /// many are left on the Hound watchdog; 0 once it has taken the permission, until the operator
+    /// is back; none otherwise.
+    pub fn hound_left(&self) -> Option<u64> {
+        if !self.settings.hound {
+            return None;
+        }
+        if self.hound_tripped {
+            return Some(0);
+        }
+        if !self.tx_enabled || self.pounce || self.next != Tx::Tx1 {
+            return None;
+        }
+        Some(match (self.hound_from, self.now) {
+            (Some(from), Some(now)) => (from + HOUND_WATCHDOG).saturating_sub(now),
+            _ => HOUND_WATCHDOG,
+        })
     }
 
     /// A new limit for the Tx watchdog, in periods; the QSO is not touched.
@@ -538,13 +598,15 @@ impl QsoStateMachine {
             return false;
         }
         match heard {
+            // A Hound's Pounce waits for the Fox to be heard at all.
+            _ if self.settings.hound => same_station(heard.from(), &p.call),
             Message::Cq { from, .. } => same_station(from, &p.call),
             Message::To {
                 to,
                 from,
                 exchange: Exchange::Rr73 | Exchange::SeventyThree,
             } => same_station(from, &p.call) && !self.is_me(to),
-            Message::To { .. } => false,
+            Message::To { .. } | Message::DxPedition { .. } => false,
         }
     }
 
@@ -567,8 +629,12 @@ impl QsoStateMachine {
         if command != Command::Stop {
             self.restart_watchdog();
         }
+        let hound = self.settings.hound;
         match command {
-            Command::EnableTx => self.tx_enabled = true,
+            Command::EnableTx => {
+                self.tx_enabled = true;
+                self.hound_from = self.now;
+            }
             Command::Stop => {
                 self.tx_enabled = false;
                 out.push(Action::Halt);
@@ -593,7 +659,7 @@ impl QsoStateMachine {
                 self.texts[tx as usize] = (!text.is_empty()).then_some(text);
                 // A text emptied that was to go out with no partner: the CQ instead.
                 if self.partner.is_none() && self.messages()[self.next as usize].is_empty() {
-                    self.next = Tx::Tx6;
+                    self.next = self.idle();
                 }
             }
             Command::Generate => {
@@ -618,7 +684,8 @@ impl QsoStateMachine {
                 self.texts[..4].fill(None);
             }
             Command::Pounce(on) => self.pounce = on,
-            Command::TxFirst(first) => self.tx_first = first,
+            Command::TxFirst(first) => self.tx_first = first && !hound,
+            Command::Automation(_) if hound => {}
             Command::Automation(automation) => {
                 self.settings.automation = automation;
                 self.given_up.clear();
@@ -634,8 +701,12 @@ impl QsoStateMachine {
     }
 
     /// The operator's choice of the next message ("Next", "Now"). Tx6 leaves the partner to call
-    /// CQ and ends Pounce; another is taken if it has a text, and its attempts count afresh.
+    /// CQ and ends Pounce; another is taken if it has a text, and its attempts count afresh. A
+    /// Hound takes only Tx1 and Tx3: WSJT-X disables the others' buttons.
     fn choose(&mut self, tx: Tx) {
+        if self.settings.hound && !matches!(tx, Tx::Tx1 | Tx::Tx3) {
+            return;
+        }
         if tx == Tx::Tx6 {
             self.pounce = false;
             self.drop_partner();
@@ -656,7 +727,7 @@ impl QsoStateMachine {
             if self.partner.is_some() {
                 self.pounce = false;
                 self.drop_partner();
-                self.next = Tx::Tx6;
+                self.next = self.idle();
                 if self.settings.automation == Automation::Manual {
                     self.tx_enabled = false;
                 }
@@ -695,22 +766,22 @@ impl QsoStateMachine {
         self.partner = Some(p);
     }
 
-    /// The operator is back, or a partner moved the QSO on: the watchdog counts afresh.
+    /// The operator is back, or a partner moved the QSO on: the watchdog counts afresh. The Hound
+    /// watchdog counts from "Enable Tx" alone, as WSJT-X's does.
     fn restart_watchdog(&mut self) {
         self.watchdog_from = self.now;
         self.watchdog_tripped = false;
+        self.hound_tripped = false;
     }
 
     /// The operator picked a decode: `processMessage` after a double-click.
     fn call(&mut self, heard: &Heard, period: u64, out: &mut Vec<Action>) {
         let from = heard.message.from().to_string();
-        if self.is_me(&from) {
+        // A Fox whose callsign did not come through cannot be worked.
+        if self.is_me(&from) || from == UNRESOLVED {
             return;
         }
-        let to_me = match &heard.message {
-            Message::To { to, exchange, .. } if self.is_me(to) => Some(*exchange),
-            _ => None,
-        };
+        let to_me = self.to_me(&heard.message);
         // Not the final 73 of a QSO: there is nothing left to answer.
         if to_me == Some(Exchange::SeventyThree) {
             return;
@@ -721,7 +792,7 @@ impl QsoStateMachine {
                 exchange: Exchange::Call(grid),
                 ..
             } => *grid,
-            Message::To { .. } => None,
+            _ => None,
         };
         // The partner called again, as Pounce calls it, keeps the square it had: one typed into
         // DX Grid goes to the log.
@@ -730,7 +801,7 @@ impl QsoStateMachine {
             same_station(&p.call, &from).then_some(p.grid?)
         });
         self.given_up.remove(&base_call(&from).to_ascii_uppercase());
-        self.tx_first = (period + 1).is_multiple_of(2);
+        self.tx_first = (period + 1).is_multiple_of(2) && !self.settings.hound;
         match to_me {
             Some(exchange) => {
                 self.set_partner(Partner::new(&from, grid, heard.snr, period));
@@ -743,42 +814,52 @@ impl QsoStateMachine {
         }
     }
 
+    /// What `message` carries to me, if anything.
+    fn to_me(&self, message: &Message) -> Option<Exchange> {
+        message
+            .exchanges()
+            .into_iter()
+            .find(|(to, ..)| self.is_me(to))
+            .map(|(.., exchange)| exchange)
+    }
+
     fn decodes(&mut self, period: u64, heard: Vec<Heard>, out: &mut Vec<Action>) {
         for h in &heard {
-            let Message::To { to, from, exchange } = &h.message else {
-                continue;
-            };
-            if self.is_me(from) {
-                continue;
-            }
-            if !self.is_me(to) {
-                // The station we call answers another one: it has not heard us.
-                if let Some(p) = &mut self.partner
-                    && same_station(&p.call, from)
-                    && p.heard.is_none()
-                {
-                    p.busy = true;
+            for (to, from, exchange) in h.message.exchanges() {
+                if self.is_me(from) {
+                    continue;
                 }
-                continue;
-            }
-            // The partner of the QSO just over has not had our RR73: take it up again.
-            if self.partner.is_none()
-                && matches!(exchange, Exchange::RogerReport(_))
-                && let Some(last) = self
-                    .last
-                    .take_if(|l| same_station(&l.call, from) && l.sent == Some(Tx::Tx4))
-            {
-                self.set_partner(Partner {
-                    done: false,
-                    ..last
-                });
-            }
-            if self
-                .partner
-                .as_ref()
-                .is_some_and(|p| same_station(&p.call, from))
-            {
-                self.answer(*exchange, h.snr, period, out);
+                if !self.is_me(to) {
+                    // The station we call answers another one: it has not heard us. A Fox
+                    // answers others all the time.
+                    if let Some(p) = &mut self.partner
+                        && same_station(&p.call, from)
+                        && p.heard.is_none()
+                        && !self.settings.hound
+                    {
+                        p.busy = true;
+                    }
+                    continue;
+                }
+                // The partner of the QSO just over has not had our RR73: take it up again.
+                if self.partner.is_none()
+                    && matches!(exchange, Exchange::RogerReport(_))
+                    && let Some(last) = self
+                        .last
+                        .take_if(|l| same_station(&l.call, from) && l.sent == Some(Tx::Tx4))
+                {
+                    self.set_partner(Partner {
+                        done: false,
+                        ..last
+                    });
+                }
+                if self
+                    .partner
+                    .as_ref()
+                    .is_some_and(|p| same_station(&p.call, from))
+                {
+                    self.answer(exchange, h.snr, period, out);
+                }
             }
         }
         match self.heard_period {
@@ -793,6 +874,7 @@ impl QsoStateMachine {
 
     /// A message from the partner to us moves the exchange on: `processMessage`.
     fn answer(&mut self, exchange: Exchange, snr: i32, period: u64, out: &mut Vec<Action>) {
+        let hound = self.settings.hound;
         let Some(p) = &mut self.partner else {
             return;
         };
@@ -805,13 +887,24 @@ impl QsoStateMachine {
             p.snr = snr;
         }
         match exchange {
-            Exchange::Call(grid) => {
-                p.grid = grid.or(p.grid);
-                self.next = Tx::Tx2;
-            }
             Exchange::Report(report) => {
                 p.rst_rcvd = Some(report);
                 self.next = Tx::Tx3;
+                // The Fox's every report starts a Hound's R-reports afresh (`hound_reply`).
+                if hound {
+                    p.repeats = 0;
+                }
+            }
+            // The Fox's RR73 ends a Hound's QSO, with no 73 (`stopTxButton`, `logQSOTimer`).
+            Exchange::Rrr | Exchange::Rr73 if hound && p.rogered => {
+                p.acked = true;
+                p.done = true;
+            }
+            // A Hound answers the Fox's report and RR73, and a Fox sends nothing else.
+            _ if hound => {}
+            Exchange::Call(grid) => {
+                p.grid = grid.or(p.grid);
+                self.next = Tx::Tx2;
             }
             Exchange::RogerReport(report) => {
                 p.rst_rcvd = Some(report);
@@ -862,8 +955,10 @@ impl QsoStateMachine {
         self.now = Some(period);
         if !self.tx_enabled || self.pounce {
             // No countdown while transmitting is not allowed (`update_watchdog_label`), nor while
-            // Pounce waits with nothing going out: WSJT-Z waits with "Enable Tx" off.
+            // Pounce waits with nothing going out: WSJT-Z waits with "Enable Tx" off, and turns it
+            // on when it calls, which starts the Hound watchdog too.
             self.watchdog_from = Some(period);
+            self.hound_from = Some(period);
             return;
         }
         let limit = u64::from(self.settings.watchdog);
@@ -883,11 +978,22 @@ impl QsoStateMachine {
             }
             return;
         }
+        let hound = self.settings.hound;
+        if hound && self.next == Tx::Tx1 {
+            let from = *self.hound_from.get_or_insert(period);
+            if period >= from + HOUND_WATCHDOG {
+                // WSJT-X: `auto_tx_mode(false)` and "HWD:0m".
+                self.tx_enabled = false;
+                self.hound_tripped = true;
+                return;
+            }
+        }
         let ours = period.is_multiple_of(2) == self.tx_first;
         let before = period.checked_sub(1);
         if let Some(p) = &self.partner {
             let answered = p.heard.is_some() && p.heard == before;
-            if !answered && !ours {
+            // A Hound keeps to the odd periods, whenever the Fox sent.
+            if (!answered || hound) && !ours {
                 return;
             }
             // Our RR73 or 73 went out and nothing asks for it again; or their 73 closed it.
@@ -895,10 +1001,12 @@ impl QsoStateMachine {
                 || p.sent == Some(Tx::Tx5)
                 || (!answered && p.sent == Some(Tx::Tx4) && self.settings.rr73);
             let limit = match self.next {
-                Tx::Tx1 => self.settings.limits.calls,
-                _ => self.settings.limits.repeats,
+                // A Hound calls the Fox until the Hound watchdog stops it.
+                Tx::Tx1 if hound => None,
+                Tx::Tx1 => Some(self.settings.limits.calls),
+                _ => Some(self.settings.limits.repeats),
             };
-            let spent = p.sent == Some(self.next) && p.repeats >= limit;
+            let spent = p.sent == Some(self.next) && limit.is_some_and(|l| p.repeats >= l);
             if over {
                 self.leave(End::Done);
             } else if spent {
@@ -927,10 +1035,11 @@ impl QsoStateMachine {
         }
     }
 
-    /// A QSO with the best station heard in the period before, if there is one to start.
+    /// A QSO with the best station heard in the period before, if there is one to start. A Hound
+    /// works only the Fox the operator picked.
     fn start_heard(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
         let before = period.checked_sub(1);
-        if before.is_none() || self.heard_period != before {
+        if before.is_none() || self.heard_period != before || self.settings.hound {
             return false;
         }
         let Some(h) = self.pick() else {
@@ -943,13 +1052,13 @@ impl QsoStateMachine {
     }
 
     /// Our own message, in our period: one the operator wrote and picked goes out as it is, as
-    /// WSJT-X sends whichever box is picked; else the CQ, which auto-call never sends.
+    /// WSJT-X sends whichever box is picked; else the CQ, which auto-call never sends, nor a Hound.
     fn send_own(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
         if period.is_multiple_of(2) != self.tx_first {
             return false;
         }
         if self.next == Tx::Tx6 || self.messages()[self.next as usize].is_empty() {
-            if self.settings.automation == Automation::AutoCall {
+            if self.settings.automation == Automation::AutoCall || self.settings.hound {
                 return false;
             }
             self.next = Tx::Tx6;
@@ -999,7 +1108,7 @@ impl QsoStateMachine {
             }
             _ => {}
         }
-        self.next = Tx::Tx6;
+        self.next = self.idle();
         if self.settings.automation == Automation::Manual {
             self.tx_enabled = false;
         }
@@ -1037,15 +1146,15 @@ impl QsoStateMachine {
     }
 
     fn start(&mut self, h: Heard, period: u64, out: &mut Vec<Action>) {
-        match h.message {
-            Message::Cq { from, grid, .. } => {
-                self.set_partner(Partner::new(&from, grid, h.snr, period + 1));
-                self.next = Tx::Tx1;
-            }
-            Message::To { from, exchange, .. } => {
-                self.set_partner(Partner::new(&from, None, h.snr, period));
-                self.answer(exchange, h.snr, period, out);
-            }
+        if let Message::Cq { from, grid, .. } = &h.message {
+            self.set_partner(Partner::new(from, *grid, h.snr, period + 1));
+            self.next = Tx::Tx1;
+            return;
+        }
+        let to_me = self.to_me(&h.message);
+        self.set_partner(Partner::new(h.message.from(), None, h.snr, period));
+        if let Some(exchange) = to_me {
+            self.answer(exchange, h.snr, period, out);
         }
     }
 

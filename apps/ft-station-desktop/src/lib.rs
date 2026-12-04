@@ -577,6 +577,7 @@ impl Station {
         ui.vertical(|ui| {
             ui.set_width(200.0);
             let mut pick = None;
+            let mut hound = None;
             ui.horizontal(|ui| {
                 let label = ui.label(t.band);
                 let combo = egui::ComboBox::from_id_salt("band")
@@ -591,9 +592,18 @@ impl Station {
                         }
                     });
                 combo.response.labelled_by(label.id);
+                // WSJT-X's "H" by the dial, red while FT8's Hound is on.
+                let h = ui.add(lit(t.hound_button, s.hound, ALARM, TX));
+                if h.on_hover_text(t.hound_button_tip).clicked() {
+                    hound = Some(!s.hound);
+                }
             });
             if let Some(hz) = pick {
                 self.outbox.push(EngineCommand::Dial(hz));
+            }
+            if let Some(hound) = hound {
+                let s = Settings { hound, ..s.clone() };
+                self.outbox.push(EngineCommand::Settings(Box::new(s)));
             }
             ui.horizontal(|ui| {
                 let shown = format!("{:.6}", s.dial_hz as f64 / 1e6);
@@ -675,16 +685,31 @@ impl Station {
     }
 
     /// "Tx even/1st", "Hold Tx Freq", the Tx and Rx frequencies; and beside them, where WSJT-Z has
-    /// them, "Auto CQ" and "Auto Call".
+    /// them, "Auto CQ" and "Auto Call". A Hound has "Rx All Freqs" and its red label there, and
+    /// the rest is the Hound's, as WSJT-X sets it (`on_actionFT8_triggered`).
     fn frequency_column(&mut self, ui: &mut egui::Ui, t: &Text) {
         let s = &self.view.settings;
+        let hound = s.hound;
         ui.vertical(|ui| {
             let mut first = self.view.qso.as_ref().is_some_and(|q| q.tx_first);
-            if ui.checkbox(&mut first, t.tx_first).changed() {
+            let check = egui::Checkbox::new(&mut first, t.tx_first);
+            if ui.add_enabled(!hound, check).changed() {
                 self.outbox.push(EngineCommand::TxFirst(first));
             }
-            let mut hold = s.hold_tx;
-            if ui.checkbox(&mut hold, t.hold_tx).changed() {
+            if hound {
+                let mut all = s.rx_all_freqs;
+                let check = ui.checkbox(&mut all, t.rx_all_freqs);
+                if check.on_hover_text(t.rx_all_freqs_tip).changed() {
+                    self.outbox.push(EngineCommand::Settings(Box::new(Settings {
+                        rx_all_freqs: all,
+                        ..s.clone()
+                    })));
+                }
+                indicator(ui, t.hound, Some(ALARM), Color32::WHITE);
+            }
+            let mut hold = s.hold_tx || hound;
+            let check = egui::Checkbox::new(&mut hold, t.hold_tx);
+            if ui.add_enabled(!hound, check).changed() {
                 self.outbox.push(EngineCommand::Settings(Box::new(Settings {
                     hold_tx: hold,
                     ..s.clone()
@@ -717,7 +742,8 @@ impl Station {
                 (Automation::AutoCall, t.auto_call),
             ] {
                 let mut on = s.automation == mode;
-                if ui.checkbox(&mut on, name).changed() {
+                let check = egui::Checkbox::new(&mut on, name);
+                if ui.add_enabled(!hound, check).changed() {
                     let next = if on { mode } else { Automation::Manual };
                     self.outbox.push(EngineCommand::Automation(next));
                 }
@@ -748,12 +774,14 @@ impl Station {
     }
 
     /// WSJT-X's tab "1": Tx1–Tx6 to write in, the one that goes out next picked under "Next",
-    /// and "Now" to send one at once; "Generate Std Msgs" over them.
+    /// and "Now" to send one at once; "Generate Std Msgs" over them. A Hound sends only Tx1 and
+    /// Tx3.
     fn tab_tx(&mut self, ui: &mut egui::Ui, t: &Text) {
         let Some(q) = &self.view.qso else {
             return;
         };
         let (next, messages) = (q.next, q.messages.clone());
+        let hound = self.view.settings.hound;
         egui::Grid::new("tx1-6")
             .num_columns(3)
             .spacing([6.0, 2.0])
@@ -781,14 +809,16 @@ impl Station {
                     if let Some(text) = typed {
                         self.outbox.push(EngineCommand::Message { tx, text });
                     }
-                    let radio = ui.radio(next == tx, "");
+                    let allowed = !hound || matches!(tx, Tx::Tx1 | Tx::Tx3);
+                    let radio = ui.add_enabled(allowed, egui::RadioButton::new(next == tx, ""));
                     let label = fill(t.next_tx, &[&name]);
                     ui.ctx()
                         .accesskit_node_builder(radio.id, |node| node.set_label(label));
                     if radio.on_hover_text(t.send_next_tip).clicked() {
                         self.outbox.push(EngineCommand::Select(tx));
                     }
-                    let now = ui.button(format!("Tx {}", n + 1));
+                    let now = egui::Button::new(format!("Tx {}", n + 1));
+                    let now = ui.add_enabled(allowed, now);
                     if now.on_hover_text(t.now_tip).clicked() {
                         self.outbox.push(EngineCommand::Now(tx));
                     }
@@ -1052,9 +1082,21 @@ impl Station {
                 let colour = if v.site.error.is_some() { ERROR } else { TEXT };
                 indicator(ui, text, None, colour);
             }
-            // WSJT-X's "WD:Nm": yellow in the last minute while transmitting is allowed, red when
-            // the watchdog has taken the permission.
-            if let Some(q) = &v.qso
+            // WSJT-X's "HWD:Nm" in the same place, in a Hound's last two minutes of calling the
+            // Fox: yellow in the last one, red when it has taken the permission; "WD:1m" stands
+            // over "HWD:2m" (`guiUpdate`).
+            let hwd = v.qso.as_ref().and_then(|q| {
+                let n = q.hound_minutes.filter(|&n| n <= 2)?;
+                (n < 2 || q.watchdog_minutes != Some(1)).then_some(n)
+            });
+            if let Some(n) = hwd {
+                let (bg, colour) = match n {
+                    0 => (Some(ALARM), Color32::WHITE),
+                    1 => (Some(WARNING), Color32::BLACK),
+                    _ => (None, TEXT),
+                };
+                indicator(ui, fill(t.hound_watchdog_label, &[&n]), bg, colour);
+            } else if let Some(q) = &v.qso
                 && let Some(n) = q.watchdog_minutes
             {
                 let (bg, colour) = if q.watchdog_tripped {
@@ -2010,6 +2052,15 @@ fn advanced_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
         choice_row(ui, t.preset, &mut s.decoding.preset, &presets);
         number_row(ui, t.band_from, &mut s.decoding.low_hz, 0..=5000);
         number_row(ui, t.band_to, &mut s.decoding.high_hz, 0..=5000);
+    });
+    // WSJT-X's checkable group "Special operating activity", with the one activity of it there
+    // is here.
+    ui.group(|ui| {
+        ui.set_width(ui.available_width());
+        ui.checkbox(&mut s.hound, RichText::new(t.special_activity).strong());
+        ui.add_enabled_ui(s.hound, |ui| {
+            ui.radio(s.hound, t.hound).on_hover_text(t.hound_tip);
+        });
     });
 }
 

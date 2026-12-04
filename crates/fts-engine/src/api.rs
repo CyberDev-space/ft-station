@@ -315,6 +315,10 @@ pub struct QsoStatus {
     /// WSJT-Z's "MS n/N": while mode switching runs, the periods left of the mode's turn, and the
     /// turn.
     pub mode_switch: Option<(u16, u16)>,
+    /// WSJT-X's "HWD:Nm": while a Hound calls the Fox with transmitting allowed, the whole
+    /// minutes left on the Hound watchdog, 5 at first; 0 once it has taken the permission, until
+    /// the operator is back. WSJT-X shows it in the last two minutes.
+    pub hound_minutes: Option<u32>,
 }
 
 /// The station of the QSO under way.

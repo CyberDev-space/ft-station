@@ -152,6 +152,7 @@ fn qso() -> QsoStatus {
         pounce: false,
         watchdog_minutes: Some(6),
         watchdog_tripped: false,
+        hound_minutes: None,
     }
 }
 
@@ -714,6 +715,87 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     );
 }
 
+/// WSJT-X's Hound: "H" by the dial turns it on; while it is on, "Rx All Freqs" and the red
+/// "Hound" are by the frequencies, "Tx even/1st", "Auto CQ" and "Auto Call" are off, "Hold Tx
+/// Freq" holds, only Tx1 and Tx3 can be picked, and "HWD:Nm" counts the last minutes of calling
+/// the Fox. The settings have it in "Special operating activity".
+#[test]
+fn a_hound_has_wsjtxs_controls() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    assert!(h.query_by_label("Rx All Freqs").is_none());
+    assert!(h.query_by_label("Hound").is_none());
+    h.get_by_label("H").click();
+    h.run();
+    let hound = |sent: &Sent| {
+        taken(sent).into_iter().find_map(|c| match c {
+            EngineCommand::Settings(s) => Some((s.hound, s.rx_all_freqs)),
+            _ => None,
+        })
+    };
+    assert_eq!(hound(&sent), Some((true, false)));
+    let mut on = settings();
+    on.hound = true;
+    let mut calling = qso();
+    calling.next = Tx::Tx1;
+    calling.tx_enabled = true;
+    calling.hound_minutes = Some(1);
+    h.state_mut().apply(&EngineEvent::Settings(on));
+    h.state_mut().apply(&EngineEvent::Qso(calling.clone()));
+    h.run();
+    h.get_by_label("Hound");
+    h.get_by_label("HWD:1m");
+    assert!(h.query_by_label("WD:6m").is_none());
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    let toggled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().toggled();
+    for name in [
+        "Tx even/1st",
+        "Hold Tx Freq",
+        "Auto CQ",
+        "Auto Call",
+        "Next Tx2",
+        "Tx 4",
+        "Next Tx6",
+    ] {
+        assert!(disabled(&h, name), "{name}");
+    }
+    for name in ["Next Tx1", "Tx 3", "Rx All Freqs", "H"] {
+        assert!(!disabled(&h, name), "{name}");
+    }
+    let on = Some(egui::accesskit::Toggled::True);
+    assert_eq!(toggled(&h, "Hold Tx Freq"), on);
+    h.get_by_label("Rx All Freqs").click();
+    h.run();
+    assert_eq!(hound(&sent), Some((true, true)));
+    // "WD:1m" stands over "HWD:2m", as in WSJT-X; "HWD:0m" once the Hound watchdog took the
+    // permission.
+    for (hwd, wd, shown) in [
+        (2, 6, "HWD:2m"),
+        (2, 1, "WD:1m"),
+        (3, 6, "WD:6m"),
+        (0, 6, "HWD:0m"),
+    ] {
+        calling.hound_minutes = Some(hwd);
+        calling.watchdog_minutes = Some(wd);
+        h.state_mut().apply(&EngineEvent::Qso(calling.clone()));
+        h.run();
+        h.get_by_label(shown);
+    }
+
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Advanced").click();
+    h.run();
+    assert_eq!(toggled(&h, "Special operating activity"), on);
+    h.get_by_label("Special operating activity").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    assert_eq!(hound(&sent), Some((false, false)));
+}
+
 /// While tuning, the "Tune" button is lit and counts the Tune watchdog's seconds, as WSJT-X's
 /// does, and the status bar says WSJT-X's "Tx: TUNE"; a click on the button ends it.
 #[test]
@@ -1129,6 +1211,21 @@ fn pictures_of_the_window() {
     h.get_by_label_contains("CQ DL1ABC JO62").click_secondary();
     h.run();
     picture(&mut h, "ignore-uk.png");
+
+    // A Hound calling the Fox, in the last minute of its watchdog.
+    let mut hound = settings();
+    hound.hound = true;
+    let mut calling = qso();
+    calling.next = Tx::Tx1;
+    calling.tx_enabled = true;
+    calling.hound_minutes = Some(1);
+    events.push(EngineEvent::Settings(hound));
+    events.push(EngineEvent::Qso(calling));
+    for (lang, name) in [(Lang::En, "hound.png"), (Lang::Uk, "hound-uk.png")] {
+        let (mut h, _) = window(lang, &events);
+        h.run();
+        picture(&mut h, name);
+    }
 }
 
 /// A recording played at the pace of the air by the engine itself, drawn off screen once its

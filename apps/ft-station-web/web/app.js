@@ -28,6 +28,10 @@ const STRINGS = {
     pounce: 'Pounce',
     pounce_tip: 'If this option is selected and a callsign is entered in the DX Call text box, the station is called as soon as it is heard calling CQ or 73. Enable Tx must be on: nothing goes out until then.',
     hold_tx: 'Hold Tx Freq', tx_first: 'Tx even/1st',
+    hound_button_tip: 'Toggle FT8 hound mode On/Off.',
+    rx_all_freqs: 'Rx All Freqs', rx_all_freqs_tip: 'Decode other Hounds calling above 1000 Hz audio offset',
+    hound: 'Hound', hound_tip: 'FT8 DXpedition mode: Hound operator calling the DX.',
+    hound_watchdog_label: 'HWD:%1m', special_activity: 'Special operating activity',
     call_info: 'Call info',
     ignore_tab: 'Ignore', ignored_stations: 'Ignored stations',
     ignored_tip: 'A callsign on this list, put there by Auto ignore or by hand, does not appear in Band Activity unless it calls you, and the automaton neither answers nor calls it. One callsign per row.',
@@ -131,6 +135,10 @@ const STRINGS = {
     pounce: 'Полювання',
     pounce_tip: 'Якщо позначено й у полі «Позивний DX» є позивний, станцію почнуть кликати, щойно почують її CQ чи 73. Передачу має бути дозволено: доти нічого не йде в ефір.',
     hold_tx: 'Утримувати частоту передачі', tx_first: 'Передача в парні/1-ші',
+    hound_button_tip: 'Увімкнути або вимкнути режим мисливця FT8.',
+    rx_all_freqs: 'Приймати всі частоти', rx_all_freqs_tip: 'Декодувати інших мисливців, що викликають вище 1000 Гц',
+    hound: 'Мисливець', hound_tip: 'Режим експедиції FT8: мисливець, який викликає експедицію.',
+    hound_watchdog_label: 'HWD:%1m', special_activity: 'Особлива активність',
     call_info: 'Дані позивного',
     ignore_tab: 'Ігнорувати', ignored_stations: 'Ігноровані станції',
     ignored_tip: 'Позивного з цього списку, доданого вручну чи «Ігнорувати автоматично», немає в «Активності на діапазоні», хіба що він кличе вас; автомат йому не відповідає й не кличе його. Один позивний у рядку.',
@@ -650,6 +658,7 @@ function renderSettings() {
   $('save').value = s.save.periods;
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
+  renderHound();
   renderOthers();
   setupWaterfall();
   renderMode();
@@ -735,17 +744,41 @@ function renderRig() {
   }
 }
 
+// WSJT-X's Hound: "H" red while on; "Rx All Freqs" and the red "Hound" by the frequencies; and the
+// rest the Hound's, as WSJT-X sets it (`on_actionFT8_triggered`): "Tx even/1st", "Auto CQ" and
+// "Auto Call" off, "Hold Tx Freq" held, only Tx1 and Tx3 to pick.
+function renderHound() {
+  const s = view.settings;
+  const hound = s.hound;
+  $('hound').classList.toggle('on', hound);
+  $('hound').setAttribute('aria-pressed', String(hound));
+  $('rx-all-box').hidden = !hound;
+  $('rx-all').checked = s.rx_all_freqs;
+  $('hound-label').hidden = !hound;
+  $('hold-tx').checked = s.hold_tx || hound;
+  for (const id of ['hold-tx', 'tx-first', 'auto-cq', 'auto-call']) $(id).disabled = hound;
+  txRows.forEach((row, i) => {
+    const off = hound && i !== 0 && i !== 2;
+    row.radio.disabled = off;
+    row.now.disabled = off;
+  });
+}
+
 // WSJT-X's "WD:Nm": yellow in the last minute while transmitting is allowed, red when it has
-// taken the permission.
+// taken the permission. In its place "HWD:Nm" in a Hound's last two minutes of calling the Fox:
+// yellow in the last one, red when it has taken the permission; "WD:1m" stands over "HWD:2m"
+// (`guiUpdate`).
 function renderWatchdog() {
   const st = $('st-wd');
   const q = view.qso;
   const n = q ? q.watchdog_minutes : null;
-  st.hidden = n == null;
-  if (n == null) return;
-  st.textContent = t('watchdog_label', n);
-  st.classList.toggle('warn', n === 1 && q.tx_enabled);
-  st.classList.toggle('alarm', q.watchdog_tripped);
+  const h = q ? q.hound_minutes : null;
+  const hwd = h != null && h <= 2 && (h < 2 || n !== 1);
+  st.hidden = n == null && !hwd;
+  if (st.hidden) return;
+  st.textContent = hwd ? t('hound_watchdog_label', h) : t('watchdog_label', n);
+  st.classList.toggle('warn', hwd ? h === 1 : n === 1 && q.tx_enabled);
+  st.classList.toggle('alarm', hwd ? h === 0 : q.watchdog_tripped);
 }
 
 // WSJT-Z's "MS n/N" while its mode switching runs.
@@ -803,7 +836,7 @@ function buildTxRows() {
     now.dataset.i18nTitle = 'now_tip';
     now.addEventListener('click', () => send({ now: name }));
     grid.append(text, radio, now);
-    txRows.push({ text, radio });
+    txRows.push({ text, radio, now });
   }
 }
 
@@ -931,6 +964,13 @@ function setPath(obj, path, value) {
   keys.reduce((o, k) => o[k], obj)[last] = value;
 }
 
+// WSJT-X's group "Special operating activity": its box is the Hound, the one activity in it.
+function renderSpecialOp() {
+  const on = $('special-op').checked;
+  $('special-hound').checked = on;
+  $('special-hound').disabled = !on;
+}
+
 function openSettings() {
   send('list_devices');
   const s = view.settings;
@@ -941,6 +981,7 @@ function openSettings() {
     else if (el.dataset.kind === 'list') el.value = (v || []).join(el.tagName === 'TEXTAREA' ? '\n' : ' ');
     else el.value = v ?? '';
   }
+  renderSpecialOp();
   fillDevices();
   $('settings-lang').value = lang;
   $('qrz-password').value = '';
@@ -994,6 +1035,9 @@ function wire() {
   $('rx-hz').addEventListener('change', (e) => send({ rx_frequency: Number(e.target.value) }));
   $('tx-hz').addEventListener('change', (e) => send({ tx_frequency: Number(e.target.value) }));
   $('hold-tx').addEventListener('change', (e) => send({ settings: { ...view.settings, hold_tx: e.target.checked } }));
+  $('hound').addEventListener('click', () => send({ settings: { ...view.settings, hound: !view.settings.hound } }));
+  $('rx-all').addEventListener('change', (e) => send({ settings: { ...view.settings, rx_all_freqs: e.target.checked } }));
+  $('special-op').addEventListener('change', renderSpecialOp);
   // WSJT-X's menu "Save".
   $('save').addEventListener('change', (e) => {
     const save = { ...view.settings.save, periods: e.target.value };
