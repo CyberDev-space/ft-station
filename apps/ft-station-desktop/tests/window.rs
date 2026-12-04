@@ -14,7 +14,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
-use fts_engine::settings::{FilterMode, Priority, SavePeriods};
+use fts_engine::settings::{FilterMode, Priority, RigKind, SavePeriods, Split};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
 type Sent = Rc<RefCell<Vec<EngineCommand>>>;
@@ -794,6 +794,57 @@ fn a_hound_has_wsjtxs_controls() {
     h.get_by_label("OK").click();
     h.run();
     assert_eq!(hound(&sent), Some((false, false)));
+}
+
+/// WSJT-X's "Split Operation" on "Radio", disabled with no CAT; the "S" of split in the CAT state,
+/// and what the transceiver refused.
+#[test]
+fn split_is_set_on_the_radio_tab_as_in_wsjtx() {
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    let (mut h, _) = window(Lang::En, &[]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    for name in ["None", "Rig", "Fake It"] {
+        assert!(disabled(&h, name), "{name} with no CAT");
+    }
+
+    let mut cat = settings();
+    cat.rig.kind = RigKind::Rigctld;
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Settings(cat)]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    assert!(!disabled(&h, "Rig"));
+    h.get_by_label("Fake It").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let split = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.rig.split),
+        _ => None,
+    });
+    assert_eq!(split, Some(Split::FakeIt));
+
+    let mut status = RigStatus {
+        connected: true,
+        dial_hz: 14_074_000,
+        split: true,
+        ..RigStatus::default()
+    };
+    h.state_mut().apply(&EngineEvent::Rig(status.clone()));
+    h.run();
+    h.get_by_label("Rig: 14.074000 MHz  S");
+    status.error = Some("rigctld: I 14074500: RPRT -11".into());
+    status.split = false;
+    h.state_mut().apply(&EngineEvent::Rig(status));
+    h.run();
+    h.get_by_label("Rig: 14.074000 MHz: rigctld: I 14074500: RPRT -11");
 }
 
 /// While tuning, the "Tune" button is lit and counts the Tune watchdog's seconds, as WSJT-X's

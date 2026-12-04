@@ -28,7 +28,7 @@ use crate::qrz::Qrz;
 use crate::rig::RigThread;
 use crate::rx::{Assembler, Spectrum, Timing};
 use crate::save::{self, Recording, Saver};
-use crate::settings::{self, RigKind, SavePeriods, Settings};
+use crate::settings::{self, RigKind, SavePeriods, Settings, Split};
 use crate::site::{self, SiteServer};
 use crate::time::{now_ms, now_s};
 use crate::wsjtx_udp;
@@ -227,6 +227,8 @@ struct TxRun {
     on: bool,
     /// Nothing goes to the transceiver: playback, or no sound output.
     simulated: bool,
+    /// The XIT with split, Hz: it holds while PTT is on.
+    xit: i64,
 }
 
 /// "Tune" under way.
@@ -237,6 +239,8 @@ struct TuneRun {
     left_s: Option<u32>,
     /// Nothing goes to the transceiver: no sound output.
     simulated: bool,
+    /// The XIT with split, Hz.
+    xit: i64,
 }
 
 struct Recent {
@@ -329,6 +333,10 @@ struct State {
     fox: Option<Fox>,
     /// The callsign in DX Call the decoder was last told.
     learned: Option<String>,
+    /// The Tx dial with split the transceiver was last told of.
+    split_sent: Option<u64>,
+    /// WSJT-X's `m_bWarnedSplit`: a Hound with no split is warned once.
+    warned_split: bool,
 }
 
 /// Where the Fox gave a Hound its report, and how many R-reports went out since (WSJT-X's
@@ -419,6 +427,17 @@ fn random_hound_hz() -> u32 {
     use std::hash::BuildHasher;
     let r = std::collections::hash_map::RandomState::new().hash_one(now_ms().to_bits());
     1000 + (r % 1999) as u32
+}
+
+/// WSJT-X's XIT with split for a Tx frequency (`MainWindow::setXIT`): the transceiver transmits
+/// this far off the dial, so that the audio goes out in 1500–1999 Hz.
+fn xit_of(tx_hz: u32) -> i64 {
+    i64::from(tx_hz / 500 * 500) - 1500
+}
+
+/// The audio frequency of a transmission at `tx_hz` with the XIT `xit`.
+fn audio_hz(tx_hz: u32, xit: i64) -> u32 {
+    (i64::from(tx_hz) - xit).max(0) as u32
 }
 
 fn mfsk_mode(mode: Mode) -> mfsk_core::Mode {
@@ -518,6 +537,8 @@ impl State {
             save_cleaned: None,
             fox: None,
             learned: None,
+            split_sent: None,
+            warned_split: false,
             settings,
         };
         state.load_cty();
@@ -554,6 +575,7 @@ impl State {
             self.events.send(EngineEvent::Notice(n));
         }
         self.ignored_changed();
+        self.warn_split();
         self.start_rig();
         self.start_udp();
         self.start_site();
@@ -874,6 +896,8 @@ impl State {
             EngineCommand::Activity => self.qso_event(Event::Operator(Command::Activity)),
             EngineCommand::Shutdown => {}
         }
+        // "Monitor" and playback start and stop the sound card, and split with it.
+        self.update_split();
     }
 
     fn change(&mut self, f: impl FnOnce(&mut Settings)) {
@@ -983,6 +1007,8 @@ impl State {
         if old.cty_file != s.cty_file || old.log_file != s.log_file {
             self.load_worked();
         }
+        self.update_split();
+        self.warn_split();
         self.events.send(EngineEvent::Settings(s));
         self.qso_status();
         self.udp_status();
@@ -1847,18 +1873,24 @@ impl State {
         }
         let id = self.next_tx_id;
         self.next_tx_id += 1;
+        // The transmission that goes on with PTT held keeps its Tx dial.
+        let xit = replaced
+            .as_ref()
+            .map_or_else(|| self.fresh_xit(), |r| r.xit);
+        let audio_hz = audio_hz(freq, xit);
         let mut simulated = true;
         #[cfg(feature = "audio")]
         if !self.simulating
             && let Some(out) = &self.output
         {
             let level = 10f32.powf(self.settings.audio.tx_level_db / 20.0);
-            let samples = encoded.synthesize(&TxAudio::new(out.rate, freq as f32).amplitude(level));
+            let samples =
+                encoded.synthesize(&TxAudio::new(out.rate, audio_hz as f32).amplitude(level));
             out.play(id, samples, audio_start);
             simulated = false;
         }
         #[cfg(not(feature = "audio"))]
-        let _ = (TxAudio::new(12_000, 0.0), audio_start);
+        let _ = (TxAudio::new(12_000, 0.0), audio_start, audio_hz);
         let on = replaced.as_ref().is_some_and(|r| r.on);
         // The PTT a transmission keyed is released at the end of the one in its place.
         if replaced.as_ref().is_some_and(|r| !r.simulated) {
@@ -1884,10 +1916,13 @@ impl State {
             end_ms,
             on,
             simulated,
+            xit,
         });
         if on {
             self.udp_status();
         }
+        // The transceiver has the Tx dial before PTT.
+        self.update_split();
         self.tick(now_ms());
     }
 
@@ -1908,6 +1943,7 @@ impl State {
                 simulated: run.simulated,
             }));
         }
+        self.update_split();
         self.udp_status();
     }
 
@@ -1947,9 +1983,6 @@ impl State {
             out.repeat(self.tone(out.rate), start);
             simulated = false;
         }
-        if !simulated && let Some(rig) = &self.rig {
-            rig.ptt(true);
-        }
         let watchdog = self.settings.tune_watchdog;
         let until = (watchdog > 0).then(|| now + f64::from(watchdog) * 1000.0);
         let left_s = seconds_left(until, now);
@@ -1957,7 +1990,13 @@ impl State {
             until,
             left_s,
             simulated,
+            xit: self.xit(),
         });
+        // The transceiver has the Tx dial before PTT.
+        self.update_split();
+        if !simulated && let Some(rig) = &self.rig {
+            rig.ptt(true);
+        }
         self.events
             .send(EngineEvent::Tuning(Some(Tuning { left_s, simulated })));
         self.udp_status();
@@ -1974,11 +2013,11 @@ impl State {
         }
     }
 
-    /// A second of Tune's tone at `rate`.
+    /// A second of Tune's tone at `rate`: at the Tx frequency, less the XIT with split.
     #[cfg(feature = "audio")]
     fn tone(&self, rate: u32) -> Vec<f32> {
         let level = 10f32.powf(self.settings.audio.tx_level_db / 20.0);
-        tone(rate, self.settings.tx_hz, level)
+        tone(rate, audio_hz(self.settings.tx_hz, self.xit()), level)
     }
 
     /// Tune ends: silence and PTT off, at once.
@@ -1994,6 +2033,7 @@ impl State {
             }
         }
         self.events.send(EngineEvent::Tuning(None));
+        self.update_split();
         self.udp_status();
     }
 
@@ -2120,21 +2160,96 @@ impl State {
     fn start_rig(&mut self) {
         self.rig = None;
         self.rig_status = RigStatus::default();
+        self.split_sent = None;
         let tx = self.inputs.clone();
         // The transceiver's frequency becomes the dial's, not the other way round: it may have
         // been tuned while the program was off.
         self.rig = RigThread::start(&self.settings.rig, move |s| {
             let _ = tx.send(Input::Rig(s));
         });
+        self.update_split();
     }
 
     fn rig_changed(&mut self, status: RigStatus) {
         let dial = status.dial_hz;
+        // WSJT-X halts the transmission when CAT fails (`handle_transceiver_failure`): a
+        // transceiver that did not take the Tx dial for split would transmit off the frequency.
+        let failed = status.error.is_some() && status.error != self.rig_status.error;
         self.rig_status = status.clone();
+        if failed && self.keyed() {
+            self.operator(Command::Stop);
+            self.halt();
+            let error = status.error.as_deref().unwrap_or_default();
+            self.notice(Level::Error, format!("{error}: transmission stopped"));
+        }
         self.events.send(EngineEvent::Rig(status));
         // Turned on the transceiver: the dial follows it.
         if dial != 0 && dial != self.settings.dial_hz {
             self.change(|s| s.dial_hz = dial);
+        }
+    }
+
+    /// Split is on: the settings ask for it, and there is CAT to do it with
+    /// (`Configuration::split_mode`).
+    fn split(&self) -> bool {
+        self.settings.rig.kind != RigKind::None && self.settings.rig.split != Split::None
+    }
+
+    /// The XIT a transmission starting now would have.
+    fn fresh_xit(&self) -> i64 {
+        if self.split() {
+            xit_of(self.settings.tx_hz)
+        } else {
+            0
+        }
+    }
+
+    /// The XIT now: a transmission's or Tune's holds while PTT is on, and a Tx frequency moved
+    /// meanwhile moves only the audio, as in WSJT-X (`on_TxFreqSpinBox_valueChanged`).
+    fn xit(&self) -> i64 {
+        match (&self.tx, &self.tune) {
+            (Some(r), _) => r.xit,
+            (_, Some(r)) => r.xit,
+            _ => self.fresh_xit(),
+        }
+    }
+
+    /// A transmission or Tune goes to the transceiver.
+    fn keyed(&self) -> bool {
+        self.tx.as_ref().is_some_and(|r| !r.simulated)
+            || self.tune.as_ref().is_some_and(|r| !r.simulated)
+    }
+
+    /// The transceiver hears of the Tx dial with split: the dial plus the XIT, while the sound
+    /// card listens or a transmission is keyed, as WSJT-X sets it (`setXIT`); none otherwise, as
+    /// WSJT-X takes the transceiver out of split when "Monitor" goes off (`sync_transceiver`).
+    fn update_split(&mut self) {
+        #[cfg(feature = "audio")]
+        let listening = matches!(self.source, Source::Live { .. });
+        #[cfg(not(feature = "audio"))]
+        let listening = false;
+        let on = self.split() && (listening || self.keyed());
+        let tx = on.then(|| self.settings.dial_hz.saturating_add_signed(self.xit()));
+        if tx != self.split_sent {
+            self.split_sent = tx;
+            if let Some(rig) = &self.rig {
+                rig.split(tx);
+            }
+        }
+    }
+
+    /// WSJT-X's warning, once, to a Hound with CAT and no split (`on_actionFT8_triggered`).
+    fn warn_split(&mut self) {
+        let r = &self.settings.rig;
+        if self.settings.hound && r.kind != RigKind::None && r.split == Split::None {
+            if !self.warned_split {
+                self.notice(
+                    Level::Warning,
+                    "Operation in FT8 DXpedition mode normally requires Split rig control (either \
+                     Rig or Fake It on the Settings | Radio tab)",
+                );
+            }
+            self.warned_split = true;
         }
     }
 
@@ -3102,6 +3217,156 @@ mod tests {
         state.tick(now_ms());
         assert!(wait_until(|| !old.exists()));
         assert!(new.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A transmission as the sound card sends it, keyed at the start of `period`.
+    fn keyed_run(period: i64, freq: u32, xit: i64) -> TxRun {
+        TxRun {
+            id: 0,
+            period,
+            text: "CQ UR3PKI KN29".into(),
+            freq,
+            ptt_at: 0.0,
+            end_ms: f64::MAX,
+            on: true,
+            simulated: false,
+            xit,
+        }
+    }
+
+    /// WSJT-X's split (`setXIT`): the audio goes out in 1500–1999 Hz and the transceiver off the
+    /// dial by the difference, which holds while PTT is on; nothing without CAT. The transceiver
+    /// has the Tx dial before PTT and leaves split when the transmission is over and the sound
+    /// card is off.
+    #[test]
+    fn split_keeps_the_audio_in_1500_to_2000_hz() {
+        assert_eq!(
+            [200, 1499, 1500, 2600, 3999].map(xit_of),
+            [-1500, -500, 0, 1000, 2000]
+        );
+        assert_eq!(
+            [200, 2600, 3999].map(|f| audio_hz(f, xit_of(f))),
+            [1700, 1600, 1999]
+        );
+        let s = Settings {
+            tx_hz: 2600,
+            rig: settings::Rig {
+                split: Split::Rig,
+                ..settings::Rig::default()
+            },
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-split", s);
+        assert_eq!(state.fresh_xit(), 0, "no CAT, no split");
+        let (port, log) = crate::rig::tests::fake_rigctld(true);
+        let rig = settings::Rig {
+            kind: RigKind::Rigctld,
+            port,
+            ..state.settings.rig.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            rig,
+            ..state.settings.clone()
+        })));
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.transmit(period, "CQ UR3PKI KN29".into());
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.freq, run.xit), (2600, 1000));
+        state.halt();
+        // Tune's XIT holds while it lasts: a new Tx frequency moves only the audio.
+        state.command(EngineCommand::Tune(true));
+        assert_eq!(state.tune.as_ref().unwrap().xit, 1000);
+        state.command(EngineCommand::TxFrequency(2100));
+        assert_eq!(audio_hz(state.settings.tx_hz, state.xit()), 1100);
+        state.command(EngineCommand::Tune(false));
+        assert_eq!(state.xit(), 500);
+        // The sound card's transmission: the transceiver hears of the Tx dial before PTT, and of
+        // no split once it is over, "Monitor" being off.
+        assert_eq!(state.split_sent, None);
+        state.tx = Some(keyed_run(period, 2100, 500));
+        state.update_split();
+        assert_eq!(state.split_sent, Some(14_074_500));
+        state.end_tx();
+        assert_eq!(state.split_sent, None);
+        drop(state);
+        // PTT off first from the halt and from Tune's Stop, which release it whatever the state.
+        let told = crate::rig::tests::commands(&log);
+        assert_eq!(
+            told,
+            [
+                "T 0",
+                "T 0",
+                "I 14074500",
+                "S 1 VFOB",
+                "T 0",
+                "S 0 VFOA",
+                "T 0",
+                "T 0"
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X halts the transmission when CAT fails (`handle_transceiver_failure`), and "Enable
+    /// Tx" with it; a failure told before does not halt the next one.
+    #[test]
+    fn a_failing_cat_halts_the_transmission() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-cat-fails", Settings::default());
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        let refused = RigStatus {
+            connected: true,
+            error: Some("rigctld: I 14074500: RPRT -11".into()),
+            ..RigStatus::default()
+        };
+        state.rig_changed(refused.clone());
+        state.command(EngineCommand::EnableTx);
+        state.tx = Some(keyed_run(period, 1500, 0));
+        state.rig_changed(refused.clone());
+        assert!(state.tx.is_some() && state.qso.tx_enabled(), "told before");
+        state.rig_changed(RigStatus {
+            connected: true,
+            ..RigStatus::default()
+        });
+        state.rig_changed(refused);
+        assert!(state.tx.is_none() && !state.qso.tx_enabled());
+        let stopped = ev_rx.try_iter().any(|e| {
+            matches!(e, EngineEvent::Notice(n)
+                if n.text == "rigctld: I 14074500: RPRT -11: transmission stopped")
+        });
+        assert!(stopped);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X warns a Hound with CAT and no split, once a session (`on_actionFT8_triggered`).
+    #[test]
+    fn a_hound_with_no_split_is_warned_once() {
+        let s = Settings {
+            rig: settings::Rig {
+                kind: RigKind::Rigctld,
+                port: 1,
+                ..settings::Rig::default()
+            },
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-hound-split", s);
+        let hound = |state: &mut State, hound: bool| {
+            let s = Settings {
+                hound,
+                ..state.settings.clone()
+            };
+            state.command(EngineCommand::Settings(Box::new(s)));
+        };
+        let warned = |rx: &mpsc::Receiver<EngineEvent>| {
+            let split =
+                |e: &EngineEvent| matches!(e, EngineEvent::Notice(n) if n.text.contains("Split"));
+            rx.try_iter().filter(split).count()
+        };
+        hound(&mut state, true);
+        assert_eq!(warned(&ev_rx), 1);
+        hound(&mut state, false);
+        hound(&mut state, true);
+        assert_eq!(warned(&ev_rx), 0, "once");
         let _ = fs::remove_dir_all(&dir);
     }
 }

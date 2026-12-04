@@ -288,7 +288,9 @@ pub struct RigStatus {
     pub connected: bool,
     pub dial_hz: u64,
     pub ptt: bool,
-    /// Why it is not connected.
+    /// The transceiver transmits with split: WSJT-X's "S" by the dial.
+    pub split: bool,
+    /// Why it is not connected, or what it refused last.
     pub error: Option<String>,
 }
 

@@ -76,6 +76,10 @@ const STRINGS = {
     save_directory: 'Save Directory', location: 'Location:',
     radio: 'Radio', rig: 'Rig:', rig_none: 'None (VOX)', cat_control: 'CAT Control',
     host: 'Host:', port: 'Port:', rig_mode_none: 'Leave as is',
+    split_operation: 'Split Operation', split_none: 'None', split_none_tip: "Don't use split (not recommended).",
+    split_rig: 'Rig', split_rig_tip: 'Use VFO A+B for split operation (works with many rigs, but requires the use of both VFOs).',
+    split_fake_it: 'Fake It',
+    split_fake_it_tip: 'Use only VFO A for split operation (the program temporarily changes the QRG of your rig during transmission).',
     advanced: 'Advanced', decoding: 'Decoding', depth: 'Fast phase:', preset: 'Background:',
     fast: 'Fast', normal: 'Normal', deep: 'Deep',
     economy: 'Economy', recommended: 'Recommended', maximum: 'Maximum',
@@ -183,6 +187,11 @@ const STRINGS = {
     save_directory: 'Каталог збереження', location: 'Розташування:',
     radio: 'Трансивер', rig: 'Трансивер:', rig_none: 'Немає (VOX)', cat_control: 'Керування CAT',
     host: 'Адреса:', port: 'Порт:', rig_mode_none: 'Не змінювати',
+    split_operation: 'Рознесення частот', split_none: 'Немає',
+    split_none_tip: 'Не використовувати рознесення (не рекомендовано).', split_rig: 'Трансивер',
+    split_rig_tip: 'Використовувати для рознесення VFO A+B (працює з багатьма трансиверами, але задіює обидва VFO).',
+    split_fake_it: 'Імітувати',
+    split_fake_it_tip: 'Використовувати для рознесення лише VFO A (програма тимчасово змінює частоту трансивера під час передачі).',
     advanced: 'Додатково', decoding: 'Декодування', depth: 'Швидка фаза:', preset: 'Фонова фаза:',
     fast: 'Швидкий', normal: 'Звичайний', deep: 'Глибокий',
     economy: 'Економний', recommended: 'Рекомендований', maximum: 'Максимальний',
@@ -737,8 +746,14 @@ function renderRig() {
   const r = view.rig;
   st.classList.remove('error');
   if (view.settings.rig.kind === 'none') st.textContent = t('rig_none_status');
-  else if (r.connected) st.textContent = t('rig_connected', (r.dial_hz / 1e6).toFixed(6)) + (r.ptt ? '  PTT' : '');
-  else {
+  else if (r.connected) {
+    // WSJT-X's "S" by the dial while the transceiver transmits with split; and what it refused last.
+    st.textContent = t('rig_connected', (r.dial_hz / 1e6).toFixed(6)) + (r.split ? '  S' : '') + (r.ptt ? '  PTT' : '');
+    if (r.error) {
+      st.textContent += ': ' + r.error;
+      st.classList.add('error');
+    }
+  } else {
     st.textContent = t('rig_off') + (r.error ? ': ' + r.error : '');
     st.classList.add('error');
   }
@@ -964,6 +979,12 @@ function setPath(obj, path, value) {
   keys.reduce((o, k) => o[k], obj)[last] = value;
 }
 
+// WSJT-X's "Split Operation", disabled with no CAT.
+function renderSplit() {
+  const cat = $('settings-form').querySelector('[data-path="rig.kind"]').value !== 'none';
+  for (const el of $('settings-form').querySelectorAll('[data-path="rig.split"]')) el.disabled = !cat;
+}
+
 // WSJT-X's group "Special operating activity": its box is the Hound, the one activity in it.
 function renderSpecialOp() {
   const on = $('special-op').checked;
@@ -982,6 +1003,7 @@ function openSettings() {
     else el.value = v ?? '';
   }
   renderSpecialOp();
+  renderSplit();
   fillDevices();
   $('settings-lang').value = lang;
   $('qrz-password').value = '';
@@ -1038,6 +1060,7 @@ function wire() {
   $('hound').addEventListener('click', () => send({ settings: { ...view.settings, hound: !view.settings.hound } }));
   $('rx-all').addEventListener('change', (e) => send({ settings: { ...view.settings, rx_all_freqs: e.target.checked } }));
   $('special-op').addEventListener('change', renderSpecialOp);
+  $('settings-form').querySelector('[data-path="rig.kind"]').addEventListener('change', renderSplit);
   // WSJT-X's menu "Save".
   $('save').addEventListener('change', (e) => {
     const save = { ...view.settings.save, periods: e.target.value };

@@ -25,7 +25,7 @@ use fts_engine::api::{
 };
 use fts_engine::settings::{
     Channel, Depth, FilterMode, IgnoreList, Preset, Priority, RigKind, RigMode, SAVE_DIR,
-    SavePeriods,
+    SavePeriods, Split,
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
@@ -1750,10 +1750,18 @@ fn rig_summary(v: &View, t: &Text) -> (String, Color32) {
     if v.rig.connected {
         let mhz = format!("{:.6}", v.rig.dial_hz as f64 / 1e6);
         let mut text = fill(t.rig_connected, &[&mhz]);
+        // WSJT-X's "S" by the dial while the transceiver transmits with split.
+        if v.rig.split {
+            text.push_str("  S");
+        }
         if v.rig.ptt {
             text.push_str("  PTT");
         }
-        (text, TEXT)
+        // What the transceiver refused last.
+        match &v.rig.error {
+            Some(e) => (format!("{text}: {e}"), ERROR),
+            None => (text, TEXT),
+        }
     } else {
         let text = match &v.rig.error {
             Some(e) => format!("{}: {e}", t.rig_off),
@@ -1956,7 +1964,8 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
-/// WSJT-X's "Radio": "Rig:" on top, then "CAT Control" and "Mode".
+/// WSJT-X's "Radio": "Rig:" on top, then "CAT Control", "Mode" and "Split Operation", which
+/// WSJT-X disables with no CAT.
 fn radio_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     loose(ui, |ui| {
         form(ui, "rig", |ui| {
@@ -1976,6 +1985,22 @@ fn radio_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
             ui.radio_value(&mut s.rig.mode, RigMode::None, t.rig_mode_none);
             ui.radio_value(&mut s.rig.mode, RigMode::Usb, "USB");
             ui.radio_value(&mut s.rig.mode, RigMode::Data, "Data/Pkt");
+        });
+    });
+    let cat = s.rig.kind != RigKind::None;
+    ui.add_enabled_ui(cat, |ui| {
+        group(ui, RichText::new(t.split_operation).strong(), |ui| {
+            ui.horizontal(|ui| {
+                let split = &mut s.rig.split;
+                let options = [
+                    (Split::None, t.split_none, t.split_none_tip),
+                    (Split::Rig, t.split_rig, t.split_rig_tip),
+                    (Split::FakeIt, t.split_fake_it, t.split_fake_it_tip),
+                ];
+                for (value, text, tip) in options {
+                    ui.radio_value(split, value, text).on_hover_text(tip);
+                }
+            });
         });
     });
 }

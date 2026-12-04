@@ -143,7 +143,7 @@ dl.form dd { margin: 0; }
 .turns input[type=number] { width: 4.5em; }
 #tab-1 :disabled, #tab-ignore :disabled, #tab-others :disabled { opacity: 0.5; cursor: default; }
 /* A box that cannot be ticked now, a Hound's, dim with its words. */
-#controls label:has(> input:disabled) { opacity: 0.5; }
+#controls label:has(> input:disabled), #settings-form label:has(> input:disabled) { opacity: 0.5; }
 #qrz .call { font-weight: 700; color: var(--accent); }
 #qrz a { color: var(--new-square); }
 

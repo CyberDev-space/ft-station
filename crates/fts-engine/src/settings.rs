@@ -291,6 +291,8 @@ pub struct Rig {
     pub poll_ms: u64,
     /// The mode the transceiver is put in.
     pub mode: RigMode,
+    /// WSJT-X's "Split Operation"; nothing without CAT.
+    pub split: Split,
 }
 
 impl Default for Rig {
@@ -301,8 +303,23 @@ impl Default for Rig {
             port: 4532,
             poll_ms: 1000,
             mode: RigMode::None,
+            split: Split::None,
         }
     }
+}
+
+/// WSJT-X's "Split Operation" (`TransceiverFactory::SplitMode`): with split, the transmission's
+/// audio stays in 1500–2000 Hz, where the transceiver's filters pass it cleanest, and the
+/// transceiver transmits off its dial by the difference (`MainWindow::setXIT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Split {
+    /// No split: the audio goes out at the Tx frequency itself.
+    None,
+    /// "Rig": the transceiver's second VFO transmits.
+    Rig,
+    /// "Fake It": the one VFO moves to the Tx dial for each transmission, and back.
+    FakeIt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
