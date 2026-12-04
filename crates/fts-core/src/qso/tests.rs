@@ -11,6 +11,7 @@ use crate::adif::Worked;
 use crate::cty::Cty;
 use crate::cty::tests::EXCERPT;
 use crate::filter::{CountryFilter, FilterMode};
+use crate::ignore::IgnoreList;
 use crate::marks::Marker;
 use crate::message::tests::over_the_air;
 
@@ -18,6 +19,8 @@ struct Station {
     machine: QsoStateMachine,
     worked: Worked,
     filter: CountryFilter,
+    /// What "Auto ignore" put on the ignore list.
+    ignored: IgnoreList,
     log: Vec<Contact>,
     halts: usize,
     /// The signal of everyone else here, dB.
@@ -32,6 +35,7 @@ impl Station {
             machine: QsoStateMachine::new(settings),
             worked: Worked::default(),
             filter: CountryFilter::default(),
+            ignored: IgnoreList::default(),
             log: Vec::new(),
             halts: 0,
             hears_at,
@@ -60,6 +64,9 @@ impl Station {
                             .add(&contact.call, contact.grid, "20m", "FT8", cty);
                     }
                     self.log.push(contact);
+                }
+                Action::Ignore(call) => {
+                    self.ignored.add(&call);
                 }
             }
         }
@@ -105,6 +112,7 @@ impl Air {
                     cty: &self.cty,
                     worked: &s.worked,
                     filter: &s.filter,
+                    ignored: &s.ignored,
                     my_call: &s.machine.settings().my_call,
                     my_grid: s.machine.settings().my_grid,
                     band: "20m",
@@ -491,8 +499,13 @@ fn nothing_goes_out_until_the_operator_allows_it() {
 
 /// The station auto-call calls when these CQs are heard.
 fn called(heard: Vec<Heard>) -> String {
+    called_by(Priority::default(), heard)
+}
+
+fn called_by(priority: Priority, heard: Vec<Heard>) -> String {
     let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
     settings.automation = Automation::AutoCall;
+    settings.priority = priority;
     let mut m = QsoStateMachine::new(settings);
     m.handle(Event::Operator(Command::EnableTx));
     m.handle(Event::Decodes { period: 0, heard });
@@ -594,6 +607,126 @@ fn auto_call_goes_by_country_square_distance_signal() {
     assert_eq!(called(vec![cq("JA1XYZ", 10, new_entity), caller]), "W1AW");
 }
 
+/// WSJT-Z's "Priority": the latest CQ decoded, the strongest, the farthest; of equals the first.
+/// Whatever the order, the filter, the ignore list and the log come first.
+#[test]
+fn auto_call_can_go_by_wsjtzs_priority() {
+    let at = |km: f64| Marks {
+        km: Some(km),
+        ..Marks::default()
+    };
+    let heard = || {
+        vec![
+            cq(
+                "K1ABC",
+                -5,
+                Marks {
+                    new_entity: true,
+                    ..at(7000.0)
+                },
+            ),
+            cq("JA1XYZ", -15, at(8500.0)),
+            cq("DL1ABC", 3, at(1500.0)),
+            cq("W1AW", -20, Marks::default()),
+        ]
+    };
+    assert_eq!(called_by(Priority::NewCountry, heard()), "K1ABC");
+    assert_eq!(called_by(Priority::LastDecoded, heard()), "W1AW");
+    assert_eq!(called_by(Priority::Strongest, heard()), "DL1ABC");
+    assert_eq!(called_by(Priority::Farthest, heard()), "JA1XYZ");
+    let even = || vec![cq("K1ABC", 0, at(900.0)), cq("W1AW", 0, at(900.0))];
+    assert_eq!(called_by(Priority::Strongest, even()), "K1ABC");
+    assert_eq!(called_by(Priority::Farthest, even()), "K1ABC");
+    for priority in [
+        Priority::LastDecoded,
+        Priority::Strongest,
+        Priority::Farthest,
+    ] {
+        let mut heard = heard();
+        for h in &mut heard[1..] {
+            h.marks.ignored = true;
+        }
+        assert_eq!(called_by(priority, heard), "K1ABC", "{priority:?}");
+    }
+}
+
+/// WSJT-Z's ignore list: the automaton neither calls an ignored station nor answers it, but a
+/// QSO under way goes on when its partner is ignored after it started.
+#[test]
+fn an_ignored_station_is_neither_called_nor_answered() {
+    let ignored = Marks {
+        ignored: true,
+        km: Some(15_000.0),
+        ..Marks::default()
+    };
+    let other = || cq("W1AW", -20, Marks::default());
+    assert_eq!(
+        called(vec![cq("K1ABC", 10, ignored.clone()), other()]),
+        "W1AW"
+    );
+    let caller = Heard {
+        message: over_the_air("UR3PKI K1ABC FN42").unwrap(),
+        snr: 0,
+        marks: ignored,
+    };
+    assert_eq!(called(vec![caller, other()]), "W1AW");
+
+    let mut air = cq_and_caller();
+    air.run(0..3, no_loss);
+    air.stations[0].ignored.add("K1ABC");
+    air.run(3..7, no_loss);
+    assert_eq!(air.said_from(0), QSO.to_vec());
+    assert_eq!(air.stations[0].log.len(), 1);
+}
+
+/// WSJT-Z's mode switching: auto-call's turn goes by in periods with nobody to call, Auto CQ's in
+/// periods after a CQ nobody answered, and then the other mode takes over at once. "MS n/N" counts
+/// down. Nothing counts while transmitting is off.
+#[test]
+fn mode_switching_takes_turns() {
+    let turns = |alternate| ModeSwitch {
+        enabled: true,
+        auto_call: 3,
+        auto_cq: 2,
+        alternate,
+    };
+    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
+    a.machine
+        .set_options(Priority::default(), turns(false), true);
+    a.operator(Command::EnableTx);
+    let mut air = Air::new(vec![a]);
+    assert_eq!(air.stations[0].machine.mode_switch(), Some((3, 3)));
+    air.run(0..2, no_loss);
+    assert_eq!(air.stations[0].machine.mode_switch(), Some((1, 3)));
+    air.run(2..12, no_loss);
+    let cq = "CQ UR3PKI KN29";
+    let cqs = [2, 4, 8, 10].map(|p| (p, "UR3PKI", cq));
+    assert_eq!(air.said_from(0), cqs);
+    let m = &air.stations[0].machine;
+    assert_eq!(m.settings().automation, Automation::AutoCall);
+    assert_eq!(m.mode_switch(), Some((3, 3)));
+
+    // "AutoCQ alternate even/odd": the second Auto CQ turn takes the odd periods.
+    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
+    a.machine
+        .set_options(Priority::default(), turns(true), true);
+    a.operator(Command::EnableTx);
+    let mut air = Air::new(vec![a]);
+    air.run(0..13, no_loss);
+    let cqs = [2, 4, 9, 11].map(|p| (p, "UR3PKI", cq));
+    assert_eq!(air.said_from(0), cqs);
+
+    // With transmitting off the turn stands; the operator's pick of a mode starts it afresh.
+    air.stations[0].operator(Command::Stop);
+    let left = air.stations[0].machine.mode_switch();
+    air.run(13..20, no_loss);
+    assert_eq!(air.stations[0].machine.mode_switch(), left);
+    air.stations[0].operator(Command::Automation(Automation::AutoCq));
+    assert_eq!(air.stations[0].machine.mode_switch(), Some((2, 2)));
+    air.stations[0].operator(Command::Automation(Automation::Manual));
+    assert_eq!(air.stations[0].machine.mode_switch(), None);
+}
+
 #[test]
 fn a_called_station_that_answers_another_is_left() {
     let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
@@ -684,6 +817,7 @@ fn a_reply_the_background_wave_finds_moves_the_qso_on() {
                 Action::Transmit { text, .. } => text,
                 Action::Log(c) => format!("log {}", c.call),
                 Action::Halt => "halt".into(),
+                Action::Ignore(call) => format!("ignore {call}"),
             })
             .collect()
     };
@@ -884,6 +1018,35 @@ fn an_auto_call_nobody_answers_stops_with_the_watchdog() {
         .collect();
     assert_eq!(calls, [1, 3, 5], "the fourth call is the watchdog's");
     assert!(air.stations[1].machine.watchdog_tripped());
+    // WSJT-Z's "Auto ignore": the station called goes on the ignore list, and the QSO ends. Back
+    // on the air, auto-call does not call it again.
+    let b = &air.stations[1];
+    assert_eq!(b.ignored.calls(), ["UR3PKI"]);
+    assert!(b.machine.partner().is_none());
+    air.stations[1].operator(Command::EnableTx);
+    air.run(12..20, no_loss);
+    assert!(
+        air.said_from(12)
+            .iter()
+            .all(|(_, call, _)| *call == "UR3PKI")
+    );
+}
+
+/// Without "Auto ignore" the watchdog leaves the QSO as it is, as WSJT-X does.
+#[test]
+fn without_auto_ignore_the_watchdog_leaves_the_qso() {
+    let mut b = Station::new("K1ABC", "FN42", Automation::AutoCall, -15);
+    let s = b.machine.settings().clone();
+    b.machine.set_options(s.priority, s.mode_switch, false);
+    b.machine.set_watchdog(6);
+    b.operator(Command::EnableTx);
+    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCq, -12);
+    a.operator(Command::EnableTx);
+    let mut air = Air::new(vec![a, b]);
+    air.run(0..12, |_, from, to| from == "K1ABC" && to == "UR3PKI");
+    let b = &air.stations[1];
+    assert!(b.machine.watchdog_tripped() && b.ignored.is_empty());
+    assert_eq!(b.machine.partner().map(|p| p.call.as_str()), Some("UR3PKI"));
 }
 
 fn heard(text: &str, snr: i32) -> Heard {

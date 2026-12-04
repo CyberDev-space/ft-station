@@ -100,6 +100,43 @@ pub struct Text {
     pub auto_cq: &'static str,
     pub auto_call: &'static str,
     pub call_info: &'static str,
+    /// WSJT-Z's tab "Ignore".
+    pub ignore_tab: &'static str,
+    pub ignored_stations: &'static str,
+    pub ignored_tip: &'static str,
+    pub auto_ignore: &'static str,
+    pub auto_ignore_tip: &'static str,
+    pub add_station: &'static str,
+    pub add_station_tip: &'static str,
+    pub add_to_perm_ignore: &'static str,
+    pub add_to_perm_ignore_tip: &'static str,
+    pub clear: &'static str,
+    pub clear_ignore_tip: &'static str,
+    /// WSJT-Z's "Ignore station" on a decode.
+    pub ignore_station: &'static str,
+    pub ignore_station_tip: &'static str,
+    /// WSJT-Z's tab "Others".
+    pub others_tab: &'static str,
+    pub mode_switching: &'static str,
+    pub mode_switching_tip: &'static str,
+    pub auto_call_turn: &'static str,
+    pub auto_cq_turn: &'static str,
+    pub alternate: &'static str,
+    pub alternate_tip: &'static str,
+    pub priority: &'static str,
+    pub priority_tip: &'static str,
+    /// The plan's order of auto-call, beside WSJT-Z's three.
+    pub new_country_first: &'static str,
+    pub last_decoded: &'static str,
+    pub strongest: &'static str,
+    pub farthest: &'static str,
+    /// WSJT-Z's "MS %1/%2" in the status bar.
+    pub mode_switch_label: &'static str,
+    /// WSJT-Z's settings group "Ignore List".
+    pub ignore_list: &'static str,
+    pub permanent_ignore: &'static str,
+    pub permanent_ignore_tip: &'static str,
+    pub reset_interval: &'static str,
     /// Tab "1".
     pub generate: &'static str,
     pub generate_tip: &'static str,
@@ -265,6 +302,46 @@ pub static EN: Text = Text {
     auto_cq: "Auto CQ",
     auto_call: "Auto Call",
     call_info: "Call info",
+    ignore_tab: "Ignore",
+    ignored_stations: "Ignored stations",
+    ignored_tip: "A callsign on this list, put there by Auto ignore or by hand, does not appear in \
+        Band Activity unless it calls you, and the automaton neither answers nor calls it. One \
+        callsign per row.",
+    auto_ignore: "Auto ignore",
+    auto_ignore_tip: "When the Tx watchdog runs out while Auto Call is calling a station, the \
+        station is added to the ignore list.",
+    add_station: "Add station",
+    add_station_tip: "Add current DX Call to the Ignored stations list.",
+    add_to_perm_ignore: "Add to permaIgnore",
+    add_to_perm_ignore_tip: "Add the current ignore list to the permanent one in the settings \
+        (merge-only, never removes).",
+    clear: "Clear",
+    clear_ignore_tip: "Clear the Ignored stations list: the permanent one is all it holds again.",
+    ignore_station: "Ignore station",
+    ignore_station_tip: "Add station to the temporary ignore list.",
+    others_tab: "Others",
+    mode_switching: "Mode switching",
+    mode_switching_tip: "Auto Call for so many periods with nobody to call, then Auto CQ for so \
+        many CQs nobody answers, and over again.",
+    auto_call_turn: "AutoCall #",
+    auto_cq_turn: "Auto CQ #",
+    alternate: "AutoCQ alternate even/odd",
+    alternate_tip: "When Mode Switching is enabled, alternate TX even/odd at the start of each \
+        AutoCQ cycle.",
+    priority: "Priority:",
+    priority_tip: "Whom Auto Call calls first. New country first: a new country, then a new \
+        square, then the farther, then the stronger. Last decoded: the station decoded last. \
+        Signal strength: the strongest. Distance: the farthest.",
+    new_country_first: "New country first",
+    last_decoded: "Last decoded",
+    strongest: "Signal strength",
+    farthest: "Distance",
+    mode_switch_label: "MS %1/%2",
+    ignore_list: "Ignore List",
+    permanent_ignore: "Permanent Ignore list:",
+    permanent_ignore_tip: "These callsigns are put on the ignore list at startup, on \"Clear\", \
+        and at once when added here.",
+    reset_interval: "List reset interval:",
     generate: "Generate Std Msgs",
     generate_tip: "Generate standard messages for minimal QSO",
     next: "Next",
@@ -424,6 +501,46 @@ pub static UK: Text = Text {
     auto_cq: "Авто CQ",
     auto_call: "Автовиклик",
     call_info: "Дані позивного",
+    ignore_tab: "Ігнорувати",
+    ignored_stations: "Ігноровані станції",
+    ignored_tip: "Позивного з цього списку, доданого вручну чи «Ігнорувати автоматично», немає в \
+        «Активності на діапазоні», хіба що він кличе вас; автомат йому не відповідає й не кличе \
+        його. Один позивний у рядку.",
+    auto_ignore: "Ігнорувати автоматично",
+    auto_ignore_tip: "Коли сторож передачі спрацює під час автовиклику, станцію, яку кликали, \
+        буде додано до списку ігнорованих.",
+    add_station: "Додати станцію",
+    add_station_tip: "Додати позивний із поля «Позивний DX» до списку ігнорованих станцій.",
+    add_to_perm_ignore: "Додати до постійного списку",
+    add_to_perm_ignore_tip: "Додати поточний список до постійного в налаштуваннях (лише додає, \
+        нічого не видаляє).",
+    clear: "Очистити",
+    clear_ignore_tip: "Очистити список ігнорованих: у ньому знову лише постійний список.",
+    ignore_station: "Ігнорувати станцію",
+    ignore_station_tip: "Додати станцію до тимчасового списку ігнорованих.",
+    others_tab: "Інше",
+    mode_switching: "Перемикання режимів",
+    mode_switching_tip: "Автовиклик стільки періодів, скільки в ньому нема кого кликати, потім \
+        Авто-CQ стільки CQ, на які ніхто не відповів, і знову.",
+    auto_call_turn: "Автовиклик №",
+    auto_cq_turn: "Авто-CQ №",
+    alternate: "Авто-CQ чергувати парні/непарні",
+    alternate_tip: "Коли перемикання режимів увімкнене, кожен цикл Авто-CQ передає в інші \
+        періоди, ніж попередній.",
+    priority: "Пріоритет:",
+    priority_tip: "Кого автовиклик кличе першим. Спершу нова країна: нова країна, далі новий \
+        квадрат, далі дальша станція, далі сильніша. Останній декодований: станцію, декодовану \
+        останньою. Сила сигналу: найсильнішу. Відстань: найдальшу.",
+    new_country_first: "Спершу нова країна",
+    last_decoded: "Останній декодований",
+    strongest: "Сила сигналу",
+    farthest: "Відстань",
+    mode_switch_label: "MS %1/%2",
+    ignore_list: "Список ігнорованих",
+    permanent_ignore: "Постійний список ігнорованих:",
+    permanent_ignore_tip: "Ці позивні потрапляють до списку ігнорованих під час запуску, після \
+        «Очистити» і одразу, щойно їх тут додано.",
+    reset_interval: "Інтервал скидання списку:",
     generate: "Стандартні повідомлення",
     generate_tip: "Створити стандартні повідомлення для мінімального QSO",
     next: "Наступне",

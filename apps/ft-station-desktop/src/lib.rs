@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! FT Station in a desktop window laid out like WSJT-X's main window:
 //! "Band Activity" on the left, "Rx Frequency" on the right, the controls under them, the tabs
-//! "1", "UaHam" and "Call info", the indicators in the status bar. The waterfall is in the window
+//! "1", "UaHam" and "Call info" and WSJT-Z's "Ignore" and "Others", the indicators in the status
+//! bar. The waterfall is in the window
 //! itself rather than in WSJT-X's separate "Wide Graph".
 //!
 //! The window is a thin client of the engine, as the web page is: it shows what [`View`] folds
@@ -23,7 +24,8 @@ use fts_engine::api::{
     QrzAnswer, Transmission, Tx, Wave,
 };
 use fts_engine::settings::{
-    Channel, Depth, FilterMode, Preset, RigKind, RigMode, SAVE_DIR, SavePeriods,
+    Channel, Depth, FilterMode, IgnoreList, Preset, Priority, RigKind, RigMode, SAVE_DIR,
+    SavePeriods,
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
@@ -89,6 +91,16 @@ enum Tab {
     Tx,
     UaHam,
     CallInfo,
+    Ignore,
+    Others,
+}
+
+/// What a click on a decode asks.
+enum Pick {
+    /// A double click: answer it.
+    Call(u64),
+    /// WSJT-Z's "Ignore station" in its menu.
+    Ignore(u64),
 }
 
 /// The last word of the status bar.
@@ -104,6 +116,8 @@ struct Draft {
     entities: String,
     /// "Save Directory"; empty is the folder in the configuration folder.
     save_dir: String,
+    /// WSJT-Z's permanent ignore list, one callsign a line.
+    permanent: String,
     password: String,
     lang: Lang,
 }
@@ -143,6 +157,10 @@ pub struct Station {
     dx_grid: Option<String>,
     report: Option<i8>,
     written: [Option<String>; 6],
+    /// WSJT-Z's ignore list as written, while it is.
+    ignored_edit: Option<String>,
+    /// "AutoCall #" and "Auto CQ #" while they are dragged or typed into.
+    turn_edit: [Option<u16>; 2],
     lookup: String,
     draft: Option<Draft>,
     /// The path in the "Open recordings" window while it is open.
@@ -192,6 +210,8 @@ impl Station {
             dx_grid: None,
             report: None,
             written: Default::default(),
+            ignored_edit: None,
+            turn_edit: [None; 2],
             lookup: String::new(),
             draft: None,
             open: None,
@@ -405,7 +425,7 @@ impl Station {
 
     fn windows(&mut self, ui: &mut egui::Ui, t: &Text) {
         let v = &self.view;
-        let mut call = None;
+        let mut pick = None;
         ui.columns(2, |cols| {
             let band = &v.band_activity;
             let rx = &v.rx_frequency;
@@ -428,10 +448,12 @@ impl Station {
                 v,
                 t,
             );
-            call = left.or(right);
+            pick = left.or(right);
         });
-        if let Some(id) = call {
-            self.outbox.push(EngineCommand::Call(id));
+        match pick {
+            Some(Pick::Call(id)) => self.outbox.push(EngineCommand::Call(id)),
+            Some(Pick::Ignore(id)) => self.outbox.push(EngineCommand::IgnoreDecode(id)),
+            None => {}
         }
     }
 
@@ -684,12 +706,16 @@ impl Station {
                 ui.selectable_value(&mut self.tab, Tab::Tx, "1");
                 ui.selectable_value(&mut self.tab, Tab::UaHam, "UaHam");
                 ui.selectable_value(&mut self.tab, Tab::CallInfo, t.call_info);
+                ui.selectable_value(&mut self.tab, Tab::Ignore, t.ignore_tab);
+                ui.selectable_value(&mut self.tab, Tab::Others, t.others_tab);
             });
             ui.separator();
             match self.tab {
                 Tab::Tx => self.tab_tx(ui, t),
                 Tab::UaHam => self.tab_uaham(ui, t),
                 Tab::CallInfo => self.tab_call_info(ui, t),
+                Tab::Ignore => self.tab_ignore(ui, t),
+                Tab::Others => self.tab_others(ui, t),
             }
             self.tabs_height = self.tabs_height.max(ui.min_rect().height());
         });
@@ -833,6 +859,117 @@ impl Station {
         }
     }
 
+    /// WSJT-Z's "Ignore" tab: the ignore list, one callsign a line, written in or added to.
+    fn tab_ignore(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let s = &self.view.settings;
+        let label = ui
+            .horizontal(|ui| {
+                let label = ui.label(t.ignored_stations);
+                let mut auto = s.ignore.auto;
+                let check = ui.checkbox(&mut auto, t.auto_ignore);
+                if check.on_hover_text(t.auto_ignore_tip).changed() {
+                    let mut s = s.clone();
+                    s.ignore.auto = auto;
+                    self.outbox.push(EngineCommand::Settings(Box::new(s)));
+                }
+                label
+            })
+            .inner;
+        ui.horizontal(|ui| {
+            let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
+            let add = ui.add_enabled(partner.is_some(), egui::Button::new(t.add_station));
+            if add.on_hover_text(t.add_station_tip).clicked() {
+                self.outbox.push(EngineCommand::IgnoreDxCall);
+            }
+            let keep = ui.button(t.add_to_perm_ignore);
+            if keep.on_hover_text(t.add_to_perm_ignore_tip).clicked() {
+                self.outbox.push(EngineCommand::KeepIgnored);
+            }
+            if ui
+                .button(t.clear)
+                .on_hover_text(t.clear_ignore_tip)
+                .clicked()
+            {
+                self.ignored_edit = None;
+                self.outbox.push(EngineCommand::ClearIgnored);
+            }
+        });
+        // As the boxes of tab "1": what is written is set when the box is left; Esc leaves the
+        // list as it was.
+        let shown = self.view.ignored.join("\n");
+        let mut text = self.ignored_edit.clone().unwrap_or_else(|| shown.clone());
+        let edit = TextEdit::multiline(&mut text)
+            .font(FontId::monospace(14.0))
+            .desired_rows(4)
+            .desired_width(180.0);
+        let field = ui.add(edit).labelled_by(label.id);
+        let field = field.on_hover_text(t.ignored_tip);
+        if field.has_focus() {
+            self.ignored_edit = Some(text);
+        } else if self.ignored_edit.take().is_some() || field.changed() {
+            let escaped = ui.input(|i| i.key_pressed(Key::Escape));
+            if !escaped && text != shown {
+                let calls = text.split_whitespace().map(String::from).collect();
+                self.outbox.push(EngineCommand::IgnoreList(calls));
+            }
+        }
+    }
+
+    /// WSJT-Z's "Others" tab: its mode switching between Auto Call and Auto CQ, and the priority
+    /// of Auto Call.
+    fn tab_others(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let mut s = self.view.settings.clone();
+        let check = ui.checkbox(&mut s.mode_switch.enabled, t.mode_switching);
+        check.on_hover_text(t.mode_switching_tip);
+        ui.add_enabled_ui(s.mode_switch.enabled, |ui| {
+            egui::Grid::new("mode-switching")
+                .num_columns(2)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    let ms = &mut s.mode_switch;
+                    let turns = [
+                        (t.auto_call_turn, &mut ms.auto_call),
+                        (t.auto_cq_turn, &mut ms.auto_cq),
+                    ];
+                    for ((name, turn), edit) in turns.into_iter().zip(&mut self.turn_edit) {
+                        let label = ui.label(name);
+                        if let Some(n) = drag_field(ui, label.id, edit, *turn, 0..=999, "") {
+                            *turn = n;
+                        }
+                        ui.end_row();
+                    }
+                });
+            let alternate = ui.checkbox(&mut s.mode_switch.alternate, t.alternate);
+            alternate.on_hover_text(t.alternate_tip);
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let label = ui.label(t.priority);
+            let options = [
+                (Priority::NewCountry, t.new_country_first),
+                (Priority::LastDecoded, t.last_decoded),
+                (Priority::Strongest, t.strongest),
+                (Priority::Farthest, t.farthest),
+            ];
+            let current = options.iter().find(|(p, _)| *p == s.priority);
+            let combo = egui::ComboBox::from_id_salt("priority")
+                .selected_text(current.map_or("", |(_, n)| n))
+                .width(170.0)
+                .show_ui(ui, |ui| {
+                    for (p, name) in options {
+                        ui.selectable_value(&mut s.priority, p, name);
+                    }
+                });
+            combo
+                .response
+                .labelled_by(label.id)
+                .on_hover_text(t.priority_tip);
+        });
+        if s != self.view.settings {
+            self.outbox.push(EngineCommand::Settings(Box::new(s)));
+        }
+    }
+
     // ------------------------------------------------------------------ the status bar
 
     /// WSJT-X's status bar: receiving or transmitting, the mode, the last message sent; then the
@@ -903,6 +1040,10 @@ impl Station {
                 };
                 indicator(ui, fill(t.watchdog_label, &[&n]), bg, colour);
             }
+            // WSJT-Z's "MS n/N" while its mode switching runs.
+            if let Some((left, turn)) = v.qso.as_ref().and_then(|q| q.mode_switch) {
+                indicator(ui, fill(t.mode_switch_label, &[&left, &turn]), None, TEXT);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 period_bar(ui, v);
                 let (text, colour) = self.said(t);
@@ -950,6 +1091,7 @@ impl Station {
         self.draft = Some(Draft {
             entities: settings.filter.entities.join(" "),
             save_dir: save_dir.unwrap_or_default(),
+            permanent: settings.ignore.permanent.calls().join("\n"),
             settings,
             password: String::new(),
             lang: self.lang(),
@@ -1000,6 +1142,7 @@ impl Station {
                         decoding_section(ui, &mut d.settings, t);
                         reporting_section(ui, &mut d.settings, t);
                         uaham_section(ui, &mut d, t);
+                        ignore_section(ui, &mut d, t);
                     });
                 });
             });
@@ -1046,6 +1189,7 @@ impl Station {
             .collect();
         let dir = d.save_dir.trim();
         s.save.dir = (!dir.is_empty()).then(|| PathBuf::from(dir));
+        s.ignore.permanent = IgnoreList::new(d.permanent.split_whitespace());
         self.outbox.push(EngineCommand::Settings(Box::new(s)));
         if !d.password.is_empty() {
             self.outbox.push(EngineCommand::QrzPassword(d.password));
@@ -1153,7 +1297,7 @@ fn mode_mark(mode: Mode) -> char {
 }
 
 /// One of the two windows: its title, WSJT-X's heading and the lines, the newest at the bottom.
-/// A double click on a decode answers it: the decode's id is what comes back.
+/// A double click on a decode answers it, and its menu ignores its sender.
 fn decode_window<'a>(
     ui: &mut egui::Ui,
     title: &str,
@@ -1161,7 +1305,7 @@ fn decode_window<'a>(
     row: impl Fn(usize) -> Row<'a>,
     v: &View,
     t: &Text,
-) -> Option<u64> {
+) -> Option<Pick> {
     ui.vertical_centered(|ui| ui.label(RichText::new(title).strong()));
     let font = FontId::monospace(13.0);
     ui.horizontal(|ui| {
@@ -1184,8 +1328,8 @@ fn decode_window<'a>(
                 .show_rows(ui, height, n, |ui, range| {
                     for i in range {
                         let starts = i > 0 && row(i - 1).period() != row(i).period();
-                        if let Some(id) = line(ui, row(i), starts, height, &font, v, t) {
-                            called = Some(id);
+                        if let Some(pick) = line(ui, row(i), starts, height, &font, v, t) {
+                            called = Some(pick);
                         }
                     }
                 });
@@ -1195,7 +1339,7 @@ fn decode_window<'a>(
 
 /// A line as WSJT-X prints it, coloured as the web page colours it: a CQ green, a message to
 /// this station red, this station's own transmission yellow; then JTDX's marks of a new country
-/// and a new square, and the distance.
+/// and a new square, and the distance. A decode's menu has WSJT-Z's "Ignore station".
 fn line(
     ui: &mut egui::Ui,
     row: Row<'_>,
@@ -1204,7 +1348,7 @@ fn line(
     font: &FontId,
     v: &View,
     t: &Text,
-) -> Option<u64> {
+) -> Option<Pick> {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let faded = matches!(row, Row::Decode(d) if d.marks.cq_elsewhere);
@@ -1310,7 +1454,17 @@ fn line(
     } else {
         response.on_hover_text(notes.join("; "))
     };
-    id.filter(|_| response.double_clicked())
+    let mut pick = id.filter(|_| response.double_clicked()).map(Pick::Call);
+    if let Some(id) = id {
+        response.context_menu(|ui| {
+            let item = ui.button(t.ignore_station);
+            if item.on_hover_text(t.ignore_station_tip).clicked() {
+                pick = Some(Pick::Ignore(id));
+                ui.close();
+            }
+        });
+    }
+    pick
 }
 
 /// The colours a program on UDP asked for a callsign in `text`.
@@ -1394,9 +1548,12 @@ fn drag_field<N: egui::emath::Numeric>(
     unit: &str,
 ) -> Option<N> {
     let mut value = edit.unwrap_or(current);
-    let drag = egui::DragValue::new(&mut value)
-        .range(range)
-        .suffix(format!(" {unit}"));
+    let drag = egui::DragValue::new(&mut value).range(range);
+    let drag = if unit.is_empty() {
+        drag
+    } else {
+        drag.suffix(format!(" {unit}"))
+    };
     let field = ui.add(drag).labelled_by(label);
     if field.dragged() || field.has_focus() {
         *edit = Some(value);
@@ -1778,6 +1935,22 @@ fn uaham_section(ui: &mut egui::Ui, d: &mut Draft, t: &Text) {
             .desired_width(190.0);
         ui.add(edit).labelled_by(label.id);
         ui.end_row();
+    });
+}
+
+/// WSJT-Z's group "Ignore List" of its settings.
+fn ignore_section(ui: &mut egui::Ui, d: &mut Draft, t: &Text) {
+    section(ui, t.ignore_list, |ui| {
+        let label = ui.label(t.permanent_ignore);
+        let edit = TextEdit::multiline(&mut d.permanent)
+            .font(FontId::monospace(14.0))
+            .desired_rows(3)
+            .desired_width(190.0);
+        let field = ui.add(edit).labelled_by(label.id);
+        field.on_hover_text(t.permanent_ignore_tip);
+        ui.end_row();
+        let reset = (t.reset_interval, t.minutes, 999);
+        watchdog_row(ui, &mut d.settings.ignore.reset_minutes, reset, t);
     });
 }
 

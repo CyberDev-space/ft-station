@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use fts_core::adif::{self, Qso, UtcTime, Worked};
 use fts_core::cty::Cty;
 use fts_core::filter::CountryFilter;
+use fts_core::ignore::IgnoreList;
 use fts_core::marks::Marker;
 use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, same_station};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
@@ -310,6 +311,11 @@ struct State {
     recent: VecDeque<Recent>,
     next_decode_id: u64,
     hidden: u64,
+    /// WSJT-Z's ignore list: the permanent one of the settings, and what the session added.
+    ignored: IgnoreList,
+    /// When the ignore list was last the permanent one again: WSJT-Z's "List reset interval"
+    /// counts from then.
+    ignored_since: f64,
     last_qso: Option<QsoStatus>,
     last_listening: Listening,
     /// WSJT-X's "Save": the period that waits for a decode to be written.
@@ -324,6 +330,9 @@ fn qso_settings(s: &Settings) -> qso::Settings {
     q.rr73 = s.rr73;
     q.limits = s.limits;
     q.watchdog = watchdog_periods(s);
+    q.priority = s.priority;
+    q.mode_switch = s.mode_switch;
+    q.auto_ignore = s.ignore.auto;
     q
 }
 
@@ -457,6 +466,8 @@ impl State {
             recent: VecDeque::new(),
             next_decode_id: 0,
             hidden: 0,
+            ignored: settings.ignore.permanent.clone(),
+            ignored_since: now_ms(),
             last_qso: None,
             last_listening: Listening::Off,
             saver: Saver::default(),
@@ -496,6 +507,7 @@ impl State {
         for n in std::mem::take(&mut self.notices) {
             self.events.send(EngineEvent::Notice(n));
         }
+        self.ignored_changed();
         self.start_rig();
         self.start_udp();
         self.start_site();
@@ -610,6 +622,10 @@ impl State {
             self.next_heartbeat = now + wsjtx_udp::PULSE_SECONDS as f64 * 1000.0;
         }
         self.remove_old_saves(now);
+        let reset = self.settings.ignore.reset_minutes;
+        if reset > 0 && now - self.ignored_since >= f64::from(reset) * 60_000.0 {
+            self.clear_ignored(now);
+        }
         let mut started = None;
         let mut ended = false;
         if let Some(run) = &mut self.tx {
@@ -774,6 +790,40 @@ impl State {
                     .send(EngineEvent::Site(self.site_status.clone()));
             }
             EngineCommand::Lookup(call) => self.qrz.lookup(&call),
+            EngineCommand::IgnoreDxCall => {
+                if let Some(call) = self.qso.partner().map(|p| p.call.clone()) {
+                    self.ignore(&call);
+                }
+            }
+            EngineCommand::IgnoreDecode(id) => {
+                let sender = self
+                    .recent
+                    .iter()
+                    .find(|r| r.event.id == id)
+                    .and_then(|r| r.heard.as_ref())
+                    .map(|h| h.message.from().to_string());
+                if let Some(call) = sender {
+                    self.ignore(&call);
+                }
+            }
+            EngineCommand::IgnoreList(calls) => {
+                let mine = self.settings.call();
+                let list = IgnoreList::new(calls.iter().filter(|c| !same_station(c, &mine)));
+                if list != self.ignored {
+                    self.ignored = list;
+                    self.ignored_changed();
+                }
+            }
+            EngineCommand::ClearIgnored => self.clear_ignored(now_ms()),
+            EngineCommand::KeepIgnored => {
+                let mut s = self.settings.clone();
+                if s.ignore.permanent.merge(&self.ignored) {
+                    self.apply_settings(s);
+                }
+                // WSJT-Z's words for it.
+                let said = "Added current ignore list to permanent ignore list";
+                self.notice(Level::Info, said);
+            }
             // Not as the operator's other words: it starts no transmission late in the period.
             EngineCommand::Activity => self.qso_event(Event::Operator(Command::Activity)),
             EngineCommand::Shutdown => {}
@@ -812,6 +862,22 @@ impl State {
         }
         if old.mode == s.mode && !station && old.tx_watchdog != s.tx_watchdog {
             self.qso.set_watchdog(watchdog_periods(&s));
+        }
+        let options = |s: &Settings| (s.priority, s.mode_switch, s.ignore.auto);
+        if old.mode == s.mode && !station && options(&old) != options(&s) {
+            self.qso
+                .set_options(s.priority, s.mode_switch, s.ignore.auto);
+        }
+        // A station made permanent is ignored at once; WSJT-Z takes the permanent list only when
+        // it starts and on "Clear".
+        let made_permanent = s
+            .ignore
+            .permanent
+            .calls()
+            .iter()
+            .filter(|c| !old.ignore.permanent.contains(c));
+        if self.ignored.merge(&IgnoreList::new(made_permanent)) {
+            self.ignored_changed();
         }
         if old.mode == s.mode && old.decoding != s.decoding {
             self.reconfigure();
@@ -1278,6 +1344,7 @@ impl State {
             cty: &self.cty,
             worked: &self.worked,
             filter: &self.filter,
+            ignored: &self.ignored,
             my_call: &my_call,
             my_grid: s.grid(),
             band,
@@ -1437,7 +1504,20 @@ impl State {
     fn qso_event(&mut self, event: Event) {
         let actions = self.qso.handle(event);
         self.apply(actions);
+        self.follow_automation();
         self.qso_status();
+    }
+
+    /// WSJT-Z's mode switching turned auto-call into Auto CQ, or back: the settings follow, and
+    /// the interfaces see it there.
+    fn follow_automation(&mut self) {
+        let automation = self.qso.settings().automation;
+        if automation != self.settings.automation {
+            self.settings.automation = automation;
+            self.save();
+            self.events
+                .send(EngineEvent::Settings(self.settings.clone()));
+        }
     }
 
     fn slot(&mut self, period: i64) {
@@ -1549,8 +1629,39 @@ impl State {
                 Action::Transmit { period, text } => self.transmit(period as i64, text),
                 Action::Halt => self.halt(),
                 Action::Log(contact) => self.log(contact),
+                Action::Ignore(call) => {
+                    self.notice(
+                        Level::Info,
+                        format!(
+                            "Auto ignore: {call} goes on the ignore list, the Tx watchdog ran out \
+                             while auto-call called it"
+                        ),
+                    );
+                    self.ignore(&call);
+                }
             }
         }
+    }
+
+    /// WSJT-Z's ignore list takes a station, unless it is there already or it is this one.
+    fn ignore(&mut self, call: &str) {
+        if !same_station(call, &self.settings.call()) && self.ignored.add(call) {
+            self.ignored_changed();
+        }
+    }
+
+    /// WSJT-Z's "Clear": the ignore list is the permanent one again.
+    fn clear_ignored(&mut self, now: f64) {
+        self.ignored_since = now;
+        if self.ignored != self.settings.ignore.permanent {
+            self.ignored = self.settings.ignore.permanent.clone();
+            self.ignored_changed();
+        }
+    }
+
+    fn ignored_changed(&self) {
+        let calls = self.ignored.calls().to_vec();
+        self.events.send(EngineEvent::Ignored(calls));
     }
 
     fn transmit(&mut self, period: i64, text: String) {
@@ -1775,6 +1886,7 @@ impl State {
             pounce: q.pounce(),
             watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),
             watchdog_tripped: q.watchdog_tripped(),
+            mode_switch: q.mode_switch(),
         };
         // The station worked is looked up on QRZ.com as soon as it is the partner, as the fork
         // does for whatever lands in the DX Call box (`MainWindow::uahamLookupDxCall`).
@@ -2104,6 +2216,7 @@ mod tests {
     use super::*;
     use crate::tests::temp_dir;
     use fts_core::grid::Grid;
+    use fts_core::qso::ModeSwitch;
 
     #[test]
     fn the_tune_tone_repeats_without_a_seam() {
@@ -2470,6 +2583,133 @@ mod tests {
             (run.period, run.text.as_str()),
             (period + 1, "K1ABC UR3PKI KN29")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-Z's ignore list: the permanent one to start with; a station put on it from a decode,
+    /// from DX Call, as written, or by "Auto ignore" with a notice; "Add to permaIgnore", "Clear"
+    /// and the reset interval. Never this station itself.
+    #[test]
+    fn the_ignore_list_works_as_wsjtzs() {
+        let mut s = Settings {
+            automation: Automation::AutoCall,
+            tx_watchdog: 1,
+            ..Settings::default()
+        };
+        s.ignore.permanent = IgnoreList::new(["W1AW"]);
+        let (mut state, ev_rx, dir) = ur3pki("engine-ignore", s);
+        let told = |rx: &mpsc::Receiver<EngineEvent>| {
+            let mut decodes = Vec::new();
+            let mut lists = Vec::new();
+            let mut notices = Vec::new();
+            for e in rx.try_iter() {
+                match e {
+                    EngineEvent::Decode(d) => decodes.push(d),
+                    EngineEvent::Ignored(calls) => lists.push(calls),
+                    EngineEvent::Notice(n) => notices.push(n.text),
+                    _ => {}
+                }
+            }
+            (decodes, lists, notices)
+        };
+        state.command(EngineCommand::EnableTx);
+        let period = state.timing.period_at(now_ms() as i64);
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![
+                decode("UR3PKI W1AW FN31", 900.0, 5.0),
+                decode("CQ W1AW FN31", 1200.0, 5.0),
+                decode("CQ K1ABC FN42", 1500.0, -8.0),
+            ],
+        });
+        let (decodes, ..) = told(&ev_rx);
+        let ignored = decodes.iter().map(|d| d.marks.ignored);
+        assert_eq!(ignored.collect::<Vec<_>>(), [true, true, false]);
+        let partner = state.qso.partner().map(|p| p.call.clone());
+        assert_eq!(partner.as_deref(), Some("K1ABC"), "W1AW is ignored");
+
+        // The watchdog runs out on auto-call: "Auto ignore".
+        for p in period + 2..=period + 5 {
+            state.slot(p);
+        }
+        let (_, lists, notices) = told(&ev_rx);
+        assert_eq!(lists, [["W1AW", "K1ABC"]]);
+        assert!(
+            notices.iter().any(|n| n.starts_with("Auto ignore: K1ABC")),
+            "{notices:?}"
+        );
+        assert!(state.qso.partner().is_none());
+
+        let id = decodes[1].id;
+        state.command(EngineCommand::IgnoreDxCall);
+        assert_eq!(state.ignored.calls(), ["W1AW", "K1ABC"], "no DX Call");
+        state.command(EngineCommand::DxCall("dl1abc".into()));
+        state.command(EngineCommand::IgnoreDxCall);
+        state.command(EngineCommand::IgnoreDecode(id));
+        assert_eq!(state.ignored.calls(), ["W1AW", "K1ABC", "DL1ABC"]);
+        state.command(EngineCommand::KeepIgnored);
+        let kept = settings::load(&dir).settings.ignore.permanent;
+        assert_eq!(kept.calls(), ["W1AW", "K1ABC", "DL1ABC"]);
+        let written = ["ja1xyz", "UR3PKI", "nonsense!", "W1AW"].map(String::from);
+        state.command(EngineCommand::IgnoreList(written.to_vec()));
+        assert_eq!(state.ignored.calls(), ["JA1XYZ", "W1AW"]);
+        state.command(EngineCommand::ClearIgnored);
+        assert_eq!(state.ignored.calls(), ["W1AW", "K1ABC", "DL1ABC"]);
+
+        // The reset interval counts from "Clear".
+        let mut s = state.settings.clone();
+        s.ignore.reset_minutes = 2;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        state.command(EngineCommand::DxCall("JA1XYZ".into()));
+        state.command(EngineCommand::IgnoreDxCall);
+        let since = state.ignored_since;
+        state.tick(since + 119_000.0);
+        assert_eq!(state.ignored.calls().len(), 4);
+        state.tick(since + 120_000.0);
+        assert_eq!(state.ignored.calls(), ["W1AW", "K1ABC", "DL1ABC"]);
+        // A station made permanent in the settings is ignored at once.
+        let mut s = state.settings.clone();
+        s.ignore.permanent = IgnoreList::new(["W1AW", "K1ABC", "DL1ABC", "VK2ABC"]);
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert!(state.ignored.contains("VK2ABC"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-Z's mode switching turns auto-call into Auto CQ by itself: the settings follow, and
+    /// the QSO status says "MS n/N".
+    #[test]
+    fn mode_switching_shows_in_the_settings_and_the_status() {
+        let mut s = Settings {
+            automation: Automation::AutoCall,
+            ..Settings::default()
+        };
+        s.mode_switch = ModeSwitch {
+            enabled: true,
+            auto_call: 1,
+            auto_cq: 3,
+            alternate: false,
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-mode-switch", s);
+        state.command(EngineCommand::EnableTx);
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.slot(period);
+        assert_eq!(
+            state.tx.as_ref().map(|r| r.text.as_str()),
+            Some("CQ UR3PKI KN29")
+        );
+        let (mut automation, mut ms) = (None, None);
+        for e in ev_rx.try_iter() {
+            match e {
+                EngineEvent::Settings(s) => automation = Some(s.automation),
+                EngineEvent::Qso(q) => ms = Some(q.mode_switch),
+                _ => {}
+            }
+        }
+        assert_eq!(automation, Some(Automation::AutoCq));
+        assert_eq!(ms, Some(Some((3, 3))));
+        let saved = settings::load(&dir).settings.automation;
+        assert_eq!(saved, Automation::AutoCq);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -80,6 +80,8 @@
         <button class="tab" data-tab="tab-1">1</button>
         <button class="tab" data-tab="tab-uaham">UaHam</button>
         <button class="tab" data-tab="tab-callinfo" data-i18n="call_info">Call info</button>
+        <button class="tab" data-tab="tab-ignore" data-i18n="ignore_tab">Ignore</button>
+        <button class="tab" data-tab="tab-others" data-i18n="others_tab">Others</button>
       </nav>
       <div class="tab-page" id="tab-1">
         <div id="tx-grid">
@@ -104,6 +106,33 @@
         </form>
         <div id="qrz"></div>
       </div>
+      <div class="tab-page" id="tab-ignore" hidden>
+        <div class="row">
+          <label for="ignored" data-i18n="ignored_stations">Ignored stations</label>
+          <label data-i18n-title="auto_ignore_tip"><input type="checkbox" id="auto-ignore"> <span data-i18n="auto_ignore">Auto ignore</span></label>
+        </div>
+        <div class="row">
+          <button id="add-ignore" data-i18n="add_station" data-i18n-title="add_station_tip">Add station</button>
+          <button id="keep-ignored" data-i18n="add_to_perm_ignore" data-i18n-title="add_to_perm_ignore_tip">Add to permaIgnore</button>
+          <button id="clear-ignored" data-i18n="clear" data-i18n-title="clear_ignore_tip">Clear</button>
+        </div>
+        <textarea id="ignored" rows="4" cols="14" spellcheck="false" autocomplete="off" data-i18n-title="ignored_tip"></textarea>
+      </div>
+      <div class="tab-page" id="tab-others" hidden>
+        <label data-i18n-title="mode_switching_tip"><input type="checkbox" id="ms-enabled"> <span data-i18n="mode_switching">Mode switching</span></label>
+        <div class="turns">
+          <label><span data-i18n="auto_call_turn">AutoCall #</span> <input type="number" id="ms-auto-call" min="0" max="999" step="1"></label>
+          <label><span data-i18n="auto_cq_turn">Auto CQ #</span> <input type="number" id="ms-auto-cq" min="0" max="999" step="1"></label>
+          <label data-i18n-title="alternate_tip"><input type="checkbox" id="ms-alternate"> <span data-i18n="alternate">AutoCQ alternate even/odd</span></label>
+        </div>
+        <label data-i18n-title="priority_tip"><span data-i18n="priority">Priority:</span>
+          <select id="priority">
+            <option value="new_country" data-i18n="new_country_first">New country first</option>
+            <option value="last_decoded" data-i18n="last_decoded">Last decoded</option>
+            <option value="strongest" data-i18n="strongest">Signal strength</option>
+            <option value="farthest" data-i18n="farthest">Distance</option>
+          </select></label>
+      </div>
     </div>
   </div>
 </section>
@@ -116,8 +145,14 @@
   <span id="st-filter" class="indicator" hidden></span>
   <span id="st-site" class="indicator" hidden></span>
   <span id="st-wd" class="indicator" hidden></span>
+  <span id="st-ms" class="indicator" hidden></span>
   <span id="st-notice" class="notice"></span>
 </footer>
+
+<!-- WSJT-Z's menu of a decode. -->
+<div id="line-menu" class="menu" role="menu" hidden>
+  <button id="ignore-station" role="menuitem" data-i18n="ignore_station" data-i18n-title="ignore_station_tip">Ignore station</button>
+</div>
 
 <dialog id="open-dialog">
   <form id="open-form">
@@ -216,6 +251,11 @@
         <label><span data-i18n="entities">Countries (prefixes):</span> <input data-path="filter.entities" name="filter.entities" data-kind="list" size="30" spellcheck="false"></label>
         <label><span data-i18n="qrz_user">QRZ.com user:</span> <input data-path="qrz_user" name="qrz_user" size="15" spellcheck="false" autocomplete="off"></label>
         <label><span data-i18n="password">Password:</span> <input type="password" id="qrz-password" name="qrz_password" size="15" autocomplete="new-password"></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="ignore_list">Ignore List</legend>
+        <label data-i18n-title="permanent_ignore_tip"><span data-i18n="permanent_ignore">Permanent Ignore list:</span> <textarea data-path="ignore.permanent" name="ignore.permanent" data-kind="list" rows="3" spellcheck="false"></textarea></label>
+        <label><span data-i18n="reset_interval">List reset interval, minutes:</span> <input type="number" data-path="ignore.reset_minutes" name="ignore.reset_minutes" data-kind="number" min="0" max="999"> <span class="hint" data-i18n="watchdog_off">0 is off</span></label>
       </fieldset>
     </div>
     <p class="hint" id="config-dir"></p>

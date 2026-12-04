@@ -29,6 +29,28 @@ const STRINGS = {
     pounce_tip: 'If this option is selected and a callsign is entered in the DX Call text box, the station is called as soon as it is heard calling CQ or 73. Enable Tx must be on: nothing goes out until then.',
     hold_tx: 'Hold Tx Freq', tx_first: 'Tx even/1st',
     call_info: 'Call info',
+    ignore_tab: 'Ignore', ignored_stations: 'Ignored stations',
+    ignored_tip: 'A callsign on this list, put there by Auto ignore or by hand, does not appear in Band Activity unless it calls you, and the automaton neither answers nor calls it. One callsign per row.',
+    auto_ignore: 'Auto ignore',
+    auto_ignore_tip: 'When the Tx watchdog runs out while Auto Call is calling a station, the station is added to the ignore list.',
+    add_station: 'Add station', add_station_tip: 'Add current DX Call to the Ignored stations list.',
+    add_to_perm_ignore: 'Add to permaIgnore',
+    add_to_perm_ignore_tip: 'Add the current ignore list to the permanent one in the settings (merge-only, never removes).',
+    clear: 'Clear', clear_ignore_tip: 'Clear the Ignored stations list: the permanent one is all it holds again.',
+    ignore_station: 'Ignore station', ignore_station_tip: 'Add station to the temporary ignore list.',
+    others_tab: 'Others', mode_switching: 'Mode switching',
+    mode_switching_tip: 'Auto Call for so many periods with nobody to call, then Auto CQ for so many CQs nobody answers, and over again.',
+    auto_call_turn: 'AutoCall #', auto_cq_turn: 'Auto CQ #',
+    alternate: 'AutoCQ alternate even/odd',
+    alternate_tip: 'When Mode Switching is enabled, alternate TX even/odd at the start of each AutoCQ cycle.',
+    priority: 'Priority:',
+    priority_tip: 'Whom Auto Call calls first. New country first: a new country, then a new square, then the farther, then the stronger. Last decoded: the station decoded last. Signal strength: the strongest. Distance: the farthest.',
+    new_country_first: 'New country first', last_decoded: 'Last decoded',
+    strongest: 'Signal strength', farthest: 'Distance',
+    mode_switch_label: 'MS %1/%2',
+    ignore_list: 'Ignore List', permanent_ignore: 'Permanent Ignore list:',
+    permanent_ignore_tip: 'These callsigns are put on the ignore list at startup, on “Clear”, and at once when added here.',
+    reset_interval: 'List reset interval, minutes:',
     generate: 'Generate Std Msgs', generate_tip: 'Generate standard messages for minimal QSO',
     next: 'Next', next_tip: 'Queue up the next Tx message', next_tx: 'Next %1',
     send_next_tip: 'Send this message in next Tx interval',
@@ -99,6 +121,28 @@ const STRINGS = {
     pounce_tip: 'Якщо позначено й у полі «Позивний DX» є позивний, станцію почнуть кликати, щойно почують її CQ чи 73. Передачу має бути дозволено: доти нічого не йде в ефір.',
     hold_tx: 'Утримувати частоту передачі', tx_first: 'Передача в парні/1-ші',
     call_info: 'Дані позивного',
+    ignore_tab: 'Ігнорувати', ignored_stations: 'Ігноровані станції',
+    ignored_tip: 'Позивного з цього списку, доданого вручну чи «Ігнорувати автоматично», немає в «Активності на діапазоні», хіба що він кличе вас; автомат йому не відповідає й не кличе його. Один позивний у рядку.',
+    auto_ignore: 'Ігнорувати автоматично',
+    auto_ignore_tip: 'Коли сторож передачі спрацює під час автовиклику, станцію, яку кликали, буде додано до списку ігнорованих.',
+    add_station: 'Додати станцію', add_station_tip: 'Додати позивний із поля «Позивний DX» до списку ігнорованих станцій.',
+    add_to_perm_ignore: 'Додати до постійного списку',
+    add_to_perm_ignore_tip: 'Додати поточний список до постійного в налаштуваннях (лише додає, нічого не видаляє).',
+    clear: 'Очистити', clear_ignore_tip: 'Очистити список ігнорованих: у ньому знову лише постійний список.',
+    ignore_station: 'Ігнорувати станцію', ignore_station_tip: 'Додати станцію до тимчасового списку ігнорованих.',
+    others_tab: 'Інше', mode_switching: 'Перемикання режимів',
+    mode_switching_tip: 'Автовиклик стільки періодів, скільки в ньому нема кого кликати, потім Авто-CQ стільки CQ, на які ніхто не відповів, і знову.',
+    auto_call_turn: 'Автовиклик №', auto_cq_turn: 'Авто-CQ №',
+    alternate: 'Авто-CQ чергувати парні/непарні',
+    alternate_tip: 'Коли перемикання режимів увімкнене, кожен цикл Авто-CQ передає в інші періоди, ніж попередній.',
+    priority: 'Пріоритет:',
+    priority_tip: 'Кого автовиклик кличе першим. Спершу нова країна: нова країна, далі новий квадрат, далі дальша станція, далі сильніша. Останній декодований: станцію, декодовану останньою. Сила сигналу: найсильнішу. Відстань: найдальшу.',
+    new_country_first: 'Спершу нова країна', last_decoded: 'Останній декодований',
+    strongest: 'Сила сигналу', farthest: 'Відстань',
+    mode_switch_label: 'MS %1/%2',
+    ignore_list: 'Список ігнорованих', permanent_ignore: 'Постійний список ігнорованих:',
+    permanent_ignore_tip: 'Ці позивні потрапляють до списку ігнорованих під час запуску, після «Очистити» і одразу, щойно їх тут додано.',
+    reset_interval: 'Інтервал скидання списку, хвилин:',
     generate: 'Стандартні повідомлення', generate_tip: 'Створити стандартні повідомлення для мінімального QSO',
     next: 'Наступне', next_tip: 'Поставити в чергу наступне повідомлення', next_tx: 'Наступне %1',
     send_next_tip: 'Надіслати це повідомлення в наступному інтервалі передачі',
@@ -234,9 +278,12 @@ function event(msg) {
     case 'listening': view.listening = data; renderListening(); break;
     case 'period': view.period = data; break;
     case 'decode':
-      view.band_activity.push(data);
-      trim(view.band_activity, BAND_ACTIVITY_LINES);
-      append($('band-activity'), decodeLine(data), BAND_ACTIVITY_LINES);
+      // WSJT-Z leaves an ignored station out of Band Activity unless it calls me.
+      if (!data.marks.ignored || data.to_me) {
+        view.band_activity.push(data);
+        trim(view.band_activity, BAND_ACTIVITY_LINES);
+        append($('band-activity'), decodeLine(data), BAND_ACTIVITY_LINES);
+      }
       if (data.rx_window) {
         view.rx_frequency.push({ decode: data });
         trim(view.rx_frequency, RX_FREQUENCY_LINES);
@@ -263,6 +310,7 @@ function event(msg) {
       say(t(data.simulated ? 'logged_simulated' : 'logged', data.call), 'info');
       break;
     case 'hidden': view.hidden = data; renderUaham(); break;
+    case 'ignored': view.ignored = data; renderIgnored(); break;
     case 'site': view.site = data; renderUaham(); break;
     case 'qrz': view.qrz = data; renderQrz(); break;
     case 'highlight':
@@ -346,8 +394,29 @@ function decodeLine(d) {
   if (notes.length) el.title = notes.join('; ');
 
   el.addEventListener('dblclick', () => send({ call: d.id }));
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    openMenu(e.clientX, e.clientY, d.id);
+  });
   colour(el);
   return el;
+}
+
+// WSJT-Z's menu of a decode: "Ignore station".
+let menuFor = null;
+function openMenu(x, y, id) {
+  const menu = $('line-menu');
+  menuFor = id;
+  menu.hidden = false;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.min(x, window.innerWidth - w - 4) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - h - 4) + 'px';
+  $('ignore-station').focus();
+}
+
+function closeMenu() {
+  $('line-menu').hidden = true;
+  menuFor = null;
 }
 
 function txLine(tx) {
@@ -518,6 +587,7 @@ function renderAll() {
   renderTx();
   renderUaham();
   renderQrz();
+  renderIgnored();
   fillDevices();
   if (!view.settings.my_call) say(t('set_call'), 'warning');
   else if (view.notices.length) {
@@ -552,6 +622,7 @@ function renderSettings() {
   $('save').value = s.save.periods;
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
+  renderOthers();
   setupWaterfall();
   renderMode();
   renderUaham();
@@ -649,10 +720,20 @@ function renderWatchdog() {
   st.classList.toggle('alarm', q.watchdog_tripped);
 }
 
+// WSJT-Z's "MS n/N" while its mode switching runs.
+function renderModeSwitch() {
+  const st = $('st-ms');
+  const ms = view.qso ? view.qso.mode_switch : null;
+  st.hidden = !ms;
+  if (ms) st.textContent = t('mode_switch_label', ms[0], ms[1]);
+}
+
 function renderQso() {
   const q = view.qso;
   if (!q) return;
   renderWatchdog();
+  renderModeSwitch();
+  $('add-ignore').disabled = !q.partner;
   renderTx();
   $('enable-tx').classList.toggle('on', q.tx_enabled);
   $('tx-first').checked = q.tx_first;
@@ -711,6 +792,39 @@ function entry(input, current, set) {
       input.blur();
     }
   });
+}
+
+// WSJT-Z's tab "Ignore": the list, one callsign a line, as the engine keeps it.
+function renderIgnored() {
+  setIfIdle($('ignored'), (view.ignored || []).join('\n'));
+}
+
+// WSJT-Z's tab "Others": mode switching and the priority of Auto Call.
+function renderOthers() {
+  const s = view.settings;
+  const ms = s.mode_switch;
+  $('auto-ignore').checked = s.ignore.auto;
+  $('ms-enabled').checked = ms.enabled;
+  setIfIdle($('ms-auto-call'), ms.auto_call);
+  setIfIdle($('ms-auto-cq'), ms.auto_cq);
+  $('ms-alternate').checked = ms.alternate;
+  for (const id of ['ms-auto-call', 'ms-auto-cq', 'ms-alternate']) $(id).disabled = !ms.enabled;
+  $('priority').value = s.priority;
+}
+
+function sendOthers() {
+  const s = view.settings;
+  const turn = (id, was) => {
+    const n = Math.round(Number($(id).value));
+    return Number.isFinite(n) ? Math.max(0, Math.min(999, n)) : was;
+  };
+  const mode_switch = {
+    enabled: $('ms-enabled').checked,
+    auto_call: turn('ms-auto-call', s.mode_switch.auto_call),
+    auto_cq: turn('ms-auto-cq', s.mode_switch.auto_cq),
+    alternate: $('ms-alternate').checked,
+  };
+  send({ settings: { ...s, mode_switch, priority: $('priority').value } });
 }
 
 function renderUaham() {
@@ -795,7 +909,7 @@ function openSettings() {
   for (const el of $('settings-form').querySelectorAll('[data-path]')) {
     const v = getPath(s, el.dataset.path);
     if (el.type === 'checkbox') el.checked = !!v;
-    else if (el.dataset.kind === 'list') el.value = (v || []).join(' ');
+    else if (el.dataset.kind === 'list') el.value = (v || []).join(el.tagName === 'TEXTAREA' ? '\n' : ' ');
     else el.value = v ?? '';
   }
   fillDevices();
@@ -890,6 +1004,40 @@ function wire() {
     if (Number.isFinite(db)) send({ report: Math.max(-50, Math.min(49, db)) });
   });
   $('reset-counters').addEventListener('click', () => send('reset_counters'));
+  // WSJT-Z's tab "Ignore".
+  $('auto-ignore').addEventListener('change', (e) => {
+    const ignore = { ...view.settings.ignore, auto: e.target.checked };
+    send({ settings: { ...view.settings, ignore } });
+  });
+  $('add-ignore').addEventListener('click', () => send('ignore_dx_call'));
+  $('keep-ignored').addEventListener('click', () => send('keep_ignored'));
+  $('clear-ignored').addEventListener('click', () => send('clear_ignored'));
+  // The list as written is set when the box is left; Esc leaves it as it was.
+  const ignored = $('ignored');
+  ignored.addEventListener('change', () => {
+    const calls = ignored.value.split(/[\s,;]+/).filter(Boolean);
+    if (calls.join('\n') !== (view.ignored || []).join('\n')) send({ ignore_list: calls });
+  });
+  ignored.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      ignored.value = (view.ignored || []).join('\n');
+      ignored.blur();
+    }
+  });
+  // WSJT-Z's tab "Others".
+  for (const id of ['ms-enabled', 'ms-auto-call', 'ms-auto-cq', 'ms-alternate', 'priority']) {
+    $(id).addEventListener('change', sendOthers);
+  }
+  // The menu of a decode.
+  $('ignore-station').addEventListener('click', () => {
+    if (menuFor != null) send({ ignore_decode: menuFor });
+    closeMenu();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!$('line-menu').contains(e.target)) closeMenu();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+  for (const box of [$('band-activity'), $('rx-frequency')]) box.addEventListener('scroll', closeMenu);
   $('lookup-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const call = $('lookup-call').value.trim().toUpperCase();

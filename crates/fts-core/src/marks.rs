@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What the log, `cty.dat` and the country filter say about the station that sent a message.
+//! What the log, `cty.dat`, the country filter and the ignore list say about the station that sent
+//! a message.
 //!
 //! The same marks colour a decode on the screen (a new country, a new square, worked before: the
 //! marks JTDX shows) and weigh in the automaton's choice of whom to answer and whom to call.
@@ -9,6 +10,7 @@ use crate::adif::Worked;
 use crate::cty::{Continent, Cty};
 use crate::filter::CountryFilter;
 use crate::grid::{Grid, path};
+use crate::ignore::IgnoreList;
 use crate::message::{Exchange, Message};
 
 /// The marks of one decode.
@@ -26,6 +28,9 @@ pub struct Marks {
     pub km: Option<f64>,
     /// The country filter hides the sender.
     pub hidden: bool,
+    /// The sender is on the ignore list (WSJT-Z's "Ignored stations"): Band Activity shows it only
+    /// when it calls me, and the automaton starts nothing with it.
+    pub ignored: bool,
     /// A CQ meant for others: `CQ DX` from my own continent, a CQ to another continent, a CQ
     /// asking to be answered on another frequency (`CQ 290`).
     pub cq_elsewhere: bool,
@@ -37,6 +42,7 @@ pub struct Marker<'a> {
     pub cty: &'a Cty,
     pub worked: &'a Worked,
     pub filter: &'a CountryFilter,
+    pub ignored: &'a IgnoreList,
     pub my_call: &'a str,
     pub my_grid: Option<Grid>,
     /// The band and mode the station works now: `20m`, FT8.
@@ -68,6 +74,7 @@ impl Marker<'_> {
                 .zip(self.my_grid)
                 .map(|(theirs, mine)| path(mine, theirs).km),
             hidden: self.filter.hides(entity.as_deref()),
+            ignored: self.ignored.contains(call),
             cq_elsewhere: cq_to.is_some_and(|to| self.elsewhere(to, place.map(|p| p.continent))),
             entity,
         }
@@ -102,10 +109,12 @@ mod tests {
         let log = "<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <band:3>20m <eor>";
         let worked = Worked::from_log(log, &cty);
         let filter = CountryFilter::new(FilterMode::Hide, ["JA"]);
+        let ignored = IgnoreList::new(["W1AW"]);
         let marker = Marker {
             cty: &cty,
             worked: &worked,
             filter: &filter,
+            ignored: &ignored,
             my_call: "UR3PKI",
             my_grid: Grid::parse("KN29"),
             band: "20m",
@@ -114,10 +123,14 @@ mod tests {
         let m = marker.marks(&over_the_air("CQ K1ABC FN42").unwrap());
         assert_eq!(m.entity.as_deref(), Some("K"));
         assert!(m.worked && !m.new_entity && !m.new_square && !m.hidden && !m.cq_elsewhere);
+        assert!(!m.ignored);
         assert_eq!(m.km.map(f64::round), Some(6953.0));
         // Another US station in another square: the country is not new, the square is.
         let m = marker.marks(&over_the_air("CQ W1AW FN31").unwrap());
         assert!(!m.worked && !m.new_entity && m.new_square);
+        // W1AW is ignored, from whatever place it calls.
+        assert!(m.ignored);
+        assert!(marker.marks(&over_the_air("CQ VE3/W1AW").unwrap()).ignored);
         // Japan: new, and hidden.
         let m = marker.marks(&over_the_air("UR3PKI JA1XYZ PM95").unwrap());
         assert!(m.new_entity && m.new_square && m.hidden);
@@ -137,10 +150,12 @@ mod tests {
     fn a_cq_for_others_is_marked() {
         let cty = Cty::parse(EXCERPT).unwrap();
         let (worked, filter) = (Worked::default(), CountryFilter::default());
+        let ignored = IgnoreList::default();
         let marker = Marker {
             cty: &cty,
             worked: &worked,
             filter: &filter,
+            ignored: &ignored,
             my_call: "UR3PKI",
             my_grid: None,
             band: "20m",

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ft_station_web::{Access, Hub, router};
 use fts_engine::api::{DecodeEvent, Grid, Marks, Mode, SpectrumRow, Tx, Wave};
-use fts_engine::settings::{Save, SavePeriods};
+use fts_engine::settings::{Ignore, IgnoreList, ModeSwitch, Priority, Save, SavePeriods};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -122,6 +122,14 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"pounce":true}"#,
         // What the menu "Save" and the settings' "Save Directory" send.
         r#"{"settings":{"save":{"periods":"decoded","dir":"/data/save","remove_after_30_days":true}}}"#,
+        // What WSJT-Z's tabs "Ignore" and "Others", a decode's menu and the settings' "Ignore
+        // List" send.
+        r#""ignore_dx_call""#,
+        r#"{"ignore_decode":7}"#,
+        r#"{"ignore_list":["K1ABC","w1aw"]}"#,
+        r#""clear_ignored""#,
+        r#""keep_ignored""#,
+        r#"{"settings":{"priority":"farthest","mode_switch":{"enabled":true,"auto_call":3},"ignore":{"permanent":["W1AW"],"auto":false,"reset_minutes":30}}}"#,
         r#""shutdown""#,
     ] {
         page.send(Message::text(text)).await.unwrap();
@@ -154,6 +162,25 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                     periods: SavePeriods::Decoded,
                     dir: Some("/data/save".into()),
                     remove_after_30_days: true,
+                },
+                ..Settings::default()
+            })),
+            EngineCommand::IgnoreDxCall,
+            EngineCommand::IgnoreDecode(7),
+            EngineCommand::IgnoreList(vec!["K1ABC".into(), "w1aw".into()]),
+            EngineCommand::ClearIgnored,
+            EngineCommand::KeepIgnored,
+            EngineCommand::Settings(Box::new(Settings {
+                priority: Priority::Farthest,
+                mode_switch: ModeSwitch {
+                    enabled: true,
+                    auto_call: 3,
+                    ..ModeSwitch::default()
+                },
+                ignore: Ignore {
+                    permanent: IgnoreList::new(["W1AW"]),
+                    auto: false,
+                    reset_minutes: 30,
                 },
                 ..Settings::default()
             })),

@@ -12,7 +12,10 @@ use fts_core::Mode;
 /// The country filter's mode, for an interface that sets it.
 pub use fts_core::filter::FilterMode;
 use fts_core::grid::Grid;
+pub use fts_core::ignore::IgnoreList;
 use fts_core::qso::{Automation, Limits};
+/// WSJT-Z's options of auto-call and Auto CQ, for an interface that sets them.
+pub use fts_core::qso::{ModeSwitch, Priority};
 
 /// The settings file in the configuration folder.
 pub const SETTINGS_FILE: &str = "settings.json";
@@ -47,6 +50,12 @@ pub struct Settings {
     /// "Hold Tx Freq": picking a decode moves the Rx frequency only.
     pub hold_tx: bool,
     pub automation: Automation,
+    /// Whom auto-call calls first: the plan's order or one of WSJT-Z's "Priority".
+    pub priority: Priority,
+    /// WSJT-Z's "Mode switching" between auto-call and Auto CQ.
+    pub mode_switch: ModeSwitch,
+    /// WSJT-Z's ignore list.
+    pub ignore: Ignore,
     /// RR73 rather than RRR in Tx4.
     pub rr73: bool,
     pub limits: Limits,
@@ -84,6 +93,9 @@ impl Default for Settings {
             tx_hz: 1500,
             hold_tx: false,
             automation: Automation::Manual,
+            priority: Priority::default(),
+            mode_switch: ModeSwitch::default(),
+            ignore: Ignore::default(),
             rr73: true,
             limits: Limits::default(),
             tx_watchdog: 6,
@@ -113,6 +125,31 @@ impl Settings {
     /// The callsign as it is sent: upper case, no blanks.
     pub fn call(&self) -> String {
         self.my_call.trim().to_ascii_uppercase()
+    }
+}
+
+/// WSJT-Z's ignore list (`Configuration.cpp`: "Ignore List"; the main window's "Ignore" tab).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ignore {
+    /// WSJT-Z's `permIgnoreList`: the stations put on the ignore list when the program starts and
+    /// when the list is cleared.
+    pub permanent: IgnoreList,
+    /// WSJT-Z's "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called
+    /// goes on the ignore list.
+    pub auto: bool,
+    /// WSJT-Z's "List reset interval", minutes: the ignore list is cleared this often. 0 is never.
+    pub reset_minutes: u32,
+}
+
+impl Default for Ignore {
+    /// WSJT-Z's: "Auto ignore" on, no reset.
+    fn default() -> Self {
+        Ignore {
+            permanent: IgnoreList::default(),
+            auto: true,
+            reset_minutes: 0,
+        }
     }
 }
 
@@ -469,6 +506,13 @@ mod tests {
             dir: Some(PathBuf::from("/data/save")),
             remove_after_30_days: true,
         };
+        s.priority = Priority::Farthest;
+        s.mode_switch.enabled = true;
+        s.ignore = Ignore {
+            permanent: IgnoreList::new(["K1ABC", "W1AW"]),
+            auto: false,
+            reset_minutes: 30,
+        };
         save(&dir, &s, "secret").unwrap();
         let loaded = load(&dir);
         assert_eq!(loaded.settings, s);
@@ -509,6 +553,8 @@ mod tests {
             SavePeriods::None,
             "WSJT-X's default"
         );
+        let s = &loaded.settings;
+        assert!(s.ignore.auto && !s.mode_switch.enabled, "WSJT-Z's defaults");
     }
 
     #[test]

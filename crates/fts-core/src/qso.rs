@@ -4,7 +4,8 @@
 //! The exchange follows WSJT-X 3.0.2 (`widgets/mainwindow.cpp`: `processMessage` answers a
 //! message, `auto_sequence` decides which messages are answered, `genStdMsgs` writes Tx1–Tx6).
 //! Auto-CQ and auto-call are WSJT-Z's (`widgets/mainwindow.cpp`), with the order of the project's
-//! plan: a new country first, then a new square, then distance, then signal.
+//! plan: a new country first, then a new square, then distance, then signal. WSJT-Z's own orders
+//! ("Priority"), its mode switching between the two and its "Auto ignore" are there to choose.
 //!
 //! [`QsoStateMachine`] is a pure state machine: [`QsoStateMachine::handle`] takes an [`Event`],
 //! changes the state and returns [`Action`]s. It reads no clock (the engine numbers the periods)
@@ -38,7 +39,15 @@
 //! * a callsign typed into DX Call is the partner at once, Tx1 its call; WSJT-X makes the messages
 //!   only when "Generate Std Msgs" is clicked;
 //! * WSJT-Z's "Pounce" waits with the permission the operator gave and calls only with it; WSJT-Z
-//!   gives the permission itself (`auto_tx_mode (true)`).
+//!   gives the permission itself (`auto_tx_mode (true)`);
+//! * WSJT-Z's mode switching counts only while transmitting is allowed, and a switch leaves the Tx
+//!   watchdog running. In WSJT-Z the switch to Auto CQ restarts the watchdog, and its auto-call
+//!   turns transmitting on and off by itself;
+//! * with "AutoCQ alternate even/odd" each Auto CQ turn that mode switching starts transmits in the
+//!   other periods than the last one did. WSJT-Z turns "Tx even/1st" over whenever Auto CQ is
+//!   checked, so its turns start one period late rather than alternate;
+//! * the Tx watchdog takes the permission in Auto CQ too; WSJT-Z goes back to its CQ and transmits
+//!   on.
 
 use std::collections::BTreeSet;
 
@@ -84,6 +93,50 @@ pub enum Automation {
     AutoCall,
 }
 
+/// Which of the stations calling CQ auto-call calls: WSJT-Z's "Priority" (`cb_autoCallPriority`,
+/// `callsignFiltered`), or the plan's order. Of equals, the first decoded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    /// A new country, a new square, the farther, the stronger.
+    #[default]
+    NewCountry,
+    /// "Last decoded": the latest CQ decoded.
+    LastDecoded,
+    /// "Signal strength": the strongest.
+    Strongest,
+    /// "Distance": the farthest; one whose square is not known comes last.
+    Farthest,
+}
+
+/// WSJT-Z's "Mode switching" (`cb_autoModeSwitch`, `ZProcess`): auto-call for a turn, then Auto CQ
+/// for a turn, and over again. A turn is counted in the periods with no QSO under way and nothing
+/// going out: for auto-call those it finds nobody to call in, for Auto CQ those after a CQ nobody
+/// answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModeSwitch {
+    pub enabled: bool,
+    /// "AutoCall #": auto-call's turn, periods.
+    pub auto_call: u16,
+    /// "Auto CQ #": Auto CQ's turn, periods.
+    pub auto_cq: u16,
+    /// "AutoCQ alternate even/odd": each Auto CQ turn transmits in the other periods than the last.
+    pub alternate: bool,
+}
+
+impl Default for ModeSwitch {
+    /// WSJT-Z's: off, five periods each.
+    fn default() -> Self {
+        ModeSwitch {
+            enabled: false,
+            auto_call: 5,
+            auto_cq: 5,
+            alternate: false,
+        }
+    }
+}
+
 /// The attempt limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Limits {
@@ -113,10 +166,16 @@ pub struct Settings {
     /// The Tx watchdog, in periods: this many with transmitting allowed and the operator away
     /// take the permission. 0 is off. The engine makes it of WSJT-X's minutes.
     pub watchdog: u32,
+    /// Whom auto-call calls first.
+    pub priority: Priority,
+    pub mode_switch: ModeSwitch,
+    /// WSJT-Z's "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called
+    /// goes on the ignore list ([`Action::Ignore`]).
+    pub auto_ignore: bool,
 }
 
 impl Settings {
-    /// Manual mode, RR73, the default limits, no watchdog.
+    /// Manual mode, RR73, the default limits, no watchdog; WSJT-Z's defaults for its options.
     pub fn new(my_call: &str, my_grid: Option<Grid>) -> Self {
         Settings {
             my_call: my_call.trim().to_ascii_uppercase(),
@@ -125,6 +184,9 @@ impl Settings {
             rr73: true,
             limits: Limits::default(),
             watchdog: 0,
+            priority: Priority::default(),
+            mode_switch: ModeSwitch::default(),
+            auto_ignore: true,
         }
     }
 }
@@ -219,6 +281,8 @@ pub enum Action {
     Halt,
     /// A complete QSO, for the log.
     Log(Contact),
+    /// Put the station on the ignore list: WSJT-Z's "Auto ignore".
+    Ignore(String),
 }
 
 /// A complete QSO.
@@ -318,11 +382,16 @@ pub struct QsoStateMachine {
     report: i8,
     /// WSJT-Z's "Pounce" waits.
     pounce: bool,
+    /// Mode switching: the periods left of the mode's turn.
+    turn_left: u16,
+    /// Whether the latest CQ of Auto CQ went out in the even periods: the next Auto CQ turn
+    /// takes the other ones with "AutoCQ alternate even/odd".
+    cq_first: Option<bool>,
 }
 
 impl QsoStateMachine {
     pub fn new(settings: Settings) -> Self {
-        QsoStateMachine {
+        let mut machine = QsoStateMachine {
             settings,
             tx_enabled: false,
             tx_first: true,
@@ -341,7 +410,11 @@ impl QsoStateMachine {
             // WSJT-X's `rptSpinBox` starts at -15.
             report: -15,
             pounce: false,
-        }
+            turn_left: 0,
+            cq_first: None,
+        };
+        machine.turn_left = machine.turn();
+        machine
     }
 
     pub fn settings(&self) -> &Settings {
@@ -391,6 +464,34 @@ impl QsoStateMachine {
     /// A new limit for the Tx watchdog, in periods; the QSO is not touched.
     pub fn set_watchdog(&mut self, periods: u32) {
         self.settings.watchdog = periods;
+    }
+
+    /// WSJT-Z's options anew: "Priority", "Mode switching", "Auto ignore". The QSO is not touched;
+    /// mode switching set anew starts the turn afresh.
+    pub fn set_options(&mut self, priority: Priority, mode_switch: ModeSwitch, auto_ignore: bool) {
+        self.settings.priority = priority;
+        self.settings.auto_ignore = auto_ignore;
+        if self.settings.mode_switch != mode_switch {
+            self.settings.mode_switch = mode_switch;
+            self.turn_left = self.turn();
+        }
+    }
+
+    /// WSJT-Z's "MS n/N": while mode switching runs, the periods left of the mode's turn, and the
+    /// turn.
+    pub fn mode_switch(&self) -> Option<(u16, u16)> {
+        let turn = self.turn();
+        (self.settings.mode_switch.enabled && turn > 0).then_some((self.turn_left, turn))
+    }
+
+    /// The length of the mode's turn under mode switching.
+    fn turn(&self) -> u16 {
+        let ms = self.settings.mode_switch;
+        match self.settings.automation {
+            Automation::AutoCall => ms.auto_call,
+            Automation::AutoCq => ms.auto_cq,
+            Automation::Manual => 0,
+        }
     }
 
     /// Tx1–Tx6 as the "1" tab shows them: the standard messages, Tx1–Tx5 empty with no partner,
@@ -521,6 +622,8 @@ impl QsoStateMachine {
             Command::Automation(automation) => {
                 self.settings.automation = automation;
                 self.given_up.clear();
+                // WSJT-Z's `resetAutoSwitch`: the mode the operator picked starts its turn afresh.
+                self.turn_left = self.turn();
                 // WSJT-Z: Pounce turns Auto CQ and Auto Call off, so they turn it off here.
                 if automation != Automation::Manual {
                     self.pounce = false;
@@ -769,6 +872,15 @@ impl QsoStateMachine {
             // `MainWindow::tx_watchdog (true)`: the permission goes, the QSO stays.
             self.tx_enabled = false;
             self.watchdog_tripped = true;
+            // WSJT-Z's "Auto ignore": the station auto-call went on calling goes on the ignore
+            // list, and the QSO with it ends (`clearDX`).
+            if self.settings.automation == Automation::AutoCall
+                && self.settings.auto_ignore
+                && let Some(p) = self.drop_partner()
+            {
+                self.next = Tx::Tx6;
+                out.push(Action::Ignore(p.call));
+            }
             return;
         }
         let ours = period.is_multiple_of(2) == self.tx_first;
@@ -804,25 +916,76 @@ impl QsoStateMachine {
                 return;
             }
         }
-        // No QSO under way: start one with the best station heard in the period before.
-        if before.is_some()
-            && self.heard_period == before
-            && let Some(h) = self.pick()
-        {
-            self.start(h, period - 1, out);
-            self.tx_first = period.is_multiple_of(2);
-            self.transmit(period, out);
-        } else if ours {
-            // A message the operator wrote and picked goes out as it is, as WSJT-X sends whichever
-            // box is picked; else the CQ, which auto-call never sends.
-            if self.next == Tx::Tx6 || self.messages()[self.next as usize].is_empty() {
-                if self.settings.automation == Automation::AutoCall {
-                    return;
-                }
-                self.next = Tx::Tx6;
-            }
-            self.transmit(period, out);
+        // No QSO under way: start one with the best station heard in the period before, or send
+        // our own. A period with nothing going out counts for mode switching, and the mode whose
+        // turn it starts can start it at once.
+        if self.start_heard(period, out) || self.send_own(period, out) {
+            return;
         }
+        if self.turn_over(period) && !self.start_heard(period, out) {
+            self.send_own(period, out);
+        }
+    }
+
+    /// A QSO with the best station heard in the period before, if there is one to start.
+    fn start_heard(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
+        let before = period.checked_sub(1);
+        if before.is_none() || self.heard_period != before {
+            return false;
+        }
+        let Some(h) = self.pick() else {
+            return false;
+        };
+        self.start(h, period - 1, out);
+        self.tx_first = period.is_multiple_of(2);
+        self.transmit(period, out);
+        true
+    }
+
+    /// Our own message, in our period: one the operator wrote and picked goes out as it is, as
+    /// WSJT-X sends whichever box is picked; else the CQ, which auto-call never sends.
+    fn send_own(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
+        if period.is_multiple_of(2) != self.tx_first {
+            return false;
+        }
+        if self.next == Tx::Tx6 || self.messages()[self.next as usize].is_empty() {
+            if self.settings.automation == Automation::AutoCall {
+                return false;
+            }
+            self.next = Tx::Tx6;
+        }
+        self.transmit(period, out);
+        true
+    }
+
+    /// WSJT-Z's mode switching (`ZProcess`): a period with no QSO under way and nothing going out
+    /// counts against the mode's turn, and when the turn is over the other mode takes its turn,
+    /// from this period on; then this is true. Auto CQ's turn transmits at once, or with "AutoCQ
+    /// alternate even/odd" in the other periods than the last Auto CQ did.
+    fn turn_over(&mut self, period: u64) -> bool {
+        let ms = self.settings.mode_switch;
+        let other = match self.settings.automation {
+            Automation::AutoCall => Automation::AutoCq,
+            Automation::AutoCq => Automation::AutoCall,
+            Automation::Manual => return false,
+        };
+        if !ms.enabled {
+            return false;
+        }
+        if self.turn_left > 1 {
+            self.turn_left -= 1;
+            return false;
+        }
+        self.settings.automation = other;
+        self.turn_left = self.turn();
+        if other == Automation::AutoCq {
+            self.tx_first = match self.cq_first {
+                Some(last) if ms.alternate => !last,
+                _ => period.is_multiple_of(2),
+            };
+            self.next = Tx::Tx6;
+        }
+        true
     }
 
     /// The QSO is over. In manual mode the permission goes with it.
@@ -843,13 +1006,14 @@ impl QsoStateMachine {
     }
 
     /// The station to start a QSO with: one calling us, the best of them first; in auto-call
-    /// mode, failing that, the best station calling CQ. None the filter hides, none left at the
-    /// attempt limit.
+    /// mode, failing that, the station calling CQ that its priority puts first. None the filter
+    /// hides or the ignore list names, none left at the attempt limit.
     fn pick(&self) -> Option<Heard> {
         let callers = self.heard.iter().filter(|h| {
             matches!(&h.message, Message::To { to, from, exchange: Exchange::Call(_) | Exchange::Report(_) }
                 if self.is_me(to) && !self.is_me(from) && !self.left(from))
                 && !h.marks.hidden
+                && !h.marks.ignored
         });
         if let Some(h) = best(callers) {
             return Some(h.clone());
@@ -860,10 +1024,11 @@ impl QsoStateMachine {
         let cqs = self.heard.iter().filter(|h| {
             matches!(&h.message, Message::Cq { from, .. } if !self.is_me(from) && !self.left(from))
                 && !h.marks.hidden
+                && !h.marks.ignored
                 && !h.marks.worked
                 && !h.marks.cq_elsewhere
         });
-        best(cqs).cloned()
+        by_priority(self.settings.priority, cqs).cloned()
     }
 
     fn left(&self, call: &str) -> bool {
@@ -920,6 +1085,9 @@ impl QsoStateMachine {
         if !matches!(tx, Tx::Tx1 | Tx::Tx6) && self.last_sent.as_ref() != Some(&text) {
             self.restart_watchdog();
         }
+        if tx == Tx::Tx6 && self.settings.automation == Automation::AutoCq {
+            self.cq_first = Some(self.tx_first);
+        }
         self.last_sent = Some(text.clone());
         out.push(Action::Transmit { period, text });
         self.complete(period, out);
@@ -945,17 +1113,36 @@ fn report_of(p: &Partner) -> i8 {
 /// The station the plan's order puts first: a new country, a new square, the farther, the
 /// stronger. Of equals, the first decoded.
 fn best<'a>(heard: impl Iterator<Item = &'a Heard>) -> Option<&'a Heard> {
-    let rank = |h: &Heard| {
-        let m = &h.marks;
-        (
-            m.new_entity,
-            m.new_square,
-            m.km.map_or(-1, |km| km.round() as i64),
-            h.snr,
-        )
-    };
+    first_max(heard, |h| {
+        (h.marks.new_entity, h.marks.new_square, km(h), h.snr)
+    })
+}
+
+/// The station calling CQ that auto-call's priority puts first; of equals, the first decoded.
+fn by_priority<'a>(
+    priority: Priority,
+    heard: impl Iterator<Item = &'a Heard>,
+) -> Option<&'a Heard> {
+    match priority {
+        Priority::NewCountry => best(heard),
+        Priority::LastDecoded => heard.last(),
+        Priority::Strongest => first_max(heard, |h| h.snr),
+        Priority::Farthest => first_max(heard, km),
+    }
+}
+
+/// Whole kilometres to the station, -1 when its square is not known.
+fn km(h: &Heard) -> i64 {
+    h.marks.km.map_or(-1, |km| km.round() as i64)
+}
+
+/// The first of those `key` puts highest.
+fn first_max<'a, K: Ord>(
+    heard: impl Iterator<Item = &'a Heard>,
+    key: impl Fn(&Heard) -> K,
+) -> Option<&'a Heard> {
     heard.fold(None, |top, h| match top {
-        Some(t) if rank(t) >= rank(h) => Some(t),
+        Some(t) if key(t) >= key(h) => Some(t),
         _ => Some(h),
     })
 }

@@ -51,6 +51,8 @@ pub struct View {
     pub tuning: Option<Tuning>,
     /// Decodes the country filter has hidden.
     pub hidden: u64,
+    /// WSJT-Z's ignore list.
+    pub ignored: Vec<String>,
     pub site: SiteStatus,
     pub qrz: Option<QrzAnswer>,
     /// The callsigns the programs on UDP asked to be coloured.
@@ -83,6 +85,7 @@ impl Default for View {
             transmitting: None,
             tuning: None,
             hidden: 0,
+            ignored: Vec::new(),
             site: SiteStatus::default(),
             qrz: None,
             highlights: Vec::new(),
@@ -132,7 +135,10 @@ impl View {
                         RX_FREQUENCY_LINES,
                     );
                 }
-                push(&mut self.band_activity, d.clone(), BAND_ACTIVITY_LINES);
+                // WSJT-Z leaves an ignored station out of Band Activity unless it calls me.
+                if !d.marks.ignored || d.to_me {
+                    push(&mut self.band_activity, d.clone(), BAND_ACTIVITY_LINES);
+                }
             }
             EngineEvent::Spectrum(_) | EngineEvent::PlaybackDone => {}
             EngineEvent::Level(l) => self.level = Some(*l),
@@ -150,6 +156,7 @@ impl View {
             EngineEvent::Tuning(t) => self.tuning = t.clone(),
             EngineEvent::Logged(l) => push(&mut self.logged, l.clone(), LOGGED),
             EngineEvent::Hidden(n) => self.hidden = *n,
+            EngineEvent::Ignored(calls) => self.ignored = calls.clone(),
             EngineEvent::Site(s) => self.site = s.clone(),
             EngineEvent::Qrz(a) => self.qrz = Some(a.clone()),
             EngineEvent::Highlight(h) => {
@@ -263,6 +270,29 @@ mod tests {
 
         v.apply(&EngineEvent::Stopped);
         assert!(!v.running);
+    }
+
+    /// WSJT-Z leaves an ignored station out of Band Activity unless it calls me; Rx Frequency
+    /// shows it as ever.
+    #[test]
+    fn an_ignored_station_is_out_of_band_activity_unless_it_calls_me() {
+        let mut v = View::default();
+        let ignored = |id, to_me| {
+            let EngineEvent::Decode(mut d) = decode(id, 1500, true) else {
+                unreachable!()
+            };
+            d.marks.ignored = true;
+            d.to_me = to_me;
+            EngineEvent::Decode(d)
+        };
+        v.apply(&ignored(1, false));
+        v.apply(&decode(2, 1000, false));
+        v.apply(&ignored(3, true));
+        let ids = |list: &VecDeque<DecodeEvent>| list.iter().map(|d| d.id).collect::<Vec<_>>();
+        assert_eq!(ids(&v.band_activity), [2, 3]);
+        assert_eq!(v.rx_frequency.len(), 2);
+        v.apply(&EngineEvent::Ignored(vec!["K1ABC".into()]));
+        assert_eq!(v.ignored, ["K1ABC"]);
     }
 
     #[test]

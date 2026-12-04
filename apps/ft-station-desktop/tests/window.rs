@@ -14,7 +14,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
-use fts_engine::settings::{FilterMode, SavePeriods};
+use fts_engine::settings::{FilterMode, Priority, SavePeriods};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
 type Sent = Rc<RefCell<Vec<EngineCommand>>>;
@@ -47,6 +47,11 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Pounce(_) => "pounce",
         EngineCommand::TxFirst(_) => "tx_first",
         EngineCommand::Automation(_) => "automation",
+        EngineCommand::IgnoreDxCall => "ignore_dx_call",
+        EngineCommand::IgnoreDecode(_) => "ignore_decode",
+        EngineCommand::IgnoreList(_) => "ignore_list",
+        EngineCommand::ClearIgnored => "clear_ignored",
+        EngineCommand::KeepIgnored => "keep_ignored",
         EngineCommand::Erase(_) => "erase",
         EngineCommand::ResetCounters => "reset_counters",
         EngineCommand::Lookup(_) => "lookup",
@@ -57,7 +62,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 27] = [
+const FROM_THE_WINDOW: [&str; 32] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -82,6 +87,11 @@ const FROM_THE_WINDOW: [&str; 27] = [
     "pounce",
     "tx_first",
     "automation",
+    "ignore_dx_call",
+    "ignore_decode",
+    "ignore_list",
+    "clear_ignored",
+    "keep_ignored",
     "erase",
     "reset_counters",
     "lookup",
@@ -118,6 +128,7 @@ fn decode(id: u64, text: &str) -> DecodeEvent {
 
 fn qso() -> QsoStatus {
     QsoStatus {
+        mode_switch: None,
         tx_enabled: false,
         tx_first: false,
         automation: Automation::Manual,
@@ -257,6 +268,16 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     assert_eq!(called, [EngineCommand::Call(42)]);
     all.extend(called);
 
+    // Its menu: WSJT-Z's "Ignore station".
+    h.run_steps(30);
+    h.get_by_label_contains("CQ K1ABC FN42").click_secondary();
+    h.run();
+    h.get_by_label("Ignore station").click();
+    h.run();
+    let ignored = taken(&sent);
+    assert_eq!(ignored, [EngineCommand::IgnoreDecode(42)]);
+    all.extend(ignored);
+
     // The waterfall: a click Rx, Shift Tx, as in WSJT-X.
     h.get_by_label("Waterfall").click();
     h.get_by_label("Waterfall")
@@ -318,6 +339,35 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         .set_text_value_accesskit("k1abc");
     h.run();
     h.get_by_label("Lookup").click();
+    h.run();
+
+    // WSJT-Z's tab "Ignore".
+    h.get_by_label("Ignore").click();
+    h.run();
+    for name in ["Auto ignore", "Add station", "Add to permaIgnore", "Clear"] {
+        h.get_by_label(name).click();
+    }
+    h.run();
+    h.get_by_label("Ignored stations")
+        .set_text_value_accesskit("K1ABC\nw1aw");
+    h.run();
+
+    // WSJT-Z's tab "Others": mode switching, its turns, and the priority of Auto Call.
+    h.get_by_label("Others").click();
+    h.run();
+    h.get_by_label("Mode switching").click();
+    h.run();
+    let mut switching = settings();
+    switching.mode_switch.enabled = true;
+    h.state_mut().apply(&EngineEvent::Settings(switching));
+    h.run();
+    h.get_by_label("AutoCall #").set_value_accesskit(3.0);
+    h.run();
+    h.get_by_label("AutoCQ alternate even/odd").click();
+    h.run();
+    h.get_by_label("Priority:").click();
+    h.run();
+    h.get_by_label("Distance").click();
     h.run();
 
     // The menu "Mode".
@@ -382,6 +432,10 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         EngineCommand::GenerateMessages,
         EngineCommand::ResetCounters,
         EngineCommand::Lookup("K1ABC".into()),
+        EngineCommand::IgnoreDxCall,
+        EngineCommand::KeepIgnored,
+        EngineCommand::ClearIgnored,
+        EngineCommand::IgnoreList(vec!["K1ABC".into(), "w1aw".into()]),
         EngineCommand::Mode(Mode::Ft4),
         EngineCommand::Playback {
             files: vec![PathBuf::from("/data/20m")],
@@ -397,6 +451,27 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         _ => None,
     });
     assert!(held.is_some(), "Hold Tx Freq: {rest:?}");
+    let set = |c: &EngineCommand| match c {
+        EngineCommand::Settings(s) => Some((**s).clone()),
+        _ => None,
+    };
+    let sets: Vec<Settings> = rest.iter().filter_map(set).collect();
+    let wsjtz = [
+        ("Auto ignore", sets.iter().any(|s| !s.ignore.auto)),
+        ("Mode switching", sets.iter().any(|s| s.mode_switch.enabled)),
+        (
+            "AutoCall #",
+            sets.iter().any(|s| s.mode_switch.auto_call == 3),
+        ),
+        ("alternate", sets.iter().any(|s| s.mode_switch.alternate)),
+        (
+            "Priority",
+            sets.iter().any(|s| s.priority == Priority::Farthest),
+        ),
+    ];
+    for (name, given) in wsjtz {
+        assert!(given, "{name}: {sets:?}");
+    }
     let watchdogs = rest.iter().rev().find_map(|c| match c {
         EngineCommand::Settings(s) => Some((s.tx_watchdog, s.tune_watchdog)),
         _ => None,
@@ -584,6 +659,18 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     h.get_by_label("blocking — 2 countries");
     h.get_by_label("connected on port 8080");
 
+    // WSJT-Z's ignore list in its tab, and its "MS n/N" while mode switching runs.
+    let mut switching = qso();
+    switching.mode_switch = Some((3, 5));
+    let ignored = vec!["K1ABC".to_string(), "W1AW".to_string()];
+    h.state_mut().apply(&EngineEvent::Ignored(ignored));
+    h.state_mut().apply(&EngineEvent::Qso(switching));
+    h.get_by_label("Ignore").click();
+    h.run();
+    let list = h.get_by_label("Ignored stations").value();
+    assert_eq!(list.as_deref(), Some("K1ABC\nW1AW"));
+    h.get_by_label("MS 3/5");
+
     h.state_mut().apply(&EngineEvent::Transmit(Transmission {
         period: 8,
         time: "101515".into(),
@@ -677,7 +764,7 @@ fn changing_tabs_leaves_the_windows_where_they_are() {
     h.run();
     let monitor = |h: &Harness<'_, Station>| h.get_by_label("Monitor").rect();
     let first = monitor(&h);
-    for tab in ["UaHam", "Call info"] {
+    for tab in ["UaHam", "Call info", "Ignore", "Others"] {
         h.get_by_label(tab).click();
         h.run();
         h.run_steps(5);
@@ -739,6 +826,28 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     h.state_mut().apply(&EngineEvent::Qso(runaway()));
     h.run();
     h.get_by_label("Сторож передачі спрацював");
+    // WSJT-Z's tabs, named as its translation names them.
+    h.get_by_label("Ігнорувати").click();
+    h.run();
+    for name in [
+        "Ігноровані станції",
+        "Ігнорувати автоматично",
+        "Додати станцію",
+        "Додати до постійного списку",
+    ] {
+        h.get_by_label(name);
+    }
+    h.get_by_label("Інше").click();
+    h.run();
+    for name in [
+        "Перемикання режимів",
+        "Автовиклик №",
+        "Авто-CQ №",
+        "Авто-CQ чергувати парні/непарні",
+        "Пріоритет:",
+    ] {
+        h.get_by_label(name);
+    }
 }
 
 /// A recording through the engine itself, as the operator plays it with File → Open.
@@ -868,6 +977,29 @@ fn pictures_of_the_window() {
     h.get_by_label("UaHam").click();
     h.run();
     picture(&mut h, "window-uk.png");
+
+    // WSJT-Z's tabs, with mode switching under way.
+    let mut switching = qso();
+    switching.mode_switch = Some((3, 5));
+    let mut others = settings();
+    others.mode_switch.enabled = true;
+    others.priority = Priority::Farthest;
+    events.push(EngineEvent::Qso(switching));
+    events.push(EngineEvent::Ignored(vec!["W1AW".into(), "JA1XYZ".into()]));
+    events.push(EngineEvent::Settings(others));
+    let (mut h, _) = window(Lang::En, &events);
+    h.get_by_label("Ignore").click();
+    h.run();
+    picture(&mut h, "ignore.png");
+    h.get_by_label("Others").click();
+    h.run();
+    picture(&mut h, "others.png");
+    let (mut h, _) = window(Lang::Uk, &events);
+    h.get_by_label("Ігнорувати").click();
+    h.run();
+    h.get_by_label_contains("CQ DL1ABC JO62").click_secondary();
+    h.run();
+    picture(&mut h, "ignore-uk.png");
 }
 
 /// A recording played at the pace of the air by the engine itself, drawn off screen once its

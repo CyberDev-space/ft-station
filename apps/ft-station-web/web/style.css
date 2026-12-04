@@ -36,7 +36,7 @@ body {
   height: 100vh;
 }
 
-button, select, input {
+button, select, input, textarea {
   font: inherit;
   color: var(--text);
   background: var(--panel2);
@@ -133,6 +133,12 @@ dl.form { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; 
 dl.form dt { color: var(--dim); text-align: right; }
 dl.form dd { margin: 0; }
 .lookup { display: flex; gap: 6px; margin-bottom: 6px; }
+/* WSJT-Z's tabs "Ignore" and "Others". */
+#tab-ignore .row + .row, #tab-ignore textarea { margin-top: 6px; }
+#ignored { display: block; font-family: var(--mono); text-transform: uppercase; resize: vertical; }
+#tab-others > label, .turns { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.turns input[type=number] { width: 4.5em; }
+#tab-ignore :disabled, #tab-others :disabled { opacity: 0.5; cursor: default; }
 #qrz .call { font-weight: 700; color: var(--accent); }
 #qrz a { color: var(--new-square); }
 
@@ -156,6 +162,15 @@ dl.form dd { margin: 0; }
 .notice.warning { color: #ffcf66; }
 .notice.error { color: #ff8a80; }
 
+/* WSJT-Z's menu of a decode. */
+.menu {
+  position: fixed; z-index: 20; display: grid; padding: 3px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+.menu button { border: none; background: none; text-align: left; }
+.menu button:hover, .menu button:focus { background: var(--panel2); }
+
 /* ---- dialogs ---- */
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; max-width: 95vw; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
@@ -169,7 +184,8 @@ dialog#settings-dialog { width: min(1100px, 95vw); }
 fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 4px; display: grid; gap: 5px; align-content: start; }
 legend { color: var(--accent); }
 fieldset label { display: grid; grid-template-columns: minmax(7em, max-content) minmax(0, 1fr); align-items: center; gap: 6px; }
-fieldset label > select, fieldset label > input { width: 100%; min-width: 0; }
+fieldset label > select, fieldset label > input, fieldset label > textarea { width: 100%; min-width: 0; }
+fieldset textarea { font-family: var(--mono); text-transform: uppercase; resize: vertical; }
 fieldset label:has(input[type=checkbox]) { display: flex; }
 fieldset label > input[type=checkbox] { width: auto; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }

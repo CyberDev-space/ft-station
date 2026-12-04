@@ -80,8 +80,23 @@ pub enum EngineCommand {
     Pounce(bool),
     /// Transmit in the even periods (`true`, "Tx even/1st") or in the odd ones.
     TxFirst(bool),
-    /// Manual, auto-CQ or auto-call.
+    /// Manual, auto-CQ or auto-call. With WSJT-Z's mode switching on, the engine itself turns
+    /// auto-call into Auto CQ and back, and says so with [`EngineEvent::Settings`].
     Automation(Automation),
+    /// WSJT-Z's "Add station": the station in DX Call goes on the ignore list. The QSO with it
+    /// goes on, as in WSJT-Z; the automaton starts no other.
+    IgnoreDxCall,
+    /// WSJT-Z's "Ignore station" on a decode: put the sender of the decode with this
+    /// [`DecodeEvent::id`] on the ignore list.
+    IgnoreDecode(u64),
+    /// The ignore list as the operator wrote it, one callsign a line (WSJT-Z's list is a text
+    /// box). What is no callsign is left out.
+    IgnoreList(Vec<String>),
+    /// WSJT-Z's "Clear": the ignore list is the permanent one again.
+    ClearIgnored,
+    /// WSJT-Z's "Add to permaIgnore": the stations of the ignore list join the permanent one,
+    /// which keeps those it had.
+    KeepIgnored,
     /// "Erase": 0 the band activity, 1 the Rx frequency, 2 both, as in [`EngineEvent::Cleared`].
     /// WSJT-X clears the Rx frequency on a click and both windows on a double click
     /// (`MainWindow::on_EraseButton_clicked`). With the band activity go its decodes: they can no
@@ -135,6 +150,9 @@ pub enum EngineEvent {
     Logged(Logged),
     /// How many decodes the country filter has hidden since the start.
     Hidden(u64),
+    /// WSJT-Z's ignore list: the stations Band Activity shows only when they call me, and the
+    /// automaton neither answers nor calls. It starts as the permanent list of the settings.
+    Ignored(Vec<String>),
     /// The WebSocket endpoint uahamaward.com connects to.
     Site(SiteStatus),
     /// What QRZ.com said.
@@ -294,6 +312,9 @@ pub struct QsoStatus {
     /// The watchdog took the permission to transmit ("Runaway Tx watchdog"), and the operator
     /// has not been back since.
     pub watchdog_tripped: bool,
+    /// WSJT-Z's "MS n/N": while mode switching runs, the periods left of the mode's turn, and the
+    /// turn.
+    pub mode_switch: Option<(u16, u16)>,
 }
 
 /// The station of the QSO under way.
