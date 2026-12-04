@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ft_station_web::{Access, Hub, router};
 use fts_engine::api::{DecodeEvent, Grid, Marks, Mode, SpectrumRow, Tx, Wave};
+use fts_engine::settings::{Save, SavePeriods};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -119,6 +120,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"now":"Tx2"}"#,
         r#""generate_messages""#,
         r#"{"pounce":true}"#,
+        // What the menu "Save" and the settings' "Save Directory" send.
+        r#"{"settings":{"save":{"periods":"decoded","dir":"/data/save","remove_after_30_days":true}}}"#,
         r#""shutdown""#,
     ] {
         page.send(Message::text(text)).await.unwrap();
@@ -146,6 +149,14 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             EngineCommand::Now(Tx::Tx2),
             EngineCommand::GenerateMessages,
             EngineCommand::Pounce(true),
+            EngineCommand::Settings(Box::new(Settings {
+                save: Save {
+                    periods: SavePeriods::Decoded,
+                    dir: Some("/data/save".into()),
+                    remove_after_30_days: true,
+                },
+                ..Settings::default()
+            })),
         ]
     );
 }

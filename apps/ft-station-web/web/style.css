@@ -59,13 +59,15 @@ label { white-space: nowrap; }
 
 /* ---- the top bar ---- */
 #top {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line);
 }
 .brand { font-weight: 700; letter-spacing: 0.03em; color: var(--accent); }
+/* The name is in the tab's title too: on a narrow screen the bar keeps to one line without it. */
+@media (max-width: 1400px) { .brand { display: none; } }
 #dial { font-family: var(--mono); text-align: right; }
 .clock { font-family: var(--mono); font-size: 18px; }
-.period { width: 90px; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
+.period { width: 64px; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
 #period-bar { display: block; height: 100%; width: 0; background: var(--rx); }
 #period-bar.tx { background: var(--tx); }
 

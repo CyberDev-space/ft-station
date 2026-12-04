@@ -21,6 +21,9 @@ pub const LOG_FILE: &str = "ft-station_log.adi";
 /// The country list, unless the settings name another. It is not shipped: WSJT-X's `cty.dat`, or
 /// the newest from country-files.com, goes here.
 pub const CTY_FILE: &str = "cty.dat";
+/// Where WSJT-X's "Save" writes, in the configuration folder unless the settings name another
+/// folder: WSJT-X's `save` in its data folder.
+pub const SAVE_DIR: &str = "save";
 
 /// The folder the program keeps its settings, log and `cty.dat` in: `~/.config/ft-station` on
 /// Linux, `%APPDATA%\ft-station` on Windows, `~/Library/Application Support/ft-station` on macOS.
@@ -55,6 +58,7 @@ pub struct Settings {
     pub tune_watchdog: u32,
     pub decoding: Decoding,
     pub audio: Audio,
+    pub save: Save,
     pub rig: Rig,
     pub udp: Udp,
     pub n1mm: N1mm,
@@ -86,6 +90,7 @@ impl Default for Settings {
             tune_watchdog: 90,
             decoding: Decoding::default(),
             audio: Audio::default(),
+            save: Save::default(),
             rig: Rig::default(),
             udp: Udp::default(),
             n1mm: N1mm::default(),
@@ -195,6 +200,31 @@ impl Default for Audio {
             tx_level_db: -6.0,
         }
     }
+}
+
+/// WSJT-X's menu "Save": the periods heard on the air, as WAV files the way WSJT-X writes them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Save {
+    pub periods: SavePeriods,
+    /// WSJT-X's "Save Directory"; `None` is [`SAVE_DIR`] in the configuration folder.
+    pub dir: Option<PathBuf>,
+    /// WSJT-X's "Remove saved files after 30 days".
+    pub remove_after_30_days: bool,
+}
+
+/// Which periods "Save" writes. Those of recordings played are never written: they are files
+/// already.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SavePeriods {
+    /// WSJT-X's "None", its default.
+    #[default]
+    None,
+    /// "Save decoded": the periods anything was decoded in.
+    Decoded,
+    /// "Save all".
+    All,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,6 +464,11 @@ mod tests {
         };
         s.filter.mode = FilterMode::Hide;
         s.filter.entities = vec!["JA".into()];
+        s.save = Save {
+            periods: SavePeriods::Decoded,
+            dir: Some(PathBuf::from("/data/save")),
+            remove_after_30_days: true,
+        };
         save(&dir, &s, "secret").unwrap();
         let loaded = load(&dir);
         assert_eq!(loaded.settings, s);
@@ -469,6 +504,11 @@ mod tests {
         assert_eq!(loaded.settings.udp.port, 2238);
         assert_eq!(loaded.settings.udp.server, "127.0.0.1");
         assert_eq!(loaded.settings.dial_hz, 14_074_000);
+        assert_eq!(
+            loaded.settings.save.periods,
+            SavePeriods::None,
+            "WSJT-X's default"
+        );
     }
 
     #[test]

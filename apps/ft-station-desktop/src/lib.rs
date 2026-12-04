@@ -22,7 +22,9 @@ use fts_engine::api::{
     AudioLevel, Automation, DecodeEvent, Device, Grid, Highlight, Level, Listening, Mode, Notice,
     QrzAnswer, Transmission, Tx, Wave,
 };
-use fts_engine::settings::{Channel, Depth, FilterMode, Preset, RigKind, RigMode};
+use fts_engine::settings::{
+    Channel, Depth, FilterMode, Preset, RigKind, RigMode, SAVE_DIR, SavePeriods,
+};
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
 use serde::{Deserialize, Serialize};
@@ -100,6 +102,8 @@ enum Said {
 struct Draft {
     settings: Settings,
     entities: String,
+    /// "Save Directory"; empty is the folder in the configuration folder.
+    save_dir: String,
     password: String,
     lang: Lang,
 }
@@ -371,6 +375,27 @@ impl Station {
                         self.outbox.push(EngineCommand::Mode(mode));
                         ui.close();
                     }
+                }
+            });
+            // WSJT-X's menu "Save".
+            ui.menu_button(t.save_menu, |ui| {
+                let s = &self.view.settings;
+                let mut save = s.save.clone();
+                for (periods, name) in [
+                    (SavePeriods::None, t.save_none),
+                    (SavePeriods::Decoded, t.save_decoded),
+                    (SavePeriods::All, t.save_all),
+                ] {
+                    if ui.radio(save.periods == periods, name).clicked() {
+                        save.periods = periods;
+                    }
+                }
+                ui.checkbox(&mut save.remove_after_30_days, t.remove_after_30_days);
+                if save != s.save {
+                    let settings = Settings { save, ..s.clone() };
+                    self.outbox
+                        .push(EngineCommand::Settings(Box::new(settings)));
+                    ui.close();
                 }
             });
         });
@@ -921,8 +946,10 @@ impl Station {
     fn open_settings(&mut self) {
         self.outbox.push(EngineCommand::ListDevices);
         let settings = self.view.settings.clone();
+        let save_dir = settings.save.dir.as_ref().map(|d| d.display().to_string());
         self.draft = Some(Draft {
             entities: settings.filter.entities.join(" "),
+            save_dir: save_dir.unwrap_or_default(),
             settings,
             password: String::new(),
             lang: self.lang(),
@@ -957,6 +984,16 @@ impl Station {
                             watchdog_row(ui, &mut d.settings.tune_watchdog, tune, t);
                         });
                         audio_section(ui, &mut d.settings, &devices, t);
+                        // WSJT-X's "Save Directory", under the audio as in its settings.
+                        section(ui, t.save_directory, |ui| {
+                            let label = ui.label(t.location);
+                            let default = self.view.config_dir.join(SAVE_DIR);
+                            let edit = TextEdit::singleline(&mut d.save_dir)
+                                .hint_text(default.display().to_string())
+                                .desired_width(190.0);
+                            ui.add(edit).labelled_by(label.id);
+                            ui.end_row();
+                        });
                         radio_section(ui, &mut d.settings, t);
                     });
                     ui.vertical(|ui| {
@@ -1007,6 +1044,8 @@ impl Station {
             .filter(|w| !w.is_empty())
             .map(str::to_ascii_uppercase)
             .collect();
+        let dir = d.save_dir.trim();
+        s.save.dir = (!dir.is_empty()).then(|| PathBuf::from(dir));
         self.outbox.push(EngineCommand::Settings(Box::new(s)));
         if !d.password.is_empty() {
             self.outbox.push(EngineCommand::QrzPassword(d.password));

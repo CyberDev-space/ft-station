@@ -13,6 +13,8 @@ const STRINGS = {
     offline: 'No connection to the program. Trying again…',
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
+    save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
+    save_directory: 'Save Directory:', remove_after_30_days: 'Remove saved files after 30 days',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
     monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
     tune: 'Tune', tune_tip: 'Toggle a pure Tx tone On/Off', seconds_left: '%1 s',
@@ -78,6 +80,8 @@ const STRINGS = {
     offline: 'Немає зв’язку з програмою. Пробую ще…',
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
+    save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
+    save_directory: 'Каталог збереження:', remove_after_30_days: 'Видаляти збережені файли через 30 днів',
     band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому',
     monitor: 'Прослуховування', erase: 'Очистити',
     erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
@@ -545,6 +549,7 @@ function renderSettings() {
   setIfIdle($('rx-hz'), s.rx_hz);
   setIfIdle($('tx-hz'), s.tx_hz);
   $('hold-tx').checked = s.hold_tx;
+  $('save').value = s.save.periods;
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
   setupWaterfall();
@@ -796,6 +801,8 @@ function openSettings() {
   fillDevices();
   $('qrz-password').value = '';
   $('config-dir').textContent = t('config_dir', view.config_dir);
+  const sep = view.config_dir.includes('\\') ? '\\' : '/';
+  $('save-dir').placeholder = view.config_dir + sep + 'save';
   $('settings-dialog').showModal();
 }
 
@@ -806,6 +813,7 @@ function saveSettings() {
     if (el.type === 'checkbox') v = el.checked;
     else if (el.dataset.kind === 'number') v = Number(el.value);
     else if (el.dataset.kind === 'device') v = el.value || null;
+    else if (el.dataset.kind === 'path') v = el.value.trim() || null;
     else if (el.dataset.kind === 'list') v = el.value.split(/[\s,;]+/).filter(Boolean).map((x) => x.toUpperCase());
     else v = el.value.trim();
     setPath(s, el.dataset.path, v);
@@ -842,6 +850,11 @@ function wire() {
   $('rx-hz').addEventListener('change', (e) => send({ rx_frequency: Number(e.target.value) }));
   $('tx-hz').addEventListener('change', (e) => send({ tx_frequency: Number(e.target.value) }));
   $('hold-tx').addEventListener('change', (e) => send({ settings: { ...view.settings, hold_tx: e.target.checked } }));
+  // WSJT-X's menu "Save".
+  $('save').addEventListener('change', (e) => {
+    const save = { ...view.settings.save, periods: e.target.value };
+    send({ settings: { ...view.settings, save } });
+  });
   $('tx-first').addEventListener('change', (e) => send({ tx_first: e.target.checked }));
   $('auto-cq').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_cq' : 'manual' }));
   $('auto-call').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_call' : 'manual' }));

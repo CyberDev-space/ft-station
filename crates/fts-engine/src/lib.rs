@@ -25,6 +25,7 @@ pub mod pskreporter;
 pub mod qrz;
 pub mod rig;
 pub mod rx;
+mod save;
 pub mod settings;
 pub mod site;
 mod time;

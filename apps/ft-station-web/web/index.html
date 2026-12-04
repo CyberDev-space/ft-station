@@ -22,6 +22,12 @@
   <span id="clock" class="clock">--:--:--</span>
   <span class="period"><span id="period-bar"></span></span>
   <span class="spacer"></span>
+  <label><span data-i18n="save_menu">Save</span>
+    <select id="save">
+      <option value="none" data-i18n="save_none">None</option>
+      <option value="decoded" data-i18n="save_decoded">Save decoded</option>
+      <option value="all" data-i18n="save_all">Save all</option>
+    </select></label>
   <button id="open-button" data-i18n="open_recordings">Open recordings…</button>
   <button id="settings-button" data-i18n="settings">Settings</button>
   <select id="lang" aria-label="Language"><option value="uk">УКР</option><option value="en">ENG</option></select>
@@ -149,6 +155,8 @@
             <option value="right" data-i18n="right">Right</option>
           </select></label>
         <label><span data-i18n="tx_level">Tx level, dB:</span> <input type="number" data-path="audio.tx_level_db" name="audio.tx_level_db" data-kind="number" min="-60" max="0" step="0.5"></label>
+        <label><span data-i18n="save_directory">Save Directory:</span> <input data-path="save.dir" name="save.dir" data-kind="path" id="save-dir" size="24" spellcheck="false"></label>
+        <label><input type="checkbox" data-path="save.remove_after_30_days" name="save.remove_after_30_days"> <span data-i18n="remove_after_30_days">Remove saved files after 30 days</span></label>
       </fieldset>
       <fieldset>
         <legend data-i18n="radio">Radio</legend>

@@ -14,7 +14,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
-use fts_engine::settings::FilterMode;
+use fts_engine::settings::{FilterMode, SavePeriods};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
 type Sent = Rc<RefCell<Vec<EngineCommand>>>;
@@ -326,6 +326,14 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.get_by_label("FT4").click();
     h.run();
 
+    // The menu "Save".
+    for item in ["Save all", "Remove saved files after 30 days"] {
+        h.get_by_label("Save").click();
+        h.run();
+        h.get_by_label(item).click();
+        h.run();
+    }
+
     // File → Open recordings…
     h.get_by_label("File").click();
     h.run();
@@ -348,8 +356,11 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         .set_text_value_accesskit("secret");
     h.get_by_label("Tx watchdog:").set_value_accesskit(0.0);
     h.get_by_label("Tune watchdog:").set_value_accesskit(120.0);
+    h.get_by_label("Location:")
+        .set_text_value_accesskit("/data/save");
     h.run();
-    h.get_by_label("Save").click();
+    // The dialog's "Save", not the menu's.
+    h.get_all_by_label("Save").last().unwrap().click();
     h.run();
 
     let rest = taken(&sent);
@@ -391,6 +402,18 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         _ => None,
     });
     assert_eq!(watchdogs, Some((0, 120)), "the watchdogs: {rest:?}");
+    let saving = |c: &EngineCommand| match c {
+        EngineCommand::Settings(s) => Some(s.save.clone()),
+        _ => None,
+    };
+    let menu: Vec<_> = rest.iter().filter_map(saving).collect();
+    assert!(
+        menu.iter().any(|s| s.periods == SavePeriods::All),
+        "{menu:?}"
+    );
+    assert!(menu.iter().any(|s| s.remove_after_30_days), "{menu:?}");
+    let dir = rest.iter().rev().find_map(saving).and_then(|s| s.dir);
+    assert_eq!(dir, Some(PathBuf::from("/data/save")));
     let saved = rest.last();
     assert!(
         matches!(saved, Some(EngineCommand::QrzPassword(_))),
@@ -695,6 +718,7 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
         "Авто CQ",
         "Автовиклик",
         "Полювання",
+        "Зберегти",
         "Позивний DX",
         "Локатор DX",
         "Рапорт",

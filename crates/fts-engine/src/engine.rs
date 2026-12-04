@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use fts_core::adif::{self, Qso, UtcTime, Worked};
 use fts_core::cty::Cty;
@@ -26,7 +26,8 @@ use crate::pskreporter;
 use crate::qrz::Qrz;
 use crate::rig::RigThread;
 use crate::rx::{Assembler, Spectrum, Timing};
-use crate::settings::{self, RigKind, Settings};
+use crate::save::{self, Recording, Saver};
+use crate::settings::{self, RigKind, SavePeriods, Settings};
 use crate::site::{self, SiteServer};
 use crate::time::{now_ms, now_s};
 use crate::wsjtx_udp;
@@ -171,6 +172,7 @@ enum Input {
     Qrz(QrzAnswer),
     TxDone(u64),
     PlaybackEnd(u64),
+    SaveFailed(String),
 }
 
 struct Events {
@@ -310,6 +312,10 @@ struct State {
     hidden: u64,
     last_qso: Option<QsoStatus>,
     last_listening: Listening,
+    /// WSJT-X's "Save": the period that waits for a decode to be written.
+    saver: Saver,
+    /// The UTC day old saved files were last looked for.
+    save_cleaned: Option<i64>,
 }
 
 fn qso_settings(s: &Settings) -> qso::Settings {
@@ -453,6 +459,8 @@ impl State {
             hidden: 0,
             last_qso: None,
             last_listening: Listening::Off,
+            saver: Saver::default(),
+            save_cleaned: None,
             settings,
         };
         state.load_cty();
@@ -601,6 +609,7 @@ impl State {
             u.client.heartbeat(crate::VERSION, "");
             self.next_heartbeat = now + wsjtx_udp::PULSE_SECONDS as f64 * 1000.0;
         }
+        self.remove_old_saves(now);
         let mut started = None;
         let mut ended = false;
         if let Some(run) = &mut self.tx {
@@ -679,6 +688,7 @@ impl State {
                     self.end_tx();
                 }
             }
+            Input::SaveFailed(e) => self.notice(Level::Error, format!("Save: {e}")),
             Input::PlaybackEnd(source) => {
                 if source == self.source_id {
                     self.stop_source();
@@ -1072,6 +1082,95 @@ impl State {
         }
     }
 
+    /// The sound card is heard, not a recording.
+    fn on_the_air(&self) -> bool {
+        match self.source {
+            #[cfg(feature = "audio")]
+            Source::Live { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// The folder WSJT-X's "Save" writes to.
+    fn save_dir(&self) -> PathBuf {
+        let s = &self.settings.save;
+        s.dir
+            .clone()
+            .unwrap_or_else(|| self.dir.join(settings::SAVE_DIR))
+    }
+
+    /// WSJT-X's "Save": a period heard on the air goes to a file now ("Save all"), or once
+    /// anything is decoded in it ("Save decoded").
+    fn heard_for_save(&mut self, period: i64, samples: &[i16]) {
+        let periods = self.settings.save.periods;
+        if periods == SavePeriods::None {
+            self.saver = Saver::default();
+            return;
+        }
+        let r = self.recording(period, samples);
+        if let Some(r) = self.saver.heard(periods, r) {
+            self.write_saved(r);
+        }
+    }
+
+    fn decoded_for_save(&mut self, period: i64) {
+        if let Some(r) = self.saver.decoded(period) {
+            self.write_saved(r);
+        }
+    }
+
+    /// The file of a period, said of itself as WSJT-X says it: the station, the mode, the dial,
+    /// the partner.
+    fn recording(&self, period: i64, samples: &[i16]) -> Recording {
+        let s = &self.settings;
+        let partner = self.qso.partner();
+        let grid = partner.and_then(|p| p.grid).map(|g| g.to_string());
+        let info = save::Info {
+            source: format!("{}; {}", s.call(), s.my_grid.trim()),
+            comment: format!(
+                "Mode={}; Freq={:.6}; DXCall={}; DXGrid={}",
+                s.mode.name(),
+                s.dial_hz as f64 / 1e6,
+                partner.map_or("", |p| p.call.as_str()),
+                grid.unwrap_or_default()
+            ),
+            software: format!("ft-station v{}", crate::VERSION),
+            created: save::created(now_ms() as i64),
+        };
+        let n = save::samples_written(s.mode).min(samples.len());
+        Recording {
+            period,
+            path: self
+                .save_dir()
+                .join(save::file_name(self.timing.start_ms(period))),
+            bytes: save::wav(&samples[..n], &info),
+        }
+    }
+
+    /// Written in a thread of its own: a slow disk does not hold up the reply.
+    fn write_saved(&self, r: Recording) {
+        let inputs = self.inputs.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = save::write(&r) {
+                let _ = inputs.send(Input::SaveFailed(e));
+            }
+        });
+    }
+
+    /// WSJT-X's "Remove saved files after 30 days": when the program starts, as in WSJT-X, and
+    /// then each day it runs on.
+    fn remove_old_saves(&mut self, now: f64) {
+        let day = (now / 86_400_000.0).floor() as i64;
+        if !self.settings.save.remove_after_30_days || self.save_cleaned == Some(day) {
+            return;
+        }
+        self.save_cleaned = Some(day);
+        let dir = self.save_dir();
+        if let Some(before) = SystemTime::now().checked_sub(save::KEEP) {
+            std::thread::spawn(move || save::remove_old(&dir, before));
+        }
+    }
+
     fn audio(&mut self, t0_ms: f64, samples: Vec<i16>) {
         let mut rows = Vec::new();
         self.spectrum.push(&samples, &mut rows);
@@ -1095,6 +1194,11 @@ impl State {
             start_ms: t.start_ms(period),
             transmitted,
         }));
+        // As WSJT-X, "Save all" keeps the periods of a transmission too: what the receiver hears
+        // then, RF in the sound path among it.
+        if self.on_the_air() {
+            self.heard_for_save(period, &samples);
+        }
         if transmitted {
             self.slot(period + 1);
             return;
@@ -1125,6 +1229,9 @@ impl State {
                 decodes,
             } if generation == self.generation => {
                 self.decoding = false;
+                if !decodes.is_empty() {
+                    self.decoded_for_save(period);
+                }
                 let heard = self.take(period, decodes, Wave::Fast);
                 self.qso_event(Event::Decodes {
                     period: period as u64,
@@ -1139,6 +1246,7 @@ impl State {
                 period,
                 decode,
             } if generation == self.generation => {
+                self.decoded_for_save(period);
                 let heard = self.take(period, vec![decode], Wave::Background);
                 if !heard.is_empty() {
                     self.qso_event(Event::Decodes {
@@ -2396,6 +2504,103 @@ mod tests {
         free_text(&mut state, "", false);
         assert_eq!(state.qso.messages()[4], "");
         assert_eq!(state.qso.next(), Tx::Tx6);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Waits for a file written in a thread of its own to be there, or to be gone.
+    fn wait_until(what: impl Fn() -> bool) -> bool {
+        for _ in 0..200 {
+            if what() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// WSJT-X's "Save": "Save all" writes a period heard as WSJT-X writes it, the partner named
+    /// in it; "Save decoded" only one anything was decoded in.
+    #[test]
+    fn save_writes_the_periods_heard_as_wsjtx_does() {
+        let saving = |periods| settings::Save {
+            periods,
+            ..settings::Save::default()
+        };
+        let s = Settings {
+            save: saving(SavePeriods::All),
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-save", s);
+        // 2026-12-04 10:15:00 UTC.
+        let period = state.timing.period_at(1_796_379_300_000);
+        let samples = vec![7i16; state.timing.period_samples()];
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.heard_for_save(period, &samples);
+        let saved = dir.join(settings::SAVE_DIR);
+        let first = saved.join("261204_101500.wav");
+        assert!(wait_until(|| first.exists()));
+        assert!(wait_until(
+            || crate::playback::read_wav(&first).is_ok_and(|s| s.len() == 180_000)
+        ));
+        let bytes = fs::read(&first).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("Mode=FT8; Freq=14.074000; DXCall=K1ABC; DXGrid=\0"),
+            "{text}"
+        );
+        assert!(text.contains("UR3PKI; KN29\0"));
+
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            save: saving(SavePeriods::Decoded),
+            ..state.settings.clone()
+        })));
+        let fast = |state: &mut State, period, decodes| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes,
+            })
+        };
+        state.heard_for_save(period + 1, &samples);
+        fast(&mut state, period + 1, vec![]);
+        state.heard_for_save(period + 2, &samples);
+        fast(
+            &mut state,
+            period + 2,
+            vec![decode("CQ K1ABC FN42", 1234.0, -7.0)],
+        );
+        assert!(wait_until(|| saved.join("261204_101530.wav").exists()));
+        assert!(!saved.join("261204_101515.wav").exists(), "nothing decoded");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Remove saved files after 30 days": the old files "Save" made go, the rest stay.
+    #[test]
+    fn saved_files_go_after_30_days() {
+        let s = Settings {
+            save: settings::Save {
+                remove_after_30_days: true,
+                ..settings::Save::default()
+            },
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-save-old", s);
+        let saved = dir.join(settings::SAVE_DIR);
+        fs::create_dir_all(&saved).unwrap();
+        let (old, new) = (
+            saved.join("261020_101500.wav"),
+            saved.join("261204_101500.wav"),
+        );
+        for path in [&old, &new] {
+            fs::write(path, b"RIFF").unwrap();
+        }
+        let long_ago = SystemTime::now() - Duration::from_secs(40 * 86_400);
+        let file = fs::File::options().write(true).open(&old).unwrap();
+        file.set_modified(long_ago).unwrap();
+        drop(file);
+        state.tick(now_ms());
+        assert!(wait_until(|| !old.exists()));
+        assert!(new.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }
