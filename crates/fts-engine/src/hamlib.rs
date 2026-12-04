@@ -129,11 +129,10 @@ impl Hamlib {
         };
         let mut first = None;
         for candidate in candidates {
-            // SAFETY: Hamlib's initialisers do nothing but register its backends.
-            match unsafe { libloading::Library::new(&candidate) } {
+            match open(&candidate) {
                 Ok(library) => return Hamlib::bind(library, candidate).map(Arc::new),
                 Err(e) => {
-                    first.get_or_insert(e.to_string());
+                    first.get_or_insert(failure(&candidate, &e));
                 }
             }
         }
@@ -284,6 +283,36 @@ impl Hamlib {
 }
 
 /// Where the system keeps the library, in the order it is tried.
+/// The library at `path`. On Windows the DLLs a library given by its full path needs are looked
+/// for in its own folder first: WSJT-X keeps Hamlib's beside it, not where the system looks.
+fn open(path: &Path) -> Result<libloading::Library, libloading::Error> {
+    #[cfg(windows)]
+    if path.is_absolute() {
+        use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+        // SAFETY: as below.
+        return unsafe { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }
+            .map(Into::into);
+    }
+    // SAFETY: Hamlib's initialisers do nothing but register its backends.
+    unsafe { libloading::Library::new(path) }
+}
+
+/// Why the library at `path` did not load, with its name: Windows' message names neither the
+/// file nor the reason, which is the error's source.
+fn failure(path: &Path, e: &libloading::Error) -> String {
+    use std::error::Error;
+    let mut text = e.to_string();
+    if let Some(reason) = e.source() {
+        text = format!("{text}: {reason}");
+    }
+    let name = path.display().to_string();
+    if text.contains(&name) {
+        text
+    } else {
+        format!("{name}: {text}")
+    }
+}
+
 /// The library looked for first when none is given.
 pub fn default_library() -> String {
     default_names()[0].display().to_string()
@@ -814,11 +843,13 @@ pub(crate) mod tests {
             ptt_port: "/dev/ttyUSB0".into(),
             ..serial_rig()
         };
-        #[cfg(not(windows))]
+        // Windows' device namespace, as WSJT-X names a PTT port there.
+        let prefix = if cfg!(windows) { r"\\.\" } else { "" };
+        let pathname = format!("ptt_pathname={prefix}/dev/ttyUSB0");
         assert_eq!(
             names(&conf(&dummy, CatPort::None, true)),
             [
-                "ptt_pathname=/dev/ttyUSB0",
+                pathname.as_str(),
                 "ptt_type=RTS",
                 "ptt_share=1",
                 "no_xchg=1"
