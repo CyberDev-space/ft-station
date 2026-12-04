@@ -908,7 +908,7 @@ impl State {
             EngineCommand::Monitor(false) => self.stop_source(),
             EngineCommand::Playback { files, realtime } => self.start_playback(files, realtime),
             EngineCommand::Mode(mode) => self.change(|s| s.mode = mode),
-            EngineCommand::Dial(hz) => self.change(|s| s.dial_hz = hz),
+            EngineCommand::Dial(hz) => self.dial(hz),
             EngineCommand::RxFrequency(hz) => self.change(|s| s.rx_hz = hz),
             EngineCommand::TxFrequency(hz) => self.change(|s| s.tx_hz = hz),
             EngineCommand::TxLevel(db) => {
@@ -1923,6 +1923,22 @@ impl State {
         if let Some(id) = found {
             self.call(id);
         }
+    }
+
+    /// The operator's dial: a band picked or a frequency typed. As WSJT-X's `band_changed` for a
+    /// band edited (`m_bandEdited`): when the Tx frequency on the air leaves the band at the new
+    /// dial, "Halt Tx" is pressed, and the transceiver does not carry the transmission, or the
+    /// QSO, to another band. WSJT-X asks whether it is still on the waterfall, whose width only an
+    /// interface knows; here the band is the one the decoder searches.
+    fn dial(&mut self, hz: u64) {
+        let s = &self.settings;
+        let on_air = s.dial_hz + u64::from(s.tx_hz);
+        let band = hz + u64::from(s.decoding.low_hz)..hz + u64::from(s.decoding.high_hz);
+        let going = self.qso.tx_enabled() || self.tx.is_some() || self.tune.is_some();
+        if hz != s.dial_hz && !band.contains(&on_air) && going {
+            self.command(EngineCommand::HaltTx);
+        }
+        self.change(|s| s.dial_hz = hz);
     }
 
     /// A double-click on a decode, or a server's Reply to one.
@@ -3364,6 +3380,60 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let run = state.tx.as_ref().unwrap();
         assert_eq!((run.period, run.on), (period, true));
         assert_eq!(state.tx_periods.iter().filter(|&&p| p == period).count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's `band_changed`: another band halts the transmission and takes "Enable Tx" away
+    /// before the transceiver goes there; a dial that keeps the Tx frequency in the band leaves
+    /// both be.
+    #[test]
+    fn another_band_halts_the_transmission() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-band-halt", Settings::default());
+        let (port, log) = crate::rig::tests::fake_rigctld(false);
+        let rig = settings::Rig {
+            kind: RigKind::Rigctld,
+            port,
+            ptt: PttMethod::Cat,
+            ..state.settings.rig.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            rig,
+            ..state.settings.clone()
+        })));
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+        state.command(EngineCommand::EnableTx);
+        state.slot(period);
+        state.tick(state.timing.start_ms(period) as f64 + 100.0);
+        assert!(state.tx.as_ref().is_some_and(|r| r.on));
+        // A kilohertz up: 1500 Hz is still in the band.
+        state.command(EngineCommand::Dial(14_075_000));
+        assert!(state.tx.as_ref().is_some_and(|r| r.on));
+        assert!(state.qso.tx_enabled());
+        state.command(EngineCommand::Dial(7_074_000));
+        assert!(state.tx.is_none());
+        assert!(!state.qso.tx_enabled());
+        assert_eq!(state.settings.dial_hz, 7_074_000);
+        let told: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Transmit(t) => Some(t.on),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [true, false]);
+        // Without "Enable Tx" the QSO waits.
+        state.slot(period + 2);
+        assert!(state.tx.is_none());
+        drop(state);
+        // PTT is off before the transceiver leaves the band.
+        let told = crate::rig::tests::commands(&log);
+        assert_eq!(
+            told[..4],
+            ["F 14075000", "T 0", "T 0", "F 7074000"],
+            "{told:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
