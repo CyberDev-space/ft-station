@@ -1,3 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The application engine as a library with no interface: audio, CAT, the network, decoding
-//! sessions. Empty for now.
+//! sessions, the QSO automaton. An interface sends [`EngineCommand`]s and reads [`EngineEvent`]s;
+//! it touches neither the sound card, the transceiver nor the decoder.
+//!
+//! ```no_run
+//! use fts_engine::{Engine, EngineCommand, EngineEvent, Options};
+//!
+//! let (engine, events) = Engine::start(Options::default()).unwrap();
+//! engine.send(EngineCommand::Monitor(true));
+//! while let Some(event) = events.recv() {
+//!     if let EngineEvent::Decode(d) = event {
+//!         println!("{} {:>3} {:>4.1} {:>4} {}", d.time, d.snr, d.dt, d.freq, d.text);
+//!     }
+//! }
+//! ```
+
+pub mod api;
+#[cfg(feature = "audio")]
+mod audio;
+mod decoder;
+mod engine;
+pub mod playback;
+pub mod pskreporter;
+pub mod qrz;
+pub mod rig;
+pub mod rx;
+pub mod settings;
+pub mod site;
+mod time;
+pub mod wsjtx_udp;
+
+pub use api::{EngineCommand, EngineEvent};
+pub use engine::{CommandSender, Engine, EngineEvents, Options};
+pub use settings::Settings;
+
+/// The program's version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::path::PathBuf;
+
+    /// A new empty folder for a test, under the system's temporary folder.
+    pub fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fts-engine-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+}

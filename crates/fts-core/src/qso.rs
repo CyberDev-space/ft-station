@@ -27,6 +27,8 @@
 
 use std::collections::BTreeSet;
 
+use serde::{Deserialize, Serialize};
+
 use crate::grid::Grid;
 use crate::marks::Marks;
 use crate::message::{
@@ -34,7 +36,7 @@ use crate::message::{
 };
 
 /// One of the six messages of WSJT-X's "1" tab.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tx {
     /// The call: `K1ABC UR3PKI KN29`.
     Tx1,
@@ -51,7 +53,8 @@ pub enum Tx {
 }
 
 /// How the machine finds the station of the next QSO.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Automation {
     /// The operator starts each QSO, with a CQ or a double-click on a decode, and the machine
     /// carries it to its end, answering whoever calls the CQ. After the QSO the permission to
@@ -66,7 +69,7 @@ pub enum Automation {
 }
 
 /// The attempt limits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Limits {
     /// How many times a station is called before the machine leaves it.
     pub calls: u8,

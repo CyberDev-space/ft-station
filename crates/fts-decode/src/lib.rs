@@ -37,7 +37,8 @@ use mfsk_core::decoder::{
 use mfsk_core::engine::frame::{DecodeMethod, DecodeResult};
 pub use mfsk_core::ft4::Ft4;
 pub use mfsk_core::ft8::Ft8;
-use mfsk_core::msg::wsjt77::{Wsjt77Fields, is_valid_callsign, pack28, unpack77_fields};
+pub use mfsk_core::msg::wsjt77::Wsjt77Fields;
+use mfsk_core::msg::wsjt77::{is_valid_callsign, pack28, unpack77_fields};
 use mfsk_core::msg::{ApHint, ApPassMask, CallsignHashTable};
 
 /// Audio sample rate every session expects, Hz.
@@ -156,6 +157,9 @@ pub struct Decode {
     pub snr_db: f32,
     /// The message as text.
     pub text: String,
+    /// The message as its fields, a hashed callsign resolved as far as this session has heard it
+    /// in full: what the QSO logic reads, where the text is what is shown.
+    pub fields: Option<Wsjt77Fields>,
     /// The phase that found it.
     pub wave: Wave,
     /// What was assumed about the message to arrive at it, as the number WSJT-X prints after the
@@ -768,6 +772,12 @@ impl<P: Mode> Session<P> {
         decodes
     }
 
+    /// Remember `call` in full, so that a hash of it decodes as the callsign: a compound callsign
+    /// the station itself sends hashed. `false` when it is not a callsign the table can hold.
+    pub fn learn_callsign(&mut self, call: &str) -> bool {
+        self.decoder.learn_callsign(call)
+    }
+
     /// Drop the period in hand, so that the background phase has nothing to work on: for a
     /// change of band or frequency, after which its decodes would be taken for the new one's.
     /// What was heard goes with it: a station is not looked for where it was not heard. The
@@ -956,6 +966,7 @@ impl<P: Mode> Session<P> {
             let table = self.decoder.state().hash_table();
             self.heard
                 .extend(Heard::of(self.period, &row.native, table));
+            let fields = unpack77_fields(row.native.message77(), table);
             self.found.push(row.native);
             let d = row.decoded;
             on_decode(Decode {
@@ -963,6 +974,7 @@ impl<P: Mode> Session<P> {
                 dt_sec: d.dt_sec,
                 snr_db: d.snr_db,
                 text: d.text,
+                fields,
                 wave,
                 apriori: match method {
                     Some(DecodeMethod::Ap { .. }) if unit == Unit::Heard => Some(9),

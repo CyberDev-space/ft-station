@@ -12,7 +12,7 @@ use crate::grid::{Grid, path};
 use crate::message::{Exchange, Message};
 
 /// The marks of one decode.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Marks {
     /// The DXCC entity of the sender, by primary prefix, when `cty.dat` places it.
     pub entity: Option<String>,

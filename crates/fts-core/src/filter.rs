@@ -7,7 +7,10 @@
 use std::collections::BTreeSet;
 
 /// What the filter does with the entities on its list.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum FilterMode {
     /// Every station through, whatever the list holds.
     #[default]

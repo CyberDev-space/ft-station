@@ -1,0 +1,1735 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The engine's own thread: one loop that takes commands, audio, decodes and network messages in
+//! the order they come, and the one place the station's state changes.
+
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{self, Write};
+use std::net::UdpSocket;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use fts_core::adif::{self, Qso, UtcTime, Worked};
+use fts_core::cty::Cty;
+use fts_core::filter::CountryFilter;
+use fts_core::marks::Marker;
+use fts_core::message::{Exchange, Message, report_text, same_station};
+use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
+use mfsk_core::encoder::{TxAudio, encode};
+
+use crate::api::*;
+use crate::decoder::{self, Decoder, Job};
+use crate::pskreporter;
+use crate::qrz::Qrz;
+use crate::rig::RigThread;
+use crate::rx::{Assembler, Spectrum, Timing};
+use crate::settings::{self, RigKind, Settings};
+use crate::site::{self, SiteServer};
+use crate::time::{now_ms, now_s};
+use crate::wsjtx_udp;
+
+/// The program, as it names itself to other programs.
+const PROGRAM: &str = "ft-station";
+/// Lines of the waterfall waiting for an interface that is slow to take them: more are dropped.
+const MAX_SPECTRUM_PENDING: usize = 32;
+/// Decodes kept for a double-click and for a server's replay.
+const RECENT: usize = 2000;
+/// A transmission starts only in the first three quarters of its period, as in WSJT-X
+/// (`MainWindow::guiUpdate`, `fTR < 0.75`); what is late of it is left out.
+const LATE_START: f64 = 0.75;
+
+/// How the engine is started.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Where the settings, the log and `cty.dat` are; `None` is the system's configuration folder
+    /// ([`settings::default_config_dir`]).
+    pub config_dir: Option<PathBuf>,
+}
+
+/// The engine, running on its own thread until dropped.
+pub struct Engine {
+    inputs: mpsc::Sender<Input>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// A handle that sends commands from any thread.
+#[derive(Clone)]
+pub struct CommandSender(mpsc::Sender<Input>);
+
+impl CommandSender {
+    /// `false` when the engine has ended.
+    pub fn send(&self, command: EngineCommand) -> bool {
+        self.0.send(Input::Command(command)).is_ok()
+    }
+}
+
+/// The events of the engine, in the order they happened.
+pub struct EngineEvents {
+    rx: mpsc::Receiver<EngineEvent>,
+    spectrum: Arc<AtomicUsize>,
+}
+
+impl EngineEvents {
+    /// The next event, waiting for it; `None` when the engine has ended.
+    pub fn recv(&self) -> Option<EngineEvent> {
+        self.rx.recv().ok().map(|e| self.took(e))
+    }
+
+    /// The next event if there is one.
+    pub fn try_recv(&self) -> Option<EngineEvent> {
+        self.rx.try_recv().ok().map(|e| self.took(e))
+    }
+
+    /// The next event, waiting at most `timeout`.
+    pub fn recv_timeout(&self, timeout: Duration) -> Option<EngineEvent> {
+        self.rx.recv_timeout(timeout).ok().map(|e| self.took(e))
+    }
+
+    fn took(&self, e: EngineEvent) -> EngineEvent {
+        if matches!(e, EngineEvent::Spectrum(_)) {
+            self.spectrum.fetch_sub(1, Ordering::Relaxed);
+        }
+        e
+    }
+}
+
+impl Engine {
+    /// Start the engine: settings, log and country list from the configuration folder, the
+    /// network endpoints the settings ask for. It does not listen until told to
+    /// ([`EngineCommand::Monitor`]) and never transmits until the operator allows it.
+    pub fn start(options: Options) -> io::Result<(Engine, EngineEvents)> {
+        let dir = match options.config_dir {
+            Some(d) => d,
+            None => settings::default_config_dir().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "no configuration folder")
+            })?,
+        };
+        fs::create_dir_all(&dir)?;
+        let (in_tx, in_rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let pending = Arc::new(AtomicUsize::new(0));
+        let events = Events {
+            tx: ev_tx,
+            spectrum: pending.clone(),
+        };
+        let inputs = in_tx.clone();
+        let thread = std::thread::Builder::new()
+            .name("engine".into())
+            .spawn(move || {
+                let mut state = State::new(dir, inputs, events);
+                state.run(in_rx);
+            })?;
+        Ok((
+            Engine {
+                inputs: in_tx,
+                thread: Some(thread),
+            },
+            EngineEvents {
+                rx: ev_rx,
+                spectrum: pending,
+            },
+        ))
+    }
+
+    pub fn send(&self, command: EngineCommand) {
+        let _ = self.inputs.send(Input::Command(command));
+    }
+
+    pub fn sender(&self) -> CommandSender {
+        CommandSender(self.inputs.clone())
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.inputs.send(Input::Command(EngineCommand::Shutdown));
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+enum Input {
+    Command(EngineCommand),
+    Audio {
+        source: u64,
+        t0_ms: f64,
+        samples: Vec<i16>,
+    },
+    Level {
+        source: u64,
+        level: AudioLevel,
+    },
+    AudioError(String),
+    Decoder(decoder::Output),
+    Rig(RigStatus),
+    Udp(wsjtx_udp::Incoming),
+    Site(usize),
+    Qrz(QrzAnswer),
+    TxDone(u64),
+    PlaybackEnd(u64),
+}
+
+struct Events {
+    tx: mpsc::Sender<EngineEvent>,
+    spectrum: Arc<AtomicUsize>,
+}
+
+impl Events {
+    fn send(&self, e: EngineEvent) {
+        let _ = self.tx.send(e);
+    }
+
+    fn spectrum(&self, row: SpectrumRow) {
+        if self.spectrum.load(Ordering::Relaxed) < MAX_SPECTRUM_PENDING {
+            self.spectrum.fetch_add(1, Ordering::Relaxed);
+            self.send(EngineEvent::Spectrum(row));
+        }
+    }
+}
+
+enum Source {
+    None,
+    #[cfg(feature = "audio")]
+    Live {
+        _capture: crate::audio::Capture,
+    },
+    Realtime {
+        stop: Arc<AtomicBool>,
+        thread: Option<JoinHandle<()>>,
+    },
+    Files {
+        files: VecDeque<PathBuf>,
+        last: Option<i64>,
+        busy: bool,
+    },
+}
+
+/// A transmission decided on.
+struct TxRun {
+    id: u64,
+    period: i64,
+    text: String,
+    freq: u32,
+    /// PTT goes on at the start of the period.
+    ptt_at: f64,
+    /// The audio ends.
+    end_ms: f64,
+    on: bool,
+    /// Nothing goes to the transceiver: playback, or no sound output.
+    simulated: bool,
+}
+
+struct Recent {
+    event: DecodeEvent,
+    heard: Option<Heard>,
+    udp: wsjtx_udp::Decode,
+}
+
+struct Udp {
+    client: wsjtx_udp::Client,
+    stop: Arc<AtomicBool>,
+}
+
+enum PskMessage {
+    Spot(pskreporter::Spot),
+}
+
+struct Psk {
+    tx: Option<mpsc::Sender<PskMessage>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Psk {
+    fn drop(&mut self) {
+        self.tx = None;
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+struct State {
+    inputs: mpsc::Sender<Input>,
+    events: Events,
+    dir: PathBuf,
+    settings: Settings,
+    qrz_password: String,
+    notices: Vec<Notice>,
+    cty: Cty,
+    worked: Worked,
+    filter: CountryFilter,
+    qso: QsoStateMachine,
+    timing: Timing,
+    decoder: Decoder,
+    generation: u64,
+    decoding: bool,
+    assembler: Assembler,
+    spectrum: Spectrum,
+    source: Source,
+    source_id: u64,
+    /// What is heard is a recording: nothing goes out, no QSO goes into the log.
+    simulating: bool,
+    #[cfg(feature = "audio")]
+    output: Option<crate::audio::Output>,
+    tx: Option<TxRun>,
+    tx_periods: VecDeque<i64>,
+    next_tx_id: u64,
+    rig: Option<RigThread>,
+    rig_status: RigStatus,
+    udp: Option<Udp>,
+    next_heartbeat: f64,
+    psk: Option<Psk>,
+    site: Option<SiteServer>,
+    site_status: SiteStatus,
+    qrz: Qrz,
+    recent: VecDeque<Recent>,
+    next_decode_id: u64,
+    hidden: u64,
+    last_qso: Option<QsoStatus>,
+}
+
+fn qso_settings(s: &Settings) -> qso::Settings {
+    let mut q = qso::Settings::new(&s.call(), s.grid());
+    q.automation = s.automation;
+    q.rr73 = s.rr73;
+    q.limits = s.limits;
+    q
+}
+
+fn decoder_config(s: &Settings) -> decoder::Config {
+    decoder::Config {
+        mode: s.mode,
+        band: (s.decoding.low_hz as f32, s.decoding.high_hz as f32),
+        depth: s.decoding.depth.into(),
+        preset: s.decoding.preset.into(),
+    }
+}
+
+fn mfsk_mode(mode: Mode) -> mfsk_core::Mode {
+    match mode {
+        Mode::Ft8 => mfsk_core::Mode::Ft8,
+        Mode::Ft4 => mfsk_core::Mode::Ft4,
+    }
+}
+
+fn hhmmss(ms: i64) -> String {
+    let t = UtcTime::from_unix(ms.div_euclid(1000));
+    format!("{:02}{:02}{:02}", t.hour, t.minute, t.second)
+}
+
+/// Write a record at the end of the log, the header first in a new one.
+pub(crate) fn append_log(path: &Path, record: &str) -> io::Result<()> {
+    let new = fs::metadata(path).map(|m| m.len() == 0).unwrap_or(true);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    if new {
+        f.write_all(adif::header().as_bytes())?;
+    }
+    writeln!(f, "{record}")
+}
+
+impl State {
+    fn new(dir: PathBuf, inputs: mpsc::Sender<Input>, events: Events) -> State {
+        let loaded = settings::load(&dir);
+        let mut notices = Vec::new();
+        if let Some(p) = loaded.problem {
+            notices.push(Notice {
+                level: Level::Warning,
+                text: format!("settings: {p}; the defaults are used"),
+            });
+        }
+        let settings = loaded.settings;
+        let timing = Timing::of(settings.mode);
+        let tx = inputs.clone();
+        let decoder = Decoder::start(decoder_config(&settings), move |out| {
+            let _ = tx.send(Input::Decoder(out));
+        });
+        let tx = inputs.clone();
+        let qrz = Qrz::start(
+            settings.qrz_user.clone(),
+            loaded.qrz_password.clone(),
+            move |a| {
+                let _ = tx.send(Input::Qrz(a));
+            },
+        );
+        let mut state = State {
+            inputs,
+            events,
+            dir,
+            qrz_password: loaded.qrz_password,
+            notices,
+            cty: Cty::default(),
+            worked: Worked::default(),
+            filter: CountryFilter::new(settings.filter.mode, settings.filter.entities.clone()),
+            qso: QsoStateMachine::new(qso_settings(&settings)),
+            timing,
+            decoder,
+            generation: 0,
+            decoding: false,
+            assembler: Assembler::new(timing),
+            spectrum: Spectrum::default(),
+            source: Source::None,
+            source_id: 0,
+            simulating: false,
+            #[cfg(feature = "audio")]
+            output: None,
+            tx: None,
+            tx_periods: VecDeque::new(),
+            next_tx_id: 0,
+            rig: None,
+            rig_status: RigStatus::default(),
+            udp: None,
+            next_heartbeat: 0.0,
+            psk: None,
+            site: None,
+            site_status: SiteStatus::default(),
+            qrz,
+            recent: VecDeque::new(),
+            next_decode_id: 0,
+            hidden: 0,
+            last_qso: None,
+            settings,
+        };
+        state.load_cty();
+        state.load_worked();
+        state
+    }
+
+    fn run(&mut self, inputs: mpsc::Receiver<Input>) {
+        self.startup();
+        loop {
+            let now = now_ms();
+            let wait = (self.next_wake(now) - now).clamp(1.0, 1000.0);
+            match inputs.recv_timeout(Duration::from_secs_f64(wait / 1000.0)) {
+                Ok(Input::Command(EngineCommand::Shutdown)) => break,
+                Ok(input) => self.input(input),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            self.tick(now_ms());
+        }
+        self.shutdown();
+    }
+
+    fn startup(&mut self) {
+        self.events.send(EngineEvent::Started {
+            version: crate::VERSION.to_string(),
+            settings: self.settings.clone(),
+            config_dir: self.dir.clone(),
+        });
+        for n in std::mem::take(&mut self.notices) {
+            self.events.send(EngineEvent::Notice(n));
+        }
+        self.start_rig();
+        self.start_udp();
+        self.start_site();
+        self.qso_status();
+    }
+
+    fn shutdown(&mut self) {
+        self.halt();
+        self.stop_source();
+        #[cfg(feature = "audio")]
+        {
+            self.output = None;
+        }
+        if let Some(u) = &mut self.udp {
+            u.client.close();
+            u.stop.store(true, Ordering::SeqCst);
+        }
+        self.udp = None;
+        self.rig = None;
+        self.site = None;
+        self.psk = None;
+        self.events.send(EngineEvent::Stopped);
+    }
+
+    fn notice(&self, level: Level, text: impl Into<String>) {
+        self.events.send(EngineEvent::Notice(Notice {
+            level,
+            text: text.into(),
+        }));
+    }
+
+    fn save(&self) {
+        if let Err(e) = settings::save(&self.dir, &self.settings, &self.qrz_password) {
+            self.notice(Level::Error, format!("settings could not be saved: {e}"));
+        }
+    }
+
+    fn log_path(&self) -> PathBuf {
+        self.settings
+            .log_file
+            .clone()
+            .unwrap_or_else(|| self.dir.join(settings::LOG_FILE))
+    }
+
+    fn load_cty(&mut self) {
+        let path = self
+            .settings
+            .cty_file
+            .clone()
+            .unwrap_or_else(|| self.dir.join(settings::CTY_FILE));
+        self.cty = match fs::read_to_string(&path) {
+            Ok(text) => match Cty::parse(&text) {
+                Ok(cty) => cty,
+                Err(e) => {
+                    self.notice(Level::Error, format!("{}: {e:?}", path.display()));
+                    Cty::default()
+                }
+            },
+            Err(_) => {
+                self.notices.push(Notice {
+                    level: Level::Info,
+                    text: format!(
+                        "no {}: countries are not marked until a cty.dat is put there",
+                        path.display()
+                    ),
+                });
+                Cty::default()
+            }
+        };
+    }
+
+    fn load_worked(&mut self) {
+        let text = fs::read_to_string(self.log_path()).unwrap_or_default();
+        self.worked = Worked::from_log(&text, &self.cty);
+    }
+
+    fn next_wake(&self, now: f64) -> f64 {
+        let mut t = now + 1000.0;
+        if self.udp.is_some() {
+            t = t.min(self.next_heartbeat);
+        }
+        if let Some(run) = &self.tx {
+            t = t.min(if run.on { run.end_ms } else { run.ptt_at });
+        }
+        t
+    }
+
+    fn tick(&mut self, now: f64) {
+        if now >= self.next_heartbeat
+            && let Some(u) = &mut self.udp
+        {
+            u.client.heartbeat(crate::VERSION, "");
+            self.next_heartbeat = now + wsjtx_udp::PULSE_SECONDS as f64 * 1000.0;
+        }
+        let mut started = None;
+        let mut ended = false;
+        if let Some(run) = &mut self.tx {
+            if !run.on && now >= run.ptt_at {
+                run.on = true;
+                started = Some((run.period, run.text.clone(), run.freq, run.simulated));
+            }
+            // The audio says when it has ended; this is for when there is none, or it is lost.
+            let grace = if run.simulated { 0.0 } else { 2000.0 };
+            if run.on && now >= run.end_ms + grace {
+                ended = true;
+            }
+        }
+        if let Some((period, text, freq, simulated)) = started {
+            if !simulated && let Some(rig) = &self.rig {
+                rig.ptt(true);
+            }
+            self.events.send(EngineEvent::Transmit(Transmission {
+                period,
+                text,
+                freq,
+                on: true,
+                simulated,
+            }));
+            self.udp_status();
+        }
+        if ended {
+            self.end_tx();
+        }
+    }
+
+    fn input(&mut self, input: Input) {
+        match input {
+            Input::Command(c) => self.command(c),
+            Input::Audio {
+                source,
+                t0_ms,
+                samples,
+            } if source == self.source_id => self.audio(t0_ms, samples),
+            Input::Audio { .. } => {}
+            Input::Level { source, level } if source == self.source_id => {
+                self.events.send(EngineEvent::Level(level));
+            }
+            Input::Level { .. } => {}
+            Input::AudioError(e) => self.notice(Level::Error, format!("sound: {e}")),
+            Input::Decoder(out) => self.decoded(out),
+            Input::Rig(status) => self.rig_changed(status),
+            Input::Udp(m) => self.udp_request(m),
+            Input::Site(clients) => {
+                self.site_status.clients = clients;
+                self.events
+                    .send(EngineEvent::Site(self.site_status.clone()));
+            }
+            Input::Qrz(a) => self.events.send(EngineEvent::Qrz(a)),
+            Input::TxDone(id) => {
+                if self.tx.as_ref().is_some_and(|r| r.id == id) {
+                    self.end_tx();
+                }
+            }
+            Input::PlaybackEnd(source) => {
+                if source == self.source_id {
+                    self.stop_source();
+                    self.events.send(EngineEvent::PlaybackDone);
+                }
+            }
+        }
+    }
+
+    fn command(&mut self, c: EngineCommand) {
+        match c {
+            EngineCommand::Settings(s) => self.apply_settings(*s),
+            EngineCommand::QrzPassword(p) => {
+                self.qrz_password = p;
+                self.save();
+                self.qrz
+                    .credentials(&self.settings.qrz_user, &self.qrz_password);
+            }
+            EngineCommand::ListDevices => {
+                #[cfg(feature = "audio")]
+                let devices = crate::audio::devices();
+                #[cfg(not(feature = "audio"))]
+                let devices = Devices::default();
+                self.events.send(EngineEvent::Devices(devices));
+            }
+            EngineCommand::Monitor(true) => self.start_live(),
+            EngineCommand::Monitor(false) => self.stop_source(),
+            EngineCommand::Playback { files, realtime } => self.start_playback(files, realtime),
+            EngineCommand::Mode(mode) => self.change(|s| s.mode = mode),
+            EngineCommand::Dial(hz) => self.change(|s| s.dial_hz = hz),
+            EngineCommand::RxFrequency(hz) => self.change(|s| s.rx_hz = hz),
+            EngineCommand::TxFrequency(hz) => self.change(|s| s.tx_hz = hz),
+            EngineCommand::Automation(a) => self.change(|s| s.automation = a),
+            EngineCommand::EnableTx => self.operator(Command::EnableTx),
+            EngineCommand::HaltTx => {
+                self.operator(Command::Stop);
+                self.halt();
+            }
+            EngineCommand::Call(id) => self.call(id),
+            EngineCommand::Cq => self.operator(Command::Cq),
+            EngineCommand::Select(tx) => self.operator(Command::Select(tx)),
+            EngineCommand::TxFirst(first) => self.operator(Command::TxFirst(first)),
+            EngineCommand::Erase => {
+                self.recent.clear();
+                if let Some(u) = &mut self.udp {
+                    u.client.clear();
+                }
+                self.events.send(EngineEvent::Cleared(2));
+            }
+            EngineCommand::Lookup(call) => self.qrz.lookup(&call),
+            EngineCommand::Shutdown => {}
+        }
+    }
+
+    fn change(&mut self, f: impl FnOnce(&mut Settings)) {
+        let mut s = self.settings.clone();
+        f(&mut s);
+        self.apply_settings(s);
+    }
+
+    fn apply_settings(&mut self, new: Settings) {
+        if new == self.settings {
+            return;
+        }
+        let old = std::mem::replace(&mut self.settings, new);
+        let s = self.settings.clone();
+        self.save();
+        let station = old.call() != s.call()
+            || old.my_grid != s.my_grid
+            || old.rr73 != s.rr73
+            || old.limits != s.limits;
+        if old.mode != s.mode {
+            self.halt();
+            self.timing = Timing::of(s.mode);
+            self.assembler = Assembler::new(self.timing);
+            self.tx_periods.clear();
+            self.qso = QsoStateMachine::new(qso_settings(&s));
+            self.reconfigure();
+        } else if station {
+            self.halt();
+            self.qso = QsoStateMachine::new(qso_settings(&s));
+        } else if old.automation != s.automation {
+            self.qso_event(Event::Operator(Command::Automation(s.automation)));
+        }
+        if old.mode == s.mode && old.decoding != s.decoding {
+            self.reconfigure();
+        } else if old.mode == s.mode && old.dial_hz != s.dial_hz {
+            self.generation += 1;
+            self.decoder.send(Job::Discard);
+        }
+        if old.dial_hz != s.dial_hz
+            && self.rig_status.dial_hz != s.dial_hz
+            && let Some(rig) = &self.rig
+        {
+            rig.set_frequency(s.dial_hz);
+        }
+        #[cfg(feature = "audio")]
+        if old.audio != s.audio && matches!(self.source, Source::Live { .. }) {
+            self.output = None;
+            self.start_live();
+        }
+        if old.rig != s.rig {
+            self.start_rig();
+        }
+        if old.udp != s.udp {
+            self.start_udp();
+        }
+        if old.psk_reporter != s.psk_reporter || station {
+            self.psk = None;
+        }
+        if old.site != s.site {
+            self.start_site();
+        }
+        if old.qrz_user != s.qrz_user {
+            self.qrz.credentials(&s.qrz_user, &self.qrz_password);
+        }
+        if old.filter != s.filter {
+            self.filter = CountryFilter::new(s.filter.mode, s.filter.entities.clone());
+        }
+        if old.cty_file != s.cty_file {
+            self.load_cty();
+            for n in std::mem::take(&mut self.notices) {
+                self.events.send(EngineEvent::Notice(n));
+            }
+        }
+        if old.cty_file != s.cty_file || old.log_file != s.log_file {
+            self.load_worked();
+        }
+        self.events.send(EngineEvent::Settings(s));
+        self.qso_status();
+        self.udp_status();
+    }
+
+    /// A new decoder session: what the old one heard belongs to another mode, band or recording.
+    fn reconfigure(&mut self) {
+        self.generation += 1;
+        self.decoding = false;
+        self.decoder
+            .send(Job::Configure(decoder_config(&self.settings)));
+    }
+
+    // ---- sources ----
+
+    #[cfg(feature = "audio")]
+    fn start_live(&mut self) {
+        self.stop_source();
+        if self.simulating {
+            self.simulating = false;
+            self.fresh_qso();
+        }
+        self.source_id += 1;
+        let id = self.source_id;
+        let (a, l, e) = (
+            self.inputs.clone(),
+            self.inputs.clone(),
+            self.inputs.clone(),
+        );
+        match crate::audio::Capture::start(
+            self.settings.audio.input.clone(),
+            self.settings.audio.channel,
+            move |t0_ms, samples| {
+                let _ = a.send(Input::Audio {
+                    source: id,
+                    t0_ms,
+                    samples,
+                });
+            },
+            move |level| {
+                let _ = l.send(Input::Level { source: id, level });
+            },
+            move |err| {
+                let _ = e.send(Input::AudioError(err));
+            },
+        ) {
+            Ok(capture) => self.source = Source::Live { _capture: capture },
+            Err(err) => {
+                self.notice(Level::Error, format!("sound input: {err}"));
+                return;
+            }
+        }
+        if self.output.is_none() {
+            let (d, e) = (self.inputs.clone(), self.inputs.clone());
+            match crate::audio::Output::start(
+                self.settings.audio.output.clone(),
+                move |id| {
+                    let _ = d.send(Input::TxDone(id));
+                },
+                move |err| {
+                    let _ = e.send(Input::AudioError(err));
+                },
+            ) {
+                Ok(out) => self.output = Some(out),
+                Err(err) => self.notice(
+                    Level::Warning,
+                    format!("sound output: {err}; nothing can be transmitted"),
+                ),
+            }
+        }
+    }
+
+    #[cfg(not(feature = "audio"))]
+    fn start_live(&mut self) {
+        self.notice(
+            Level::Error,
+            "this build has no sound card: recordings only",
+        );
+    }
+
+    fn stop_source(&mut self) {
+        let source = std::mem::replace(&mut self.source, Source::None);
+        if let Source::Realtime { stop, thread } = source {
+            stop.store(true, Ordering::SeqCst);
+            if let Some(t) = thread {
+                let _ = t.join();
+            }
+        }
+        self.source_id += 1;
+        self.assembler = Assembler::new(self.timing);
+        if self.tx.as_ref().is_some_and(|r| r.simulated) {
+            self.end_tx();
+        }
+    }
+
+    fn fresh_qso(&mut self) {
+        self.halt();
+        self.tx_periods.clear();
+        self.qso = QsoStateMachine::new(qso_settings(&self.settings));
+        self.reconfigure();
+        self.qso_status();
+    }
+
+    /// Play recordings. The QSO under way and the permission to transmit stay: nothing goes out
+    /// from a recording, and going back to the sound card starts afresh with transmitting off.
+    fn start_playback(&mut self, files: Vec<PathBuf>, realtime: bool) {
+        self.stop_source();
+        self.halt();
+        self.simulating = true;
+        self.tx_periods.clear();
+        self.reconfigure();
+        self.source_id += 1;
+        if realtime {
+            let id = self.source_id;
+            let stop = Arc::new(AtomicBool::new(false));
+            let (a, e, d) = (
+                self.inputs.clone(),
+                self.inputs.clone(),
+                self.inputs.clone(),
+            );
+            let thread = crate::playback::spawn_realtime(
+                files,
+                self.timing,
+                stop.clone(),
+                move |t0_ms, samples| {
+                    let _ = a.send(Input::Audio {
+                        source: id,
+                        t0_ms,
+                        samples,
+                    });
+                },
+                move |err| {
+                    let _ = e.send(Input::AudioError(err));
+                },
+                move || {
+                    let _ = d.send(Input::PlaybackEnd(id));
+                },
+            );
+            self.source = Source::Realtime {
+                stop,
+                thread: Some(thread),
+            };
+        } else {
+            self.source = Source::Files {
+                files: files.into(),
+                last: None,
+                busy: false,
+            };
+            self.next_file();
+        }
+    }
+
+    /// The next recording, when the decoder is done with the one before: each to the end of its
+    /// background phase, so that playing a set of files gives the same decodes every time.
+    fn next_file(&mut self) {
+        loop {
+            let Source::Files { files, last, busy } = &mut self.source else {
+                return;
+            };
+            if *busy {
+                return;
+            }
+            let Some(path) = files.pop_front() else {
+                self.source = Source::None;
+                self.events.send(EngineEvent::PlaybackDone);
+                return;
+            };
+            let named = crate::playback::period_from_name(&path, self.timing);
+            let period = named
+                .or(last.map(|p| p + 1))
+                .unwrap_or_else(|| self.timing.period_at(now_ms() as i64));
+            *last = Some(period);
+            let mut samples = match crate::playback::read_wav(&path) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.notice(Level::Error, e);
+                    continue;
+                }
+            };
+            samples.resize(self.timing.period_samples(), 0);
+            let transmitted = self.tx_periods.contains(&period);
+            self.events.send(EngineEvent::Period(PeriodEvent {
+                mode: self.settings.mode,
+                period,
+                start_ms: self.timing.start_ms(period),
+                transmitted,
+            }));
+            if transmitted {
+                self.slot(period + 1);
+                continue;
+            }
+            if let Source::Files { busy, .. } = &mut self.source {
+                *busy = true;
+            }
+            self.decoding = true;
+            self.decoder.send(Job::Decode {
+                generation: self.generation,
+                period,
+                samples,
+                fast_until: None,
+                background_until: None,
+            });
+            return;
+        }
+    }
+
+    fn audio(&mut self, t0_ms: f64, samples: Vec<i16>) {
+        let mut rows = Vec::new();
+        self.spectrum.push(&samples, &mut rows);
+        for row in rows {
+            self.events.spectrum(row);
+        }
+        let mut ready = Vec::new();
+        self.assembler.push(t0_ms, &samples, &mut ready);
+        for r in ready {
+            self.period_ready(r.period, r.samples);
+        }
+    }
+
+    /// A period heard to its decoding moment: decode it, unless the station transmitted in it.
+    fn period_ready(&mut self, period: i64, samples: Vec<i16>) {
+        let t = self.timing;
+        let transmitted = self.tx_periods.contains(&period);
+        self.events.send(EngineEvent::Period(PeriodEvent {
+            mode: self.settings.mode,
+            period,
+            start_ms: t.start_ms(period),
+            transmitted,
+        }));
+        if transmitted {
+            self.slot(period + 1);
+            return;
+        }
+        let now = now_ms();
+        let start = t.start_ms(period) as f64;
+        let at = |ms: f64| {
+            Some(Instant::now() + Duration::from_secs_f64(((ms - now) / 1000.0).max(0.0)))
+        };
+        self.decoding = true;
+        self.decoder.send(Job::Decode {
+            generation: self.generation,
+            period,
+            samples,
+            fast_until: at(start + t.reply_deadline_ms() as f64),
+            background_until: at(start + (t.period_ms + t.decode_ms) as f64),
+        });
+        self.udp_status();
+    }
+
+    // ---- decodes ----
+
+    fn decoded(&mut self, out: decoder::Output) {
+        match out {
+            decoder::Output::Fast {
+                generation,
+                period,
+                decodes,
+            } if generation == self.generation => {
+                self.decoding = false;
+                let heard = self.take(period, decodes, Wave::Fast);
+                self.qso_event(Event::Decodes {
+                    period: period as u64,
+                    heard,
+                });
+                self.slot(period + 1);
+                self.udp_status();
+            }
+            decoder::Output::Background {
+                generation,
+                period,
+                decode,
+            } if generation == self.generation => {
+                let heard = self.take(period, vec![decode], Wave::Background);
+                if !heard.is_empty() {
+                    self.qso_event(Event::Decodes {
+                        period: period as u64,
+                        heard,
+                    });
+                }
+            }
+            // Only the end of a recording's own decode: a background phase that a new session
+            // cut short says so too.
+            decoder::Output::Idle { generation } if generation == self.generation => {
+                if let Source::Files { busy, .. } = &mut self.source {
+                    *busy = false;
+                    self.next_file();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Mark the decodes, show those the country filter lets through, and hand them all to the
+    /// QSO automaton, which knows to start nothing with a hidden station.
+    fn take(&mut self, period: i64, decodes: Vec<fts_decode::Decode>, wave: Wave) -> Vec<Heard> {
+        let s = &self.settings;
+        let my_call = s.call();
+        let band = adif::band_of(s.dial_hz).unwrap_or("");
+        let marker = Marker {
+            cty: &self.cty,
+            worked: &self.worked,
+            filter: &self.filter,
+            my_call: &my_call,
+            my_grid: s.grid(),
+            band,
+            mode: s.mode,
+        };
+        let marked: Vec<_> = decodes
+            .into_iter()
+            .map(|d| {
+                let message = d.fields.as_ref().and_then(Message::from_fields);
+                let marks = message
+                    .as_ref()
+                    .map(|m| marker.marks(m))
+                    .unwrap_or_default();
+                (d, message, marks)
+            })
+            .collect();
+        let start = self.timing.start_ms(period);
+        let mode = self.settings.mode;
+        let dial = self.settings.dial_hz;
+        let spot = self.settings.psk_reporter.enabled
+            && !self.simulating
+            && !matches!(self.source, Source::None);
+        let mut heard = Vec::new();
+        let hidden_before = self.hidden;
+        for (d, message, marks) in marked {
+            let snr = d.snr_db.round() as i32;
+            let h = message.clone().map(|message| Heard {
+                message,
+                snr,
+                marks: marks.clone(),
+            });
+            if marks.hidden {
+                self.hidden += 1;
+            } else {
+                let low_confidence = matches!(d.apriori, Some(7 | 9));
+                let to_me =
+                    matches!(&message, Some(Message::To { to, .. }) if same_station(to, &my_call));
+                let cq = matches!(message, Some(Message::Cq { .. }));
+                let id = self.next_decode_id;
+                self.next_decode_id += 1;
+                let freq = d.freq_hz.round().max(0.0) as u32;
+                let event = DecodeEvent {
+                    id,
+                    mode,
+                    period,
+                    time: hhmmss(start),
+                    snr,
+                    dt: d.dt_sec,
+                    freq,
+                    text: d.text.clone(),
+                    wave,
+                    apriori: d.apriori,
+                    low_confidence,
+                    marks,
+                    to_me,
+                    cq,
+                };
+                let udp = wsjtx_udp::Decode {
+                    new: true,
+                    time_ms: start.rem_euclid(86_400_000) as u32,
+                    snr,
+                    dt: d.dt_sec as f64,
+                    df: freq,
+                    mode: match mode {
+                        Mode::Ft8 => "~",
+                        Mode::Ft4 => "+",
+                    }
+                    .into(),
+                    message: d.text.clone(),
+                    low_confidence,
+                    off_air: false,
+                };
+                self.events.send(EngineEvent::Decode(event.clone()));
+                if let Some(u) = &mut self.udp {
+                    u.client.decode(&udp);
+                }
+                if spot
+                    && !low_confidence
+                    && let Some(m) = &message
+                {
+                    self.spot(m, snr, dial + freq as u64, mode, &my_call);
+                }
+                self.recent.push_back(Recent {
+                    event,
+                    heard: h.clone(),
+                    udp,
+                });
+                if self.recent.len() > RECENT {
+                    self.recent.pop_front();
+                }
+            }
+            heard.extend(h);
+        }
+        if self.hidden != hidden_before {
+            self.events.send(EngineEvent::Hidden(self.hidden));
+        }
+        heard
+    }
+
+    /// A station heard, to PSK Reporter: `MainWindow::pskPost` and the fork's rule of the
+    /// stations that give a locator or call CQ.
+    fn spot(&mut self, m: &Message, snr: i32, freq: u64, mode: Mode, my_call: &str) {
+        let (from, grid) = match m {
+            Message::Cq { from, grid, .. } => (from, *grid),
+            Message::To {
+                from,
+                exchange: Exchange::Call(grid),
+                ..
+            } if grid.is_some() => (from, *grid),
+            _ => return,
+        };
+        if same_station(from, my_call) || from.starts_with('<') {
+            return;
+        }
+        if self.psk.is_none() {
+            self.psk = Some(self.start_psk());
+        }
+        if let Some(Psk { tx: Some(tx), .. }) = &self.psk {
+            let _ = tx.send(PskMessage::Spot(pskreporter::Spot {
+                callsign: from.clone(),
+                locator: grid.map(|g| g.to_string()).unwrap_or_default(),
+                snr,
+                frequency: freq,
+                mode: mode.name().to_string(),
+                time: now_s() as u32,
+            }));
+        }
+    }
+
+    fn start_psk(&self) -> Psk {
+        let s = &self.settings;
+        let receiver = pskreporter::Receiver {
+            callsign: s.call(),
+            locator: s.grid().map(|g| g.to_string()).unwrap_or_default(),
+            program_info: site::VERSION.to_string(),
+            antenna: s.psk_reporter.antenna.clone(),
+            rig_information: match s.rig.kind {
+                RigKind::None => "No CAT control".into(),
+                RigKind::Rigctld => "Hamlib rigctld".into(),
+            },
+        };
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("pskreporter".into())
+            .spawn(move || psk_thread(receiver, rx))
+            .ok();
+        Psk {
+            tx: Some(tx),
+            thread,
+        }
+    }
+
+    // ---- the QSO ----
+
+    fn qso_event(&mut self, event: Event) {
+        let actions = self.qso.handle(event);
+        self.apply(actions);
+        self.qso_status();
+    }
+
+    fn slot(&mut self, period: i64) {
+        // A transmission already decided on for the period stands.
+        if self.tx_periods.contains(&period) {
+            return;
+        }
+        self.qso_event(Event::Slot {
+            period: period as u64,
+        });
+    }
+
+    fn operator(&mut self, command: Command) {
+        let stop = matches!(command, Command::Stop);
+        self.qso_event(Event::Operator(command));
+        if !stop {
+            self.late_start();
+        }
+    }
+
+    /// After the operator's word, the period under way may still be the station's to transmit
+    /// in, as in WSJT-X, where "Enable Tx" or a double-click early in the period starts the
+    /// transmission at once.
+    fn late_start(&mut self) {
+        if !self.qso.tx_enabled() || self.tx.is_some() {
+            return;
+        }
+        if matches!(self.source, Source::None | Source::Files { .. }) {
+            return;
+        }
+        let now = now_ms();
+        let t = self.timing;
+        let period = t.period_at(now as i64);
+        if now - (t.start_ms(period) as f64) < LATE_START * t.period_ms as f64 {
+            self.slot(period);
+        }
+    }
+
+    fn call(&mut self, id: u64) {
+        let Some(r) = self.recent.iter().find(|r| r.event.id == id) else {
+            return;
+        };
+        let (Some(heard), period) = (r.heard.clone(), r.event.period) else {
+            return;
+        };
+        self.operator(Command::Call {
+            heard,
+            period: period as u64,
+        });
+    }
+
+    fn apply(&mut self, actions: Vec<Action>) {
+        for a in actions {
+            match a {
+                Action::Transmit { period, text } => self.transmit(period as i64, text),
+                Action::Halt => self.halt(),
+                Action::Log(contact) => self.log(contact),
+            }
+        }
+    }
+
+    fn transmit(&mut self, period: i64, text: String) {
+        let encoded = match encode(mfsk_mode(self.settings.mode), &text) {
+            Ok(e) => e,
+            Err(e) => {
+                self.notice(Level::Error, format!("{text}: {e}"));
+                return;
+            }
+        };
+        for call in encoded.hashed_calls() {
+            self.decoder.send(Job::Learn(call.clone()));
+        }
+        let t = self.timing;
+        let freq = self.settings.tx_hz;
+        let start = t.start_ms(period) as f64;
+        let audio_start = start + t.tx_delay_ms as f64;
+        let end_ms = audio_start
+            + encoded.synth_len(crate::rx::RATE) as f64 * 1000.0 / crate::rx::RATE as f64;
+        if matches!(self.source, Source::Files { .. }) {
+            // A recording has no clock to keep: the transmission is over as soon as it is made.
+            self.tx_periods.push_back(period);
+            for on in [true, false] {
+                self.events.send(EngineEvent::Transmit(Transmission {
+                    period,
+                    text: text.clone(),
+                    freq,
+                    on,
+                    simulated: true,
+                }));
+            }
+            return;
+        }
+        if now_ms() > start + LATE_START * t.period_ms as f64 {
+            self.notice(
+                Level::Warning,
+                format!("too late in the period to send {text}"),
+            );
+            return;
+        }
+        if self.tx.is_some() {
+            self.halt();
+        }
+        self.tx_periods.push_back(period);
+        while self.tx_periods.len() > 16 {
+            self.tx_periods.pop_front();
+        }
+        let id = self.next_tx_id;
+        self.next_tx_id += 1;
+        let mut simulated = true;
+        #[cfg(feature = "audio")]
+        if !self.simulating
+            && let Some(out) = &self.output
+        {
+            let level = 10f32.powf(self.settings.audio.tx_level_db / 20.0);
+            let samples = encoded.synthesize(&TxAudio::new(out.rate, freq as f32).amplitude(level));
+            out.play(id, samples, audio_start);
+            simulated = false;
+        }
+        #[cfg(not(feature = "audio"))]
+        let _ = (TxAudio::new(12_000, 0.0), audio_start);
+        self.tx = Some(TxRun {
+            id,
+            period,
+            text,
+            freq,
+            ptt_at: start,
+            end_ms,
+            on: false,
+            simulated,
+        });
+        self.tick(now_ms());
+    }
+
+    fn end_tx(&mut self) {
+        let Some(run) = self.tx.take() else { return };
+        if !run.simulated
+            && let Some(rig) = &self.rig
+        {
+            rig.ptt(false);
+        }
+        if run.on {
+            self.events.send(EngineEvent::Transmit(Transmission {
+                period: run.period,
+                text: run.text,
+                freq: run.freq,
+                on: false,
+                simulated: run.simulated,
+            }));
+        }
+        self.udp_status();
+    }
+
+    /// Silence and PTT off, at once.
+    fn halt(&mut self) {
+        #[cfg(feature = "audio")]
+        if let Some(out) = &self.output {
+            out.silence();
+        }
+        if let Some(rig) = &self.rig {
+            rig.ptt(false);
+        }
+        self.end_tx();
+    }
+
+    fn qso_status(&mut self) {
+        let q = &self.qso;
+        let status = QsoStatus {
+            tx_enabled: q.tx_enabled(),
+            tx_first: q.tx_first(),
+            automation: q.settings().automation,
+            next: q.next(),
+            messages: q.messages(),
+            partner: q.partner().map(|p| Partner {
+                call: p.call.clone(),
+                grid: p.grid,
+                rst_sent: p.rst_sent.map(report_text),
+                rst_rcvd: p.rst_rcvd.map(report_text),
+            }),
+        };
+        if self.last_qso.as_ref() != Some(&status) {
+            self.events.send(EngineEvent::Qso(status.clone()));
+            self.last_qso = Some(status);
+            self.udp_status();
+        }
+    }
+
+    fn log(&mut self, c: Contact) {
+        let s = &self.settings;
+        let t = self.timing;
+        let start_ms = t.start_ms(c.first as i64);
+        let end_ms = t.start_ms(c.last as i64 + 1);
+        let qso = Qso {
+            call: c.call.clone(),
+            grid: c.grid,
+            mode: s.mode,
+            rst_sent: c.rst_sent.clone(),
+            rst_rcvd: c.rst_rcvd.clone(),
+            start: UtcTime::from_unix(start_ms.div_euclid(1000)),
+            end: UtcTime::from_unix(end_ms.div_euclid(1000)),
+            freq_hz: s.dial_hz + s.tx_hz as u64,
+            my_call: s.call(),
+            my_grid: s.grid(),
+        };
+        let adif = qso.to_adif();
+        // A QSO made with a recording was never made: it goes nowhere.
+        if !self.simulating {
+            self.record(&qso, &adif, start_ms, end_ms);
+        }
+        self.events.send(EngineEvent::Logged(Logged {
+            call: qso.call.clone(),
+            grid: qso.grid,
+            mode: qso.mode,
+            band: qso.band().unwrap_or("").to_string(),
+            freq_hz: qso.freq_hz,
+            rst_sent: qso.rst_sent.clone(),
+            rst_rcvd: qso.rst_rcvd.clone(),
+            start_ms,
+            end_ms,
+            adif,
+            simulated: self.simulating,
+        }));
+    }
+
+    /// The log, the programs on UDP, N1MM and the site: `MainWindow::acceptQSO`.
+    fn record(&mut self, qso: &Qso, adif: &str, start_ms: i64, end_ms: i64) {
+        if let Err(e) = append_log(&self.log_path(), adif) {
+            self.notice(Level::Error, format!("{}: {e}", self.log_path().display()));
+        }
+        self.worked.add_qso(qso, &self.cty);
+        let record = adif.strip_suffix(" <eor>").unwrap_or(adif);
+        if let Some(u) = &mut self.udp {
+            u.client.qso_logged(&wsjtx_udp::QsoLogged {
+                time_off_ms: end_ms,
+                dx_call: qso.call.clone(),
+                dx_grid: qso.grid.map(|g| g.to_string()).unwrap_or_default(),
+                freq_hz: qso.freq_hz,
+                mode: qso.mode.name().into(),
+                report_sent: qso.rst_sent.clone(),
+                report_rcvd: qso.rst_rcvd.clone(),
+                time_on_ms: start_ms,
+                my_call: qso.my_call.clone(),
+                my_grid: qso.my_grid.map(|g| g.to_string()).unwrap_or_default(),
+                ..Default::default()
+            });
+            u.client.logged_adif(PROGRAM, record);
+        }
+        let n = &self.settings.n1mm;
+        if n.enabled {
+            let sent = UdpSocket::bind("0.0.0.0:0")
+                .and_then(|s| s.send_to(adif.as_bytes(), (n.server.as_str(), n.port)));
+            if let Err(e) = sent {
+                self.notice(Level::Warning, format!("N1MM {}:{}: {e}", n.server, n.port));
+            }
+        }
+        if let Some(site) = &self.site {
+            let now = site::now_iso();
+            if site.publish_qso(site::qso_payload(record, &now), &now) > 0 {
+                self.site_status.sent += 1;
+                self.events
+                    .send(EngineEvent::Site(self.site_status.clone()));
+            }
+        }
+    }
+
+    // ---- the network and the transceiver ----
+
+    fn start_rig(&mut self) {
+        self.rig = None;
+        self.rig_status = RigStatus::default();
+        let tx = self.inputs.clone();
+        // The transceiver's frequency becomes the dial's, not the other way round: it may have
+        // been tuned while the program was off.
+        self.rig = RigThread::start(&self.settings.rig, move |s| {
+            let _ = tx.send(Input::Rig(s));
+        });
+    }
+
+    fn rig_changed(&mut self, status: RigStatus) {
+        let dial = status.dial_hz;
+        self.rig_status = status.clone();
+        self.events.send(EngineEvent::Rig(status));
+        // Turned on the transceiver: the dial follows it.
+        if dial != 0 && dial != self.settings.dial_hz {
+            self.change(|s| s.dial_hz = dial);
+        }
+    }
+
+    fn start_udp(&mut self) {
+        if let Some(u) = &mut self.udp {
+            u.client.close();
+            u.stop.store(true, Ordering::SeqCst);
+        }
+        self.udp = None;
+        let u = &self.settings.udp;
+        if !u.enabled {
+            return;
+        }
+        let client = match wsjtx_udp::Client::new(&u.server, u.port, &u.id) {
+            Ok(c) => c,
+            Err(e) => {
+                self.notice(Level::Warning, format!("UDP {}:{}: {e}", u.server, u.port));
+                return;
+            }
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        if let Ok(socket) = client.receiver() {
+            let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
+            let (s, tx) = (stop.clone(), self.inputs.clone());
+            let _ = std::thread::Builder::new()
+                .name("udp".into())
+                .spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    while !s.load(Ordering::SeqCst) {
+                        if let Ok(n) = socket.recv(&mut buf)
+                            && let Some(m) = wsjtx_udp::parse(&buf[..n])
+                            && tx.send(Input::Udp(m)).is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+        }
+        self.udp = Some(Udp { client, stop });
+        self.next_heartbeat = 0.0;
+        self.tick(now_ms());
+        self.udp_status();
+    }
+
+    fn udp_request(&mut self, m: wsjtx_udp::Incoming) {
+        use wsjtx_udp::Incoming;
+        let accept = self.settings.udp.accept_requests;
+        match m {
+            Incoming::Heartbeat { max_schema } => {
+                if let Some(u) = &mut self.udp {
+                    u.client.server_schema(max_schema);
+                }
+            }
+            Incoming::Replay => {
+                if let Some(u) = &mut self.udp {
+                    for r in &self.recent {
+                        u.client.decode(&wsjtx_udp::Decode {
+                            new: false,
+                            ..r.udp.clone()
+                        });
+                    }
+                }
+            }
+            Incoming::Clear { window } => {
+                if window != 1 {
+                    self.recent.clear();
+                }
+                self.events.send(EngineEvent::Cleared(window));
+            }
+            Incoming::Highlight {
+                call,
+                background,
+                foreground,
+                last_only,
+            } => self.events.send(EngineEvent::Highlight {
+                call,
+                background,
+                foreground,
+                last_period_only: last_only,
+            }),
+            // Only a CQ, as a double-click on it: it never allows transmitting.
+            Incoming::Reply {
+                time_ms,
+                df,
+                message,
+                ..
+            } if accept => {
+                let found = self.recent.iter().rev().find(|r| {
+                    r.event.cq
+                        && r.udp.message == message
+                        && r.udp.time_ms == time_ms
+                        && r.udp.df == df
+                });
+                if let Some(id) = found.map(|r| r.event.id) {
+                    self.call(id);
+                }
+            }
+            Incoming::HaltTx { .. } if accept => {
+                self.operator(Command::Stop);
+                self.halt();
+            }
+            _ => {}
+        }
+    }
+
+    fn udp_status(&mut self) {
+        let Some(u) = &mut self.udp else { return };
+        let s = &self.settings;
+        let q = &self.qso;
+        let partner = q.partner();
+        let status = wsjtx_udp::Status {
+            dial_hz: s.dial_hz,
+            mode: s.mode.name().into(),
+            dx_call: partner.map(|p| p.call.clone()).unwrap_or_default(),
+            report: partner
+                .map(|p| p.rst_sent.map(i32::from).unwrap_or(p.snr).to_string())
+                .unwrap_or_default(),
+            tx_mode: s.mode.name().into(),
+            tx_enabled: q.tx_enabled(),
+            transmitting: self.tx.as_ref().is_some_and(|r| r.on),
+            decoding: self.decoding,
+            rx_df: s.rx_hz,
+            tx_df: s.tx_hz,
+            de_call: s.call(),
+            de_grid: s.grid().map(|g| g.to_string()).unwrap_or_default(),
+            dx_grid: partner
+                .and_then(|p| p.grid)
+                .map(|g| g.to_string())
+                .unwrap_or_default(),
+            tx_watchdog: false,
+            sub_mode: String::new(),
+            fast_mode: false,
+            special_op: 0,
+            freq_tolerance: u32::MAX,
+            tr_period: u32::MAX,
+            config_name: "Default".into(),
+            tx_message: q.messages()[q.next() as usize].clone(),
+        };
+        u.client.status(&status);
+    }
+
+    fn start_site(&mut self) {
+        self.site = None;
+        self.site_status = SiteStatus {
+            enabled: self.settings.site.enabled,
+            ..SiteStatus::default()
+        };
+        if self.settings.site.enabled {
+            let tx = self.inputs.clone();
+            match SiteServer::start(self.settings.site.port, move |n| {
+                let _ = tx.send(Input::Site(n));
+            }) {
+                Ok(server) => {
+                    self.site_status.port = Some(server.port());
+                    self.site = Some(server);
+                }
+                Err(e) => self.site_status.error = Some(e.to_string()),
+            }
+        }
+        self.events
+            .send(EngineEvent::Site(self.site_status.clone()));
+    }
+}
+
+fn psk_thread(receiver: pskreporter::Receiver, rx: mpsc::Receiver<PskMessage>) {
+    let mut reporter = pskreporter::Reporter::new(now_s());
+    let mut socket: Option<UdpSocket> = None;
+    loop {
+        let wait = reporter.next_due().saturating_sub(now_s()).max(1);
+        match rx.recv_timeout(Duration::from_secs(wait)) {
+            Ok(PskMessage::Spot(s)) => {
+                reporter.add(s, now_s());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        let packets = reporter.poll(&receiver, now_s());
+        if packets.is_empty() {
+            continue;
+        }
+        if socket.is_none() {
+            socket = UdpSocket::bind("0.0.0.0:0")
+                .and_then(|s| {
+                    s.connect((pskreporter::HOST, pskreporter::PORT))?;
+                    Ok(s)
+                })
+                .ok();
+        }
+        if let Some(s) = &socket {
+            for p in packets {
+                let _ = s.send(&p);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::temp_dir;
+    use fts_core::grid::Grid;
+
+    /// A QSO made on the air goes into the log, to the programs on UDP and to the site, as WSJT-X
+    /// sends it.
+    #[test]
+    fn a_qso_goes_to_the_log_udp_and_the_site() {
+        let dir = temp_dir("engine-record");
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut s = Settings {
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            ..Settings::default()
+        };
+        s.udp.port = server.local_addr().unwrap().port();
+        s.site.port = 0;
+        settings::save(&dir, &s, "").unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, _ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events);
+        state.start_udp();
+        state.start_site();
+        let port = state.site.as_ref().unwrap().port();
+        let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).unwrap();
+        let _hello = ws.read().unwrap();
+        for _ in 0..100 {
+            if state.site.as_ref().unwrap().clients() == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        state.log(Contact {
+            call: "K1ABC".into(),
+            grid: Grid::parse("FN42"),
+            rst_sent: "-12".into(),
+            rst_rcvd: "+05".into(),
+            first: 1_796_379_300 / 15,
+            last: 1_796_379_300 / 15 + 3,
+        });
+        let log = fs::read_to_string(dir.join(settings::LOG_FILE)).unwrap();
+        assert!(log.starts_with(&adif::header()), "{log}");
+        assert!(log.contains("<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <rst_sent:3>-12 <rst_rcvd:3>+05 <qso_date:8>20261204 <time_on:6>101500"), "{log}");
+        assert!(log.ends_with(" <eor>\n"));
+        assert!(state.worked.call("K1ABC", "20m", "FT8"));
+        // UDP: heartbeat and status first, then QSO Logged and Logged ADIF.
+        let mut kinds = Vec::new();
+        let mut buf = [0u8; 4096];
+        while kinds.len() < 10 {
+            let Ok(n) = server.recv(&mut buf) else { break };
+            let kind = u32::from_be_bytes(buf[8..12].try_into().unwrap());
+            kinds.push(kind);
+            if kind == 12 {
+                let text = String::from_utf8_lossy(&buf[..n]);
+                assert!(text.contains("<programid:10>ft-station"), "{text}");
+                assert!(text.ends_with("<my_gridsquare:4>KN29 <EOR>"), "{text}");
+                break;
+            }
+        }
+        assert!(kinds.ends_with(&[5, 12]), "{kinds:?}");
+        let qso: serde_json::Value =
+            serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(qso["type"], "qso_logged");
+        let p = &qso["payload"];
+        assert_eq!(p["workedCallsign"], "K1ABC");
+        assert_eq!(p["band"], "20m");
+        assert_eq!(p["frequency"], "14075.5");
+        assert_eq!(p["mode"], "FT8");
+        assert_eq!(p["workedAt"], "2026-12-04T10:15:00Z");
+        assert_eq!(p["activatorCallsign"], "UR3PKI");
+        assert!(!p["rawAdif"].as_str().unwrap().contains("<eor>"));
+        assert_eq!(state.site_status.sent, 1);
+    }
+}

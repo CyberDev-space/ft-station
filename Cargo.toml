@@ -25,6 +25,9 @@ hound = "3.5"
 rustfft = "6.4"
 rayon = "1.12"
 fts-decode = { path = "crates/fts-decode" }
+fts-core = { path = "crates/fts-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 # The decoder is unusably slow unoptimised: a debug `cargo test` would spend minutes on one period.
 [profile.dev.package."*"]

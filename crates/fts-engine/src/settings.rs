@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The settings: one JSON file in the operating system's configuration folder, shared by both
+//! builds, so the operator can move from one to the other and lose nothing.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use fts_core::Mode;
+use fts_core::filter::FilterMode;
+use fts_core::grid::Grid;
+use fts_core::qso::{Automation, Limits};
+
+/// The settings file in the configuration folder.
+pub const SETTINGS_FILE: &str = "settings.json";
+/// The log, unless the settings name another.
+pub const LOG_FILE: &str = "ft-station_log.adi";
+/// The country list, unless the settings name another. It is not shipped: WSJT-X's `cty.dat`, or
+/// the newest from country-files.com, goes here.
+pub const CTY_FILE: &str = "cty.dat";
+
+/// The folder the program keeps its settings, log and `cty.dat` in: `~/.config/ft-station` on
+/// Linux, `%APPDATA%\ft-station` on Windows, `~/Library/Application Support/ft-station` on macOS.
+pub fn default_config_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("ft-station"))
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// The station's callsign.
+    pub my_call: String,
+    /// Its locator, four or six characters; empty when not set.
+    pub my_grid: String,
+    pub mode: Mode,
+    /// The dial frequency, Hz.
+    pub dial_hz: u64,
+    /// The Rx and Tx frequencies in the passband, Hz.
+    pub rx_hz: u32,
+    pub tx_hz: u32,
+    /// "Hold Tx Freq": picking a decode moves the Rx frequency only.
+    pub hold_tx: bool,
+    pub automation: Automation,
+    /// RR73 rather than RRR in Tx4.
+    pub rr73: bool,
+    pub limits: Limits,
+    pub decoding: Decoding,
+    pub audio: Audio,
+    pub rig: Rig,
+    pub udp: Udp,
+    pub n1mm: N1mm,
+    pub psk_reporter: PskReporter,
+    pub site: Site,
+    /// The QRZ.com account; its password is set with `EngineCommand::QrzPassword`.
+    pub qrz_user: String,
+    pub filter: Filter,
+    /// `cty.dat`; `None` is [`CTY_FILE`] in the configuration folder.
+    pub cty_file: Option<PathBuf>,
+    /// The ADIF log; `None` is [`LOG_FILE`] in the configuration folder.
+    pub log_file: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            my_call: String::new(),
+            my_grid: String::new(),
+            mode: Mode::Ft8,
+            dial_hz: 14_074_000,
+            rx_hz: 1500,
+            tx_hz: 1500,
+            hold_tx: false,
+            automation: Automation::Manual,
+            rr73: true,
+            limits: Limits::default(),
+            decoding: Decoding::default(),
+            audio: Audio::default(),
+            rig: Rig::default(),
+            udp: Udp::default(),
+            n1mm: N1mm::default(),
+            psk_reporter: PskReporter::default(),
+            site: Site::default(),
+            qrz_user: String::new(),
+            filter: Filter::default(),
+            cty_file: None,
+            log_file: None,
+        }
+    }
+}
+
+impl Settings {
+    /// The locator, if the one set is one.
+    pub fn grid(&self) -> Option<Grid> {
+        Grid::parse(&self.my_grid)
+    }
+
+    /// The callsign as it is sent: upper case, no blanks.
+    pub fn call(&self) -> String {
+        self.my_call.trim().to_ascii_uppercase()
+    }
+}
+
+/// How much the decoder does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Decoding {
+    /// How much the fast phase does, the one the reply is made from.
+    pub depth: Depth,
+    /// How much the background phase does after it.
+    pub preset: Preset,
+    /// The audio band searched, Hz.
+    pub low_hz: u32,
+    pub high_hz: u32,
+}
+
+impl Default for Decoding {
+    fn default() -> Self {
+        Decoding {
+            depth: Depth::Deep,
+            preset: Preset::Recommended,
+            low_hz: fts_decode::DEFAULT_BAND.0 as u32,
+            high_hz: fts_decode::DEFAULT_BAND.1 as u32,
+        }
+    }
+}
+
+/// `fts_decode::FastDepth`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Depth {
+    Quick,
+    Normal,
+    Deep,
+}
+
+impl From<Depth> for fts_decode::FastDepth {
+    fn from(d: Depth) -> Self {
+        match d {
+            Depth::Quick => fts_decode::FastDepth::Quick,
+            Depth::Normal => fts_decode::FastDepth::Normal,
+            Depth::Deep => fts_decode::FastDepth::Deep,
+        }
+    }
+}
+
+/// `fts_decode::Preset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preset {
+    Economy,
+    Recommended,
+    Maximum,
+}
+
+impl From<Preset> for fts_decode::Preset {
+    fn from(p: Preset) -> Self {
+        match p {
+            Preset::Economy => fts_decode::Preset::ECONOMY,
+            Preset::Recommended => fts_decode::Preset::RECOMMENDED,
+            Preset::Maximum => fts_decode::Preset::MAXIMUM,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Audio {
+    /// The input device's id; `None` is the system's default.
+    pub input: Option<String>,
+    /// The output device's id; `None` is the system's default.
+    pub output: Option<String>,
+    /// Which channel of the input carries the receiver.
+    pub channel: Channel,
+    /// The transmit level, dB below full scale.
+    pub tx_level_db: f32,
+}
+
+impl Default for Audio {
+    fn default() -> Self {
+        Audio {
+            input: None,
+            output: None,
+            channel: Channel::Mono,
+            tx_level_db: -6.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    /// All channels mixed; for a mono device, its one channel.
+    Mono,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rig {
+    pub kind: RigKind,
+    /// Where `rigctld` listens.
+    pub host: String,
+    pub port: u16,
+    /// How often the frequency is read, milliseconds.
+    pub poll_ms: u64,
+    /// The mode the transceiver is put in.
+    pub mode: RigMode,
+}
+
+impl Default for Rig {
+    fn default() -> Self {
+        Rig {
+            kind: RigKind::None,
+            host: "127.0.0.1".into(),
+            port: 4532,
+            poll_ms: 1000,
+            mode: RigMode::None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RigKind {
+    /// No CAT: the dial frequency is what the operator says, PTT is the transceiver's VOX.
+    None,
+    /// Hamlib's `rigctld` over TCP: frequency, mode and PTT.
+    Rigctld,
+}
+
+/// WSJT-X's "Mode" in the radio settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RigMode {
+    /// Leave the transceiver's mode alone.
+    None,
+    Usb,
+    /// USB with the data input: Hamlib's `PKTUSB`.
+    Data,
+}
+
+/// WSJT-X's UDP messages, to GridTracker, JTAlert, Log4OM, N1MM and the like.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Udp {
+    pub enabled: bool,
+    /// Where the server listens: an address, a host name or a multicast group.
+    pub server: String,
+    pub port: u16,
+    /// How this program names itself in every message. WSJT-X names itself `WSJT-X`.
+    pub id: String,
+    /// Act on what the servers ask: answer a CQ (it never allows transmitting), halt, clear.
+    pub accept_requests: bool,
+}
+
+impl Default for Udp {
+    fn default() -> Self {
+        Udp {
+            enabled: true,
+            server: "127.0.0.1".into(),
+            port: 2237,
+            id: "ft-station".into(),
+            accept_requests: false,
+        }
+    }
+}
+
+/// N1MM Logger+'s own UDP port, which takes a logged QSO as an ADIF record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct N1mm {
+    pub enabled: bool,
+    pub server: String,
+    pub port: u16,
+}
+
+impl Default for N1mm {
+    fn default() -> Self {
+        N1mm {
+            enabled: false,
+            server: "127.0.0.1".into(),
+            port: 2333,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PskReporter {
+    pub enabled: bool,
+    /// What the antenna is, for pskreporter.info's map.
+    pub antenna: String,
+}
+
+/// The WebSocket endpoint uahamaward.com's log pages connect to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Site {
+    pub enabled: bool,
+    /// The port asked for; a busy one is passed over for the next free one of the twenty after it.
+    pub port: u16,
+}
+
+impl Default for Site {
+    fn default() -> Self {
+        Site {
+            enabled: true,
+            port: 8080,
+        }
+    }
+}
+
+/// The country filter of `wsjtx/UaHam/CountryFilter.hpp`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    pub mode: FilterMode,
+    /// The DXCC entities, by primary prefix: `UR`, `JA`, `K`.
+    pub entities: Vec<String>,
+}
+
+/// What the file holds: the settings and, beside them, the QRZ password.
+#[derive(Default, Serialize, Deserialize)]
+struct Stored {
+    #[serde(flatten)]
+    settings: Settings,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    qrz_password: String,
+}
+
+/// What [`load`] found.
+pub struct Loaded {
+    pub settings: Settings,
+    pub qrz_password: String,
+    /// What was wrong with the file, if it could not be read: it is kept beside as
+    /// `settings.json.bad` and the defaults are used.
+    pub problem: Option<String>,
+}
+
+/// The settings in `dir`, or the defaults when there are none yet.
+pub fn load(dir: &Path) -> Loaded {
+    let path = dir.join(SETTINGS_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Loaded {
+                settings: Settings::default(),
+                qrz_password: String::new(),
+                problem: None,
+            };
+        }
+        Err(e) => {
+            return Loaded {
+                settings: Settings::default(),
+                qrz_password: String::new(),
+                problem: Some(format!("{}: {e}", path.display())),
+            };
+        }
+    };
+    match serde_json::from_str::<Stored>(&text) {
+        Ok(stored) => Loaded {
+            settings: stored.settings,
+            qrz_password: stored.qrz_password,
+            problem: None,
+        },
+        Err(e) => {
+            let _ = fs::rename(&path, dir.join(format!("{SETTINGS_FILE}.bad")));
+            Loaded {
+                settings: Settings::default(),
+                qrz_password: String::new(),
+                problem: Some(format!("{}: {e}", path.display())),
+            }
+        }
+    }
+}
+
+/// Keep the settings in `dir`. The file is written beside and moved into place, so a crash never
+/// leaves half of it; on Unix only its owner can read it, as it holds the QRZ password.
+pub fn save(dir: &Path, settings: &Settings, qrz_password: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let stored = Stored {
+        settings: settings.clone(),
+        qrz_password: qrz_password.to_string(),
+    };
+    let text = serde_json::to_string_pretty(&stored).map_err(io::Error::other)?;
+    let tmp = dir.join(format!("{SETTINGS_FILE}.new"));
+    write_private(&tmp, text.as_bytes())?;
+    fs::rename(&tmp, dir.join(SETTINGS_FILE))
+}
+
+#[cfg(unix)]
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(bytes)
+}
+
+#[cfg(not(unix))]
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::write(path, bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::temp_dir;
+
+    #[test]
+    fn settings_survive_a_save_and_a_load() {
+        let dir = temp_dir("settings");
+        let mut s = Settings {
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            mode: Mode::Ft4,
+            ..Settings::default()
+        };
+        s.filter.mode = FilterMode::Hide;
+        s.filter.entities = vec!["JA".into()];
+        save(&dir, &s, "secret").unwrap();
+        let loaded = load(&dir);
+        assert_eq!(loaded.settings, s);
+        assert_eq!(loaded.qrz_password, "secret");
+        assert!(loaded.problem.is_none());
+        // The password stays in the file and out of the settings.
+        assert!(
+            !serde_json::to_string(&loaded.settings)
+                .unwrap()
+                .contains("secret")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join(SETTINGS_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn a_file_from_an_older_version_fills_in_what_it_lacks() {
+        let dir = temp_dir("settings-old");
+        fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"my_call":"K1ABC","udp":{"port":2238}}"#,
+        )
+        .unwrap();
+        let loaded = load(&dir);
+        assert_eq!(loaded.settings.my_call, "K1ABC");
+        assert_eq!(loaded.settings.udp.port, 2238);
+        assert_eq!(loaded.settings.udp.server, "127.0.0.1");
+        assert_eq!(loaded.settings.dial_hz, 14_074_000);
+    }
+
+    #[test]
+    fn a_broken_file_is_kept_aside_and_the_defaults_used() {
+        let dir = temp_dir("settings-bad");
+        fs::write(dir.join(SETTINGS_FILE), "{not json").unwrap();
+        let loaded = load(&dir);
+        assert_eq!(loaded.settings, Settings::default());
+        assert!(loaded.problem.is_some());
+        assert!(dir.join("settings.json.bad").exists());
+    }
+}

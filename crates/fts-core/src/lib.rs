@@ -11,7 +11,8 @@ pub mod message;
 pub mod qso;
 
 /// The two modes the station works.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum Mode {
     Ft8,
     Ft4,

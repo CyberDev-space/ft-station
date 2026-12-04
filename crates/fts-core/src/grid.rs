@@ -78,6 +78,21 @@ impl fmt::Display for Grid {
     }
 }
 
+/// A locator goes to JSON and comes back as its text: `"KN29"`.
+impl serde::Serialize for Grid {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Grid {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
+        Grid::parse(&text)
+            .ok_or_else(|| serde::de::Error::custom(format!("not a locator: {text:?}")))
+    }
+}
+
 impl fmt::Debug for Grid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Grid({self})")
@@ -197,6 +212,17 @@ mod tests {
         }
         assert!(Grid::parse("SN29").is_none());
         assert!(Grid::parse("KN29ay").is_none());
+    }
+
+    #[test]
+    fn a_locator_is_its_text_in_json() {
+        assert_eq!(
+            serde_json::to_string(&grid("KN29at")).unwrap(),
+            r#""KN29at""#
+        );
+        let back: Grid = serde_json::from_str(r#""kn29""#).unwrap();
+        assert_eq!(back, grid("KN29"));
+        assert!(serde_json::from_str::<Grid>(r#""RR73x""#).is_err());
     }
 
     #[test]

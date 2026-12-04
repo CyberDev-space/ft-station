@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The decoder's own thread: a session of `fts-decode` that lives across periods, the fast phase
+//! against the reply deadline, the background phase until the next period is to be decoded.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use fts_decode::{Decode, FastDepth, Ft4Session, Ft8Session, Preset};
+
+use crate::api::Mode;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    pub mode: Mode,
+    pub band: (f32, f32),
+    pub depth: FastDepth,
+    pub preset: Preset,
+}
+
+pub enum Job {
+    /// A new session: a new mode, band or depth. What the old one remembered goes.
+    Configure(Config),
+    /// Decode a period: the fast phase until `fast_until`, then the background phase until
+    /// `background_until` or the next job. `None` is no limit.
+    Decode {
+        generation: u64,
+        period: i64,
+        samples: Vec<i16>,
+        fast_until: Option<Instant>,
+        background_until: Option<Instant>,
+    },
+    /// The band or frequency changed: drop the period in hand and what was heard.
+    Discard,
+    /// A callsign the station sends hashed.
+    Learn(String),
+}
+
+pub enum Output {
+    /// The fast phase of a period.
+    Fast {
+        generation: u64,
+        period: i64,
+        decodes: Vec<Decode>,
+    },
+    /// One message of the background phase.
+    Background {
+        generation: u64,
+        period: i64,
+        decode: Decode,
+    },
+    /// The background phase of a period of `generation` is over, run to the end or stopped.
+    Idle { generation: u64 },
+}
+
+enum Session {
+    Ft8(Box<Ft8Session>),
+    Ft4(Box<Ft4Session>),
+}
+
+macro_rules! each {
+    ($s:expr, $x:ident => $e:expr) => {
+        match $s {
+            Session::Ft8($x) => $e,
+            Session::Ft4($x) => $e,
+        }
+    };
+}
+
+impl Session {
+    fn new(c: &Config) -> Session {
+        let mut s = match c.mode {
+            Mode::Ft8 => Session::Ft8(Box::new(Ft8Session::with_band(c.band))),
+            Mode::Ft4 => Session::Ft4(Box::new(Ft4Session::with_band(c.band))),
+        };
+        each!(&mut s, x => { x.set_fast_depth(c.depth); x.set_preset(c.preset); });
+        s
+    }
+}
+
+/// The decoder thread. Dropping it stops the work in hand and ends the thread.
+pub struct Decoder {
+    jobs: Option<mpsc::Sender<Job>>,
+    pending: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct Background {
+    generation: u64,
+    period: i64,
+    until: Option<Instant>,
+}
+
+impl Decoder {
+    pub fn start(config: Config, out: impl Fn(Output) + Send + 'static) -> Decoder {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let pending = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (p, s) = (pending.clone(), stop.clone());
+        let thread = std::thread::Builder::new()
+            .name("decoder".into())
+            .spawn(move || run(config, rx, p, s, out))
+            .expect("a thread for the decoder");
+        Decoder {
+            jobs: Some(tx),
+            pending,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn send(&self, job: Job) {
+        self.pending.fetch_add(1, Ordering::SeqCst);
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.jobs = None;
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn before(until: Option<Instant>) -> bool {
+    until.is_none_or(|u| Instant::now() < u)
+}
+
+fn run(
+    config: Config,
+    jobs: mpsc::Receiver<Job>,
+    pending: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    out: impl Fn(Output),
+) {
+    let mut session = Session::new(&config);
+    let mut background: Option<Background> = None;
+    loop {
+        let job = if background.is_some() {
+            match jobs.try_recv() {
+                Ok(job) => Some(job),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => return,
+            }
+        } else {
+            match jobs.recv() {
+                Ok(job) => Some(job),
+                Err(_) => return,
+            }
+        };
+        if let Some(job) = job {
+            pending.fetch_sub(1, Ordering::SeqCst);
+            let end_background = |b: Option<Background>| {
+                if let Some(b) = b {
+                    out(Output::Idle {
+                        generation: b.generation,
+                    });
+                }
+            };
+            match job {
+                Job::Configure(c) => {
+                    end_background(background.take());
+                    session = Session::new(&c);
+                }
+                Job::Discard => {
+                    end_background(background.take());
+                    each!(&mut session, s => s.discard_period());
+                }
+                Job::Learn(call) => {
+                    each!(&mut session, s => s.learn_callsign(&call));
+                }
+                Job::Decode {
+                    generation,
+                    period,
+                    samples,
+                    fast_until,
+                    background_until,
+                } => {
+                    end_background(background.take());
+                    let stop = &stop;
+                    let keep_going = move || !stop.load(Ordering::Relaxed) && before(fast_until);
+                    let decodes =
+                        each!(&mut session, s => s.decode_fast(period, &samples, &keep_going));
+                    out(Output::Fast {
+                        generation,
+                        period,
+                        decodes,
+                    });
+                    background = Some(Background {
+                        generation,
+                        period,
+                        until: background_until,
+                    });
+                }
+            }
+            continue;
+        }
+        // Background work, given way to any job that comes; taken up again after one that leaves
+        // the period in hand, such as a callsign to learn.
+        let b = background.as_ref().unwrap();
+        let (generation, period, until) = (b.generation, b.period, b.until);
+        let keep_going = || {
+            pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed) && before(until)
+        };
+        let finished = each!(&mut session, s => s.decode_background(&keep_going, &mut |decode| {
+            out(Output::Background { generation, period, decode })
+        }));
+        if finished || !before(until) || stop.load(Ordering::Relaxed) {
+            background = None;
+            out(Output::Idle { generation });
+        }
+    }
+}
