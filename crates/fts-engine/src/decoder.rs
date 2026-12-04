@@ -24,13 +24,15 @@ pub enum Job {
     /// A new session: a new mode, band or depth. What the old one remembered goes.
     Configure(Config),
     /// Decode a period: the fast phase until `fast_until`, then the background phase until
-    /// `background_until` or the next job. `None` is no limit.
+    /// `background_until` or the next job. `None` is no limit. The station at `rx_hz` is
+    /// decoded first, as WSJT-X's decoder takes the one at `nfqso` first.
     Decode {
         generation: u64,
         period: i64,
         samples: Vec<i16>,
         fast_until: Option<Instant>,
         background_until: Option<Instant>,
+        rx_hz: u32,
     },
     /// The band or frequency changed: drop the period in hand and what was heard.
     Discard,
@@ -218,8 +220,10 @@ fn run(
                     samples,
                     fast_until,
                     background_until,
+                    rx_hz,
                 } => {
                     end_background(background.take());
+                    each!(&mut session, s => s.set_rx_freq(Some(rx_hz as f32)));
                     let stop = &stop;
                     let keep_going = move || !stop.load(Ordering::Relaxed) && before(fast_until);
                     let decodes =

@@ -4,8 +4,8 @@
 //! ```text
 //! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep]
 //!              [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS]
-//!              [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE]
-//!              [--diff] DIR_OR_WAV...
+//!              [--rx HZ] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE]
+//!              [--times FILE] [--diff] DIR_OR_WAV...
 //! ```
 //!
 //! For every 12 kHz WAV file found it prints, per decoder, how many distinct messages were
@@ -14,7 +14,8 @@
 //! and in how many periods it was done within `--deadline` (1 s unless given); `--fast` sets the
 //! depth of the fast phase and `--preset` how much the background phase does. `--cut` stops the
 //! fast phase after that many seconds, as a station on the air does when the deadline comes:
-//! what the phase had not found by then is left to the background.
+//! what the phase had not found by then is left to the background. `--rx` is the operator's Rx
+//! frequency, as the station gives it to the decoder: the one there is decoded first.
 //!
 //! `--band` is the audio band every decoder searches, in Hz: 200 to 3000 unless given.
 //!
@@ -62,6 +63,7 @@ struct Args {
     preset: Preset,
     deadline: f64,
     cut: Option<f64>,
+    rx: Option<f32>,
     no_signal: bool,
     series: bool,
     jt9: Option<PathBuf>,
@@ -74,7 +76,7 @@ struct Args {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
+        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--rx HZ] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
     );
     std::process::exit(2);
 }
@@ -87,6 +89,7 @@ fn parse_args() -> Args {
         preset: Preset::default(),
         deadline: 1.0,
         cut: None,
+        rx: None,
         no_signal: false,
         series: false,
         jt9: None,
@@ -138,6 +141,13 @@ fn parse_args() -> Args {
             }
             "--cut" => {
                 args.cut = Some(
+                    it.next()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or_else(|| usage()),
+                )
+            }
+            "--rx" => {
+                args.rx = Some(
                     it.next()
                         .and_then(|n| n.parse().ok())
                         .unwrap_or_else(|| usage()),
@@ -328,6 +338,7 @@ impl Fts {
             let mut session = Session::with_band(args.band);
             session.set_fast_depth(args.fast);
             session.set_preset(args.preset);
+            session.set_rx_freq(args.rx);
             session
         }
         match args.mode {

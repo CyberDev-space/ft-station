@@ -371,7 +371,8 @@ impl Heard {
 
     /// What the decoder is told to take as known when it looks for the station, the likeliest
     /// first. The library tries what fixes both callsigns only near the operator's QSO
-    /// frequency, which a session does not have, so each hint fixes one: the station called
+    /// frequency, Rx, and the stations heard are all over the band, so each hint fixes one: the
+    /// station called
     /// (the library's pass 5) and, with `to_anyone`, the station itself (pass 6), whoever it
     /// sends to. The first also has a CQ tried (pass 12). The numbers are the library's:
     /// `ap_passes` in its `msg/pipeline_ap.rs` and the two its FT8 and FT4 decoders add.
@@ -745,6 +746,16 @@ impl<P: Mode> Session<P> {
     /// Change how much the background phase does, from the next period on.
     pub fn set_preset(&mut self, preset: Preset) {
         self.preset = preset;
+    }
+
+    /// WSJT-X's `nfqso`: the operator's Rx frequency in Hz, or `None`, for what is decoded from
+    /// now on. The library does with it what WSJT-X's decoders do. The candidates within 10 Hz of
+    /// it are tried first (FT8 `sync8.f90`, FT4 `getcandidates4.f90`), so a fast phase that the
+    /// reply deadline cuts short has done the station the operator works, whose frequency a
+    /// double click puts Rx on. FT4 also decodes the candidates within 50 Hz of it harder
+    /// (`maxosd`, `ft4_decode.f90`).
+    pub fn set_rx_freq(&mut self, hz: Option<f32>) {
+        self.decoder.params_mut().rx_freq_hz = hz;
     }
 
     /// The fast phase of a new period: decode `samples` (12 kHz mono, the whole period) and
@@ -1381,6 +1392,40 @@ mod tests {
             let found = ft4.decode(0, &period(CoreMode::Ft4, "CQ UR3PKI KN29", 7.5));
             assert_eq!(found.len(), 1, "FT4 {depth:?}: {found:?}");
             assert_eq!(found[0].wave, Wave::Fast, "FT4 {depth:?}");
+        }
+    }
+
+    /// Two stations in a period: the fast phase decodes the one at the Rx frequency first,
+    /// whichever it is, so that a deadline that cuts the phase short leaves it decoded.
+    #[test]
+    fn the_station_at_the_rx_frequency_is_decoded_first() {
+        fn two(mode: CoreMode, seconds: f32) -> Vec<i16> {
+            let mut audio = vec![0i16; (seconds * SAMPLE_RATE as f32) as usize];
+            for (text, hz, amplitude) in [
+                ("CQ K1ABC FN42", 1000.0, 12_000),
+                ("UR3PKI W9XYZ RR73", 2000.0, 4_000),
+            ] {
+                let tx = encode(mode, text).unwrap();
+                let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, hz), amplitude);
+                let start = tx.tx_buffer_start(SAMPLE_RATE);
+                for (a, f) in audio[start..].iter_mut().zip(frame) {
+                    *a = a.saturating_add(f);
+                }
+            }
+            audio
+        }
+        fn first<P: Mode>(audio: &[i16], rx: Option<f32>) -> String {
+            let mut session = Session::<P>::new();
+            session.set_rx_freq(rx);
+            let found = session.decode_fast(0, audio, &unlimited);
+            assert_eq!(found.len(), 2, "{rx:?}: {found:?}");
+            found[0].text.clone()
+        }
+        let ft8 = two(CoreMode::Ft8, 15.0);
+        let ft4 = two(CoreMode::Ft4, 7.5);
+        for (rx, text) in [(1000.0, "CQ K1ABC FN42"), (2000.0, "UR3PKI W9XYZ RR73")] {
+            assert_eq!(first::<Ft8>(&ft8, Some(rx)), text, "FT8 at {rx} Hz");
+            assert_eq!(first::<Ft4>(&ft4, Some(rx)), text, "FT4 at {rx} Hz");
         }
     }
 

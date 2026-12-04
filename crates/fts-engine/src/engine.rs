@@ -1381,6 +1381,7 @@ impl State {
                 samples,
                 fast_until: None,
                 background_until: None,
+                rx_hz: self.settings.rx_hz,
             });
             return;
         }
@@ -1520,6 +1521,7 @@ impl State {
             samples,
             fast_until: at(start + t.reply_deadline_ms() as f64),
             background_until: at(start + (t.period_ms + t.decode_ms) as f64),
+            rx_hz: self.settings.rx_hz,
         });
         self.udp_status();
     }

@@ -365,6 +365,51 @@ fn decode_takes_the_last_period_again_where_rx_is() {
     );
 }
 
+/// The decoder takes the station at the Rx frequency first, as WSJT-X's takes the one at
+/// `nfqso` first: a fast wave that the reply deadline cuts short has the station the operator
+/// works, whose frequency a double click puts Rx on.
+#[test]
+fn the_station_at_the_rx_frequency_is_decoded_first() {
+    let rec = temp_dir("rx-first");
+    let path = rec.join("261204_101500.wav");
+    // A strong CQ at 1000 Hz and a weaker reply at 2000 Hz.
+    let mut samples = vec![0i32; 180_000];
+    for (text, hz, amplitude) in [
+        ("CQ K1ABC FN42", 1000.0, 6000),
+        ("UR3PKI W9XYZ RR73", 2000.0, 2000),
+    ] {
+        let e = encode(mfsk_core::Mode::Ft8, text).unwrap();
+        let start = e.tx_buffer_start(12_000);
+        for (i, s) in e
+            .synthesize_i16(&TxAudio::new(12_000, hz), amplitude)
+            .into_iter()
+            .enumerate()
+        {
+            samples[start + i] += s as i32;
+        }
+    }
+    write_wav(
+        &path,
+        &samples.into_iter().map(|s| s as i16).collect::<Vec<_>>(),
+    );
+    let fast = |rx_hz: u32| {
+        let settings = Settings {
+            rx_hz,
+            ..Settings::default()
+        };
+        let dir = temp_dir(&format!("rx-first-{rx_hz}"));
+        let (_engine, _events, got) = play(&dir, settings, &[], vec![path.clone()]);
+        got.iter()
+            .filter_map(|e| match e {
+                EngineEvent::Decode(d) if d.wave == Wave::Fast => Some(d.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fast(2000), ["UR3PKI W9XYZ RR73", "CQ K1ABC FN42"]);
+    assert_eq!(fast(1000), ["CQ K1ABC FN42", "UR3PKI W9XYZ RR73"]);
+}
+
 fn write_wav(path: &Path, samples: &[i16]) {
     let spec = hound::WavSpec {
         channels: 1,
