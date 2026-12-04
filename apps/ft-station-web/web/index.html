@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FT Station</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23101826'/%3E%3Cpath d='M5 22h4l3-12 4 16 3-10 2 6h6' fill='none' stroke='%2346d39a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div id="offline" hidden data-i18n="offline">No connection to the program. Trying again…</div>
+
+<header id="top">
+  <span class="brand">FT Station</span>
+  <label><span data-i18n="mode">Mode</span>
+    <select id="mode"><option value="FT8">FT8</option><option value="FT4">FT4</option></select>
+  </label>
+  <label><span data-i18n="band">Band</span> <select id="band"></select></label>
+  <label class="dial"><input id="dial" inputmode="decimal" size="11" autocomplete="off"> <span data-i18n="mhz">MHz</span></label>
+  <span id="clock" class="clock">--:--:--</span>
+  <span class="period"><span id="period-bar"></span></span>
+  <span class="spacer"></span>
+  <button id="open-button" data-i18n="open_recordings">Open recordings…</button>
+  <button id="settings-button" data-i18n="settings">Settings</button>
+  <select id="lang" aria-label="Language"><option value="uk">УКР</option><option value="en">ENG</option></select>
+</header>
+
+<section id="waterfall-box">
+  <canvas id="scale" height="22"></canvas>
+  <canvas id="waterfall" height="180"></canvas>
+</section>
+
+<main id="windows">
+  <section class="window">
+    <h2 data-i18n="band_activity">Band Activity</h2>
+    <div class="lines" id="band-activity"></div>
+  </section>
+  <section class="window">
+    <h2 data-i18n="rx_frequency">Rx Frequency</h2>
+    <div class="lines" id="rx-frequency"></div>
+  </section>
+</main>
+
+<section id="controls">
+  <div class="row buttons">
+    <button id="monitor" data-i18n="monitor">Monitor</button>
+    <button id="erase" data-i18n="erase" data-i18n-title="erase_tip">Erase</button>
+    <button id="enable-tx" data-i18n="enable_tx">Enable Tx</button>
+    <button id="halt-tx" data-i18n="halt_tx">Halt Tx</button>
+    <span class="spacer"></span>
+    <label><input type="checkbox" id="auto-cq"> <span data-i18n="auto_cq">Auto CQ</span></label>
+    <label><input type="checkbox" id="auto-call"> <span data-i18n="auto_call">Auto Call</span></label>
+  </div>
+  <div class="row panel">
+    <div class="station">
+      <div><span class="label" data-i18n="dx_call">DX Call</span> <output id="dx-call"></output></div>
+      <div><span class="label" data-i18n="dx_grid">DX Grid</span> <output id="dx-grid"></output></div>
+      <div><span class="label" data-i18n="reports">Reports</span> <output id="reports"></output></div>
+    </div>
+    <div class="freqs">
+      <label><span class="label">Rx</span> <input type="number" id="rx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></label>
+      <label><span class="label">Tx</span> <input type="number" id="tx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></label>
+      <label><input type="checkbox" id="hold-tx"> <span data-i18n="hold_tx">Hold Tx Freq</span></label>
+      <label><input type="checkbox" id="tx-first"> <span data-i18n="tx_first">Tx even/1st</span></label>
+    </div>
+    <div class="tabs">
+      <nav>
+        <button class="tab" data-tab="tab-1">1</button>
+        <button class="tab" data-tab="tab-uaham">UaHam</button>
+        <button class="tab" data-tab="tab-callinfo" data-i18n="call_info">Call info</button>
+      </nav>
+      <div class="tab-page" id="tab-1">
+        <div class="tx-head"><span data-i18n="next">Next</span></div>
+        <div id="tx-list"></div>
+        <button id="cq" data-i18n="call_cq">Call CQ</button>
+      </div>
+      <div class="tab-page" id="tab-uaham" hidden>
+        <dl class="form">
+          <dt data-i18n="country_filter">Country filter:</dt><dd id="uaham-filter"></dd>
+          <dt data-i18n="decodes_hidden">Decodes hidden:</dt><dd id="uaham-hidden"></dd>
+          <dt>uahamaward.com:</dt><dd id="uaham-site"></dd>
+          <dt data-i18n="qsos_sent">QSOs sent:</dt><dd id="uaham-sent"></dd>
+        </dl>
+        <button id="reset-counters" data-i18n="reset_counters">Reset counters</button>
+      </div>
+      <div class="tab-page" id="tab-callinfo" hidden>
+        <form id="lookup-form" class="lookup">
+          <input id="lookup-call" size="12" autocomplete="off" spellcheck="false">
+          <button type="submit" data-i18n="lookup">Lookup</button>
+        </form>
+        <div id="qrz"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer id="status">
+  <span id="st-tx" class="indicator"></span>
+  <span id="st-mode" class="indicator"></span>
+  <span id="st-rig" class="indicator"></span>
+  <span id="st-level" class="indicator level"><span class="meter"><span id="level-bar"></span><span id="peak-mark"></span></span> <span id="level-text"></span></span>
+  <span id="st-filter" class="indicator" hidden></span>
+  <span id="st-site" class="indicator" hidden></span>
+  <span id="st-notice" class="notice"></span>
+</footer>
+
+<dialog id="open-dialog">
+  <form id="open-form">
+    <h3 data-i18n="open_recordings">Open recordings…</h3>
+    <p class="hint" data-i18n="open_hint">A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.</p>
+    <input id="open-path" size="60" autocomplete="off" spellcheck="false">
+    <label><input type="checkbox" id="open-realtime"> <span data-i18n="realtime">At the pace of the air, waterfall and all</span></label>
+    <div class="dialog-buttons">
+      <button type="button" class="cancel" data-i18n="cancel">Cancel</button>
+      <button type="submit" data-i18n="play">Play</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog">
+  <form id="settings-form">
+    <h3 data-i18n="settings">Settings</h3>
+    <div class="settings">
+      <fieldset>
+        <legend data-i18n="station_details">Station Details</legend>
+        <label><span data-i18n="my_call">My Call:</span> <input data-path="my_call" name="my_call" size="12" spellcheck="false"></label>
+        <label><span data-i18n="my_grid">My Grid:</span> <input data-path="my_grid" name="my_grid" size="8" spellcheck="false"></label>
+        <label><input type="checkbox" data-path="rr73" name="rr73"> <span data-i18n="rr73">RR73 rather than RRR</span></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="audio">Audio</legend>
+        <label><span data-i18n="input">Input:</span> <select data-path="audio.input" name="audio.input" data-kind="device" id="audio-input"></select></label>
+        <label><span data-i18n="output">Output:</span> <select data-path="audio.output" name="audio.output" data-kind="device" id="audio-output"></select></label>
+        <label><span data-i18n="channel">Channel:</span>
+          <select data-path="audio.channel" name="audio.channel">
+            <option value="mono" data-i18n="mono">Mono</option>
+            <option value="left" data-i18n="left">Left</option>
+            <option value="right" data-i18n="right">Right</option>
+          </select></label>
+        <label><span data-i18n="tx_level">Tx level, dB:</span> <input type="number" data-path="audio.tx_level_db" name="audio.tx_level_db" data-kind="number" min="-60" max="0" step="0.5"></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="radio">Radio</legend>
+        <label><span data-i18n="rig">Rig:</span>
+          <select data-path="rig.kind" name="rig.kind">
+            <option value="none" data-i18n="rig_none">None (VOX)</option>
+            <option value="rigctld">Hamlib rigctld</option>
+          </select></label>
+        <label><span data-i18n="host">Host:</span> <input data-path="rig.host" name="rig.host" size="15" spellcheck="false"></label>
+        <label><span data-i18n="port">Port:</span> <input type="number" data-path="rig.port" name="rig.port" data-kind="number" min="1" max="65535"></label>
+        <label><span data-i18n="rig_mode">Mode:</span>
+          <select data-path="rig.mode" name="rig.mode">
+            <option value="none" data-i18n="rig_mode_none">Leave as is</option>
+            <option value="usb">USB</option>
+            <option value="data">Data/Pkt</option>
+          </select></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="decoding">Decoding</legend>
+        <label><span data-i18n="depth">Reply decode:</span>
+          <select data-path="decoding.depth" name="decoding.depth">
+            <option value="quick" data-i18n="fast">Fast</option>
+            <option value="normal" data-i18n="normal">Normal</option>
+            <option value="deep" data-i18n="deep">Deep</option>
+          </select></label>
+        <label><span data-i18n="preset">Background:</span>
+          <select data-path="decoding.preset" name="decoding.preset">
+            <option value="economy" data-i18n="economy">Economy</option>
+            <option value="recommended" data-i18n="recommended">Recommended</option>
+            <option value="maximum" data-i18n="maximum">Maximum</option>
+          </select></label>
+        <label><span data-i18n="band_from">From, Hz:</span> <input type="number" data-path="decoding.low_hz" name="decoding.low_hz" data-kind="number" min="0" max="5000"></label>
+        <label><span data-i18n="band_to">To, Hz:</span> <input type="number" data-path="decoding.high_hz" name="decoding.high_hz" data-kind="number" min="0" max="5000"></label>
+      </fieldset>
+      <fieldset>
+        <legend data-i18n="reporting">Reporting</legend>
+        <label><input type="checkbox" data-path="udp.enabled" name="udp.enabled"> <span data-i18n="udp_server">UDP Server:</span></label>
+        <label><span data-i18n="host">Host:</span> <input data-path="udp.server" name="udp.server" size="15" spellcheck="false"></label>
+        <label><span data-i18n="port">Port:</span> <input type="number" data-path="udp.port" name="udp.port" data-kind="number" min="1" max="65535"></label>
+        <label><input type="checkbox" data-path="udp.accept_requests" name="udp.accept_requests"> <span data-i18n="accept_udp">Accept UDP requests</span></label>
+        <label><input type="checkbox" data-path="n1mm.enabled" name="n1mm.enabled"> N1MM Logger+</label>
+        <label><span data-i18n="host">Host:</span> <input data-path="n1mm.server" name="n1mm.server" size="15" spellcheck="false"></label>
+        <label><span data-i18n="port">Port:</span> <input type="number" data-path="n1mm.port" name="n1mm.port" data-kind="number" min="1" max="65535"></label>
+        <label><input type="checkbox" data-path="psk_reporter.enabled" name="psk_reporter.enabled"> <span data-i18n="psk">Spots to PSK Reporter</span></label>
+        <label><span data-i18n="antenna">Antenna:</span> <input data-path="psk_reporter.antenna" name="psk_reporter.antenna" size="20"></label>
+      </fieldset>
+      <fieldset>
+        <legend>UaHam</legend>
+        <label><input type="checkbox" data-path="site.enabled" name="site.enabled"> uahamaward.com</label>
+        <label><span data-i18n="port">Port:</span> <input type="number" data-path="site.port" name="site.port" data-kind="number" min="0" max="65535"></label>
+        <label><span data-i18n="country_filter">Country filter:</span>
+          <select data-path="filter.mode" name="filter.mode">
+            <option value="off" data-i18n="off">off</option>
+            <option value="hide" data-i18n="blocking">blocking</option>
+            <option value="only" data-i18n="showing_only">showing only</option>
+          </select></label>
+        <label><span data-i18n="entities">Countries (prefixes):</span> <input data-path="filter.entities" name="filter.entities" data-kind="list" size="30" spellcheck="false"></label>
+        <label><span data-i18n="qrz_user">QRZ.com user:</span> <input data-path="qrz_user" name="qrz_user" size="15" spellcheck="false" autocomplete="off"></label>
+        <label><span data-i18n="password">Password:</span> <input type="password" id="qrz-password" name="qrz_password" size="15" autocomplete="new-password"></label>
+      </fieldset>
+    </div>
+    <p class="hint" id="config-dir"></p>
+    <div class="dialog-buttons">
+      <button type="button" class="cancel" data-i18n="cancel">Cancel</button>
+      <button type="submit" data-i18n="save">Save</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

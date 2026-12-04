@@ -53,8 +53,13 @@ pub enum EngineCommand {
     TxFirst(bool),
     /// Manual, auto-CQ or auto-call.
     Automation(Automation),
-    /// "Erase": the decodes so far are gone, here and in the programs listening over UDP.
-    Erase,
+    /// "Erase": 0 the band activity, 1 the Rx frequency, 2 both, as in [`EngineEvent::Cleared`].
+    /// WSJT-X clears the Rx frequency on a click and both windows on a double click
+    /// (`MainWindow::on_EraseButton_clicked`). With the band activity go its decodes: they can no
+    /// longer be answered, here or by the programs listening over UDP.
+    Erase(u8),
+    /// "Reset counters" of the UaHam tab: the decodes hidden and the QSOs sent count from now.
+    ResetCounters,
     /// Look a callsign up on QRZ.com.
     Lookup(String),
     /// Stop everything, PTT released, and end the engine.
@@ -75,6 +80,8 @@ pub enum EngineEvent {
     Settings(Settings),
     /// The sound devices there are.
     Devices(Devices),
+    /// Where the sound now comes from: the "Monitor" button.
+    Listening(Listening),
     /// A period was heard to its decoding moment, or transmitted in and so not decoded.
     Period(PeriodEvent),
     /// One decoded message.
@@ -97,13 +104,8 @@ pub enum EngineEvent {
     Site(SiteStatus),
     /// What QRZ.com said.
     Qrz(QrzAnswer),
-    /// A program on UDP asks that this callsign be shown in these colours (`None` clears them).
-    Highlight {
-        call: String,
-        background: Option<[u8; 3]>,
-        foreground: Option<[u8; 3]>,
-        last_period_only: bool,
-    },
+    /// A program on UDP asks that this callsign be shown in these colours.
+    Highlight(Highlight),
     /// The decodes shown so far are to go: 0 the band activity, 1 the Rx frequency, 2 both.
     Cleared(u8),
     /// The recordings given to [`EngineCommand::Playback`] have all been decoded.
@@ -119,6 +121,19 @@ pub enum EngineEvent {
 pub struct Devices {
     pub inputs: Vec<Device>,
     pub outputs: Vec<Device>,
+}
+
+/// Where the sound comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Listening {
+    /// Nowhere: not monitoring.
+    #[default]
+    Off,
+    /// The sound card.
+    SoundCard,
+    /// Recordings played back.
+    Recordings,
 }
 
 /// A sound device: `id` goes into the settings, `name` is for the operator.
@@ -189,6 +204,9 @@ pub struct DecodeEvent {
     pub to_me: bool,
     /// The message is a CQ (or QRZ).
     pub cq: bool,
+    /// It goes to the "Rx Frequency" window too: it is to the station's own callsign, or within
+    /// 10 Hz of the Rx frequency (`MainWindow::readFromStdout`).
+    pub rx_window: bool,
 }
 
 /// One line of the waterfall: brightness from 0 Hz up, `hz_per_bin` apart.
@@ -245,6 +263,8 @@ pub struct Partner {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transmission {
     pub period: i64,
+    /// The period's start, `HHMMSS` UTC, as a decode's.
+    pub time: String,
     pub text: String,
     /// Hz in the passband.
     pub freq: u32,
@@ -307,6 +327,65 @@ pub enum QrzAnswer {
     Failed { call: String, reason: String },
 }
 
+/// The colours a program on UDP asks a callsign to be shown in (WSJT-X's "Highlight Callsign"
+/// request). Neither colour given: the callsign is shown as it was before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Highlight {
+    pub call: String,
+    pub background: Option<[u8; 3]>,
+    pub foreground: Option<[u8; 3]>,
+    /// Only the decodes of the last period are to be coloured.
+    pub last_period_only: bool,
+}
+
+/// A usual working frequency, for the band list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frequency {
+    pub mode: Mode,
+    pub band: String,
+    /// The dial frequency, Hz.
+    pub hz: u64,
+}
+
+/// The working frequencies WSJT-X offers for FT8 and FT4 in every IARU region
+/// (`models/FrequencyList.cpp`, the entries it marks preferred), from the lowest band up.
+pub fn working_frequencies() -> Vec<Frequency> {
+    const LIST: [(Mode, u64); 25] = [
+        (Mode::Ft8, 1_840_000),
+        (Mode::Ft8, 3_573_000),
+        (Mode::Ft4, 3_575_000),
+        (Mode::Ft8, 5_357_000),
+        (Mode::Ft4, 5_357_000),
+        (Mode::Ft8, 7_074_000),
+        (Mode::Ft4, 7_047_500),
+        (Mode::Ft8, 10_136_000),
+        (Mode::Ft4, 10_140_000),
+        (Mode::Ft8, 14_074_000),
+        (Mode::Ft4, 14_080_000),
+        (Mode::Ft8, 18_100_000),
+        (Mode::Ft4, 18_104_000),
+        (Mode::Ft8, 21_074_000),
+        (Mode::Ft4, 21_140_000),
+        (Mode::Ft8, 24_915_000),
+        (Mode::Ft4, 24_919_000),
+        (Mode::Ft8, 28_074_000),
+        (Mode::Ft4, 28_180_000),
+        (Mode::Ft8, 50_313_000),
+        (Mode::Ft4, 50_318_000),
+        (Mode::Ft4, 144_170_000),
+        (Mode::Ft8, 144_174_000),
+        (Mode::Ft8, 432_174_000),
+        (Mode::Ft8, 1_296_174_000),
+    ];
+    LIST.iter()
+        .map(|&(mode, hz)| Frequency {
+            mode,
+            band: fts_core::adif::band_of(hz).unwrap_or("").to_string(),
+            hz,
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
     pub level: Level,
@@ -361,5 +440,17 @@ mod tests {
         });
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(serde_json::from_str::<EngineEvent>(&json).unwrap(), event);
+        assert_eq!(
+            serde_json::to_string(&EngineEvent::Listening(Listening::SoundCard)).unwrap(),
+            r#"{"listening":"sound_card"}"#
+        );
+    }
+
+    #[test]
+    fn every_working_frequency_is_on_a_band() {
+        let list = working_frequencies();
+        assert!(list.iter().all(|f| !f.band.is_empty()), "{list:?}");
+        let ft8_20m = list.iter().find(|f| f.mode == Mode::Ft8 && f.band == "20m");
+        assert_eq!(ft8_20m.map(|f| f.hz), Some(14_074_000));
     }
 }

@@ -28,11 +28,13 @@ pub mod rx;
 pub mod settings;
 pub mod site;
 mod time;
+pub mod view;
 pub mod wsjtx_udp;
 
 pub use api::{EngineCommand, EngineEvent};
 pub use engine::{CommandSender, Engine, EngineEvents, Options};
 pub use settings::Settings;
+pub use view::View;
 
 /// The program's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

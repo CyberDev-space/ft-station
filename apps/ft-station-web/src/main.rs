@@ -1,9 +1,282 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The web build. Empty for now.
+//! FT Station with a web interface. It serves its page on `127.0.0.1` only, unless the operator
+//! names another address, and opens it in the browser. Ctrl+C, or closing the window it runs in,
+//! ends it with the transmitter released.
 
-fn main() {
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use ft_station_web::{Access, DEFAULT_PORT, Hub, router};
+use fts_engine::{Engine, EngineCommand, EngineEvent, Options};
+
+const USAGE: &str = "\
+usage: ft-station-web [--listen ADDRESS:PORT] [--allow-host NAME]... [--config DIR]
+                      [--no-browser] [--no-monitor]
+
+  --listen ADDRESS:PORT  where to serve the page; 127.0.0.1:7074 unless given. Another
+                         address lets other machines in: whoever reaches it controls
+                         the station.
+  --allow-host NAME      a name the page may be opened by besides an IP address and
+                         localhost, such as the name of a Raspberry Pi on the home network
+  --config DIR           settings, log and cty.dat in DIR instead of the system's
+                         configuration folder
+  --no-browser           do not open the page in a browser
+  --no-monitor           do not listen to the sound card at start";
+
+struct Args {
+    listen: SocketAddr,
+    access: Access,
+    config_dir: Option<PathBuf>,
+    browser: bool,
+    monitor: bool,
+}
+
+fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut a = Args {
+        listen: SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)),
+        access: Access::default(),
+        config_dir: None,
+        browser: true,
+        monitor: true,
+    };
+    while let Some(arg) = args.next() {
+        let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
+        match arg.as_str() {
+            "--listen" => {
+                let v = value("--listen")?;
+                a.listen = v
+                    .parse()
+                    .map_err(|_| format!("--listen {v}: not an ADDRESS:PORT"))?;
+            }
+            "--allow-host" => a.access.names.push(value("--allow-host")?),
+            "--config" => a.config_dir = Some(PathBuf::from(value("--config")?)),
+            "--no-browser" => a.browser = false,
+            "--no-monitor" => a.monitor = false,
+            "-h" | "--help" => return Err(String::new()),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(a)
+}
+
+fn main() -> ExitCode {
+    let args = match parse(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(why) => {
+            if !why.is_empty() {
+                eprintln!("ft-station-web: {why}");
+            }
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("ft-station-web: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(args)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("ft-station-web: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(args: Args) -> Result<(), String> {
+    // The address first: if it is taken, the program is most likely running already, and a
+    // second engine would fight the first for the sound card.
+    let listener = tokio::net::TcpListener::bind(args.listen)
+        .await
+        .map_err(|e| {
+            format!(
+                "{}: {e}; is ft-station already running? --listen picks another address",
+                args.listen
+            )
+        })?;
+    let (engine, events) = Engine::start(Options {
+        config_dir: args.config_dir,
+    })
+    .map_err(|e| format!("the engine: {e}"))?;
+    let hub = Hub::new({
+        let sender = engine.sender();
+        move |c| {
+            sender.send(c);
+        }
+    });
+    let (ended, engine_ended) = tokio::sync::oneshot::channel::<()>();
+    let pump = std::thread::Builder::new()
+        .name("events".into())
+        .spawn({
+            let hub = hub.clone();
+            move || {
+                while let Some(e) = events.recv() {
+                    let stopped = e == EngineEvent::Stopped;
+                    hub.publish(e);
+                    if stopped {
+                        break;
+                    }
+                }
+                let _ = ended.send(());
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    if args.monitor {
+        engine.send(EngineCommand::Monitor(true));
+    }
+
+    let here = listener.local_addr().map_err(|e| e.to_string())?;
+    let url = format!("http://{}/", local_address(here));
     println!(
-        "ft-station-web {}: the web interface is not built yet",
-        env!("CARGO_PKG_VERSION")
+        "ft-station-web {}: {url} (Ctrl+C ends it)",
+        fts_engine::VERSION
     );
+    if !here.ip().is_loopback() {
+        println!(
+            "listening on {here}: whoever can reach it controls the station; \
+             --listen 127.0.0.1:{} keeps it to this machine",
+            here.port()
+        );
+    }
+    if args.browser {
+        open_browser(&url);
+    }
+
+    let server = axum::serve(listener, router(hub, args.access));
+    let result = tokio::select! {
+        r = server => r.map_err(|e| e.to_string()),
+        _ = stop_signal() => Ok(()),
+        _ = engine_ended => Err("the engine stopped".to_string()),
+    };
+    // Transmitting stopped, PTT released, the sound card closed: then the end.
+    drop(engine);
+    let _ = pump.join();
+    result
+}
+
+/// The address a browser on this machine opens: a server on every address is on this one too.
+fn local_address(addr: SocketAddr) -> SocketAddr {
+    match addr {
+        SocketAddr::V4(a) if a.ip().is_unspecified() => {
+            SocketAddr::from(([127, 0, 0, 1], a.port()))
+        }
+        SocketAddr::V6(a) if a.ip().is_unspecified() => {
+            SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, a.port()))
+        }
+        a => a,
+    }
+}
+
+/// Ctrl+C, or the system asking the program to end: a terminal closed, a service stopped, the
+/// console window closed.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let (Ok(mut term), Ok(mut hup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        ) else {
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+            _ = hup.recv() => {}
+        }
+    }
+    #[cfg(windows)]
+    {
+        use tokio::signal::windows::{ctrl_break, ctrl_close};
+        let (Ok(mut close), Ok(mut brk)) = (ctrl_close(), ctrl_break()) else {
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = close.recv() => {}
+            _ = brk.recv() => {}
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// The page in the system's browser. A machine with no screen has none: the address printed is
+/// for a browser elsewhere.
+fn open_browser(url: &str) {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "windows")]
+    let command = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", url]);
+        Some(c)
+    };
+    #[cfg(target_os = "macos")]
+    let command = {
+        let mut c = Command::new("open");
+        c.arg(url);
+        Some(c)
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let command =
+        if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let mut c = Command::new("xdg-open");
+            c.arg(url);
+            Some(c)
+        } else {
+            None
+        };
+    let Some(mut command) = command else { return };
+    match command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => eprintln!("no browser opened ({e}): open {url}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Result<Args, String> {
+        parse(list.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn the_page_stays_on_this_machine_unless_told_otherwise() {
+        let a = args(&[]).unwrap();
+        assert_eq!(a.listen.to_string(), "127.0.0.1:7074");
+        assert!(a.browser && a.monitor);
+        let a = args(&[
+            "--listen",
+            "0.0.0.0:8000",
+            "--allow-host",
+            "shack-pi",
+            "--no-browser",
+        ])
+        .unwrap();
+        assert_eq!(a.listen.port(), 8000);
+        assert_eq!(a.access.names, ["shack-pi"]);
+        assert_eq!(local_address(a.listen).to_string(), "127.0.0.1:8000");
+        assert!(args(&["--listen", "nowhere"]).is_err());
+        assert!(args(&["--listen"]).is_err());
+        assert!(args(&["--transmit"]).is_err());
+    }
 }

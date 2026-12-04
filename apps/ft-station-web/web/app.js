@@ -1,0 +1,803 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The page of FT Station: what the engine says, shown; what the operator does, sent to it.
+// Nothing is decided here: the engine marks every decode, says which
+// window it goes to and what the automaton does next.
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- language
+
+const STRINGS = {
+  en: {
+    offline: 'No connection to the program. Trying again…',
+    mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
+    open_recordings: 'Open recordings…', settings: 'Settings',
+    band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
+    monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
+    erase_tip: 'Erase right window. Double-click to erase both windows.',
+    auto_cq: 'Auto CQ', auto_call: 'Auto Call',
+    dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
+    hold_tx: 'Hold Tx Freq', tx_first: 'Tx even/1st',
+    call_info: 'Call info', next: 'Next', call_cq: 'Call CQ',
+    country_filter: 'Country filter:', decodes_hidden: 'Decodes hidden:',
+    qsos_sent: 'QSOs sent:', reset_counters: 'Reset counters', lookup: 'Lookup',
+    open_hint: 'A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.',
+    realtime: 'At the pace of the air, waterfall and all',
+    cancel: 'Cancel', play: 'Play', save: 'Save',
+    station_details: 'Station Details', my_call: 'My Call:', my_grid: 'My Grid:',
+    rr73: 'RR73 rather than RRR',
+    audio: 'Audio', input: 'Input:', output: 'Output:', channel: 'Channel:',
+    mono: 'Mono', left: 'Left', right: 'Right', tx_level: 'Tx level, dB:',
+    system_default: 'System default',
+    radio: 'Radio', rig: 'Rig:', rig_none: 'None (VOX)', host: 'Host:', port: 'Port:',
+    rig_mode: 'Mode:', rig_mode_none: 'Leave as is',
+    decoding: 'Decoding', depth: 'Fast phase:', preset: 'Background:',
+    fast: 'Fast', normal: 'Normal', deep: 'Deep',
+    economy: 'Economy', recommended: 'Recommended', maximum: 'Maximum',
+    band_from: 'From, Hz:', band_to: 'To, Hz:',
+    reporting: 'Reporting', udp_server: 'UDP Server:', accept_udp: 'Accept UDP requests',
+    psk: 'Spots to PSK Reporter', antenna: 'Antenna:',
+    off: 'off', blocking: 'blocking', showing_only: 'showing only',
+    entities: 'Countries (prefixes):', qrz_user: 'QRZ.com user:', password: 'Password:',
+    config_dir: 'Settings, the log and cty.dat are in %1',
+    receiving: 'Receiving', playback: 'Playing recordings', monitor_off: 'Not listening',
+    tx_status: 'Tx: %1', simulated: '(a recording: nothing goes out)',
+    rig_none_status: 'Rig: none', rig_connected: 'Rig: %1 MHz', rig_off: 'Rig: no connection',
+    clipping: 'clipping %1 %',
+    filter_status: 'Filter: %1 %2 (%3 hidden)',
+    site_connected: 'UaHam: connected, %1 sent', site_waiting: 'UaHam: waiting on %1',
+    connected_on_port: 'connected on port %1', waiting_on_port: 'waiting for a browser on port %1',
+    site_error: 'error: %1',
+    add_qrz: 'Add a QRZ.com account under Settings → UaHam to see who this is.',
+    open_qrz: 'Open on qrz.com', qrz_failed: 'QRZ.com: %1',
+    logged: 'QSO with %1 logged', logged_simulated: 'QSO with %1 complete (a recording: not logged)',
+    playback_done: 'Recordings played',
+    new_entity: 'new country', new_square: 'new square', worked_before: 'worked before',
+    cq_elsewhere: 'a CQ for others', background_wave: 'found after the reply deadline',
+    low_confidence: 'a guess from what was heard before',
+    set_call: 'Set My Call and My Grid in Settings.',
+    countries: (n) => (n === 1 ? 'country' : 'countries'),
+  },
+  uk: {
+    offline: 'Немає зв’язку з програмою. Пробую ще…',
+    mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
+    open_recordings: 'Відкрити записи…', settings: 'Налаштування',
+    band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому',
+    monitor: 'Прослуховування', erase: 'Очистити',
+    erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
+    enable_tx: 'Дозволити передачу', halt_tx: 'Припинити передачу',
+    auto_cq: 'Авто CQ', auto_call: 'Автовиклик',
+    dx_call: 'Позивний DX', dx_grid: 'Локатор DX', reports: 'Рапорти',
+    sent_rcvd: 'надіслано %1, отримано %2',
+    hold_tx: 'Утримувати частоту передачі', tx_first: 'Передача в парні/1-ші',
+    call_info: 'Дані позивного', next: 'Наступне', call_cq: 'Кликати CQ',
+    country_filter: 'Фільтр країн:', decodes_hidden: 'Приховано декодів:',
+    qsos_sent: 'Надіслано QSO:', reset_counters: 'Скинути лічильники', lookup: 'Пошук',
+    open_hint: 'Тека з файлами «Зберегти все» WSJT-X або один файл .wav на машині, де працює програма.',
+    realtime: 'У темпі ефіру, з водоспадом',
+    cancel: 'Скасувати', play: 'Відтворити', save: 'Зберегти',
+    station_details: 'Дані станції', my_call: 'Мій позивний:', my_grid: 'Мій локатор:',
+    rr73: 'RR73 замість RRR',
+    audio: 'Звук', input: 'Вхід:', output: 'Вихід:', channel: 'Канал:',
+    mono: 'Моно', left: 'Лівий', right: 'Правий', tx_level: 'Рівень передачі, дБ:',
+    system_default: 'Системний',
+    radio: 'Трансивер', rig: 'Трансивер:', rig_none: 'Немає (VOX)', host: 'Адреса:', port: 'Порт:',
+    rig_mode: 'Режим:', rig_mode_none: 'Не змінювати',
+    decoding: 'Декодування', depth: 'Швидка фаза:', preset: 'Фонова фаза:',
+    fast: 'Швидкий', normal: 'Звичайний', deep: 'Глибокий',
+    economy: 'Економний', recommended: 'Рекомендований', maximum: 'Максимальний',
+    band_from: 'Від, Гц:', band_to: 'До, Гц:',
+    reporting: 'Звітування', udp_server: 'Сервер UDP:', accept_udp: 'Приймати запити UDP',
+    psk: 'Споти на PSK Reporter', antenna: 'Антена:',
+    off: 'вимкнено', blocking: 'блокування', showing_only: 'лише обрані',
+    entities: 'Країни (префікси):', qrz_user: 'Користувач QRZ.com:', password: 'Пароль:',
+    config_dir: 'Налаштування, журнал і cty.dat — у %1',
+    receiving: 'Прийом', playback: 'Відтворення записів', monitor_off: 'Не слухає',
+    tx_status: 'Передача: %1', simulated: '(запис: в ефір нічого не йде)',
+    rig_none_status: 'Трансивер: немає', rig_connected: 'Трансивер: %1 МГц',
+    rig_off: 'Трансивер: немає зв’язку',
+    clipping: 'зрізання %1 %',
+    filter_status: 'Фільтр: %1 %2 (приховано %3)',
+    site_connected: 'UaHam: підключено, надіслано %1', site_waiting: 'UaHam: очікує на порту %1',
+    connected_on_port: 'підключено на порту %1', waiting_on_port: 'очікує на браузер на порту %1',
+    site_error: 'помилка: %1',
+    add_qrz: 'Додайте обліковий запис QRZ.com у Налаштування → UaHam, щоб бачити, хто це.',
+    open_qrz: 'Відкрити на qrz.com', qrz_failed: 'QRZ.com: %1',
+    logged: 'QSO з %1 записано в журнал', logged_simulated: 'QSO з %1 завершено (запис: у журнал не йде)',
+    playback_done: 'Записи відтворено',
+    new_entity: 'нова країна', new_square: 'новий квадрат', worked_before: 'уже працювали',
+    cq_elsewhere: 'CQ не для нас', background_wave: 'знайдено після дедлайну відповіді',
+    low_confidence: 'здогадка з почутого раніше',
+    set_call: 'Вкажіть свій позивний і локатор у Налаштуваннях.',
+    countries: (n) => {
+      const d = n % 10, h = n % 100;
+      if (d === 1 && h !== 11) return 'країна';
+      if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return 'країни';
+      return 'країн';
+    },
+  },
+};
+
+let lang = localStorage.getItem('lang') || (navigator.language.startsWith('uk') ? 'uk' : 'en');
+
+function t(key, ...args) {
+  let s = STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
+  if (typeof s === 'function') return s(...args);
+  args.forEach((a, i) => { s = s.replace('%' + (i + 1), a); });
+  return s;
+}
+
+function translate() {
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
+  $('lang').value = lang;
+  if (view) renderAll();
+}
+
+// ---------------------------------------------------------------- the connection
+
+let view = null;     // the engine's View: the whole state on joining, then kept up by the events
+let socket = null;
+let message = null;  // the last word for the status bar: {text, level}
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { $('offline').hidden = true; };
+  ws.onmessage = (m) => {
+    if (typeof m.data !== 'string') { spectrumLine(new Uint8Array(m.data)); return; }
+    const msg = JSON.parse(m.data);
+    if (msg && msg.view) { view = msg.view; renderAll(); return; }
+    if (view) event(msg);
+  };
+  ws.onclose = () => {
+    socket = null;
+    $('offline').hidden = false;
+    setTimeout(connect, 2000);
+  };
+  socket = ws;
+}
+
+function send(command) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command));
+}
+
+// ---------------------------------------------------------------- events
+
+const BAND_ACTIVITY_LINES = 1000;
+const RX_FREQUENCY_LINES = 300;
+
+// One event of the engine, as `fts_engine::View::apply` takes it, and what it changes on the page.
+function event(msg) {
+  const kind = typeof msg === 'string' ? msg : Object.keys(msg)[0];
+  const data = typeof msg === 'string' ? null : msg[kind];
+  switch (kind) {
+    case 'started':
+      view.running = true;
+      view.version = data.version;
+      view.settings = data.settings;
+      view.config_dir = data.config_dir;
+      view.band_activity = [];
+      view.rx_frequency = [];
+      renderAll();
+      break;
+    case 'settings': view.settings = data; renderSettings(); renderRig(); break;
+    case 'devices': view.devices = data; fillDevices(); break;
+    case 'listening': view.listening = data; renderListening(); break;
+    case 'period': view.period = data; break;
+    case 'decode':
+      view.band_activity.push(data);
+      trim(view.band_activity, BAND_ACTIVITY_LINES);
+      append($('band-activity'), decodeLine(data), BAND_ACTIVITY_LINES);
+      if (data.rx_window) {
+        view.rx_frequency.push({ decode: data });
+        trim(view.rx_frequency, RX_FREQUENCY_LINES);
+        append($('rx-frequency'), decodeLine(data), RX_FREQUENCY_LINES);
+      }
+      break;
+    case 'level': view.level = data; renderLevel(); break;
+    case 'rig': view.rig = data; renderRig(); break;
+    case 'qso': view.qso = data; renderQso(); break;
+    case 'transmit':
+      if (data.on) {
+        view.transmitting = data;
+        view.rx_frequency.push({ transmit: data });
+        trim(view.rx_frequency, RX_FREQUENCY_LINES);
+        append($('rx-frequency'), txLine(data), RX_FREQUENCY_LINES);
+      } else {
+        view.transmitting = null;
+      }
+      renderTx();
+      break;
+    case 'logged':
+      view.logged.push(data);
+      say(t(data.simulated ? 'logged_simulated' : 'logged', data.call), 'info');
+      break;
+    case 'hidden': view.hidden = data; renderUaham(); break;
+    case 'site': view.site = data; renderUaham(); break;
+    case 'qrz': view.qrz = data; renderQrz(); break;
+    case 'highlight':
+      view.highlights = view.highlights.filter((h) => h.call.toUpperCase() !== data.call.toUpperCase());
+      if (data.background || data.foreground) view.highlights.push(data);
+      recolour();
+      break;
+    case 'cleared':
+      if (data !== 1) { view.band_activity = []; $('band-activity').replaceChildren(); }
+      if (data !== 0) { view.rx_frequency = []; $('rx-frequency').replaceChildren(); }
+      break;
+    case 'playback_done': say(t('playback_done'), 'info'); break;
+    case 'notice':
+      view.notices.push(data);
+      say(data.text, data.level);
+      break;
+    case 'stopped':
+      view.running = false;
+      view.transmitting = null;
+      view.listening = 'off';
+      renderAll();
+      break;
+  }
+}
+
+function trim(list, limit) {
+  while (list.length > limit) list.shift();
+}
+
+function say(text, level) {
+  message = { text, level };
+  const n = $('st-notice');
+  n.textContent = text;
+  n.title = text;
+  n.className = 'notice ' + (level || '');
+}
+
+// ---------------------------------------------------------------- the two windows
+
+const MODE_MARK = { FT8: '~', FT4: '+' };
+
+function cell(text, cls) {
+  const s = document.createElement('span');
+  s.textContent = text;
+  if (cls) s.className = cls;
+  return s;
+}
+
+function decodeLine(d) {
+  const el = document.createElement('div');
+  el.className = 'line';
+  el.dataset.period = d.period;
+  el.dataset.text = d.text;
+  if (d.cq) el.classList.add('cq');
+  if (d.to_me) el.classList.add('me');
+  if (d.wave === 'background') el.classList.add('background');
+  if (d.marks.worked) el.classList.add('worked');
+  if (d.marks.cq_elsewhere) el.classList.add('dim');
+
+  const msg = cell(d.text, 'msg');
+  if (d.apriori != null) msg.append(cell(`  a${d.apriori}${d.low_confidence ? ' ?' : ''}`, 'ap'));
+  const info = cell('', 'info');
+  if (d.marks.entity) {
+    const e = cell(d.marks.entity, d.marks.new_entity ? 'badge entity' : '');
+    info.append(e);
+  }
+  if (d.marks.new_square) info.append(cell('■', 'badge square'));
+  if (d.marks.km != null) info.append(` ${Math.round(d.marks.km)} km`);
+  el.append(
+    cell(d.time), cell(String(d.snr)), cell(d.dt.toFixed(1)), cell(String(d.freq)),
+    cell(MODE_MARK[d.mode] || ''), msg, info,
+  );
+
+  const notes = [];
+  if (d.marks.new_entity) notes.push(t('new_entity'));
+  if (d.marks.new_square) notes.push(t('new_square'));
+  if (d.marks.worked) notes.push(t('worked_before'));
+  if (d.marks.cq_elsewhere) notes.push(t('cq_elsewhere'));
+  if (d.wave === 'background') notes.push(t('background_wave'));
+  if (d.low_confidence) notes.push(t('low_confidence'));
+  if (notes.length) el.title = notes.join('; ');
+
+  el.addEventListener('dblclick', () => send({ call: d.id }));
+  colour(el);
+  return el;
+}
+
+function txLine(tx) {
+  const el = document.createElement('div');
+  el.className = 'line own';
+  el.dataset.period = tx.period;
+  el.append(
+    cell(tx.time), cell('Tx'), cell(''), cell(String(tx.freq)),
+    cell(MODE_MARK[view.settings.mode] || ''), cell(tx.text, 'msg'),
+    cell(tx.simulated ? t('simulated') : '', 'info'),
+  );
+  return el;
+}
+
+// Add a line at the bottom, following it down if the window was at its bottom.
+function append(box, el, limit) {
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
+  const last = box.lastElementChild;
+  if (last && last.dataset.period !== el.dataset.period) el.classList.add('period-start');
+  box.append(el);
+  while (box.childElementCount > limit) box.firstElementChild.remove();
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function renderWindows() {
+  const band = $('band-activity');
+  const rx = $('rx-frequency');
+  band.replaceChildren();
+  rx.replaceChildren();
+  for (const d of view.band_activity) append(band, decodeLine(d), BAND_ACTIVITY_LINES);
+  for (const line of view.rx_frequency) {
+    append(rx, line.decode ? decodeLine(line.decode) : txLine(line.transmit), RX_FREQUENCY_LINES);
+  }
+  band.scrollTop = band.scrollHeight;
+  rx.scrollTop = rx.scrollHeight;
+}
+
+// The colours a program on UDP asked for a callsign.
+function colour(el) {
+  const text = el.dataset.text;
+  if (!text) return;
+  const words = text.replace(/[<>]/g, '').toUpperCase().split(/\s+/);
+  const h = view.highlights.find((x) => words.includes(x.call.toUpperCase()));
+  const rgb = (c) => (c ? `rgb(${c[0]}, ${c[1]}, ${c[2]})` : '');
+  el.style.backgroundColor = h ? rgb(h.background) : '';
+  el.style.color = h ? rgb(h.foreground) : '';
+}
+
+function recolour() {
+  for (const el of document.querySelectorAll('.lines .line')) colour(el);
+}
+
+// ---------------------------------------------------------------- the waterfall
+
+const PALETTE = (() => {
+  // Night blue to white through cyan, yellow and red: an own scale, brightest where strongest.
+  const stops = [
+    [0, 4, 6, 18], [60, 14, 34, 110], [110, 24, 112, 210], [150, 40, 200, 200],
+    [190, 236, 232, 60], [225, 250, 120, 30], [245, 240, 40, 40], [255, 255, 255, 255],
+  ];
+  const p = new Uint8ClampedArray(256 * 3);
+  for (let v = 0; v < 256; v++) {
+    let i = 0;
+    while (i < stops.length - 2 && v > stops[i + 1][0]) i++;
+    const [a, b] = [stops[i], stops[i + 1]];
+    const f = Math.min(1, Math.max(0, (v - a[0]) / (b[0] - a[0])));
+    for (let c = 0; c < 3; c++) p[v * 3 + c] = a[c + 1] + f * (b[c + 1] - a[c + 1]);
+  }
+  return p;
+})();
+
+const waterfall = $('waterfall');
+const wctx = waterfall.getContext('2d');
+let range = null;    // the bins shown: {lo, hi}
+let row = null;      // one line of the waterfall, reused
+
+function setupWaterfall() {
+  const hz = view.hz_per_bin;
+  const d = view.settings.decoding;
+  const lo = Math.max(0, Math.floor((d.low_hz - 100) / hz));
+  const hi = Math.max(lo + 64, Math.ceil((d.high_hz + 100) / hz));
+  if (!range || range.lo !== lo || range.hi !== hi) {
+    range = { lo, hi };
+    waterfall.width = hi - lo;
+    row = wctx.createImageData(hi - lo, 1);
+    wctx.fillStyle = '#000';
+    wctx.fillRect(0, 0, waterfall.width, waterfall.height);
+  }
+  drawScale();
+}
+
+// A binary frame: 0x01, then the brightness of each bin from 0 Hz up (rule 8).
+function spectrumLine(frame) {
+  if (frame[0] !== 1 || !range) return;
+  const px = row.data;
+  for (let x = 0; x < range.hi - range.lo; x++) {
+    const v = frame[1 + range.lo + x] ?? 0;
+    px[x * 4] = PALETTE[v * 3];
+    px[x * 4 + 1] = PALETTE[v * 3 + 1];
+    px[x * 4 + 2] = PALETTE[v * 3 + 2];
+    px[x * 4 + 3] = 255;
+  }
+  wctx.drawImage(waterfall, 0, 1);
+  wctx.putImageData(row, 0, 0);
+}
+
+function hzAt(clientX, el) {
+  const r = el.getBoundingClientRect();
+  const f = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+  return Math.round((range.lo + f * (range.hi - range.lo)) * view.hz_per_bin);
+}
+
+// As on WSJT-X's waterfall: a click sets Rx, Shift or the right button sets Tx, Ctrl both.
+function clickFrequency(e) {
+  if (!range) return;
+  e.preventDefault();
+  const hz = hzAt(e.clientX, e.currentTarget);
+  const tx = e.shiftKey || e.button === 2;
+  if (e.ctrlKey || !tx) send({ rx_frequency: hz });
+  if (e.ctrlKey || tx) send({ tx_frequency: hz });
+}
+
+function drawScale() {
+  const c = $('scale');
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth;
+  const h = c.clientHeight;
+  c.width = Math.round(w * dpr);
+  c.height = Math.round(h * dpr);
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0b1018';
+  ctx.fillRect(0, 0, w, h);
+  if (!range || !view) return;
+  const hz0 = range.lo * view.hz_per_bin;
+  const hz1 = range.hi * view.hz_per_bin;
+  const x = (hz) => ((hz - hz0) / (hz1 - hz0)) * w;
+  const width = view.settings.mode === 'FT4' ? 83.3 : 50;
+  ctx.fillStyle = '#2fbf5c';
+  ctx.fillRect(x(view.settings.rx_hz), h - 7, Math.max(2, x(view.settings.rx_hz + width) - x(view.settings.rx_hz)), 3);
+  ctx.fillStyle = '#ff5a4f';
+  ctx.fillRect(x(view.settings.tx_hz), h - 4, Math.max(2, x(view.settings.tx_hz + width) - x(view.settings.tx_hz)), 3);
+  ctx.strokeStyle = '#6d7b8f';
+  ctx.fillStyle = '#aab6c6';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  for (let f = Math.ceil(hz0 / 100) * 100; f <= hz1; f += 100) {
+    const big = f % 500 === 0;
+    ctx.beginPath();
+    ctx.moveTo(x(f) + 0.5, h - 8);
+    ctx.lineTo(x(f) + 0.5, h - (big ? 14 : 11));
+    ctx.stroke();
+    if (big) ctx.fillText(String(f), x(f), 10);
+  }
+}
+
+// ---------------------------------------------------------------- the controls
+
+function renderAll() {
+  renderSettings();
+  renderListening();
+  renderWindows();
+  renderLevel();
+  renderRig();
+  renderQso();
+  renderTx();
+  renderUaham();
+  renderQrz();
+  fillDevices();
+  if (!view.settings.my_call) say(t('set_call'), 'warning');
+  else if (view.notices.length) {
+    const n = view.notices[view.notices.length - 1];
+    say(n.text, n.level);
+  }
+}
+
+function setIfIdle(input, value) {
+  if (document.activeElement !== input) input.value = value;
+}
+
+function renderSettings() {
+  const s = view.settings;
+  $('mode').value = s.mode;
+  const band = $('band');
+  band.replaceChildren();
+  let found = false;
+  for (const f of view.frequencies.filter((f) => f.mode === s.mode)) {
+    const o = new Option(`${f.band}  ${(f.hz / 1e6).toFixed(3)}`, String(f.hz));
+    if (f.hz === s.dial_hz) { o.selected = true; found = true; }
+    band.add(o);
+  }
+  if (!found) {
+    band.add(new Option('—', ''), 0);
+    band.value = '';
+  }
+  setIfIdle($('dial'), (s.dial_hz / 1e6).toFixed(6));
+  setIfIdle($('rx-hz'), s.rx_hz);
+  setIfIdle($('tx-hz'), s.tx_hz);
+  $('hold-tx').checked = s.hold_tx;
+  $('auto-cq').checked = s.automation === 'auto_cq';
+  $('auto-call').checked = s.automation === 'auto_call';
+  setupWaterfall();
+  renderMode();
+  renderUaham();
+  renderQrz();
+}
+
+function renderMode() {
+  const band = view.frequencies.find((f) => Math.abs(f.hz - view.settings.dial_hz) < 500000);
+  $('st-mode').textContent = `${view.settings.mode}${band ? '  ' + band.band : ''}`;
+}
+
+function renderListening() {
+  $('monitor').classList.toggle('on', view.listening === 'sound_card');
+  renderTx();
+}
+
+function renderTx() {
+  const st = $('st-tx');
+  const tx = view.transmitting;
+  if (tx) {
+    st.textContent = t('tx_status', tx.text) + (tx.simulated ? ' ' + t('simulated') : '');
+    st.className = 'indicator transmitting';
+  } else {
+    const key = { sound_card: 'receiving', recordings: 'playback' }[view.listening] || 'monitor_off';
+    st.textContent = t(key);
+    st.className = 'indicator' + (view.listening === 'off' ? '' : ' receiving');
+  }
+  $('period-bar').classList.toggle('tx', !!tx);
+}
+
+function renderLevel() {
+  const box = $('st-level');
+  const l = view.level;
+  const pct = (db) => Math.min(100, Math.max(0, ((db + 80) / 80) * 100));
+  if (!l) {
+    $('level-bar').style.width = '0';
+    $('peak-mark').style.left = '0';
+    $('level-text').textContent = '—';
+    box.classList.remove('clipped');
+    return;
+  }
+  $('level-bar').style.width = pct(l.rms_db) + '%';
+  $('peak-mark').style.left = `calc(${pct(l.peak_db)}% - 2px)`;
+  const clipped = l.clipped > 0;
+  $('level-text').textContent = clipped
+    ? t('clipping', (l.clipped * 100).toFixed(2))
+    : `${Math.round(l.rms_db)} dBFS`;
+  box.classList.toggle('clipped', clipped);
+}
+
+function renderRig() {
+  const st = $('st-rig');
+  const r = view.rig;
+  st.classList.remove('error');
+  if (view.settings.rig.kind === 'none') st.textContent = t('rig_none_status');
+  else if (r.connected) st.textContent = t('rig_connected', (r.dial_hz / 1e6).toFixed(6)) + (r.ptt ? '  PTT' : '');
+  else {
+    st.textContent = t('rig_off') + (r.error ? ': ' + r.error : '');
+    st.classList.add('error');
+  }
+}
+
+function renderQso() {
+  const q = view.qso;
+  if (!q) return;
+  $('enable-tx').classList.toggle('on', q.tx_enabled);
+  $('tx-first').checked = q.tx_first;
+  const p = q.partner;
+  $('dx-call').value = p ? p.call : '';
+  $('dx-grid').value = p && p.grid ? p.grid : '';
+  $('reports').value = p ? t('sent_rcvd', p.rst_sent ?? '—', p.rst_rcvd ?? '—') : '';
+  const list = $('tx-list');
+  list.replaceChildren();
+  q.messages.forEach((text, i) => {
+    const name = `Tx${i + 1}`;
+    const line = document.createElement('div');
+    line.className = 'tx';
+    const label = document.createElement('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'next';
+    radio.value = name;
+    radio.checked = q.next === name;
+    radio.addEventListener('change', () => send({ select: name }));
+    label.append(radio, cell(`Tx${i + 1}`, 'name'), cell(text));
+    line.append(label);
+    list.append(line);
+  });
+}
+
+function renderUaham() {
+  const s = view.settings;
+  const n = s.filter.entities.length;
+  const mode = { off: t('off'), hide: t('blocking'), only: t('showing_only') }[s.filter.mode];
+  $('uaham-filter').textContent = n && s.filter.mode !== 'off' ? `${mode} — ${n} ${t('countries', n)}` : mode;
+  $('uaham-hidden').textContent = String(view.hidden);
+  const site = view.site;
+  let state;
+  if (!site.enabled) state = t('off');
+  else if (site.error) state = t('site_error', site.error);
+  else if (site.clients > 0) state = t('connected_on_port', site.port);
+  else state = t('waiting_on_port', site.port ?? '—');
+  $('uaham-site').textContent = state;
+  $('uaham-sent').textContent = String(site.sent);
+
+  const filter = $('st-filter');
+  filter.hidden = s.filter.mode === 'off';
+  filter.textContent = t('filter_status', mode, n, view.hidden);
+  const st = $('st-site');
+  st.hidden = !site.enabled;
+  st.textContent = site.clients > 0 ? t('site_connected', site.sent) : t('site_waiting', site.port ?? '—');
+  st.classList.toggle('error', !!site.error);
+}
+
+function renderQrz() {
+  const box = $('qrz');
+  box.replaceChildren();
+  const a = view.qrz;
+  if (!view.settings.qrz_user) {
+    box.append(cell(t('add_qrz')));
+    return;
+  }
+  if (!a) return;
+  if (a.failed) {
+    box.append(cell(t('qrz_failed', `${a.failed.call}: ${a.failed.reason}`)));
+    return;
+  }
+  const r = a.found;
+  const line = (...parts) => {
+    const text = parts.filter(Boolean).join(', ');
+    if (text) box.append(cell(text), document.createElement('br'));
+  };
+  box.append(cell(r.call, 'call'), document.createElement('br'));
+  line(r.name);
+  line(r.address, r.town, r.state, r.postcode);
+  line(r.country, r.grid);
+  line(r.email);
+  const link = document.createElement('a');
+  link.href = 'https://www.qrz.com/db/' + encodeURIComponent(r.call);
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = t('open_qrz');
+  box.append(link);
+}
+
+// ---------------------------------------------------------------- dialogs
+
+function fillDevices() {
+  const d = view.devices;
+  for (const [id, list, path] of [['audio-input', d && d.inputs, 'input'], ['audio-output', d && d.outputs, 'output']]) {
+    const sel = $(id);
+    const chosen = view.settings.audio[path] ?? '';
+    sel.replaceChildren(new Option(t('system_default'), ''));
+    for (const dev of list || []) sel.add(new Option(dev.name + (dev.default ? ' *' : ''), dev.id));
+    if (chosen && ![...sel.options].some((o) => o.value === chosen)) sel.add(new Option(chosen, chosen));
+    sel.value = chosen;
+  }
+}
+
+const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
+function setPath(obj, path, value) {
+  const keys = path.split('.');
+  const last = keys.pop();
+  keys.reduce((o, k) => o[k], obj)[last] = value;
+}
+
+function openSettings() {
+  send('list_devices');
+  const s = view.settings;
+  for (const el of $('settings-form').querySelectorAll('[data-path]')) {
+    const v = getPath(s, el.dataset.path);
+    if (el.type === 'checkbox') el.checked = !!v;
+    else if (el.dataset.kind === 'list') el.value = (v || []).join(' ');
+    else el.value = v ?? '';
+  }
+  fillDevices();
+  $('qrz-password').value = '';
+  $('config-dir').textContent = t('config_dir', view.config_dir);
+  $('settings-dialog').showModal();
+}
+
+function saveSettings() {
+  const s = structuredClone(view.settings);
+  for (const el of $('settings-form').querySelectorAll('[data-path]')) {
+    let v;
+    if (el.type === 'checkbox') v = el.checked;
+    else if (el.dataset.kind === 'number') v = Number(el.value);
+    else if (el.dataset.kind === 'device') v = el.value || null;
+    else if (el.dataset.kind === 'list') v = el.value.split(/[\s,;]+/).filter(Boolean).map((x) => x.toUpperCase());
+    else v = el.value.trim();
+    setPath(s, el.dataset.path, v);
+  }
+  send({ settings: s });
+  const password = $('qrz-password').value;
+  if (password) send({ qrz_password: password });
+  $('qrz-password').value = '';
+}
+
+// ---------------------------------------------------------------- wiring
+
+function dialFromText(text) {
+  const v = parseFloat(String(text).replace(',', '.'));
+  if (!Number.isFinite(v) || v <= 0) return null;
+  // 14.074 is megahertz; 14074 kilohertz, as WSJT-X's frequency box takes them.
+  return Math.round(v >= 1000 ? v * 1000 : v * 1e6);
+}
+
+function wire() {
+  $('lang').addEventListener('change', (e) => {
+    lang = e.target.value;
+    localStorage.setItem('lang', lang);
+    translate();
+  });
+  $('mode').addEventListener('change', (e) => send({ mode: e.target.value }));
+  $('band').addEventListener('change', (e) => { if (e.target.value) send({ dial: Number(e.target.value) }); });
+  $('dial').addEventListener('change', (e) => {
+    const hz = dialFromText(e.target.value);
+    if (hz) send({ dial: hz });
+    else renderSettings();
+  });
+  $('rx-hz').addEventListener('change', (e) => send({ rx_frequency: Number(e.target.value) }));
+  $('tx-hz').addEventListener('change', (e) => send({ tx_frequency: Number(e.target.value) }));
+  $('hold-tx').addEventListener('change', (e) => send({ settings: { ...view.settings, hold_tx: e.target.checked } }));
+  $('tx-first').addEventListener('change', (e) => send({ tx_first: e.target.checked }));
+  $('auto-cq').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_cq' : 'manual' }));
+  $('auto-call').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_call' : 'manual' }));
+  $('monitor').addEventListener('click', () => send({ monitor: view.listening !== 'sound_card' }));
+  // As WSJT-X's "Erase": a click clears the right window, a second click within half a second
+  // both (1 and 2 as in the engine's `Erase`).
+  let erased = 0;
+  $('erase').addEventListener('click', () => {
+    const now = Date.now();
+    send({ erase: now - erased < 500 ? 2 : 1 });
+    erased = now;
+  });
+  // "Enable Tx" lit, a click takes the permission away, as WSJT-X's button does.
+  $('enable-tx').addEventListener('click', () => send(view.qso && view.qso.tx_enabled ? 'halt_tx' : 'enable_tx'));
+  $('halt-tx').addEventListener('click', () => send('halt_tx'));
+  $('cq').addEventListener('click', () => send('cq'));
+  $('reset-counters').addEventListener('click', () => send('reset_counters'));
+  $('lookup-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const call = $('lookup-call').value.trim().toUpperCase();
+    if (call) send({ lookup: call });
+  });
+
+  for (const el of [waterfall, $('scale')]) {
+    el.addEventListener('click', clickFrequency);
+    el.addEventListener('contextmenu', clickFrequency);
+  }
+  window.addEventListener('resize', drawScale);
+
+  for (const tab of document.querySelectorAll('.tab')) {
+    tab.addEventListener('click', () => {
+      for (const other of document.querySelectorAll('.tab')) {
+        other.classList.toggle('active', other === tab);
+        $(other.dataset.tab).hidden = other !== tab;
+      }
+    });
+  }
+  document.querySelector('.tab').classList.add('active');
+
+  $('settings-button').addEventListener('click', () => { if (view) openSettings(); });
+  $('settings-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveSettings();
+    $('settings-dialog').close();
+  });
+  $('open-button').addEventListener('click', () => {
+    $('open-path').value = localStorage.getItem('recordings') || '';
+    $('open-dialog').showModal();
+  });
+  $('open-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const path = $('open-path').value.trim();
+    if (path) {
+      localStorage.setItem('recordings', path);
+      send({ playback: { files: [path], realtime: $('open-realtime').checked } });
+    }
+    $('open-dialog').close();
+  });
+  for (const b of document.querySelectorAll('dialog .cancel')) {
+    b.addEventListener('click', () => b.closest('dialog').close());
+  }
+
+  // The clock and where the period is, from this machine's clock.
+  setInterval(() => {
+    const now = new Date();
+    $('clock').textContent = now.toISOString().slice(11, 19);
+    if (view) {
+      const len = view.settings.mode === 'FT4' ? 7500 : 15000;
+      $('period-bar').style.width = ((now.getTime() % len) / len) * 100 + '%';
+    }
+  }, 200);
+}
+
+wire();
+translate();
+connect();

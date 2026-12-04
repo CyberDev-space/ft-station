@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! What an interface shows, folded from the engine's events.
+//!
+//! The engine says what changed. A window that opens late, or misses some events, needs what is:
+//! a second browser tab, a page reloaded, a connection too slow for everything. [`View`] keeps
+//! it: the last word of each kind, and the lines the two decode windows hold, within limits.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::*;
+use crate::settings::Settings;
+
+/// Decodes the "Band Activity" window keeps.
+pub const BAND_ACTIVITY_LINES: usize = 1000;
+/// Lines the "Rx Frequency" window keeps.
+pub const RX_FREQUENCY_LINES: usize = 300;
+/// Notices kept.
+pub const NOTICES: usize = 20;
+/// Logged QSOs kept.
+pub const LOGGED: usize = 20;
+
+/// A line of the "Rx Frequency" window: a decode, or the station's own transmission.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Line {
+    Decode(DecodeEvent),
+    Transmit(Transmission),
+}
+
+/// Everything an interface shows, as the engine's events have left it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    /// Between [`EngineEvent::Started`] and [`EngineEvent::Stopped`].
+    pub running: bool,
+    pub version: String,
+    pub config_dir: PathBuf,
+    pub settings: Settings,
+    pub devices: Option<Devices>,
+    pub listening: Listening,
+    /// The last period heard or transmitted in.
+    pub period: Option<PeriodEvent>,
+    pub level: Option<AudioLevel>,
+    pub rig: RigStatus,
+    pub qso: Option<QsoStatus>,
+    /// The transmission under way.
+    pub transmitting: Option<Transmission>,
+    /// Decodes the country filter has hidden.
+    pub hidden: u64,
+    pub site: SiteStatus,
+    pub qrz: Option<QrzAnswer>,
+    /// The callsigns the programs on UDP asked to be coloured.
+    pub highlights: Vec<Highlight>,
+    pub band_activity: VecDeque<DecodeEvent>,
+    pub rx_frequency: VecDeque<Line>,
+    /// The QSOs completed, the newest last.
+    pub logged: VecDeque<Logged>,
+    /// The newest last.
+    pub notices: VecDeque<Notice>,
+    /// Hz between the bins of a waterfall line.
+    pub hz_per_bin: f32,
+    /// The working frequencies for the band list.
+    pub frequencies: Vec<Frequency>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View {
+            running: false,
+            version: String::new(),
+            config_dir: PathBuf::new(),
+            settings: Settings::default(),
+            devices: None,
+            listening: Listening::Off,
+            period: None,
+            level: None,
+            rig: RigStatus::default(),
+            qso: None,
+            transmitting: None,
+            hidden: 0,
+            site: SiteStatus::default(),
+            qrz: None,
+            highlights: Vec::new(),
+            band_activity: VecDeque::new(),
+            rx_frequency: VecDeque::new(),
+            logged: VecDeque::new(),
+            notices: VecDeque::new(),
+            hz_per_bin: crate::rx::RATE as f32 / crate::rx::FFT_LEN as f32,
+            frequencies: working_frequencies(),
+        }
+    }
+}
+
+fn push<T>(list: &mut VecDeque<T>, item: T, limit: usize) {
+    list.push_back(item);
+    while list.len() > limit {
+        list.pop_front();
+    }
+}
+
+impl View {
+    /// What `event` changes.
+    pub fn apply(&mut self, event: &EngineEvent) {
+        match event {
+            EngineEvent::Started {
+                version,
+                settings,
+                config_dir,
+            } => {
+                *self = View {
+                    running: true,
+                    version: version.clone(),
+                    config_dir: config_dir.clone(),
+                    settings: settings.clone(),
+                    ..View::default()
+                }
+            }
+            EngineEvent::Settings(s) => self.settings = s.clone(),
+            EngineEvent::Devices(d) => self.devices = Some(d.clone()),
+            EngineEvent::Listening(l) => self.listening = *l,
+            EngineEvent::Period(p) => self.period = Some(p.clone()),
+            EngineEvent::Decode(d) => {
+                if d.rx_window {
+                    push(
+                        &mut self.rx_frequency,
+                        Line::Decode(d.clone()),
+                        RX_FREQUENCY_LINES,
+                    );
+                }
+                push(&mut self.band_activity, d.clone(), BAND_ACTIVITY_LINES);
+            }
+            EngineEvent::Spectrum(_) | EngineEvent::PlaybackDone => {}
+            EngineEvent::Level(l) => self.level = Some(*l),
+            EngineEvent::Rig(r) => self.rig = r.clone(),
+            EngineEvent::Qso(q) => self.qso = Some(q.clone()),
+            EngineEvent::Transmit(t) if t.on => {
+                self.transmitting = Some(t.clone());
+                push(
+                    &mut self.rx_frequency,
+                    Line::Transmit(t.clone()),
+                    RX_FREQUENCY_LINES,
+                );
+            }
+            EngineEvent::Transmit(_) => self.transmitting = None,
+            EngineEvent::Logged(l) => push(&mut self.logged, l.clone(), LOGGED),
+            EngineEvent::Hidden(n) => self.hidden = *n,
+            EngineEvent::Site(s) => self.site = s.clone(),
+            EngineEvent::Qrz(a) => self.qrz = Some(a.clone()),
+            EngineEvent::Highlight(h) => {
+                self.highlights
+                    .retain(|old| !old.call.eq_ignore_ascii_case(&h.call));
+                if h.background.is_some() || h.foreground.is_some() {
+                    self.highlights.push(h.clone());
+                }
+            }
+            EngineEvent::Cleared(window) => {
+                if *window != 1 {
+                    self.band_activity.clear();
+                }
+                if *window != 0 {
+                    self.rx_frequency.clear();
+                }
+            }
+            EngineEvent::Notice(n) => push(&mut self.notices, n.clone(), NOTICES),
+            EngineEvent::Stopped => {
+                self.running = false;
+                self.transmitting = None;
+                self.listening = Listening::Off;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode(id: u64, freq: u32, rx_window: bool) -> EngineEvent {
+        EngineEvent::Decode(DecodeEvent {
+            id,
+            mode: Mode::Ft8,
+            period: 7,
+            time: "101500".into(),
+            snr: -10,
+            dt: 0.1,
+            freq,
+            text: format!("CQ K{id}ABC FN42"),
+            wave: Wave::Fast,
+            apriori: None,
+            low_confidence: false,
+            marks: Marks::default(),
+            to_me: false,
+            cq: true,
+            rx_window,
+        })
+    }
+
+    fn transmit(on: bool) -> EngineEvent {
+        EngineEvent::Transmit(Transmission {
+            period: 8,
+            time: "101515".into(),
+            text: "K1ABC UR3PKI KN29".into(),
+            freq: 1500,
+            on,
+            simulated: false,
+        })
+    }
+
+    #[test]
+    fn the_two_windows_fill_and_clear_as_wsjtx_does() {
+        let mut v = View::default();
+        v.apply(&EngineEvent::Started {
+            version: "0.1.0".into(),
+            settings: Settings::default(),
+            config_dir: "/c".into(),
+        });
+        assert!(v.running);
+        v.apply(&decode(1, 1000, false));
+        v.apply(&decode(2, 1505, true));
+        v.apply(&transmit(true));
+        assert_eq!(v.band_activity.len(), 2);
+        assert_eq!(v.rx_frequency.len(), 2);
+        assert!(matches!(&v.rx_frequency[0], Line::Decode(d) if d.id == 2));
+        assert!(matches!(&v.rx_frequency[1], Line::Transmit(t) if t.on));
+        assert!(v.transmitting.is_some());
+        v.apply(&transmit(false));
+        assert!(v.transmitting.is_none());
+        assert_eq!(
+            v.rx_frequency.len(),
+            2,
+            "the end of a transmission adds no line"
+        );
+
+        v.apply(&EngineEvent::Cleared(1));
+        assert_eq!((v.band_activity.len(), v.rx_frequency.len()), (2, 0));
+        v.apply(&decode(3, 1500, true));
+        v.apply(&EngineEvent::Cleared(0));
+        assert_eq!((v.band_activity.len(), v.rx_frequency.len()), (0, 1));
+        v.apply(&EngineEvent::Cleared(2));
+        assert_eq!((v.band_activity.len(), v.rx_frequency.len()), (0, 0));
+
+        for id in 0..BAND_ACTIVITY_LINES as u64 + 5 {
+            v.apply(&decode(id, 1500, true));
+        }
+        assert_eq!(v.band_activity.len(), BAND_ACTIVITY_LINES);
+        assert_eq!(v.band_activity.front().map(|d| d.id), Some(5));
+        assert_eq!(v.rx_frequency.len(), RX_FREQUENCY_LINES);
+
+        v.apply(&EngineEvent::Stopped);
+        assert!(!v.running);
+    }
+
+    #[test]
+    fn a_highlight_is_replaced_and_taken_away() {
+        let mut v = View::default();
+        let h = |call: &str, bg: Option<[u8; 3]>| {
+            EngineEvent::Highlight(Highlight {
+                call: call.into(),
+                background: bg,
+                foreground: None,
+                last_period_only: false,
+            })
+        };
+        v.apply(&h("K1ABC", Some([255, 0, 0])));
+        v.apply(&h("k1abc", Some([0, 255, 0])));
+        v.apply(&h("W9XYZ", Some([0, 0, 255])));
+        assert_eq!(v.highlights.len(), 2);
+        assert_eq!(v.highlights[0].background, Some([0, 255, 0]));
+        assert_eq!(v.highlights[1].background, Some([0, 0, 255]));
+        v.apply(&h("K1ABC", None));
+        assert_eq!(v.highlights.len(), 1);
+    }
+
+    #[test]
+    fn a_new_engine_starts_a_new_view() {
+        let mut v = View::default();
+        v.apply(&decode(1, 1500, true));
+        v.apply(&EngineEvent::Hidden(4));
+        v.apply(&EngineEvent::Started {
+            version: "0.1.0".into(),
+            settings: Settings::default(),
+            config_dir: "/c".into(),
+        });
+        assert!(v.band_activity.is_empty() && v.rx_frequency.is_empty());
+        assert_eq!(v.hidden, 0);
+        assert_eq!(v.hz_per_bin, 12_000.0 / 4096.0);
+        assert!(!v.frequencies.is_empty());
+    }
+}

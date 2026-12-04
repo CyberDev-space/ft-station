@@ -298,6 +298,7 @@ struct State {
     next_decode_id: u64,
     hidden: u64,
     last_qso: Option<QsoStatus>,
+    last_listening: Listening,
 }
 
 fn qso_settings(s: &Settings) -> qso::Settings {
@@ -405,6 +406,7 @@ impl State {
             next_decode_id: 0,
             hidden: 0,
             last_qso: None,
+            last_listening: Listening::Off,
             settings,
         };
         state.load_cty();
@@ -419,7 +421,10 @@ impl State {
             let wait = (self.next_wake(now) - now).clamp(1.0, 1000.0);
             match inputs.recv_timeout(Duration::from_secs_f64(wait / 1000.0)) {
                 Ok(Input::Command(EngineCommand::Shutdown)) => break,
-                Ok(input) => self.input(input),
+                Ok(input) => {
+                    self.input(input);
+                    self.listening_status();
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
@@ -455,6 +460,20 @@ impl State {
         self.site = None;
         self.psk = None;
         self.events.send(EngineEvent::Stopped);
+    }
+
+    /// Tell the interfaces when the source of the sound changed.
+    fn listening_status(&mut self) {
+        let now = match self.source {
+            Source::None => Listening::Off,
+            #[cfg(feature = "audio")]
+            Source::Live { .. } => Listening::SoundCard,
+            Source::Realtime { .. } | Source::Files { .. } => Listening::Recordings,
+        };
+        if now != self.last_listening {
+            self.last_listening = now;
+            self.events.send(EngineEvent::Listening(now));
+        }
     }
 
     fn notice(&self, level: Level, text: impl Into<String>) {
@@ -546,6 +565,7 @@ impl State {
             }
             self.events.send(EngineEvent::Transmit(Transmission {
                 period,
+                time: hhmmss(self.timing.start_ms(period)),
                 text,
                 freq,
                 on: true,
@@ -628,12 +648,21 @@ impl State {
             EngineCommand::Cq => self.operator(Command::Cq),
             EngineCommand::Select(tx) => self.operator(Command::Select(tx)),
             EngineCommand::TxFirst(first) => self.operator(Command::TxFirst(first)),
-            EngineCommand::Erase => {
-                self.recent.clear();
-                if let Some(u) = &mut self.udp {
-                    u.client.clear();
+            EngineCommand::Erase(window) => {
+                if window != 1 {
+                    self.recent.clear();
+                    if let Some(u) = &mut self.udp {
+                        u.client.clear();
+                    }
                 }
-                self.events.send(EngineEvent::Cleared(2));
+                self.events.send(EngineEvent::Cleared(window));
+            }
+            EngineCommand::ResetCounters => {
+                self.hidden = 0;
+                self.site_status.sent = 0;
+                self.events.send(EngineEvent::Hidden(0));
+                self.events
+                    .send(EngineEvent::Site(self.site_status.clone()));
             }
             EngineCommand::Lookup(call) => self.qrz.lookup(&call),
             EngineCommand::Shutdown => {}
@@ -820,6 +849,10 @@ impl State {
     /// Play recordings. The QSO under way and the permission to transmit stay: nothing goes out
     /// from a recording, and going back to the sound card starts afresh with transmitting off.
     fn start_playback(&mut self, files: Vec<PathBuf>, realtime: bool) {
+        let files = crate::playback::expand(files);
+        if files.is_empty() {
+            self.notice(Level::Warning, "no .wav recordings there");
+        }
         self.stop_source();
         self.halt();
         self.simulating = true;
@@ -862,6 +895,8 @@ impl State {
                 last: None,
                 busy: false,
             };
+            // Before the first period is told of.
+            self.listening_status();
             self.next_file();
         }
     }
@@ -878,6 +913,7 @@ impl State {
             }
             let Some(path) = files.pop_front() else {
                 self.source = Source::None;
+                self.listening_status();
                 self.events.send(EngineEvent::PlaybackDone);
                 return;
             };
@@ -1035,6 +1071,7 @@ impl State {
         let start = self.timing.start_ms(period);
         let mode = self.settings.mode;
         let dial = self.settings.dial_hz;
+        let rx_hz = self.settings.rx_hz;
         let spot = self.settings.psk_reporter.enabled
             && !self.simulating
             && !matches!(self.source, Source::None);
@@ -1072,6 +1109,7 @@ impl State {
                     marks,
                     to_me,
                     cq,
+                    rx_window: to_me || freq.abs_diff(rx_hz) <= 10,
                 };
                 let udp = wsjtx_udp::Decode {
                     new: true,
@@ -1212,6 +1250,7 @@ impl State {
         }
     }
 
+    /// A double-click on a decode, or a server's Reply to one.
     fn call(&mut self, id: u64) {
         let Some(r) = self.recent.iter().find(|r| r.event.id == id) else {
             return;
@@ -1219,6 +1258,16 @@ impl State {
         let (Some(heard), period) = (r.heard.clone(), r.event.period) else {
             return;
         };
+        // As WSJT-X does (`MainWindow::processMessage`): Rx goes to the station, and Tx with it,
+        // unless "Hold Tx Freq" holds it or the station is calling us, which is answered where
+        // we are.
+        let (freq, hold) = (r.event.freq, self.settings.hold_tx || r.event.to_me);
+        self.change(|s| {
+            s.rx_hz = freq;
+            if !hold {
+                s.tx_hz = freq;
+            }
+        });
         self.operator(Command::Call {
             heard,
             period: period as u64,
@@ -1258,6 +1307,7 @@ impl State {
             for on in [true, false] {
                 self.events.send(EngineEvent::Transmit(Transmission {
                     period,
+                    time: hhmmss(self.timing.start_ms(period)),
                     text: text.clone(),
                     freq,
                     on,
@@ -1317,6 +1367,7 @@ impl State {
         if run.on {
             self.events.send(EngineEvent::Transmit(Transmission {
                 period: run.period,
+                time: hhmmss(self.timing.start_ms(run.period)),
                 text: run.text,
                 freq: run.freq,
                 on: false,
@@ -1353,6 +1404,18 @@ impl State {
                 rst_rcvd: p.rst_rcvd.map(report_text),
             }),
         };
+        // The station worked is looked up on QRZ.com as soon as it is the partner, as the fork
+        // does for whatever lands in the DX Call box (`MainWindow::uahamLookupDxCall`).
+        let partner = status.partner.as_ref().map(|p| p.call.as_str());
+        let before = self.last_qso.as_ref().and_then(|q| q.partner.as_ref());
+        if let Some(call) = partner
+            && before.map(|p| p.call.as_str()) != Some(call)
+            && !self.settings.qrz_user.is_empty()
+            && call.len() >= 3
+            && !call.starts_with('<')
+        {
+            self.qrz.lookup(call);
+        }
         if self.last_qso.as_ref() != Some(&status) {
             self.events.send(EngineEvent::Qso(status.clone()));
             self.last_qso = Some(status);
@@ -1528,12 +1591,12 @@ impl State {
                 background,
                 foreground,
                 last_only,
-            } => self.events.send(EngineEvent::Highlight {
+            } => self.events.send(EngineEvent::Highlight(Highlight {
                 call,
                 background,
                 foreground,
                 last_period_only: last_only,
-            }),
+            })),
             // Only a CQ, as a double-click on it: it never allows transmitting.
             Incoming::Reply {
                 time_ms,

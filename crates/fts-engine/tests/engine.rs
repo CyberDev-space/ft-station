@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use fts_decode::{Ft8Session, Wave as DecodeWave};
-use fts_engine::api::{Automation, Wave};
+use fts_engine::api::{Automation, Listening, QrzAnswer, Wave};
 use fts_engine::playback::{period_from_name, read_wav};
 use fts_engine::rx::Timing;
-use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings, settings};
+use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Options, Settings, settings};
 use mfsk_core::encoder::{TxAudio, encode};
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -25,18 +25,39 @@ fn quiet(mut s: Settings) -> Settings {
     s
 }
 
-/// Run the engine over `files` and return its events up to the end of the playback.
+/// The engine over a configuration folder holding these settings.
+fn start(dir: &Path, settings: Settings) -> (Engine, EngineEvents) {
+    settings::save(dir, &quiet(settings), "").unwrap();
+    Engine::start(Options {
+        config_dir: Some(dir.to_path_buf()),
+    })
+    .unwrap()
+}
+
+/// The events up to the first that `last` picks, that one too.
+fn until(events: &EngineEvents, last: impl Fn(&EngineEvent) -> bool) -> Vec<EngineEvent> {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut out = Vec::new();
+    loop {
+        let e = events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("the event awaited");
+        let done = last(&e);
+        out.push(e);
+        if done {
+            return out;
+        }
+    }
+}
+
+/// Run the engine over `files`: the engine, and its events to the end of the playback.
 fn play(
     dir: &Path,
     settings: Settings,
     before: &[EngineCommand],
     files: Vec<PathBuf>,
-) -> Vec<EngineEvent> {
-    settings::save(dir, &quiet(settings), "").unwrap();
-    let (engine, events) = Engine::start(Options {
-        config_dir: Some(dir.to_path_buf()),
-    })
-    .unwrap();
+) -> (Engine, EngineEvents, Vec<EngineEvent>) {
+    let (engine, events) = start(dir, settings);
     for c in before {
         engine.send(c.clone());
     }
@@ -44,26 +65,12 @@ fn play(
         files,
         realtime: false,
     });
-    let deadline = Instant::now() + Duration::from_secs(600);
-    let mut out = Vec::new();
-    loop {
-        let e = events
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .expect("the playback to end");
-        if e == EngineEvent::PlaybackDone {
-            break;
-        }
-        out.push(e);
-    }
-    out
+    let out = until(&events, |e| *e == EngineEvent::PlaybackDone);
+    (engine, events, out)
 }
 
-/// Recordings played through the engine give the decodes the decoder gives them, period by
-/// period, fast phase first, each once.
-#[test]
-fn a_recorded_series_gives_the_decoders_decodes() {
-    let dir = temp_dir("series");
-    let ft8 = Timing::of(fts_engine::api::Mode::Ft8);
+/// Three periods of a busy band, one after the other.
+fn series() -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir("../../testdata/ft8/ft8_lib")
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -74,6 +81,16 @@ fn a_recorded_series_gives_the_decoders_decodes() {
         .collect();
     files.sort();
     assert_eq!(files.len(), 3);
+    files
+}
+
+/// Recordings played through the engine give the decodes the decoder gives them, period by
+/// period, fast phase first, each once.
+#[test]
+fn a_recorded_series_gives_the_decoders_decodes() {
+    let dir = temp_dir("series");
+    let ft8 = Timing::of(fts_engine::api::Mode::Ft8);
+    let files = series();
 
     // The decoder alone, as `fts-decode` gives it.
     let mut session = Ft8Session::new();
@@ -92,7 +109,13 @@ fn a_recorded_series_gives_the_decoders_decodes() {
     }
     assert!(expected.len() >= 10, "{expected:?}");
 
-    let events = play(&dir, Settings::default(), &[], files.clone());
+    // A folder stands for its recordings: these three are alone in theirs.
+    let folder = dir.join("rec");
+    std::fs::create_dir_all(&folder).unwrap();
+    for f in &files {
+        std::fs::copy(f, folder.join(f.file_name().unwrap())).unwrap();
+    }
+    let (_engine, _rest, events) = play(&dir, Settings::default(), &[], vec![folder]);
     let got: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
@@ -116,6 +139,105 @@ fn a_recorded_series_gives_the_decoders_decodes() {
         _ => None,
     });
     assert_eq!(first.as_deref(), Some("110115"));
+    // The source of the sound: the recordings, and nothing once they are over.
+    let first_period = events
+        .iter()
+        .position(|e| matches!(e, EngineEvent::Period(_)));
+    let recordings = events
+        .iter()
+        .position(|e| *e == EngineEvent::Listening(Listening::Recordings));
+    assert!(recordings < first_period && recordings.is_some());
+    assert_eq!(
+        events[events.len() - 2..],
+        [
+            EngineEvent::Listening(Listening::Off),
+            EngineEvent::PlaybackDone
+        ]
+    );
+}
+
+/// A double-click on a decode, as in WSJT-X: Rx goes to the station, and Tx with it unless held;
+/// the station is looked up on QRZ.com; only the decodes near Rx go to the Rx Frequency window.
+#[test]
+fn a_double_click_moves_the_frequencies_and_looks_the_station_up() {
+    let dir = temp_dir("double-click");
+    let settings = Settings {
+        my_call: "UR3PKI".into(),
+        my_grid: "KN29".into(),
+        rx_hz: 1295,
+        // An account with no password: QRZ answers without the network that there is none.
+        qrz_user: "nobody".into(),
+        ..Settings::default()
+    };
+    let (engine, events, played) = play(&dir, settings, &[], series());
+    let decodes: Vec<_> = played
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::Decode(d) => Some(d.clone()),
+            _ => None,
+        })
+        .collect();
+    let near: Vec<_> = decodes
+        .iter()
+        .filter(|d| d.rx_window)
+        .map(|d| d.text.as_str())
+        .collect();
+    assert_eq!(near, ["CQ R7IW LN35"], "{decodes:?}");
+    let id_of = |text: &str| decodes.iter().find(|d| d.text == text).unwrap().id;
+
+    engine.send(EngineCommand::Call(id_of("CQ TA6CQ KN70")));
+    let got = until(&events, |e| matches!(e, EngineEvent::Qrz(_)));
+    let last_settings = got.iter().rev().find_map(|e| match e {
+        EngineEvent::Settings(s) => Some(s.clone()),
+        _ => None,
+    });
+    let s = last_settings.expect("the frequencies moved");
+    assert_eq!((s.rx_hz, s.tx_hz), (682, 682));
+    let partner = got.iter().rev().find_map(|e| match e {
+        EngineEvent::Qso(q) => q.partner.clone(),
+        _ => None,
+    });
+    assert_eq!(partner.map(|p| p.call).as_deref(), Some("TA6CQ"));
+    assert!(
+        matches!(got.last(), Some(EngineEvent::Qrz(QrzAnswer::Failed { call, .. })) if call == "TA6CQ")
+    );
+
+    // "Hold Tx Freq": Tx stays where it is.
+    engine.send(EngineCommand::Settings(Box::new(Settings {
+        hold_tx: true,
+        ..s
+    })));
+    engine.send(EngineCommand::Call(id_of("CQ DX R6WA LN32")));
+    let got = until(&events, |e| matches!(e, EngineEvent::Qrz(_)));
+    let s = got.iter().rev().find_map(|e| match e {
+        EngineEvent::Settings(s) => Some(s.clone()),
+        _ => None,
+    });
+    assert_eq!(s.map(|s| (s.rx_hz, s.tx_hz)), Some((2096, 682)));
+
+    engine.send(EngineCommand::ResetCounters);
+    until(&events, |e| *e == EngineEvent::Hidden(0));
+
+    // "Erase" once: the Rx frequency window is clear, and the band activity can still be
+    // answered.
+    engine.send(EngineCommand::Erase(1));
+    until(&events, |e| *e == EngineEvent::Cleared(1));
+    engine.send(EngineCommand::Call(id_of("CQ TA6CQ KN70")));
+    until(
+        &events,
+        |e| matches!(e, EngineEvent::Qrz(QrzAnswer::Failed { call, .. }) if call == "TA6CQ"),
+    );
+    // Twice: both are clear, and what was in them is no longer there to answer.
+    engine.send(EngineCommand::Erase(2));
+    until(&events, |e| *e == EngineEvent::Cleared(2));
+    engine.send(EngineCommand::Call(id_of("CQ DX R6WA LN32")));
+    engine.send(EngineCommand::ResetCounters);
+    let got = until(&events, |e| *e == EngineEvent::Hidden(0));
+    assert!(
+        !got.iter()
+            .any(|e| matches!(e, EngineEvent::Qso(_) | EngineEvent::Settings(_))),
+        "{got:?}"
+    );
 }
 
 /// One FT8 period at 12 kHz: `text` at 1500 Hz where WSJT-X puts it, over noise; silence
@@ -188,7 +310,7 @@ fn a_qso_with_a_recording_is_complete_and_logged_nowhere() {
         automation: Automation::AutoCall,
         ..Settings::default()
     };
-    let events = play(&dir, settings, &[EngineCommand::EnableTx], files);
+    let (_engine, _rest, events) = play(&dir, settings, &[EngineCommand::EnableTx], files);
 
     let sent: Vec<_> = events
         .iter()

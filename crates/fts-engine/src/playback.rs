@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Recordings in place of the sound card: WSJT-X's "Save all" files, one period a file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -43,6 +43,29 @@ pub fn read_wav(path: &Path) -> Result<Vec<i16>, String> {
             .map_err(err)?,
     };
     Ok(resample_f32_to_12k(&first, spec.sample_rate))
+}
+
+/// The recordings named: a folder stands for its `.wav` files in the order of their names, which
+/// for WSJT-X's "Save all" files is the order they were made in.
+pub fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let mut files: Vec<PathBuf> = std::fs::read_dir(&path)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|f| {
+                    f.is_file() && f.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav"))
+                })
+                .collect();
+            files.sort();
+            out.extend(files);
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
 
 /// The period a file of WSJT-X's "Save all" is named after, `YYMMDD_HHMMSS`, if it is.
@@ -143,5 +166,23 @@ mod tests {
         assert_eq!(period_from_name(Path::new("websdr_test1.wav"), ft8), None);
         assert_eq!(period_from_name(Path::new("000000_000002.wav"), ft8), None);
         assert_eq!(days_from_civil(2000, 1, 1), 10_957);
+    }
+
+    #[test]
+    fn a_folder_stands_for_its_recordings_in_order() {
+        let dir = crate::tests::temp_dir("expand");
+        for name in ["261204_101515.wav", "261204_101500.WAV", "notes.txt"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        std::fs::create_dir_all(dir.join("inner.wav")).unwrap();
+        let other = PathBuf::from("elsewhere/a.wav");
+        assert_eq!(
+            expand(vec![dir.clone(), other.clone()]),
+            vec![
+                dir.join("261204_101500.WAV"),
+                dir.join("261204_101515.wav"),
+                other
+            ]
+        );
     }
 }
