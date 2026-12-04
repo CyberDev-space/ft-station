@@ -70,6 +70,12 @@ const MESSAGE_WIDTH: f32 = 210.0;
 const TXS: [Tx; 6] = [Tx::Tx1, Tx::Tx2, Tx::Tx3, Tx::Tx4, Tx::Tx5, Tx::Tx6];
 /// Events taken in one frame: a window long hidden catches up over a few frames.
 const EVENTS_PER_FRAME: usize = 2000;
+/// The settings window's page: the tabs fit across it, and its tallest tab, "Reporting", in it,
+/// so the window keeps its size from tab to tab, as WSJT-X's does.
+const SETTINGS_WIDTH: f32 = 760.0;
+const SETTINGS_HEIGHT: f32 = 330.0;
+/// A field of the settings window.
+const FIELD_WIDTH: f32 = 220.0;
 
 /// What the window keeps between runs, beside the engine's settings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -93,6 +99,23 @@ enum Tab {
     CallInfo,
     Ignore,
     Others,
+}
+
+/// The tabs of the settings window: WSJT-X's settings dialog's (`Configuration.ui`) that the
+/// program has something for, in its order, then the fork's (`wsjtx/Configuration.cpp`) and
+/// WSJT-Z's, as on the main window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsTab {
+    General,
+    Radio,
+    Audio,
+    Reporting,
+    Advanced,
+    Filter,
+    Site,
+    Language,
+    Qrz,
+    Wsjtz,
 }
 
 /// What a click on a decode asks.
@@ -163,6 +186,8 @@ pub struct Station {
     turn_edit: [Option<u16>; 2],
     lookup: String,
     draft: Option<Draft>,
+    /// The settings window opens on the tab it was closed on, as WSJT-X's does.
+    settings_tab: SettingsTab,
     /// The path in the "Open recordings" window while it is open.
     open: Option<String>,
 }
@@ -214,6 +239,7 @@ impl Station {
             turn_edit: [None; 2],
             lookup: String::new(),
             draft: None,
+            settings_tab: SettingsTab::General,
             open: None,
         }
     }
@@ -1102,61 +1128,70 @@ impl Station {
         self.open = Some(self.prefs.recordings.clone());
     }
 
-    /// One short window instead of WSJT-X's tabs of settings: the web page's, field for field.
+    /// WSJT-X's settings dialog: its tabs, the fork's and WSJT-Z's, each with the groups WSJT-X
+    /// has on it; the web page's, field for field.
     fn settings_window(&mut self, ctx: &egui::Context, t: &Text) {
         let Some(mut d) = self.draft.take() else {
             return;
         };
         let devices = self.view.devices.clone().unwrap_or_default();
+        let default_save = self.view.config_dir.join(SAVE_DIR).display().to_string();
         let mut done = None;
         let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+            ui.set_width(SETTINGS_WIDTH);
             ui.heading(t.settings);
             ui.add_space(4.0);
-            let max = (ctx.content_rect().height() - 170.0).max(200.0);
+            ui.horizontal_wrapped(|ui| {
+                for (tab, name) in [
+                    (SettingsTab::General, t.general),
+                    (SettingsTab::Radio, t.radio),
+                    (SettingsTab::Audio, t.audio),
+                    (SettingsTab::Reporting, t.reporting),
+                    (SettingsTab::Advanced, t.advanced),
+                    (SettingsTab::Filter, t.filter_tab),
+                    (SettingsTab::Site, t.site_tab),
+                    (SettingsTab::Language, t.language_tab),
+                    (SettingsTab::Qrz, "QRZ"),
+                    (SettingsTab::Wsjtz, "WSJT-Z"),
+                ] {
+                    ui.selectable_value(&mut self.settings_tab, tab, name);
+                }
+            });
+            ui.separator();
+            let max = (ctx.content_rect().height() - 180.0).max(200.0);
             egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        section(ui, t.station_details, |ui| {
-                            text_row(ui, t.my_call, &mut d.settings.my_call);
-                            text_row(ui, t.my_grid, &mut d.settings.my_grid);
-                            check_row(ui, &mut d.settings.rr73, t.rr73);
-                            let tx = (t.tx_watchdog, t.minutes, 99);
-                            watchdog_row(ui, &mut d.settings.tx_watchdog, tx, t);
-                            let tune = (t.tune_watchdog, t.seconds, 300);
-                            watchdog_row(ui, &mut d.settings.tune_watchdog, tune, t);
-                        });
-                        audio_section(ui, &mut d.settings, &devices, t);
-                        // WSJT-X's "Save Directory", under the audio as in its settings.
-                        section(ui, t.save_directory, |ui| {
-                            let label = ui.label(t.location);
-                            let default = self.view.config_dir.join(SAVE_DIR);
-                            let edit = TextEdit::singleline(&mut d.save_dir)
-                                .hint_text(default.display().to_string())
-                                .desired_width(190.0);
-                            ui.add(edit).labelled_by(label.id);
-                            ui.end_row();
-                        });
-                        radio_section(ui, &mut d.settings, t);
-                    });
-                    ui.vertical(|ui| {
-                        decoding_section(ui, &mut d.settings, t);
-                        reporting_section(ui, &mut d.settings, t);
-                        uaham_section(ui, &mut d, t);
-                        ignore_section(ui, &mut d, t);
-                    });
-                });
+                ui.set_width(SETTINGS_WIDTH);
+                ui.set_min_height(SETTINGS_HEIGHT.min(max));
+                let s = &mut d.settings;
+                match self.settings_tab {
+                    SettingsTab::General => general_tab(ui, s, t),
+                    SettingsTab::Radio => radio_tab(ui, s, t),
+                    SettingsTab::Audio => {
+                        audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t)
+                    }
+                    SettingsTab::Reporting => reporting_tab(ui, s, t),
+                    SettingsTab::Advanced => advanced_tab(ui, s, t),
+                    SettingsTab::Filter => filter_tab(ui, s, &mut d.entities, t),
+                    SettingsTab::Site => site_tab(ui, s, t),
+                    SettingsTab::Language => loose(ui, |ui| {
+                        form(ui, "language", |ui| {
+                            let options = [Lang::En, Lang::Uk].map(|l| (l, l.name().to_string()));
+                            choice_row(ui, t.language, &mut d.lang, &options);
+                        })
+                    }),
+                    SettingsTab::Qrz => qrz_tab(ui, s, &mut d.password, t),
+                    SettingsTab::Wsjtz => wsjtz_tab(ui, s, &mut d.permanent, t),
+                }
             });
-            egui::Grid::new("language").show(ui, |ui| {
-                let options = [Lang::En, Lang::Uk].map(|l| (l, l.name().to_string()));
-                choice_row(ui, t.language, &mut d.lang, &options);
-            });
+            ui.separator();
             let dir = fill(t.config_dir, &[&self.view.config_dir.display()]);
             ui.label(RichText::new(dir).color(DIM).small());
-            ui.horizontal(|ui| {
+            // WSJT-X's buttons, in the order Windows gives them.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button(t.cancel).clicked() {
                     done = Some(false);
                 }
-                if ui.button(t.save).clicked() {
+                if ui.button(t.ok).clicked() {
                     done = Some(true);
                 }
             });
@@ -1724,20 +1759,39 @@ fn port_text(port: Option<u16>) -> String {
 
 // ---------------------------------------------------------------------- the settings window
 
+/// A group box of WSJT-X's settings, across the page: its title, then `add`'s rows of a name
+/// and a field.
 fn section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    group(ui, RichText::new(title).strong(), |ui| form(ui, title, add));
+}
+
+/// A group box whose title is `title`, or what `title` adds when it is a widget.
+fn group(ui: &mut egui::Ui, title: impl Into<egui::WidgetText>, add: impl FnOnce(&mut egui::Ui)) {
     ui.group(|ui| {
-        ui.set_width(360.0);
-        ui.label(RichText::new(title).strong());
-        egui::Grid::new(title)
-            .num_columns(2)
-            .spacing([10.0, 4.0])
-            .show(ui, add);
+        ui.set_width(ui.available_width());
+        ui.label(title);
+        add(ui);
     });
+}
+
+/// What stands on a tab outside a group, in line with what is in one.
+fn loose(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    // `Frame::group`'s margin and its line.
+    egui::Frame::new().inner_margin(7).show(ui, add);
+}
+
+/// Rows of a name and a field, the names in a column.
+fn form(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([10.0, 4.0])
+        .min_col_width(190.0)
+        .show(ui, add);
 }
 
 fn text_row(ui: &mut egui::Ui, name: &str, value: &mut String) {
     let label = ui.label(name);
-    let edit = TextEdit::singleline(value).desired_width(190.0);
+    let edit = TextEdit::singleline(value).desired_width(FIELD_WIDTH);
     ui.add(edit).labelled_by(label.id);
     ui.end_row();
 }
@@ -1812,7 +1866,7 @@ fn choice_row<T: PartialEq + Clone>(
         .unwrap_or_default();
     let combo = egui::ComboBox::from_id_salt(name)
         .selected_text(current)
-        .width(190.0)
+        .width(FIELD_WIDTH)
         .show_ui(ui, |ui| {
             for (v, n) in options {
                 ui.selectable_value(value, v.clone(), n.as_str());
@@ -1845,13 +1899,55 @@ fn device_options(
     out
 }
 
-fn audio_section(
+/// WSJT-X's "General": "Station Details", and of "Behavior" what the program has.
+fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+    section(ui, t.station_details, |ui| {
+        text_row(ui, t.my_call, &mut s.my_call);
+        text_row(ui, t.my_grid, &mut s.my_grid);
+    });
+    section(ui, t.behavior, |ui| {
+        check_row(ui, &mut s.rr73, t.rr73);
+        let tx = (t.tx_watchdog, t.minutes, 99);
+        watchdog_row(ui, &mut s.tx_watchdog, tx, t);
+        let tune = (t.tune_watchdog, t.seconds, 300);
+        watchdog_row(ui, &mut s.tune_watchdog, tune, t);
+    });
+}
+
+/// WSJT-X's "Radio": "Rig:" on top, then "CAT Control" and "Mode".
+fn radio_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+    loose(ui, |ui| {
+        form(ui, "rig", |ui| {
+            let kinds = [
+                (RigKind::None, t.rig_none.to_string()),
+                (RigKind::Rigctld, "Hamlib rigctld".to_string()),
+            ];
+            choice_row(ui, t.rig, &mut s.rig.kind, &kinds);
+        })
+    });
+    section(ui, t.cat_control, |ui| {
+        text_row(ui, t.host, &mut s.rig.host);
+        number_row(ui, t.port, &mut s.rig.port, 1..=65535);
+    });
+    group(ui, RichText::new(t.mode).strong(), |ui| {
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut s.rig.mode, RigMode::None, t.rig_mode_none);
+            ui.radio_value(&mut s.rig.mode, RigMode::Usb, "USB");
+            ui.radio_value(&mut s.rig.mode, RigMode::Data, "Data/Pkt");
+        });
+    });
+}
+
+/// WSJT-X's "Audio": "Soundcard" and "Save Directory".
+fn audio_tab(
     ui: &mut egui::Ui,
     s: &mut Settings,
+    save_dir: &mut String,
+    default_save: &str,
     devices: &fts_engine::api::Devices,
     t: &Text,
 ) {
-    section(ui, t.audio, |ui| {
+    section(ui, t.soundcard, |ui| {
         let inputs = device_options(&devices.inputs, &s.audio.input, t);
         choice_row(ui, t.input, &mut s.audio.input, &inputs);
         let outputs = device_options(&devices.outputs, &s.audio.output, t);
@@ -1864,27 +1960,41 @@ fn audio_section(
         choice_row(ui, t.channel, &mut s.audio.channel, &channels);
         number_row(ui, t.tx_level, &mut s.audio.tx_level_db, -60.0..=0.0);
     });
-}
-
-fn radio_section(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
-    section(ui, t.radio, |ui| {
-        let kinds = [
-            (RigKind::None, t.rig_none.to_string()),
-            (RigKind::Rigctld, "Hamlib rigctld".to_string()),
-        ];
-        choice_row(ui, t.rig, &mut s.rig.kind, &kinds);
-        text_row(ui, t.host, &mut s.rig.host);
-        number_row(ui, t.port, &mut s.rig.port, 1..=65535);
-        let modes = [
-            (RigMode::None, t.rig_mode_none.to_string()),
-            (RigMode::Usb, "USB".to_string()),
-            (RigMode::Data, "Data/Pkt".to_string()),
-        ];
-        choice_row(ui, t.rig_mode, &mut s.rig.mode, &modes);
+    section(ui, t.save_directory, |ui| {
+        let label = ui.label(t.location);
+        let edit = TextEdit::singleline(save_dir)
+            .hint_text(default_save)
+            .desired_width(2.0 * FIELD_WIDTH);
+        ui.add(edit).labelled_by(label.id);
+        ui.end_row();
     });
 }
 
-fn decoding_section(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+/// WSJT-X's "Reporting": "Network Services", "UDP Server" and "Secondary UDP Server". The UDP
+/// server is turned on and off by its group's box, where WSJT-X has an empty name for off.
+fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+    section(ui, t.network_services, |ui| {
+        check_row(ui, &mut s.psk_reporter.enabled, t.psk);
+        text_row(ui, t.antenna, &mut s.psk_reporter.antenna);
+    });
+    ui.group(|ui| {
+        ui.set_width(ui.available_width());
+        ui.checkbox(&mut s.udp.enabled, RichText::new(t.udp_group).strong());
+        form(ui, t.udp_group, |ui| {
+            text_row(ui, t.udp_server, &mut s.udp.server);
+            number_row(ui, t.udp_port, &mut s.udp.port, 1..=65535);
+            check_row(ui, &mut s.udp.accept_requests, t.accept_udp);
+        });
+    });
+    section(ui, t.secondary_udp, |ui| {
+        check_row(ui, &mut s.n1mm.enabled, t.n1mm_enabled);
+        text_row(ui, t.server_name, &mut s.n1mm.server);
+        number_row(ui, t.server_port, &mut s.n1mm.port, 1..=65535);
+    });
+}
+
+/// WSJT-X's "Advanced", where its decoding parameters are: the program's own.
+fn advanced_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     section(ui, t.decoding, |ui| {
         let depths = [
             (Depth::Quick, t.fast.to_string()),
@@ -1903,54 +2013,56 @@ fn decoding_section(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
-fn reporting_section(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
-    section(ui, t.reporting, |ui| {
-        check_row(ui, &mut s.udp.enabled, t.udp_server);
-        text_row(ui, t.host, &mut s.udp.server);
-        number_row(ui, t.port, &mut s.udp.port, 1..=65535);
-        check_row(ui, &mut s.udp.accept_requests, t.accept_udp);
-        check_row(ui, &mut s.n1mm.enabled, "N1MM Logger+");
-        text_row(ui, t.host, &mut s.n1mm.server);
-        number_row(ui, t.port, &mut s.n1mm.port, 1..=65535);
-        check_row(ui, &mut s.psk_reporter.enabled, t.psk);
-        text_row(ui, t.antenna, &mut s.psk_reporter.antenna);
+/// The fork's "UaHam Filter" (`UaHam/SettingsTabs.cpp`): the group "Country filter", and in it
+/// the countries, typed as prefixes where the fork ticks them in a list.
+fn filter_tab(ui: &mut egui::Ui, s: &mut Settings, entities: &mut String, t: &Text) {
+    group(ui, RichText::new(t.country_filter_group).strong(), |ui| {
+        ui.radio_value(&mut s.filter.mode, FilterMode::Off, t.filter_off);
+        ui.radio_value(&mut s.filter.mode, FilterMode::Hide, t.filter_hide);
+        ui.radio_value(&mut s.filter.mode, FilterMode::Only, t.filter_only);
+        ui.add_space(4.0);
+        form(ui, "countries", |ui| text_row(ui, t.entities, entities));
     });
 }
 
-fn uaham_section(ui: &mut egui::Ui, d: &mut Draft, t: &Text) {
-    section(ui, "UaHam", |ui| {
-        check_row(ui, &mut d.settings.site.enabled, "uahamaward.com");
-        number_row(ui, t.port, &mut d.settings.site.port, 0..=65535);
-        let modes = [
-            (FilterMode::Off, t.off.to_string()),
-            (FilterMode::Hide, t.blocking.to_string()),
-            (FilterMode::Only, t.showing_only.to_string()),
-        ];
-        choice_row(ui, t.country_filter, &mut d.settings.filter.mode, &modes);
-        text_row(ui, t.entities, &mut d.entities);
-        text_row(ui, t.qrz_user, &mut d.settings.qrz_user);
-        let label = ui.label(t.password);
-        let edit = TextEdit::singleline(&mut d.password)
-            .password(true)
-            .desired_width(190.0);
-        ui.add(edit).labelled_by(label.id);
-        ui.end_row();
+/// The fork's "UaHam Site".
+fn site_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+    loose(ui, |ui| {
+        ui.checkbox(&mut s.site.enabled, t.site_enabled);
+        form(ui, "site", |ui| {
+            number_row(ui, t.websocket_port, &mut s.site.port, 0..=65535);
+        });
     });
 }
 
-/// WSJT-Z's group "Ignore List" of its settings.
-fn ignore_section(ui: &mut egui::Ui, d: &mut Draft, t: &Text) {
+/// The fork's "QRZ". The password is never shown: what is typed replaces it.
+fn qrz_tab(ui: &mut egui::Ui, s: &mut Settings, password: &mut String, t: &Text) {
+    loose(ui, |ui| {
+        form(ui, "qrz", |ui| {
+            text_row(ui, t.qrz_user, &mut s.qrz_user);
+            let label = ui.label(t.password);
+            let edit = TextEdit::singleline(password)
+                .password(true)
+                .desired_width(FIELD_WIDTH);
+            ui.add(edit).labelled_by(label.id);
+            ui.end_row();
+        })
+    });
+}
+
+/// WSJT-Z's "WSJT-Z": its group "Ignore List".
+fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Text) {
     section(ui, t.ignore_list, |ui| {
         let label = ui.label(t.permanent_ignore);
-        let edit = TextEdit::multiline(&mut d.permanent)
+        let edit = TextEdit::multiline(permanent)
             .font(FontId::monospace(14.0))
-            .desired_rows(3)
-            .desired_width(190.0);
+            .desired_rows(5)
+            .desired_width(FIELD_WIDTH);
         let field = ui.add(edit).labelled_by(label.id);
         field.on_hover_text(t.permanent_ignore_tip);
         ui.end_row();
         let reset = (t.reset_interval, t.minutes, 999);
-        watchdog_row(ui, &mut d.settings.ignore.reset_minutes, reset, t);
+        watchdog_row(ui, &mut s.ignore.reset_minutes, reset, t);
     });
 }
 

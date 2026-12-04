@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, Modifiers};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{FilterMode, Priority, SavePeriods};
@@ -397,20 +397,25 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.get_by_label("Play").click();
     h.run();
 
-    // File → Settings…
+    // File → Settings…, a field on each of three tabs.
     h.get_by_label("File").click();
     h.run();
     h.get_by_label_contains("Settings…").click();
     h.run();
-    h.get_by_label("Password:")
-        .set_text_value_accesskit("secret");
     h.get_by_label("Tx watchdog:").set_value_accesskit(0.0);
     h.get_by_label("Tune watchdog:").set_value_accesskit(120.0);
+    h.run();
+    h.get_by_label("Audio").click();
+    h.run();
     h.get_by_label("Location:")
         .set_text_value_accesskit("/data/save");
     h.run();
-    // The dialog's "Save", not the menu's.
-    h.get_all_by_label("Save").last().unwrap().click();
+    h.get_by_label("QRZ").click();
+    h.run();
+    h.get_by_label("Password:")
+        .set_text_value_accesskit("secret");
+    h.run();
+    h.get_by_label("OK").click();
     h.run();
 
     let rest = taken(&sent);
@@ -772,6 +777,107 @@ fn changing_tabs_leaves_the_windows_where_they_are() {
     }
 }
 
+/// The settings window has WSJT-X's tabs, in its order, then the fork's and WSJT-Z's, each named
+/// as WSJT-X and its translation name it; it keeps what was changed from tab to tab, opens on the
+/// tab it was closed on, and "Cancel" sends nothing.
+#[test]
+fn the_settings_are_in_wsjtxs_tabs() {
+    let tabs = [
+        ("General", "Загальні", "My Call:"),
+        ("Radio", "Трансивер", "Rig:"),
+        ("Audio", "Звук", "Input:"),
+        ("Reporting", "Звітування", "UDP Server port number:"),
+        ("Advanced", "Додатково", "Fast phase:"),
+        ("UaHam Filter", "Фільтр країн", "Countries (prefixes):"),
+        ("UaHam Site", "Сайт UaHam", "WebSocket port:"),
+        ("Language", "Мова", "Interface language:"),
+        ("QRZ", "QRZ", "QRZ.com user:"),
+        ("WSJT-Z", "WSJT-Z", "Permanent Ignore list:"),
+    ];
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    let is_tab = |n: &AccessKitNode<'_>| {
+        let name = n.label().unwrap_or_default();
+        tabs.iter().any(|(en, _, _)| *en == name)
+    };
+    let shown: Vec<String> = h
+        .query_all(by().predicate(is_tab))
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert_eq!(shown, tabs.map(|(en, _, _)| en), "the order of the tabs");
+    for (tab, _, field) in tabs {
+        h.get_by_label(tab).click();
+        h.run();
+        h.get_by_label(field);
+    }
+
+    // What is changed on one tab stays when another is shown; "Cancel" forgets it all.
+    h.get_by_label("General").click();
+    h.run();
+    h.get_by_label("My Call:").set_text_value_accesskit("K1ABC");
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    h.get_by_label("Data/Pkt").click();
+    h.run();
+    h.get_by_label("UaHam Filter").click();
+    h.run();
+    h.get_by_label("Show only the countries listed below")
+        .click();
+    h.run();
+    h.get_by_label("Reporting").click();
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(
+        !taken(&sent)
+            .iter()
+            .any(|c| matches!(c, EngineCommand::Settings(_))),
+        "Cancel sends nothing"
+    );
+
+    // Opened again: on "Reporting", as it was closed, and the changes are gone.
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("UDP Server port number:");
+    h.get_by_label("UDP Server").click();
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    h.get_by_label("USB").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let saved = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s),
+        _ => None,
+    });
+    let saved = saved.expect("OK sends the settings");
+    assert_eq!(saved.my_call, "UR3PKI", "the call typed before Cancel");
+    assert_eq!(saved.filter.mode, FilterMode::Off);
+    assert_eq!(saved.rig.mode, fts_engine::settings::RigMode::Usb);
+    assert!(
+        !saved.udp.enabled,
+        "the group's box turns the UDP server off"
+    );
+
+    // In Ukrainian, as `wsjtx_uk.ts` names the tabs and the buttons.
+    let (mut h, _) = window(Lang::Uk, &[]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    for (_, uk, _) in tabs {
+        h.get_by_label(uk);
+    }
+    h.get_by_label("Гаразд");
+    h.get_by_label("Скасувати");
+    h.get_by_label("Мова").click();
+    h.run();
+    h.get_by_label("Мова інтерфейсу:");
+}
+
 #[test]
 fn the_window_speaks_ukrainian_as_wsjtx_does() {
     let mut filtering = settings();
@@ -894,8 +1000,9 @@ fn a_recording_played_by_the_engine_fills_the_window() {
 }
 
 /// The window drawn off screen, for a look at it: `FTS_PICTURES=/some/folder cargo test
-/// -p ft-station-desktop --test window -- --ignored` leaves `window.png`, `settings.png` and
-/// `window-uk.png` there. It needs a graphics adapter, which CI lacks.
+/// -p ft-station-desktop --test window -- --ignored` leaves `window.png`, `settings.png` (and
+/// a picture of each settings tab), `window-uk.png` and more there. It needs a graphics adapter,
+/// which CI lacks.
 #[test]
 #[ignore]
 fn pictures_of_the_window() {
@@ -971,12 +1078,34 @@ fn pictures_of_the_window() {
     h.run();
     h.run_steps(10);
     picture(&mut h, "settings.png");
+    for (tab, name) in [
+        ("Radio", "settings-radio.png"),
+        ("Audio", "settings-audio.png"),
+        ("Reporting", "settings-reporting.png"),
+        ("Advanced", "settings-advanced.png"),
+        ("UaHam Filter", "settings-filter.png"),
+        ("UaHam Site", "settings-site.png"),
+        ("Language", "settings-language.png"),
+        ("QRZ", "settings-qrz.png"),
+        ("WSJT-Z", "settings-wsjtz.png"),
+    ] {
+        h.get_by_label(tab).click();
+        h.run();
+        h.run_steps(5);
+        picture(&mut h, name);
+    }
 
     let (mut h, _) = window(Lang::Uk, &events);
     h.run();
     h.get_by_label("UaHam").click();
     h.run();
     picture(&mut h, "window-uk.png");
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Звітування").click();
+    h.run();
+    h.run_steps(5);
+    picture(&mut h, "settings-uk.png");
 
     // WSJT-Z's tabs, with mode switching under way.
     let mut switching = qso();

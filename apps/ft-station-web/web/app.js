@@ -14,7 +14,7 @@ const STRINGS = {
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
-    save_directory: 'Save Directory:', remove_after_30_days: 'Remove saved files after 30 days',
+    remove_after_30_days: 'Remove saved files after 30 days',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
     monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
     tune: 'Tune', tune_tip: 'Toggle a pure Tx tone On/Off', seconds_left: '%1 s',
@@ -60,23 +60,34 @@ const STRINGS = {
     qsos_sent: 'QSOs sent:', reset_counters: 'Reset counters', lookup: 'Lookup',
     open_hint: 'A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.',
     realtime: 'At the pace of the air, waterfall and all',
-    cancel: 'Cancel', play: 'Play', save: 'Save',
-    station_details: 'Station Details', my_call: 'My Call:', my_grid: 'My Grid:',
-    rr73: 'RR73 rather than RRR',
+    cancel: 'Cancel', play: 'Play', ok: 'OK',
+    general: 'General', station_details: 'Station Details', my_call: 'My Call:', my_grid: 'My Grid:',
+    behavior: 'Behavior', rr73: 'RR73 rather than RRR',
     tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
     watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
     tune_watchdog: 'Tune watchdog, seconds:',
-    audio: 'Audio', input: 'Input:', output: 'Output:', channel: 'Channel:',
+    audio: 'Audio', soundcard: 'Soundcard', input: 'Input:', output: 'Output:', channel: 'Channel:',
     mono: 'Mono', left: 'Left', right: 'Right', tx_level: 'Tx level, dB:',
     system_default: 'System default',
-    radio: 'Radio', rig: 'Rig:', rig_none: 'None (VOX)', host: 'Host:', port: 'Port:',
-    rig_mode: 'Mode:', rig_mode_none: 'Leave as is',
-    decoding: 'Decoding', depth: 'Fast phase:', preset: 'Background:',
+    save_directory: 'Save Directory', location: 'Location:',
+    radio: 'Radio', rig: 'Rig:', rig_none: 'None (VOX)', cat_control: 'CAT Control',
+    host: 'Host:', port: 'Port:', rig_mode_none: 'Leave as is',
+    advanced: 'Advanced', decoding: 'Decoding', depth: 'Fast phase:', preset: 'Background:',
     fast: 'Fast', normal: 'Normal', deep: 'Deep',
     economy: 'Economy', recommended: 'Recommended', maximum: 'Maximum',
     band_from: 'From, Hz:', band_to: 'To, Hz:',
-    reporting: 'Reporting', udp_server: 'UDP Server:', accept_udp: 'Accept UDP requests',
-    psk: 'Spots to PSK Reporter', antenna: 'Antenna:',
+    reporting: 'Reporting', network_services: 'Network Services',
+    psk: 'Enable PSK Reporter Spotting', antenna: 'Antenna:',
+    udp_group: 'UDP Server', udp_server: 'UDP Server:', udp_port: 'UDP Server port number:',
+    accept_udp: 'Accept UDP requests',
+    secondary_udp: 'Secondary UDP Server', n1mm_enabled: 'Enable logged contact ADIF broadcast',
+    server_name: 'Server name or IP address:', server_port: 'Server port number:',
+    filter_tab: 'UaHam Filter', country_filter_group: 'Country filter',
+    filter_off: 'Off — show everything', filter_hide: 'Hide the countries listed below',
+    filter_only: 'Show only the countries listed below',
+    site_tab: 'UaHam Site', site_enabled: 'Send logged QSOs to uahamaward.com',
+    websocket_port: 'WebSocket port:',
+    language_tab: 'Language', language: 'Interface language:',
     off: 'off', blocking: 'blocking', showing_only: 'showing only',
     entities: 'Countries (prefixes):', qrz_user: 'QRZ.com user:', password: 'Password:',
     config_dir: 'Settings, the log and cty.dat are in %1',
@@ -88,7 +99,7 @@ const STRINGS = {
     site_connected: 'UaHam: connected, %1 sent', site_waiting: 'UaHam: waiting on %1',
     connected_on_port: 'connected on port %1', waiting_on_port: 'waiting for a browser on port %1',
     site_error: 'error: %1',
-    add_qrz: 'Add a QRZ.com account under Settings → UaHam to see who this is.',
+    add_qrz: 'Add a QRZ.com account under Settings → QRZ to see who this is.',
     open_qrz: 'Open on qrz.com', qrz_failed: 'QRZ.com: %1',
     logged: 'QSO with %1 logged', logged_simulated: 'QSO with %1 complete (a recording: not logged)',
     playback_done: 'Recordings played',
@@ -103,7 +114,7 @@ const STRINGS = {
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
-    save_directory: 'Каталог збереження:', remove_after_30_days: 'Видаляти збережені файли через 30 днів',
+    remove_after_30_days: 'Видаляти збережені файли через 30 днів',
     band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому',
     monitor: 'Прослуховування', erase: 'Очистити',
     erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
@@ -152,23 +163,34 @@ const STRINGS = {
     qsos_sent: 'Надіслано QSO:', reset_counters: 'Скинути лічильники', lookup: 'Пошук',
     open_hint: 'Тека з файлами «Зберегти все» WSJT-X або один файл .wav на машині, де працює програма.',
     realtime: 'У темпі ефіру, з водоспадом',
-    cancel: 'Скасувати', play: 'Відтворити', save: 'Зберегти',
-    station_details: 'Дані станції', my_call: 'Мій позивний:', my_grid: 'Мій локатор:',
-    rr73: 'RR73 замість RRR',
+    cancel: 'Скасувати', play: 'Відтворити', ok: 'Гаразд',
+    general: 'Загальні', station_details: 'Дані станції', my_call: 'Мій позивний:', my_grid: 'Мій локатор:',
+    behavior: 'Поведінка', rr73: 'RR73 замість RRR',
     tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
     watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
     tune_watchdog: 'Сторож налаштування тоном, секунд:',
-    audio: 'Звук', input: 'Вхід:', output: 'Вихід:', channel: 'Канал:',
+    audio: 'Звук', soundcard: 'Звукова карта', input: 'Вхід:', output: 'Вихід:', channel: 'Канал:',
     mono: 'Моно', left: 'Лівий', right: 'Правий', tx_level: 'Рівень передачі, дБ:',
     system_default: 'Системний',
-    radio: 'Трансивер', rig: 'Трансивер:', rig_none: 'Немає (VOX)', host: 'Адреса:', port: 'Порт:',
-    rig_mode: 'Режим:', rig_mode_none: 'Не змінювати',
-    decoding: 'Декодування', depth: 'Швидка фаза:', preset: 'Фонова фаза:',
+    save_directory: 'Каталог збереження', location: 'Розташування:',
+    radio: 'Трансивер', rig: 'Трансивер:', rig_none: 'Немає (VOX)', cat_control: 'Керування CAT',
+    host: 'Адреса:', port: 'Порт:', rig_mode_none: 'Не змінювати',
+    advanced: 'Додатково', decoding: 'Декодування', depth: 'Швидка фаза:', preset: 'Фонова фаза:',
     fast: 'Швидкий', normal: 'Звичайний', deep: 'Глибокий',
     economy: 'Економний', recommended: 'Рекомендований', maximum: 'Максимальний',
     band_from: 'Від, Гц:', band_to: 'До, Гц:',
-    reporting: 'Звітування', udp_server: 'Сервер UDP:', accept_udp: 'Приймати запити UDP',
-    psk: 'Споти на PSK Reporter', antenna: 'Антена:',
+    reporting: 'Звітування', network_services: 'Мережеві служби',
+    psk: 'Надсилати споти на PSK Reporter', antenna: 'Антена:',
+    udp_group: 'Сервер UDP', udp_server: 'Сервер UDP:', udp_port: 'Номер порту сервера UDP:',
+    accept_udp: 'Приймати запити UDP',
+    secondary_udp: 'Другий сервер UDP', n1mm_enabled: 'Розсилати ADIF записаних зв\'язків',
+    server_name: 'Ім\'я або IP-адреса сервера:', server_port: 'Номер порту сервера:',
+    filter_tab: 'Фільтр країн', country_filter_group: 'Фільтр країн',
+    filter_off: 'Вимкнено — показувати все', filter_hide: 'Ховати перелічені нижче країни',
+    filter_only: 'Показувати лише перелічені нижче країни',
+    site_tab: 'Сайт UaHam', site_enabled: 'Надсилати записані QSO на uahamaward.com',
+    websocket_port: 'Порт WebSocket:',
+    language_tab: 'Мова', language: 'Мова інтерфейсу:',
     off: 'вимкнено', blocking: 'блокування', showing_only: 'лише обрані',
     entities: 'Країни (префікси):', qrz_user: 'Користувач QRZ.com:', password: 'Пароль:',
     config_dir: 'Налаштування, журнал і cty.dat — у %1',
@@ -181,7 +203,7 @@ const STRINGS = {
     site_connected: 'UaHam: підключено, надіслано %1', site_waiting: 'UaHam: очікує на порту %1',
     connected_on_port: 'підключено на порту %1', waiting_on_port: 'очікує на браузер на порту %1',
     site_error: 'помилка: %1',
-    add_qrz: 'Додайте обліковий запис QRZ.com у Налаштування → UaHam, щоб бачити, хто це.',
+    add_qrz: 'Додайте обліковий запис QRZ.com у Налаштування → QRZ, щоб бачити, хто це.',
     open_qrz: 'Відкрити на qrz.com', qrz_failed: 'QRZ.com: %1',
     logged: 'QSO з %1 записано в журнал', logged_simulated: 'QSO з %1 завершено (запис: у журнал не йде)',
     playback_done: 'Записи відтворено',
@@ -205,6 +227,12 @@ function t(key, ...args) {
   if (typeof s === 'function') return s(...args);
   args.forEach((a, i) => { s = s.replace('%' + (i + 1), a); });
   return s;
+}
+
+function setLang(chosen) {
+  lang = chosen;
+  localStorage.setItem('lang', lang);
+  translate();
 }
 
 function translate() {
@@ -909,10 +937,12 @@ function openSettings() {
   for (const el of $('settings-form').querySelectorAll('[data-path]')) {
     const v = getPath(s, el.dataset.path);
     if (el.type === 'checkbox') el.checked = !!v;
+    else if (el.type === 'radio') el.checked = el.value === v;
     else if (el.dataset.kind === 'list') el.value = (v || []).join(el.tagName === 'TEXTAREA' ? '\n' : ' ');
     else el.value = v ?? '';
   }
   fillDevices();
+  $('settings-lang').value = lang;
   $('qrz-password').value = '';
   $('config-dir').textContent = t('config_dir', view.config_dir);
   const sep = view.config_dir.includes('\\') ? '\\' : '/';
@@ -924,7 +954,10 @@ function saveSettings() {
   const s = structuredClone(view.settings);
   for (const el of $('settings-form').querySelectorAll('[data-path]')) {
     let v;
-    if (el.type === 'checkbox') v = el.checked;
+    if (el.type === 'radio') {
+      if (!el.checked) continue;
+      v = el.value;
+    } else if (el.type === 'checkbox') v = el.checked;
     else if (el.dataset.kind === 'number') v = Number(el.value);
     else if (el.dataset.kind === 'device') v = el.value || null;
     else if (el.dataset.kind === 'path') v = el.value.trim() || null;
@@ -936,6 +969,7 @@ function saveSettings() {
   const password = $('qrz-password').value;
   if (password) send({ qrz_password: password });
   $('qrz-password').value = '';
+  if ($('settings-lang').value !== lang) setLang($('settings-lang').value);
 }
 
 // ---------------------------------------------------------------- wiring
@@ -949,11 +983,7 @@ function dialFromText(text) {
 
 function wire() {
   buildTxRows();
-  $('lang').addEventListener('change', (e) => {
-    lang = e.target.value;
-    localStorage.setItem('lang', lang);
-    translate();
-  });
+  $('lang').addEventListener('change', (e) => setLang(e.target.value));
   $('mode').addEventListener('change', (e) => send({ mode: e.target.value }));
   $('band').addEventListener('change', (e) => { if (e.target.value) send({ dial: Number(e.target.value) }); });
   $('dial').addEventListener('change', (e) => {
@@ -1063,6 +1093,17 @@ function wire() {
   }
   document.querySelector('.tab').classList.add('active');
 
+  const settingsTabs = document.querySelectorAll('.settings-tabs [role=tab]');
+  for (const tab of settingsTabs) {
+    tab.addEventListener('click', () => {
+      for (const other of settingsTabs) {
+        const on = other === tab;
+        other.classList.toggle('active', on);
+        other.setAttribute('aria-selected', on);
+        $(other.dataset.page).hidden = !on;
+      }
+    });
+  }
   $('settings-button').addEventListener('click', () => { if (view) openSettings(); });
   $('settings-form').addEventListener('submit', (e) => {
     e.preventDefault();
