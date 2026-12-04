@@ -1,0 +1,696 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The window driven as an operator drives it, through what a screen reader sees of it: every
+//! command the web page gives, the window gives too, and what the engine says shows where
+//! WSJT-X shows it.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Key, Modifiers};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use ft_station_desktop::{Lang, Prefs, Station};
+use fts_engine::api::*;
+use fts_engine::settings::FilterMode;
+use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
+
+type Sent = Rc<RefCell<Vec<EngineCommand>>>;
+
+/// Every command by name. The match has no catch-all: a new command does not compile here until
+/// it is named, and then [`FROM_THE_WINDOW`] wants it reachable from the window.
+fn kind(c: &EngineCommand) -> &'static str {
+    match c {
+        EngineCommand::Settings(_) => "settings",
+        EngineCommand::QrzPassword(_) => "qrz_password",
+        EngineCommand::ListDevices => "list_devices",
+        EngineCommand::Monitor(_) => "monitor",
+        EngineCommand::Playback { .. } => "playback",
+        EngineCommand::Mode(_) => "mode",
+        EngineCommand::Dial(_) => "dial",
+        EngineCommand::RxFrequency(_) => "rx_frequency",
+        EngineCommand::TxFrequency(_) => "tx_frequency",
+        EngineCommand::EnableTx => "enable_tx",
+        EngineCommand::HaltTx => "halt_tx",
+        EngineCommand::Call(_) => "call",
+        EngineCommand::Cq => "cq",
+        EngineCommand::Select(_) => "select",
+        EngineCommand::TxFirst(_) => "tx_first",
+        EngineCommand::Automation(_) => "automation",
+        EngineCommand::Erase(_) => "erase",
+        EngineCommand::ResetCounters => "reset_counters",
+        EngineCommand::Lookup(_) => "lookup",
+        EngineCommand::Shutdown => "shutdown",
+    }
+}
+
+/// All but `shutdown`: that one is the window closing, and the engine ends with it.
+const FROM_THE_WINDOW: [&str; 19] = [
+    "settings",
+    "qrz_password",
+    "list_devices",
+    "monitor",
+    "playback",
+    "mode",
+    "dial",
+    "rx_frequency",
+    "tx_frequency",
+    "enable_tx",
+    "halt_tx",
+    "call",
+    "cq",
+    "select",
+    "tx_first",
+    "automation",
+    "erase",
+    "reset_counters",
+    "lookup",
+];
+
+fn settings() -> Settings {
+    Settings {
+        my_call: "UR3PKI".into(),
+        my_grid: "KN29".into(),
+        qrz_user: "ur3pki".into(),
+        ..Settings::default()
+    }
+}
+
+fn decode(id: u64, text: &str) -> DecodeEvent {
+    DecodeEvent {
+        id,
+        mode: Mode::Ft8,
+        period: 7,
+        time: "101500".into(),
+        snr: -10,
+        dt: 0.1,
+        freq: 1234,
+        text: text.into(),
+        wave: Wave::Fast,
+        apriori: None,
+        low_confidence: false,
+        marks: Marks::default(),
+        to_me: false,
+        cq: text.starts_with("CQ "),
+        rx_window: false,
+    }
+}
+
+fn qso() -> QsoStatus {
+    QsoStatus {
+        tx_enabled: false,
+        tx_first: false,
+        automation: Automation::Manual,
+        next: Tx::Tx6,
+        messages: [
+            "K1ABC UR3PKI KN29",
+            "K1ABC UR3PKI -10",
+            "K1ABC UR3PKI R-10",
+            "K1ABC UR3PKI RR73",
+            "K1ABC UR3PKI 73",
+            "CQ UR3PKI KN29",
+        ]
+        .map(String::from),
+        partner: Some(Partner {
+            call: "K1ABC".into(),
+            grid: Grid::parse("FN42"),
+            rst_sent: Some("-10".into()),
+            rst_rcvd: None,
+        }),
+    }
+}
+
+fn site(enabled: bool, clients: usize) -> SiteStatus {
+    SiteStatus {
+        enabled,
+        port: Some(8080),
+        clients,
+        sent: 3,
+        error: None,
+    }
+}
+
+fn harness(station: Station) -> Harness<'static, Station> {
+    Harness::builder()
+        .with_size(egui::vec2(1400.0, 900.0))
+        // Frames a sixtieth of a second apart, so two clicks can make a double click.
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(|ui, station: &mut Station| station.show(ui), station)
+}
+
+/// A window with no engine behind it: what it sends is kept, and `events` are what it was told.
+fn window(lang: Lang, events: &[EngineEvent]) -> (Harness<'static, Station>, Sent) {
+    let sent: Sent = Rc::default();
+    let log = sent.clone();
+    let prefs = Prefs {
+        lang: Some(lang),
+        ..Prefs::default()
+    };
+    let mut station = Station::detached(move |c| log.borrow_mut().push(c), prefs);
+    station.apply(&EngineEvent::Started {
+        version: "test".into(),
+        settings: settings(),
+        config_dir: "/home/op/.config/ft-station".into(),
+    });
+    for e in events {
+        station.apply(e);
+    }
+    (harness(station), sent)
+}
+
+fn taken(sent: &Sent) -> Vec<EngineCommand> {
+    std::mem::take(&mut *sent.borrow_mut())
+}
+
+#[test]
+fn every_command_the_web_page_gives_the_window_gives_too() {
+    let (mut h, sent) = window(
+        Lang::En,
+        &[
+            EngineEvent::Qso(qso()),
+            EngineEvent::Decode(decode(42, "CQ K1ABC FN42")),
+            EngineEvent::Site(site(true, 1)),
+        ],
+    );
+    h.run();
+    let mut all = Vec::new();
+
+    // The row of buttons under the two windows.
+    for name in ["Monitor", "Stop", "Enable Tx", "Halt Tx"] {
+        h.get_by_label(name).click();
+    }
+    h.run();
+    assert_eq!(
+        taken(&sent),
+        [
+            EngineCommand::Monitor(true),
+            EngineCommand::Monitor(false),
+            EngineCommand::EnableTx,
+            EngineCommand::HaltTx,
+        ]
+    );
+
+    // "Erase": a click the right window, a double click both.
+    h.get_by_label("Erase").click();
+    h.run_steps(40);
+    h.get_by_label("Erase").click();
+    h.get_by_label("Erase").click();
+    h.run();
+    let erased = taken(&sent);
+    assert_eq!(
+        erased,
+        [
+            EngineCommand::Erase(1),
+            EngineCommand::Erase(1),
+            EngineCommand::Erase(2)
+        ]
+    );
+    all.extend(erased);
+
+    // A double click on a decode answers it. A pause first: right after the double click on
+    // "Erase", egui would count two more clicks as a triple one.
+    h.run_steps(30);
+    let line = h.get_by_label_contains("CQ K1ABC FN42");
+    line.click();
+    line.click();
+    h.run();
+    let called = taken(&sent);
+    assert_eq!(called, [EngineCommand::Call(42)]);
+    all.extend(called);
+
+    // The waterfall: a click Rx, Shift Tx, as in WSJT-X.
+    h.get_by_label("Waterfall").click();
+    h.get_by_label("Waterfall")
+        .click_modifiers(Modifiers::SHIFT);
+    h.run();
+    let picked = taken(&sent);
+    assert_eq!(
+        picked,
+        [
+            EngineCommand::RxFrequency(1601),
+            EngineCommand::TxFrequency(1601)
+        ],
+        "the middle of 100..3103 Hz"
+    );
+    all.extend(picked);
+
+    // The band list.
+    h.get_by_label("Band").click();
+    h.run();
+    h.get_by_label_contains("40m").click();
+    h.run();
+
+    // The checkboxes beside the frequencies.
+    for name in ["Tx even/1st", "Hold Tx Freq", "Auto CQ", "Auto Call"] {
+        h.get_by_label(name).click();
+    }
+    h.run();
+
+    // Tab "1".
+    h.get_by_label("Tx3").click();
+    h.get_by_label("Call CQ").click();
+    h.run();
+
+    // Tab "UaHam".
+    h.get_by_label("UaHam").click();
+    h.run();
+    h.get_by_label("Reset counters").click();
+    h.run();
+
+    // Tab "Call info".
+    h.get_by_label("Call info").click();
+    h.run();
+    h.get_by_label("Callsign:")
+        .set_text_value_accesskit("k1abc");
+    h.run();
+    h.get_by_label("Lookup").click();
+    h.run();
+
+    // The menu "Mode".
+    h.get_by_label("Mode").click();
+    h.run();
+    h.get_by_label("FT4").click();
+    h.run();
+
+    // File → Open recordings…
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Open recordings").click();
+    h.run();
+    h.get_by_label("Folder or file:")
+        .set_text_value_accesskit("/data/20m");
+    h.get_by_label("At the pace of the air, waterfall and all")
+        .click();
+    h.run();
+    h.get_by_label("Play").click();
+    h.run();
+
+    // File → Settings…
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Settings…").click();
+    h.run();
+    h.get_by_label("Password:")
+        .set_text_value_accesskit("secret");
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+
+    let rest = taken(&sent);
+    for c in [
+        EngineCommand::Dial(7_074_000),
+        EngineCommand::TxFirst(true),
+        EngineCommand::Automation(Automation::AutoCq),
+        EngineCommand::Automation(Automation::AutoCall),
+        EngineCommand::Select(Tx::Tx3),
+        EngineCommand::Cq,
+        EngineCommand::ResetCounters,
+        EngineCommand::Lookup("K1ABC".into()),
+        EngineCommand::Mode(Mode::Ft4),
+        EngineCommand::Playback {
+            files: vec![PathBuf::from("/data/20m")],
+            realtime: true,
+        },
+        EngineCommand::ListDevices,
+        EngineCommand::QrzPassword("secret".into()),
+    ] {
+        assert!(rest.contains(&c), "{c:?} not in {rest:?}");
+    }
+    let held = rest.iter().find_map(|c| match c {
+        EngineCommand::Settings(s) if s.hold_tx => Some(s),
+        _ => None,
+    });
+    assert!(held.is_some(), "Hold Tx Freq: {rest:?}");
+    let saved = rest.last();
+    assert!(
+        matches!(saved, Some(EngineCommand::QrzPassword(_))),
+        "the password after the settings it goes with: {rest:?}"
+    );
+    all.extend(rest);
+    all.extend([
+        EngineCommand::Monitor(true),
+        EngineCommand::EnableTx,
+        EngineCommand::HaltTx,
+    ]);
+
+    let given: BTreeSet<&str> = all.iter().map(kind).collect();
+    let missing: Vec<&str> = FROM_THE_WINDOW
+        .into_iter()
+        .filter(|k| !given.contains(k))
+        .collect();
+    assert!(missing.is_empty(), "not given from the window: {missing:?}");
+    assert!(!given.contains("shutdown"));
+}
+
+#[test]
+fn the_dial_takes_what_is_typed_and_esc_halts_tx() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    let dial = h.get_by_label("MHz");
+    assert_eq!(dial.value().as_deref(), Some("14.074000"));
+    dial.click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_label("MHz").type_text("21074");
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(taken(&sent), [EngineCommand::Dial(21_074_000)]);
+
+    // A screen reader sets the field without focusing it.
+    h.get_by_label("MHz").set_text_value_accesskit("7.0475");
+    h.run();
+    assert_eq!(taken(&sent), [EngineCommand::Dial(7_047_500)]);
+
+    // Esc is WSJT-X's Halt Tx.
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(taken(&sent), [EngineCommand::HaltTx]);
+}
+
+#[test]
+fn what_the_engine_says_shows_where_wsjtx_shows_it() {
+    let mut quiet = settings();
+    quiet.site.enabled = false;
+    let (mut h, _) = window(
+        Lang::En,
+        &[
+            EngineEvent::Settings(quiet),
+            EngineEvent::Site(site(false, 0)),
+            EngineEvent::Qso(qso()),
+        ],
+    );
+    h.run();
+    // The fork's indicators are not there while what they show is off.
+    assert!(h.query_by_label_contains("Filter:").is_none());
+    assert!(h.query_by_label_contains("UaHam:").is_none());
+    h.get_by_label("Not listening");
+    h.get_by_label("FT8  20m");
+    h.get_by_label("K1ABC");
+    h.get_by_label("FN42");
+    h.get_by_label("sent -10, rcvd —");
+
+    let mut filtering = settings();
+    filtering.filter.mode = FilterMode::Hide;
+    filtering.filter.entities = vec!["UA".into(), "R".into()];
+    let mut new_country = decode(1, "CQ JA1XYZ PM95");
+    new_country.marks.entity = Some("JA".into());
+    new_country.marks.new_entity = true;
+    new_country.marks.new_square = true;
+    new_country.marks.km = Some(8123.4);
+    let mut to_me = decode(2, "UR3PKI K1ABC -12");
+    to_me.to_me = true;
+    to_me.rx_window = true;
+    let mut found_late = decode(3, "W9XYZ K1ABC RR73");
+    found_late.wave = Wave::Background;
+    found_late.apriori = Some(7);
+    for e in [
+        EngineEvent::Settings(filtering),
+        EngineEvent::Hidden(5),
+        EngineEvent::Site(site(true, 1)),
+        EngineEvent::Listening(Listening::SoundCard),
+        EngineEvent::Decode(new_country),
+        EngineEvent::Decode(to_me),
+        EngineEvent::Decode(found_late),
+        EngineEvent::Transmit(Transmission {
+            period: 8,
+            time: "101515".into(),
+            text: "K1ABC UR3PKI R-12".into(),
+            freq: 1500,
+            on: true,
+            simulated: true,
+        }),
+    ] {
+        h.state_mut().apply(&e);
+    }
+    h.run();
+    h.get_by_label("Filter: blocking 2 (5 hidden)");
+    h.get_by_label("UaHam: connected, 3 sent");
+    h.get_by_label("Tx: K1ABC UR3PKI R-12 (a recording: nothing goes out)");
+    h.get_by_label("Last Tx: K1ABC UR3PKI R-12");
+    let line = h.get_by_label_contains("CQ JA1XYZ PM95");
+    let text = line.accesskit_node().label().unwrap_or_default();
+    assert!(
+        text.contains("JA") && text.contains("■") && text.contains("8123 km"),
+        "{text}"
+    );
+    h.get_by_label_contains(" a7");
+    assert_eq!(
+        h.get_all_by_label_contains("UR3PKI K1ABC -12").count(),
+        2,
+        "a message to this station is in both windows"
+    );
+    h.get_by_label_contains("Tx      1500 ~  K1ABC UR3PKI R-12");
+
+    h.get_by_label("UaHam").click();
+    h.run();
+    h.get_by_label("blocking — 2 countries");
+    h.get_by_label("connected on port 8080");
+
+    h.state_mut().apply(&EngineEvent::Transmit(Transmission {
+        period: 8,
+        time: "101515".into(),
+        text: "K1ABC UR3PKI R-12".into(),
+        freq: 1500,
+        on: false,
+        simulated: true,
+    }));
+    h.run();
+    h.get_by_label("Receiving");
+}
+
+/// A shorter tab keeps the room the tallest took: the windows above do not jump when the tabs
+/// change, as under WSJT-X's tab widget.
+#[test]
+fn changing_tabs_leaves_the_windows_where_they_are() {
+    let (mut h, _) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    let monitor = |h: &Harness<'_, Station>| h.get_by_label("Monitor").rect();
+    let first = monitor(&h);
+    for tab in ["UaHam", "Call info"] {
+        h.get_by_label(tab).click();
+        h.run();
+        h.run_steps(5);
+        assert_eq!(monitor(&h), first, "with the {tab} tab");
+    }
+}
+
+#[test]
+fn the_window_speaks_ukrainian_as_wsjtx_does() {
+    let mut filtering = settings();
+    filtering.filter.mode = FilterMode::Only;
+    filtering.filter.entities = vec![
+        "UR".into(),
+        "UT".into(),
+        "UX".into(),
+        "EM".into(),
+        "EO".into(),
+    ];
+    let (mut h, _) = window(
+        Lang::Uk,
+        &[
+            EngineEvent::Settings(filtering),
+            EngineEvent::Hidden(12),
+            EngineEvent::Qso(qso()),
+        ],
+    );
+    h.run();
+    for name in [
+        "Прослуховування",
+        "Стоп",
+        "Очистити",
+        "Дозволити передачу",
+        "Припинити передачу",
+        "Передача в парні/1-ші",
+        "Утримувати частоту передачі",
+        "Авто CQ",
+        "Автовиклик",
+        "Активність на діапазоні",
+        "Частота прийому",
+        "Фільтр: лише обрані 5 (приховано 12)",
+    ] {
+        h.get_by_label(name);
+    }
+    let heading = "UTC     dB   DT Freq    Повідомлення";
+    assert_eq!(h.get_all_by_label(heading).count(), 2, "over both windows");
+    h.get_by_label("UaHam").click();
+    h.run();
+    h.get_by_label("Фільтр країн:");
+    h.get_by_label("лише обрані — 5 країн");
+}
+
+/// A recording through the engine itself, as the operator plays it with File → Open.
+#[test]
+fn a_recording_played_by_the_engine_fills_the_window() {
+    let dir = std::env::temp_dir().join(format!("fts-desktop-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (engine, events) = Engine::start(Options {
+        config_dir: Some(dir.clone()),
+    })
+    .unwrap();
+    let recording = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/ft8/ft8_lib/191111_110130.wav");
+    engine.send(EngineCommand::Playback {
+        files: vec![recording],
+        realtime: false,
+    });
+    let prefs = Prefs {
+        lang: Some(Lang::En),
+        ..Prefs::default()
+    };
+    let mut h = harness(Station::new(engine, events, prefs));
+    let heard = |h: &Harness<'_, Station>| {
+        h.state()
+            .view()
+            .band_activity
+            .iter()
+            .any(|d| d.text == "CQ R7IW LN35")
+    };
+    let start = Instant::now();
+    while !heard(&h) {
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "no CQ R7IW LN35 in {:?}",
+            h.state().view().band_activity
+        );
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.step();
+    h.get_by_label_contains("CQ R7IW LN35");
+    drop(h);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The window drawn off screen, for a look at it: `FTS_PICTURES=/some/folder cargo test
+/// -p ft-station-desktop --test window -- --ignored` leaves `window.png`, `settings.png` and
+/// `window-uk.png` there. It needs a graphics adapter, which CI lacks.
+#[test]
+#[ignore]
+fn pictures_of_the_window() {
+    let Some(dir) = std::env::var_os("FTS_PICTURES").map(PathBuf::from) else {
+        return;
+    };
+    let mut cq = decode(1, "CQ JA1XYZ PM95");
+    cq.marks.entity = Some("JA".into());
+    cq.marks.new_entity = true;
+    cq.marks.new_square = true;
+    cq.marks.km = Some(8123.0);
+    let mut to_me = decode(2, "UR3PKI K1ABC -12");
+    to_me.to_me = true;
+    to_me.rx_window = true;
+    let mut worked = decode(3, "CQ DL1ABC JO62");
+    worked.marks.worked = true;
+    worked.marks.entity = Some("DL".into());
+    let mut late = decode(4, "W9XYZ OH3NIV 73");
+    late.wave = Wave::Background;
+    late.apriori = Some(7);
+    let mut elsewhere = decode(5, "CQ NA W1AW FN31");
+    elsewhere.marks.cq_elsewhere = true;
+    let mut filtering = settings();
+    filtering.filter.mode = FilterMode::Hide;
+    filtering.filter.entities = vec!["UA".into()];
+    let mut events = vec![
+        EngineEvent::Settings(filtering),
+        EngineEvent::Hidden(4),
+        EngineEvent::Site(site(true, 1)),
+        EngineEvent::Listening(Listening::SoundCard),
+        EngineEvent::Qso(qso()),
+        EngineEvent::Level(AudioLevel {
+            rms_db: -32.0,
+            peak_db: -14.0,
+            clipped: 0.0,
+        }),
+    ];
+    for d in [cq, to_me, worked, late, elsewhere] {
+        events.push(EngineEvent::Decode(d));
+    }
+    events.push(EngineEvent::Transmit(Transmission {
+        period: 8,
+        time: "101515".into(),
+        text: "K1ABC UR3PKI R-12".into(),
+        freq: 1500,
+        on: true,
+        simulated: false,
+    }));
+    // A band of noise with three signals in it.
+    for line in 0..150u32 {
+        let bins = (0..1100u32)
+            .map(|b| {
+                let noise = 60 + ((b * 7919 + line * 104_729) % 37) as u8;
+                let signal = [(420, 17), (520, 17), (700, 17)]
+                    .iter()
+                    .any(|&(at, w)| b >= at && b < at + w && line % 50 < 42);
+                if signal { 215 } else { noise }
+            })
+            .collect();
+        events.push(EngineEvent::Spectrum(SpectrumRow {
+            hz_per_bin: 12_000.0 / 4096.0,
+            bins,
+        }));
+    }
+    let picture = |h: &mut Harness<'_, Station>, name: &str| {
+        let image = h.render().expect("a graphics adapter to draw with");
+        image.save(dir.join(name)).unwrap();
+    };
+    let (mut h, _) = window(Lang::En, &events);
+    h.run();
+    picture(&mut h, "window.png");
+    h.key_press(Key::F2);
+    h.run();
+    h.run_steps(10);
+    picture(&mut h, "settings.png");
+
+    let (mut h, _) = window(Lang::Uk, &events);
+    h.run();
+    h.get_by_label("UaHam").click();
+    h.run();
+    picture(&mut h, "window-uk.png");
+}
+
+/// A recording played at the pace of the air by the engine itself, drawn off screen once its
+/// period is decoded: the waterfall it made and the decodes, as the operator sees them. Like
+/// [`pictures_of_the_window`], on demand: `playback.png` in `FTS_PICTURES`.
+#[test]
+#[ignore]
+fn picture_of_a_recording_played() {
+    let Some(dir) = std::env::var_os("FTS_PICTURES").map(PathBuf::from) else {
+        return;
+    };
+    let config = dir.join("playback-config");
+    std::fs::create_dir_all(&config).unwrap();
+    let (engine, events) = Engine::start(Options {
+        config_dir: Some(config.clone()),
+    })
+    .unwrap();
+    let recording = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/ft8/ft8_lib/191111_110130.wav");
+    engine.send(EngineCommand::Playback {
+        files: vec![recording],
+        realtime: true,
+    });
+    let prefs = Prefs {
+        lang: Some(Lang::En),
+        ..Prefs::default()
+    };
+    let mut h = harness(Station::new(engine, events, prefs));
+    let start = Instant::now();
+    while !h
+        .state()
+        .view()
+        .band_activity
+        .iter()
+        .any(|d| d.text == "CQ R7IW LN35")
+    {
+        assert!(start.elapsed() < Duration::from_secs(60), "nothing decoded");
+        h.step();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    h.run_steps(5);
+    let image = h.render().expect("a graphics adapter to draw with");
+    image.save(dir.join("playback.png")).unwrap();
+    drop(h);
+    let _ = std::fs::remove_dir_all(&config);
+}

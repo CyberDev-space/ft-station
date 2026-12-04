@@ -2,14 +2,15 @@
 
 An FT8/FT4 station program in Rust for Windows, macOS and Linux, on x86_64 and ARM64. By UR3PKI.
 
-**Status: early development, on Linux x86_64 first.** The web build works: it decodes the sound card or recordings, runs the QSO automaton, filters countries and talks to the site, all from a page in the browser. The desktop build is next.
+**Status: early development, on Linux x86_64 first.** Both builds work on Linux x86_64. They decode the sound card or recordings, run the QSO automaton, filter countries and talk to the site: the web build from a page in the browser, the desktop build from a window laid out like WSJT-X's main window. The other platforms come next.
 
 ```sh
-sudo apt install libasound2-dev      # Linux: ALSA headers for the sound card
-cargo run --release -p ft-station-web
+sudo apt install libasound2-dev             # Linux: ALSA headers for the sound card
+cargo run --release -p ft-station-web       # the station in a browser page
+cargo run --release -p ft-station-desktop   # the station in a window (Rust 1.95 or newer)
 ```
 
-It opens `http://127.0.0.1:7074/` and listens only there. `--listen ADDRESS:PORT` lets other machines in, and whoever reaches that address controls the station. `--help` lists the rest. Settings, the log and `cty.dat` live in the system's configuration folder. Transmitting is off at every start.
+The web build opens `http://127.0.0.1:7074/` and listens only there. `--listen ADDRESS:PORT` lets other machines in, and whoever reaches that address controls the station. `--help` lists each build's options. Both builds keep settings, the log and `cty.dat` in the same place, the system's configuration folder. Transmitting is off at every start.
 
 - Decoder: built on [mfsk-core](https://github.com/jl1nie/mfsk-core), with a deeper decoding layer on top (two-phase decoding, hint memory, ensemble).
 - Two builds over one engine: a web interface and a desktop window laid out like WSJT-X.

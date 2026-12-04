@@ -1,0 +1,1527 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! FT Station in a desktop window laid out like WSJT-X's main window:
+//! "Band Activity" on the left, "Rx Frequency" on the right, the controls under them, the tabs
+//! "1", "UaHam" and "Call info", the indicators in the status bar. The waterfall is in the window
+//! itself rather than in WSJT-X's separate "Wide Graph".
+//!
+//! The window is a thin client of the engine, as the web page is: it shows what [`View`] folds
+//! from the engine's events and turns each click into an [`EngineCommand`]. The engine runs in
+//! the same process, so both are plain Rust values.
+
+pub mod text;
+pub mod waterfall;
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{
+    self, Color32, FontId, Key, KeyboardShortcut, Modifiers, Rect, RichText, Sense, Stroke,
+    StrokeKind, TextEdit, TextFormat, pos2, text::LayoutJob, vec2,
+};
+use fts_engine::api::{
+    AudioLevel, Automation, DecodeEvent, Device, Highlight, Level, Listening, Mode, Notice,
+    QrzAnswer, Transmission, Tx, Wave,
+};
+use fts_engine::settings::{Channel, Depth, FilterMode, Preset, RigKind, RigMode};
+use fts_engine::view::Line;
+use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
+use serde::{Deserialize, Serialize};
+
+pub use text::Lang;
+use text::{Text, fill};
+use waterfall::Waterfall;
+
+// The web page's colours (`apps/ft-station-web/web/style.css`), so both builds look alike.
+const BG: Color32 = Color32::from_rgb(0x0e, 0x13, 0x1b);
+const PANEL: Color32 = Color32::from_rgb(0x15, 0x1c, 0x27);
+const PANEL2: Color32 = Color32::from_rgb(0x1b, 0x24, 0x31);
+const LINE: Color32 = Color32::from_rgb(0x2a, 0x35, 0x46);
+const TEXT: Color32 = Color32::from_rgb(0xd8, 0xe0, 0xea);
+const DIM: Color32 = Color32::from_rgb(0x86, 0x95, 0xa8);
+const ACCENT: Color32 = Color32::from_rgb(0x46, 0xd3, 0x9a);
+const RX: Color32 = Color32::from_rgb(0x3f, 0xd4, 0x6b);
+const TX: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
+const CQ: Color32 = Color32::from_rgb(0x17, 0x39, 0x1f);
+const ME: Color32 = Color32::from_rgb(0x4a, 0x1a, 0x1c);
+const OWN: Color32 = Color32::from_rgb(0x46, 0x3f, 0x10);
+const NEW_ENTITY: Color32 = Color32::from_rgb(0xe2, 0x7b, 0xf0);
+const NEW_SQUARE: Color32 = Color32::from_rgb(0x5f, 0xd0, 0xe6);
+const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
+const MONITOR_ON: Color32 = Color32::from_rgb(0x1d, 0x5a, 0x33);
+const TX_ON: Color32 = Color32::from_rgb(0x6a, 0x1f, 0x1b);
+const WARNING: Color32 = Color32::from_rgb(0xff, 0xcf, 0x66);
+const ERROR: Color32 = Color32::from_rgb(0xff, 0x8a, 0x80);
+const METER_BG: Color32 = Color32::from_rgb(0x0a, 0x0e, 0x14);
+
+/// WSJT-X's heading over the decodes, its last word translated as WSJT-X translates it.
+const HEADING: &str = "UTC     dB   DT Freq    ";
+/// From the edge of a decode window to the text of its lines.
+const INDENT: f32 = 8.0;
+const TXS: [Tx; 6] = [Tx::Tx1, Tx::Tx2, Tx::Tx3, Tx::Tx4, Tx::Tx5, Tx::Tx6];
+/// Events taken in one frame: a window long hidden catches up over a few frames.
+const EVENTS_PER_FRAME: usize = 2000;
+
+/// What the window keeps between runs, beside the engine's settings.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    /// `None`: the system's language.
+    pub lang: Option<Lang>,
+    /// The recordings opened last.
+    pub recordings: String,
+    /// Play them at the pace of the air.
+    pub realtime: bool,
+}
+
+/// Where eframe keeps [`Prefs`].
+pub const PREFS_KEY: &str = "prefs";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Tx,
+    UaHam,
+    CallInfo,
+}
+
+/// The last word of the status bar.
+enum Said {
+    Notice(Notice),
+    Logged { call: String, simulated: bool },
+    PlaybackDone,
+}
+
+/// The settings window while it is open: the changes, kept apart until "Save".
+struct Draft {
+    settings: Settings,
+    entities: String,
+    password: String,
+    lang: Lang,
+}
+
+/// The station's window.
+pub struct Station {
+    commands: Box<dyn FnMut(EngineCommand)>,
+    events: Option<EngineEvents>,
+    engine: Option<Engine>,
+    /// Commands of this frame, sent at its end.
+    outbox: Vec<EngineCommand>,
+    view: View,
+    prefs: Prefs,
+    system_lang: Lang,
+    styled: bool,
+    waterfall: Waterfall,
+    tab: Tab,
+    /// The tallest the tabs have been: a shorter tab keeps the room, and the windows above stay
+    /// where they are, as under WSJT-X's tab widget.
+    tabs_height: f32,
+    said: Option<Said>,
+    last_tx: Option<String>,
+    /// When "Erase" was last clicked, egui's time.
+    erased_at: f64,
+    /// The dial frequency as typed, while it is.
+    dial: Option<String>,
+    rx_edit: Option<u32>,
+    tx_edit: Option<u32>,
+    lookup: String,
+    draft: Option<Draft>,
+    /// The path in the "Open recordings" window while it is open.
+    open: Option<String>,
+}
+
+impl Station {
+    /// The window of a running engine. Closing it ends the engine, and so releases PTT.
+    pub fn new(engine: Engine, events: EngineEvents, prefs: Prefs) -> Station {
+        let sender = engine.sender();
+        let mut station = Station::detached(
+            move |c| {
+                sender.send(c);
+            },
+            prefs,
+        );
+        station.events = Some(events);
+        station.engine = Some(engine);
+        station
+    }
+
+    /// The window alone: its commands go to `commands`, the engine's events come in through
+    /// [`Station::apply`].
+    pub fn detached(commands: impl FnMut(EngineCommand) + 'static, prefs: Prefs) -> Station {
+        Station {
+            commands: Box::new(commands),
+            events: None,
+            engine: None,
+            outbox: Vec::new(),
+            view: View::default(),
+            prefs,
+            system_lang: Lang::of_system(),
+            styled: false,
+            waterfall: Waterfall::default(),
+            tab: Tab::Tx,
+            tabs_height: 0.0,
+            said: None,
+            last_tx: None,
+            erased_at: f64::NEG_INFINITY,
+            dial: None,
+            rx_edit: None,
+            tx_edit: None,
+            lookup: String::new(),
+            draft: None,
+            open: None,
+        }
+    }
+
+    /// What the window shows.
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    pub fn prefs(&self) -> &Prefs {
+        &self.prefs
+    }
+
+    fn lang(&self) -> Lang {
+        self.prefs.lang.unwrap_or(self.system_lang)
+    }
+
+    /// What an event of the engine changes in the window.
+    pub fn apply(&mut self, event: &EngineEvent) {
+        match event {
+            EngineEvent::Spectrum(row) => self.waterfall.add(row),
+            EngineEvent::Notice(n) => self.said = Some(Said::Notice(n.clone())),
+            EngineEvent::Logged(l) => {
+                self.said = Some(Said::Logged {
+                    call: l.call.clone(),
+                    simulated: l.simulated,
+                })
+            }
+            EngineEvent::PlaybackDone => self.said = Some(Said::PlaybackDone),
+            EngineEvent::Transmit(t) if t.on => self.last_tx = Some(t.text.clone()),
+            _ => {}
+        }
+        self.view.apply(event);
+    }
+
+    fn pump(&mut self) {
+        let Some(events) = self.events.take() else {
+            return;
+        };
+        for _ in 0..EVENTS_PER_FRAME {
+            match events.try_recv() {
+                Some(e) => self.apply(&e),
+                None => break,
+            }
+        }
+        self.events = Some(events);
+    }
+
+    /// The whole window, drawn once a frame.
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if !self.styled {
+            style(&ctx);
+            self.styled = true;
+        }
+        self.pump();
+        self.waterfall.flush(&ctx, &self.view);
+        let t = self.lang().text();
+        self.keys(&ctx);
+
+        egui::Panel::top("menu").show(ui, |ui| self.menu(ui, t));
+        egui::Panel::top("waterfall")
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                let rows = waterfall::ROWS as f32;
+                if let Some(c) = self.waterfall.show(ui, &self.view, t.waterfall, rows) {
+                    if c.rx {
+                        self.outbox.push(EngineCommand::RxFrequency(c.hz));
+                    }
+                    if c.tx {
+                        self.outbox.push(EngineCommand::TxFrequency(c.hz));
+                    }
+                }
+            });
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, t));
+        egui::Panel::bottom("controls").show(ui, |ui| self.controls(ui, t));
+        egui::CentralPanel::default().show(ui, |ui| self.windows(ui, t));
+        self.settings_window(&ctx, t);
+        self.open_window(&ctx, t);
+
+        for c in std::mem::take(&mut self.outbox) {
+            (self.commands)(c);
+        }
+        // The waterfall moves 15 to 20 lines a second; the clock needs a few frames a second.
+        let busy = self.view.listening != Listening::Off || self.view.transmitting.is_some();
+        ctx.request_repaint_after(Duration::from_millis(if busy { 50 } else { 250 }));
+    }
+
+    /// WSJT-X's keys: Esc halts Tx, F2 opens the settings; and Ctrl+O the recordings, as WSJT-X's
+    /// "Open".
+    fn keys(&mut self, ctx: &egui::Context) {
+        let open = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
+        let (esc, f2, ctrl_o) = ctx.input_mut(|i| {
+            (
+                i.key_pressed(Key::Escape),
+                i.key_pressed(Key::F2),
+                i.consume_shortcut(&open),
+            )
+        });
+        // A window on top takes Esc for itself, as WSJT-X's dialogs do.
+        if self.draft.is_some() || self.open.is_some() {
+            return;
+        }
+        if esc {
+            self.outbox.push(EngineCommand::HaltTx);
+        }
+        if f2 {
+            self.open_settings();
+        }
+        if ctrl_o {
+            self.open_recordings();
+        }
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui, t: &Text) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button(t.file, |ui| {
+                let keys = ui
+                    .ctx()
+                    .format_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::O));
+                if ui
+                    .add(egui::Button::new(t.open_recordings).shortcut_text(keys))
+                    .clicked()
+                {
+                    self.open_recordings();
+                    ui.close();
+                }
+                if ui
+                    .add(egui::Button::new(t.settings_menu).shortcut_text("F2"))
+                    .clicked()
+                {
+                    self.open_settings();
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(t.exit).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button(t.mode, |ui| {
+                for mode in [Mode::Ft8, Mode::Ft4] {
+                    if ui
+                        .radio(self.view.settings.mode == mode, mode.name())
+                        .clicked()
+                    {
+                        self.outbox.push(EngineCommand::Mode(mode));
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------ the two windows
+
+    fn windows(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let v = &self.view;
+        let mut call = None;
+        ui.columns(2, |cols| {
+            let band = &v.band_activity;
+            let rx = &v.rx_frequency;
+            let left = decode_window(
+                &mut cols[0],
+                t.band_activity,
+                band.len(),
+                |i| Row::Decode(&band[i]),
+                v,
+                t,
+            );
+            let right = decode_window(
+                &mut cols[1],
+                t.rx_frequency,
+                rx.len(),
+                |i| match &rx[i] {
+                    Line::Decode(d) => Row::Decode(d),
+                    Line::Transmit(x) => Row::Transmit(x),
+                },
+                v,
+                t,
+            );
+            call = left.or(right);
+        });
+        if let Some(id) = call {
+            self.outbox.push(EngineCommand::Call(id));
+        }
+    }
+
+    // ------------------------------------------------------------------ the controls
+
+    fn controls(&mut self, ui: &mut egui::Ui, t: &Text) {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let size = vec2(118.0, 24.0);
+            let stop = ui.add(egui::Button::new(t.stop).min_size(size));
+            if stop.on_hover_text(t.stop_tip).clicked() {
+                self.outbox.push(EngineCommand::Monitor(false));
+            }
+            let monitoring = self.view.listening == Listening::SoundCard;
+            if ui
+                .add(lit(t.monitor, monitoring, MONITOR_ON, RX).min_size(size))
+                .clicked()
+            {
+                self.outbox.push(EngineCommand::Monitor(!monitoring));
+            }
+            let erase = ui.add(egui::Button::new(t.erase).min_size(size));
+            if erase.on_hover_text(t.erase_tip).clicked() {
+                // WSJT-X's "Erase": the right window, and both when clicked again within half a
+                // second (`MainWindow::on_EraseButton_clicked`).
+                let now = ui.input(|i| i.time);
+                let both = now - self.erased_at < 0.5;
+                self.erased_at = now;
+                self.outbox
+                    .push(EngineCommand::Erase(if both { 2 } else { 1 }));
+            }
+            let enabled = self.view.qso.as_ref().is_some_and(|q| q.tx_enabled);
+            if ui
+                .add(lit(t.enable_tx, enabled, TX_ON, TX).min_size(size))
+                .clicked()
+            {
+                // Lit, it takes the permission away, as WSJT-X's button does.
+                self.outbox.push(if enabled {
+                    EngineCommand::HaltTx
+                } else {
+                    EngineCommand::EnableTx
+                });
+            }
+            if ui
+                .add(egui::Button::new(t.halt_tx).min_size(size))
+                .clicked()
+            {
+                self.outbox.push(EngineCommand::HaltTx);
+            }
+        });
+        ui.separator();
+        // The lines between the columns are drawn after them, as tall as they are: a separator
+        // would stretch to the height on offer, and the panel would grow a little each frame.
+        let row = ui.horizontal_top(|ui| {
+            self.dial_column(ui, t);
+            let a = gap(ui);
+            self.dx_column(ui, t);
+            let b = gap(ui);
+            self.frequency_column(ui, t);
+            let c = gap(ui);
+            self.tabs(ui, t);
+            [a, b, c]
+        });
+        for x in row.inner {
+            let y = row.response.rect.y_range();
+            ui.painter().vline(x, y, Stroke::new(1.0, LINE));
+        }
+        ui.add_space(2.0);
+    }
+
+    /// The band and the dial frequency, the clock and the level, where WSJT-X has them.
+    fn dial_column(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let s = &self.view.settings;
+        ui.vertical(|ui| {
+            ui.set_width(200.0);
+            let mut pick = None;
+            ui.horizontal(|ui| {
+                let label = ui.label(t.band);
+                let combo = egui::ComboBox::from_id_salt("band")
+                    .selected_text(band_near(&self.view).unwrap_or("—"))
+                    .width(120.0)
+                    .show_ui(ui, |ui| {
+                        for f in self.view.frequencies.iter().filter(|f| f.mode == s.mode) {
+                            let text = format!("{:<6}{:.3}", f.band, f.hz as f64 / 1e6);
+                            if ui.selectable_label(f.hz == s.dial_hz, text).clicked() {
+                                pick = Some(f.hz);
+                            }
+                        }
+                    });
+                combo.response.labelled_by(label.id);
+            });
+            if let Some(hz) = pick {
+                self.outbox.push(EngineCommand::Dial(hz));
+            }
+            ui.horizontal(|ui| {
+                let shown = format!("{:.6}", s.dial_hz as f64 / 1e6);
+                let mut text = self.dial.clone().unwrap_or(shown);
+                let edit = TextEdit::singleline(&mut text)
+                    .font(FontId::monospace(18.0))
+                    .desired_width(130.0);
+                let field = ui.add(edit);
+                let unit = ui.label(t.mhz);
+                let field = field.labelled_by(unit.id);
+                if field.has_focus() {
+                    self.dial = Some(text);
+                } else if self.dial.take().is_some() || field.lost_focus() || field.changed() {
+                    // Enter or a click elsewhere sets it, and so does a screen reader setting the
+                    // field without focusing it; Esc leaves the dial as it was.
+                    let escaped = ui.input(|i| i.key_pressed(Key::Escape));
+                    match dial_from_text(&text) {
+                        Some(hz) if !escaped && hz != s.dial_hz => {
+                            self.outbox.push(EngineCommand::Dial(hz))
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            ui.label(RichText::new(utc_now()).monospace().size(18.0));
+            level_meter(ui, self.view.level.as_ref(), t);
+        });
+    }
+
+    fn dx_column(&self, ui: &mut egui::Ui, t: &Text) {
+        let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
+        ui.vertical(|ui| {
+            egui::Grid::new("dx")
+                .num_columns(2)
+                .spacing([10.0, 2.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new(t.dx_call).color(DIM));
+                    ui.label(RichText::new(t.dx_grid).color(DIM));
+                    ui.end_row();
+                    let call = partner.map_or("", |p| p.call.as_str());
+                    let grid = partner
+                        .and_then(|p| p.grid.as_ref())
+                        .map(|g| g.to_string())
+                        .unwrap_or_default();
+                    field(ui, call, 100.0);
+                    field(ui, &grid, 64.0);
+                    ui.end_row();
+                });
+            ui.add_space(6.0);
+            ui.label(RichText::new(t.reports).color(DIM));
+            if let Some(p) = partner {
+                let none = "—".to_string();
+                let sent = p.rst_sent.as_ref().unwrap_or(&none);
+                let rcvd = p.rst_rcvd.as_ref().unwrap_or(&none);
+                ui.label(fill(t.sent_rcvd, &[sent, rcvd]));
+            }
+        });
+    }
+
+    /// "Tx even/1st", "Hold Tx Freq", the Tx and Rx frequencies; and beside them, where WSJT-Z has
+    /// them, "Auto CQ" and "Auto Call".
+    fn frequency_column(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let s = &self.view.settings;
+        ui.vertical(|ui| {
+            let mut first = self.view.qso.as_ref().is_some_and(|q| q.tx_first);
+            if ui.checkbox(&mut first, t.tx_first).changed() {
+                self.outbox.push(EngineCommand::TxFirst(first));
+            }
+            let mut hold = s.hold_tx;
+            if ui.checkbox(&mut hold, t.hold_tx).changed() {
+                self.outbox.push(EngineCommand::Settings(Box::new(Settings {
+                    hold_tx: hold,
+                    ..s.clone()
+                })));
+            }
+            egui::Grid::new("tx-rx").num_columns(2).show(ui, |ui| {
+                if let Some(hz) = hz_field(ui, "Tx", &mut self.tx_edit, s.tx_hz, t) {
+                    self.outbox.push(EngineCommand::TxFrequency(hz));
+                }
+                ui.end_row();
+                if let Some(hz) = hz_field(ui, "Rx", &mut self.rx_edit, s.rx_hz, t) {
+                    self.outbox.push(EngineCommand::RxFrequency(hz));
+                }
+                ui.end_row();
+            });
+            for (mode, name) in [
+                (Automation::AutoCq, t.auto_cq),
+                (Automation::AutoCall, t.auto_call),
+            ] {
+                let mut on = s.automation == mode;
+                if ui.checkbox(&mut on, name).changed() {
+                    let next = if on { mode } else { Automation::Manual };
+                    self.outbox.push(EngineCommand::Automation(next));
+                }
+            }
+        });
+    }
+
+    fn tabs(&mut self, ui: &mut egui::Ui, t: &Text) {
+        ui.vertical(|ui| {
+            ui.set_min_height(self.tabs_height);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.tab, Tab::Tx, "1");
+                ui.selectable_value(&mut self.tab, Tab::UaHam, "UaHam");
+                ui.selectable_value(&mut self.tab, Tab::CallInfo, t.call_info);
+            });
+            ui.separator();
+            match self.tab {
+                Tab::Tx => self.tab_tx(ui, t),
+                Tab::UaHam => self.tab_uaham(ui, t),
+                Tab::CallInfo => self.tab_call_info(ui, t),
+            }
+            self.tabs_height = self.tabs_height.max(ui.min_rect().height());
+        });
+    }
+
+    /// Tx1–Tx6, the one that goes out next marked, and "Call CQ".
+    fn tab_tx(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let Some(q) = &self.view.qso else {
+            return;
+        };
+        ui.label(RichText::new(t.next).color(DIM));
+        egui::Grid::new("tx1-6")
+            .num_columns(2)
+            .spacing([8.0, 2.0])
+            .show(ui, |ui| {
+                for (n, tx) in TXS.iter().enumerate() {
+                    if ui.radio(q.next == *tx, format!("Tx{}", n + 1)).clicked() {
+                        self.outbox.push(EngineCommand::Select(*tx));
+                    }
+                    ui.label(RichText::new(&q.messages[n]).monospace());
+                    ui.end_row();
+                }
+            });
+        if ui.button(t.call_cq).clicked() {
+            self.outbox.push(EngineCommand::Cq);
+        }
+    }
+
+    /// The fork's "UaHam" tab (`wsjtx/UaHam/StatusWidget.cpp`).
+    fn tab_uaham(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let v = &self.view;
+        egui::Grid::new("uaham")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(t.country_filter);
+                ui.label(filter_summary(&v.settings, t));
+                ui.end_row();
+                ui.label(t.decodes_hidden);
+                ui.label(v.hidden.to_string());
+                ui.end_row();
+                ui.label("uahamaward.com:");
+                ui.label(site_summary(v, t));
+                ui.end_row();
+                ui.label(t.qsos_sent);
+                ui.label(v.site.sent.to_string());
+                ui.end_row();
+            });
+        if ui.button(t.reset_counters).clicked() {
+            self.outbox.push(EngineCommand::ResetCounters);
+        }
+    }
+
+    /// The fork's "Call info" tab (`wsjtx/UaHam/CallInfoWidget.cpp`): what QRZ.com has on a
+    /// callsign, for the operator's eyes only.
+    fn tab_call_info(&mut self, ui: &mut egui::Ui, t: &Text) {
+        ui.horizontal(|ui| {
+            let label = ui.label(t.callsign);
+            let edit = TextEdit::singleline(&mut self.lookup)
+                .desired_width(110.0)
+                .char_limit(16);
+            let field = ui.add(edit).labelled_by(label.id);
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if ui.button(t.lookup).clicked() || enter {
+                let call = self.lookup.trim().to_ascii_uppercase();
+                if !call.is_empty() {
+                    self.outbox.push(EngineCommand::Lookup(call));
+                }
+            }
+        });
+        if self.view.settings.qrz_user.trim().is_empty() {
+            ui.label(RichText::new(t.add_qrz).color(DIM));
+            return;
+        }
+        match &self.view.qrz {
+            None => {
+                ui.label(RichText::new(t.lookup_hint).color(DIM));
+            }
+            Some(QrzAnswer::Failed { call, reason }) => {
+                ui.label(fill(t.qrz_failed, &[&format!("{call}: {reason}")]));
+            }
+            Some(QrzAnswer::Found(r)) => {
+                let location = [&r.address, &r.town, &r.state, &r.postcode]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                egui::Grid::new("qrz")
+                    .num_columns(2)
+                    .spacing([12.0, 2.0])
+                    .show(ui, |ui| {
+                        for (name, value) in [
+                            (t.callsign, r.call.as_str()),
+                            (t.name, &r.name),
+                            (t.location, &location),
+                            (t.country, &r.country),
+                            (t.grid, &r.grid),
+                            (t.email, &r.email),
+                        ] {
+                            ui.label(RichText::new(name).color(DIM));
+                            ui.label(value);
+                            ui.end_row();
+                        }
+                    });
+                let call: String = r
+                    .call
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '/')
+                    .collect();
+                let url = format!("https://www.qrz.com/db/{}", call.replace('/', "%2F"));
+                ui.hyperlink_to(t.open_qrz, url);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ the status bar
+
+    /// WSJT-X's status bar: receiving or transmitting, the mode, the last message sent; then the
+    /// rig and the fork's UaHam indicators, which are not there while what they show is off.
+    fn status_bar(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let v = &self.view;
+        ui.horizontal(|ui| {
+            match &v.transmitting {
+                Some(tx) => {
+                    let mut text = fill(t.tx_status, &[&tx.text]);
+                    if tx.simulated {
+                        text = format!("{text} {}", t.simulated);
+                    }
+                    indicator(ui, text, Some(TX_ON), Color32::WHITE);
+                }
+                None => {
+                    let (text, bg) = match v.listening {
+                        Listening::SoundCard => (t.receiving, Some(CQ)),
+                        Listening::Recordings => (t.playback, Some(CQ)),
+                        Listening::Off => (t.monitor_off, None),
+                    };
+                    indicator(ui, text, bg, TEXT);
+                }
+            }
+            let band = band_near(v).map(|b| format!("  {b}")).unwrap_or_default();
+            indicator(ui, format!("{}{band}", v.settings.mode.name()), None, TEXT);
+            if let Some(last) = &self.last_tx {
+                indicator(ui, fill(t.last_tx, &[last]), None, TEXT);
+            }
+            let (rig, colour) = rig_summary(v, t);
+            indicator(ui, rig, None, colour);
+            let filter = &v.settings.filter;
+            if filter.mode != FilterMode::Off {
+                let mode = filter_mode(filter.mode, t);
+                let text = fill(t.filter_status, &[&mode, &filter.entities.len(), &v.hidden]);
+                indicator(ui, text, None, TEXT);
+            }
+            if v.site.enabled {
+                let text = if v.site.clients > 0 {
+                    fill(t.site_connected, &[&v.site.sent])
+                } else {
+                    fill(t.site_waiting, &[&port_text(v.site.port)])
+                };
+                let colour = if v.site.error.is_some() { ERROR } else { TEXT };
+                indicator(ui, text, None, colour);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                period_bar(ui, v);
+                let (text, colour) = self.said(t);
+                ui.add(egui::Label::new(RichText::new(text).color(colour)).truncate());
+            });
+        });
+    }
+
+    /// Warnings and errors first, then the hint to set the callsign, then anything else.
+    fn said(&self, t: &Text) -> (String, Color32) {
+        let call_missing = self.view.running && self.view.settings.my_call.trim().is_empty();
+        let said = self.said.as_ref().map(|s| match s {
+            Said::Notice(n) => {
+                let colour = match n.level {
+                    Level::Info => DIM,
+                    Level::Warning => WARNING,
+                    Level::Error => ERROR,
+                };
+                (n.text.clone(), colour, n.level != Level::Info)
+            }
+            Said::Logged { call, simulated } => {
+                let template = if *simulated {
+                    t.logged_simulated
+                } else {
+                    t.logged
+                };
+                (fill(template, &[call]), DIM, false)
+            }
+            Said::PlaybackDone => (t.playback_done.to_string(), DIM, false),
+        });
+        match said {
+            Some((text, colour, true)) => (text, colour),
+            _ if call_missing => (t.set_call.to_string(), WARNING),
+            Some((text, colour, _)) => (text, colour),
+            None => (String::new(), DIM),
+        }
+    }
+
+    // ------------------------------------------------------------------ the windows on top
+
+    fn open_settings(&mut self) {
+        self.outbox.push(EngineCommand::ListDevices);
+        let settings = self.view.settings.clone();
+        self.draft = Some(Draft {
+            entities: settings.filter.entities.join(" "),
+            settings,
+            password: String::new(),
+            lang: self.lang(),
+        });
+    }
+
+    fn open_recordings(&mut self) {
+        self.open = Some(self.prefs.recordings.clone());
+    }
+
+    /// One short window instead of WSJT-X's tabs of settings: the web page's, field for field.
+    fn settings_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let Some(mut d) = self.draft.take() else {
+            return;
+        };
+        let devices = self.view.devices.clone().unwrap_or_default();
+        let mut done = None;
+        let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
+            ui.heading(t.settings);
+            ui.add_space(4.0);
+            let max = (ctx.content_rect().height() - 170.0).max(200.0);
+            egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        section(ui, t.station_details, |ui| {
+                            text_row(ui, t.my_call, &mut d.settings.my_call);
+                            text_row(ui, t.my_grid, &mut d.settings.my_grid);
+                            check_row(ui, &mut d.settings.rr73, t.rr73);
+                        });
+                        audio_section(ui, &mut d.settings, &devices, t);
+                        radio_section(ui, &mut d.settings, t);
+                    });
+                    ui.vertical(|ui| {
+                        decoding_section(ui, &mut d.settings, t);
+                        reporting_section(ui, &mut d.settings, t);
+                        uaham_section(ui, &mut d, t);
+                    });
+                });
+            });
+            egui::Grid::new("language").show(ui, |ui| {
+                let options = [Lang::En, Lang::Uk].map(|l| (l, l.name().to_string()));
+                choice_row(ui, t.language, &mut d.lang, &options);
+            });
+            let dir = fill(t.config_dir, &[&self.view.config_dir.display()]);
+            ui.label(RichText::new(dir).color(DIM).small());
+            ui.horizontal(|ui| {
+                if ui.button(t.cancel).clicked() {
+                    done = Some(false);
+                }
+                if ui.button(t.save).clicked() {
+                    done = Some(true);
+                }
+            });
+        });
+        match done {
+            Some(true) => self.save_settings(d),
+            Some(false) => {}
+            None if modal.should_close() => {}
+            None => self.draft = Some(d),
+        }
+    }
+
+    fn save_settings(&mut self, d: Draft) {
+        let mut s = d.settings;
+        for text in [
+            &mut s.my_call,
+            &mut s.my_grid,
+            &mut s.qrz_user,
+            &mut s.rig.host,
+            &mut s.udp.server,
+            &mut s.n1mm.server,
+        ] {
+            *text = text.trim().to_string();
+        }
+        s.filter.entities = d
+            .entities
+            .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+            .filter(|w| !w.is_empty())
+            .map(str::to_ascii_uppercase)
+            .collect();
+        self.outbox.push(EngineCommand::Settings(Box::new(s)));
+        if !d.password.is_empty() {
+            self.outbox.push(EngineCommand::QrzPassword(d.password));
+        }
+        self.prefs.lang = Some(d.lang);
+    }
+
+    /// WSJT-X's "File → Open", for a folder of "Save all" files or one of them. A path typed in:
+    /// a file dialog would need the system's GTK on Linux (rule 9).
+    fn open_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let Some(mut path) = self.open.take() else {
+            return;
+        };
+        let mut done = None;
+        let modal = egui::Modal::new(egui::Id::unique("open")).show(ctx, |ui| {
+            ui.heading(t.open_recordings.trim_end_matches('…'));
+            ui.label(RichText::new(t.open_hint).color(DIM));
+            ui.horizontal(|ui| {
+                let label = ui.label(t.recordings);
+                let edit = TextEdit::singleline(&mut path).desired_width(420.0);
+                let field = ui.add(edit).labelled_by(label.id);
+                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    done = Some(true);
+                }
+            });
+            ui.checkbox(&mut self.prefs.realtime, t.realtime);
+            ui.horizontal(|ui| {
+                if ui.button(t.cancel).clicked() {
+                    done = Some(false);
+                }
+                if ui.button(t.play).clicked() {
+                    done = Some(true);
+                }
+            });
+        });
+        match done {
+            Some(true) => {
+                let path = path.trim();
+                if !path.is_empty() {
+                    self.prefs.recordings = path.to_string();
+                    self.outbox.push(EngineCommand::Playback {
+                        files: vec![PathBuf::from(path)],
+                        realtime: self.prefs.realtime,
+                    });
+                }
+            }
+            Some(false) => {}
+            None if modal.should_close() => {}
+            None => self.open = Some(path),
+        }
+    }
+}
+
+impl eframe::App for Station {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, PREFS_KEY, &self.prefs);
+    }
+
+    /// The engine goes with the window: transmitting stops and PTT is released.
+    fn on_exit(&mut self) {
+        self.engine.take();
+    }
+}
+
+/// The web page's dark look.
+fn style(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.style_mut_of(egui::Theme::Dark, |s| {
+        let v = &mut s.visuals;
+        v.panel_fill = PANEL;
+        v.window_fill = PANEL2;
+        v.extreme_bg_color = BG;
+        v.faint_bg_color = PANEL2;
+        v.override_text_color = Some(TEXT);
+        v.hyperlink_color = ACCENT;
+        v.window_stroke = Stroke::new(1.0, LINE);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+    });
+}
+
+// ---------------------------------------------------------------------- the lines of decodes
+
+#[derive(Clone, Copy)]
+enum Row<'a> {
+    Decode(&'a DecodeEvent),
+    Transmit(&'a Transmission),
+}
+
+impl Row<'_> {
+    fn period(&self) -> i64 {
+        match self {
+            Row::Decode(d) => d.period,
+            Row::Transmit(x) => x.period,
+        }
+    }
+}
+
+/// WSJT-X's mark of the mode in a line.
+fn mode_mark(mode: Mode) -> char {
+    if mode == Mode::Ft4 { '+' } else { '~' }
+}
+
+/// One of the two windows: its title, WSJT-X's heading and the lines, the newest at the bottom.
+/// A double click on a decode answers it: the decode's id is what comes back.
+fn decode_window<'a>(
+    ui: &mut egui::Ui,
+    title: &str,
+    n: usize,
+    row: impl Fn(usize) -> Row<'a>,
+    v: &View,
+    t: &Text,
+) -> Option<u64> {
+    ui.vertical_centered(|ui| ui.label(RichText::new(title).strong()));
+    let font = FontId::monospace(13.0);
+    ui.horizontal(|ui| {
+        // Over the columns of the lines: their indent and the frame's edge.
+        ui.add_space(INDENT + 1.0);
+        let heading = format!("{HEADING}{}", t.message);
+        ui.label(RichText::new(heading).font(font.clone()).color(DIM));
+    });
+    let height = ui.ctx().fonts_mut(|f| f.row_height(&font)) + 3.0;
+    let mut called = None;
+    egui::Frame::NONE
+        .fill(BG)
+        .stroke(Stroke::new(1.0, LINE))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            egui::ScrollArea::vertical()
+                .id_salt(title)
+                .auto_shrink(false)
+                .stick_to_bottom(true)
+                .show_rows(ui, height, n, |ui, range| {
+                    for i in range {
+                        let starts = i > 0 && row(i - 1).period() != row(i).period();
+                        if let Some(id) = line(ui, row(i), starts, height, &font, v, t) {
+                            called = Some(id);
+                        }
+                    }
+                });
+        });
+    called
+}
+
+/// A line as WSJT-X prints it, coloured as the web page colours it: a CQ green, a message to
+/// this station red, this station's own transmission yellow; then JTDX's marks of a new country
+/// and a new square, and the distance.
+fn line(
+    ui: &mut egui::Ui,
+    row: Row<'_>,
+    starts: bool,
+    height: f32,
+    font: &FontId,
+    v: &View,
+    t: &Text,
+) -> Option<u64> {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let faded = matches!(row, Row::Decode(d) if d.marks.cq_elsewhere);
+    let fade = |c: Color32| if faded { c.gamma_multiply(0.55) } else { c };
+    let format = |c: Color32| TextFormat::simple(font.clone(), fade(c));
+    let mut job = LayoutJob::default();
+    let mut notes = Vec::new();
+    let mut bg = Color32::TRANSPARENT;
+    let mut fg = TEXT;
+    let mut background_wave = false;
+    let mut id = None;
+    match row {
+        Row::Decode(d) => {
+            id = Some(d.id);
+            if d.to_me {
+                bg = ME;
+            } else if d.cq {
+                bg = CQ;
+            }
+            if let Some(h) = highlight(&v.highlights, &d.text) {
+                if let Some([r, g, b]) = h.background {
+                    bg = Color32::from_rgb(r, g, b);
+                }
+                if let Some([r, g, b]) = h.foreground {
+                    fg = Color32::from_rgb(r, g, b);
+                }
+            }
+            background_wave = d.wave == Wave::Background;
+            let head = format!(
+                "{} {:>3} {:>4.1} {:>4} {}  ",
+                d.time,
+                d.snr,
+                d.dt,
+                d.freq,
+                mode_mark(d.mode)
+            );
+            job.append(&head, 0.0, format(fg));
+            let message = if d.marks.worked { DIM } else { fg };
+            job.append(&format!("{:<22}", d.text), 0.0, format(message));
+            if let Some(a) = d.apriori {
+                let guess = if d.low_confidence { " ?" } else { "" };
+                job.append(&format!(" a{a}{guess}"), 0.0, format(DIM));
+            }
+            if let Some(entity) = &d.marks.entity {
+                let mut f = format(if d.marks.new_entity { NEW_ENTITY } else { DIM });
+                if d.marks.new_entity {
+                    f.background = fade(NEW_ENTITY.gamma_multiply(0.18));
+                }
+                job.append("  ", 0.0, format(DIM));
+                job.append(entity, 0.0, f);
+            }
+            if d.marks.new_square {
+                job.append(" ■", 0.0, format(NEW_SQUARE));
+            }
+            if let Some(km) = d.marks.km {
+                job.append(&format!(" {} km", km.round()), 0.0, format(DIM));
+            }
+            for (on, note) in [
+                (d.marks.new_entity, t.new_entity),
+                (d.marks.new_square, t.new_square),
+                (d.marks.worked, t.worked_before),
+                (d.marks.cq_elsewhere, t.cq_elsewhere),
+                (background_wave, t.background_wave),
+                (d.low_confidence, t.low_confidence),
+            ] {
+                if on {
+                    notes.push(note);
+                }
+            }
+        }
+        Row::Transmit(x) => {
+            bg = OWN;
+            let mark = mode_mark(v.settings.mode);
+            let head = format!("{} {:>3} {:>4} {:>4} {mark}  ", x.time, "Tx", "", x.freq);
+            job.append(&head, 0.0, format(fg));
+            job.append(&x.text, 0.0, format(fg));
+            if x.simulated {
+                job.append(&format!("  {}", t.simulated), 0.0, format(DIM));
+            }
+        }
+    }
+    let label = job.text.clone();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, fade(bg));
+        if starts {
+            painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, LINE));
+        }
+        if background_wave {
+            let edge = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+            painter.rect_filled(edge, 0.0, BACKGROUND_WAVE);
+        }
+        if response.hovered() {
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+        }
+        let galley = painter.layout_job(job);
+        let y = rect.center().y - galley.size().y / 2.0;
+        painter.galley(pos2(rect.left() + INDENT, y), galley, fade(fg));
+    }
+    let response = if notes.is_empty() {
+        response
+    } else {
+        response.on_hover_text(notes.join("; "))
+    };
+    id.filter(|_| response.double_clicked())
+}
+
+/// The colours a program on UDP asked for a callsign in `text`.
+fn highlight<'a>(list: &'a [Highlight], text: &str) -> Option<&'a Highlight> {
+    if list.is_empty() {
+        return None;
+    }
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c| c == '<' || c == '>'))
+        .collect();
+    list.iter()
+        .find(|h| words.iter().any(|w| w.eq_ignore_ascii_case(&h.call)))
+}
+
+// ---------------------------------------------------------------------- small pieces
+
+/// A button lit while what it starts is on, as WSJT-X lights "Monitor" and "Enable Tx".
+fn lit(text: &str, on: bool, fill: Color32, edge: Color32) -> egui::Button<'_> {
+    let button = egui::Button::new(text).selected(on);
+    if on {
+        button.fill(fill).stroke(Stroke::new(1.0, edge))
+    } else {
+        button
+    }
+}
+
+/// Room between two columns; where the line between them goes.
+fn gap(ui: &mut egui::Ui) -> f32 {
+    ui.add_space(8.0);
+    let x = ui.cursor().left();
+    ui.add_space(8.0);
+    x
+}
+
+/// A value shown in a box, as WSJT-X's DX Call and DX Grid.
+fn field(ui: &mut egui::Ui, text: &str, width: f32) {
+    egui::Frame::NONE
+        .fill(BG)
+        .stroke(Stroke::new(1.0, LINE))
+        .inner_margin(egui::Margin::symmetric(4, 2))
+        .show(ui, |ui| {
+            ui.set_width(width);
+            ui.label(RichText::new(text).monospace().size(15.0).strong());
+        });
+}
+
+/// A label in the status bar.
+fn indicator(ui: &mut egui::Ui, text: impl Into<String>, bg: Option<Color32>, colour: Color32) {
+    egui::Frame::NONE
+        .fill(bg.unwrap_or(Color32::TRANSPARENT))
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(6, 1))
+        .show(ui, |ui| ui.label(RichText::new(text.into()).color(colour)));
+}
+
+/// A frequency in the passband, sent once set: at the end of a drag, or of typing.
+fn hz_field(
+    ui: &mut egui::Ui,
+    name: &str,
+    edit: &mut Option<u32>,
+    current: u32,
+    t: &Text,
+) -> Option<u32> {
+    let label = ui.label(name);
+    let mut hz = edit.unwrap_or(current);
+    let value = egui::DragValue::new(&mut hz)
+        .range(0..=5000)
+        .suffix(format!(" {}", t.hz));
+    let field = ui.add(value).labelled_by(label.id);
+    if field.dragged() || field.has_focus() {
+        *edit = Some(hz);
+        return None;
+    }
+    let set = edit.take().is_some() || field.changed();
+    (set && hz != current).then_some(hz)
+}
+
+/// The input level: RMS as the bar, the peak as the line across it; clipping in red.
+fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, t: &Text) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(90.0, 8.0), Sense::hover());
+        let painter = ui.painter().clone();
+        painter.rect_filled(rect, 2.0, METER_BG);
+        let at = |db: f32| rect.left() + rect.width() * ((db + 80.0) / 80.0).clamp(0.0, 1.0);
+        let Some(l) = level else {
+            ui.label(RichText::new("—").color(DIM));
+            return;
+        };
+        let bar = Rect::from_min_max(rect.min, pos2(at(l.rms_db), rect.max.y));
+        painter.rect_filled(bar, 2.0, RX);
+        painter.vline(at(l.peak_db), rect.y_range(), Stroke::new(2.0, TEXT));
+        if l.clipped > 0.0 {
+            let text = fill(t.clipping, &[&format!("{:.2}", l.clipped * 100.0)]);
+            ui.label(
+                RichText::new(text)
+                    .color(Color32::WHITE)
+                    .background_color(TX_ON),
+            );
+        } else {
+            ui.label(format!("{} dBFS", l.rms_db.round()));
+        }
+    });
+}
+
+/// How far into its period the clock is: red while transmitting.
+fn period_bar(ui: &mut egui::Ui, v: &View) {
+    let len = if v.settings.mode == Mode::Ft4 {
+        7_500
+    } else {
+        15_000
+    };
+    let ms = now_ms() % len;
+    let colour = if v.transmitting.is_some() { TX } else { ACCENT };
+    ui.add(
+        egui::ProgressBar::new(ms as f32 / len as f32)
+            .desired_width(110.0)
+            .fill(colour)
+            .text(format!("{}", ms / 1000)),
+    );
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The time, UTC, as WSJT-X's clock shows it.
+fn utc_now() -> String {
+    let s = now_ms() / 1000;
+    format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
+}
+
+/// The band of the dial frequency, when it is near a working frequency.
+fn band_near(v: &View) -> Option<&str> {
+    v.frequencies
+        .iter()
+        .find(|f| f.hz.abs_diff(v.settings.dial_hz) < 500_000)
+        .map(|f| f.band.as_str())
+}
+
+/// The dial frequency typed: megahertz, or kilohertz from 1000 up, as WSJT-X's frequency box takes
+/// them.
+pub fn dial_from_text(text: &str) -> Option<u64> {
+    let clean: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| if c == ',' { '.' } else { c })
+        .collect();
+    let v: f64 = clean.parse().ok()?;
+    if !v.is_finite() || v <= 0.0 {
+        return None;
+    }
+    Some((if v >= 1000.0 { v * 1e3 } else { v * 1e6 }).round() as u64)
+}
+
+fn rig_summary(v: &View, t: &Text) -> (String, Color32) {
+    if v.settings.rig.kind == RigKind::None {
+        return (t.rig_none_status.to_string(), TEXT);
+    }
+    if v.rig.connected {
+        let mhz = format!("{:.6}", v.rig.dial_hz as f64 / 1e6);
+        let mut text = fill(t.rig_connected, &[&mhz]);
+        if v.rig.ptt {
+            text.push_str("  PTT");
+        }
+        (text, TEXT)
+    } else {
+        let text = match &v.rig.error {
+            Some(e) => format!("{}: {e}", t.rig_off),
+            None => t.rig_off.to_string(),
+        };
+        (text, ERROR)
+    }
+}
+
+fn filter_mode(mode: FilterMode, t: &Text) -> &'static str {
+    match mode {
+        FilterMode::Off => t.off,
+        FilterMode::Hide => t.blocking,
+        FilterMode::Only => t.showing_only,
+    }
+}
+
+fn filter_summary(s: &Settings, t: &Text) -> String {
+    let n = s.filter.entities.len();
+    let mode = filter_mode(s.filter.mode, t);
+    if n > 0 && s.filter.mode != FilterMode::Off {
+        format!("{mode} — {n} {}", (t.countries)(n))
+    } else {
+        mode.to_string()
+    }
+}
+
+fn site_summary(v: &View, t: &Text) -> String {
+    let site = &v.site;
+    let port = port_text(site.port);
+    if !site.enabled {
+        t.off.to_string()
+    } else if let Some(e) = &site.error {
+        fill(t.site_error, &[e])
+    } else if site.clients > 0 {
+        fill(t.connected_on_port, &[&port])
+    } else {
+        fill(t.waiting_on_port, &[&port])
+    }
+}
+
+fn port_text(port: Option<u16>) -> String {
+    port.map_or_else(|| "—".to_string(), |p| p.to_string())
+}
+
+// ---------------------------------------------------------------------- the settings window
+
+fn section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.group(|ui| {
+        ui.set_width(360.0);
+        ui.label(RichText::new(title).strong());
+        egui::Grid::new(title)
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, add);
+    });
+}
+
+fn text_row(ui: &mut egui::Ui, name: &str, value: &mut String) {
+    let label = ui.label(name);
+    let edit = TextEdit::singleline(value).desired_width(190.0);
+    ui.add(edit).labelled_by(label.id);
+    ui.end_row();
+}
+
+fn number_row<N: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    name: &str,
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+) {
+    let label = ui.label(name);
+    ui.add(egui::DragValue::new(value).range(range))
+        .labelled_by(label.id);
+    ui.end_row();
+}
+
+fn check_row(ui: &mut egui::Ui, value: &mut bool, name: &str) {
+    ui.label("");
+    ui.checkbox(value, name);
+    ui.end_row();
+}
+
+fn choice_row<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    name: &str,
+    value: &mut T,
+    options: &[(T, String)],
+) {
+    let label = ui.label(name);
+    let current = options
+        .iter()
+        .find(|(v, _)| v == value)
+        .map(|(_, n)| n.clone())
+        .unwrap_or_default();
+    let combo = egui::ComboBox::from_id_salt(name)
+        .selected_text(current)
+        .width(190.0)
+        .show_ui(ui, |ui| {
+            for (v, n) in options {
+                ui.selectable_value(value, v.clone(), n.as_str());
+            }
+        });
+    combo.response.labelled_by(label.id);
+    ui.end_row();
+}
+
+fn device_options(
+    list: &[Device],
+    chosen: &Option<String>,
+    t: &Text,
+) -> Vec<(Option<String>, String)> {
+    let mut out = vec![(None, t.system_default.to_string())];
+    out.extend(list.iter().map(|d| {
+        let name = if d.default {
+            format!("{} *", d.name)
+        } else {
+            d.name.clone()
+        };
+        (Some(d.id.clone()), name)
+    }));
+    // A device gone since it was chosen stays in the list, so saving does not lose it.
+    if let Some(c) = chosen
+        && !list.iter().any(|d| &d.id == c)
+    {
+        out.push((Some(c.clone()), c.clone()));
+    }
+    out
+}
+
+fn audio_section(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    devices: &fts_engine::api::Devices,
+    t: &Text,
+) {
+    section(ui, t.audio, |ui| {
+        let inputs = device_options(&devices.inputs, &s.audio.input, t);
+        choice_row(ui, t.input, &mut s.audio.input, &inputs);
+        let outputs = device_options(&devices.outputs, &s.audio.output, t);
+        choice_row(ui, t.output, &mut s.audio.output, &outputs);
+        let channels = [
+            (Channel::Mono, t.mono.to_string()),
+            (Channel::Left, t.left.to_string()),
+            (Channel::Right, t.right.to_string()),
+        ];
+        choice_row(ui, t.channel, &mut s.audio.channel, &channels);
+        number_row(ui, t.tx_level, &mut s.audio.tx_level_db, -60.0..=0.0);
+    });
+}
+
+fn radio_section(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+    section(ui, t.radio, |ui| {
+        let kinds = [
+            (RigKind::None, t.rig_none.to_string()),
+            (RigKind::Rigctld, "Hamlib rigctld".to_string()),
+        ];
+        choice_row(ui, t.rig, &mut s.rig.kind, &kinds);
+        text_row(ui, t.host, &mut s.rig.host);
+        number_row(ui, t.port, &mut s.rig.port, 1..=65535);
+        let modes = [
+            (RigMode::None, t.rig_mode_none.to_string()),
+            (RigMode::Usb, "USB".to_string()),
+            (RigMode::Data, "Data/Pkt".to_string()),
+        ];
+        choice_row(ui, t.rig_mode, &mut s.rig.mode, &modes);
+    });
+}
+
+fn decoding_section(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+    section(ui, t.decoding, |ui| {
+        let depths = [
+            (Depth::Quick, t.fast.to_string()),
+            (Depth::Normal, t.normal.to_string()),
+            (Depth::Deep, t.deep.to_string()),
+        ];
+        choice_row(ui, t.depth, &mut s.decoding.depth, &depths);
+        let presets = [
+            (Preset::Economy, t.economy.to_string()),
+            (Preset::Recommended, t.recommended.to_string()),
+            (Preset::Maximum, t.maximum.to_string()),
+        ];
+        choice_row(ui, t.preset, &mut s.decoding.preset, &presets);
+        number_row(ui, t.band_from, &mut s.decoding.low_hz, 0..=5000);
+        number_row(ui, t.band_to, &mut s.decoding.high_hz, 0..=5000);
+    });
+}
+
+fn reporting_section(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+    section(ui, t.reporting, |ui| {
+        check_row(ui, &mut s.udp.enabled, t.udp_server);
+        text_row(ui, t.host, &mut s.udp.server);
+        number_row(ui, t.port, &mut s.udp.port, 1..=65535);
+        check_row(ui, &mut s.udp.accept_requests, t.accept_udp);
+        check_row(ui, &mut s.n1mm.enabled, "N1MM Logger+");
+        text_row(ui, t.host, &mut s.n1mm.server);
+        number_row(ui, t.port, &mut s.n1mm.port, 1..=65535);
+        check_row(ui, &mut s.psk_reporter.enabled, t.psk);
+        text_row(ui, t.antenna, &mut s.psk_reporter.antenna);
+    });
+}
+
+fn uaham_section(ui: &mut egui::Ui, d: &mut Draft, t: &Text) {
+    section(ui, "UaHam", |ui| {
+        check_row(ui, &mut d.settings.site.enabled, "uahamaward.com");
+        number_row(ui, t.port, &mut d.settings.site.port, 0..=65535);
+        let modes = [
+            (FilterMode::Off, t.off.to_string()),
+            (FilterMode::Hide, t.blocking.to_string()),
+            (FilterMode::Only, t.showing_only.to_string()),
+        ];
+        choice_row(ui, t.country_filter, &mut d.settings.filter.mode, &modes);
+        text_row(ui, t.entities, &mut d.entities);
+        text_row(ui, t.qrz_user, &mut d.settings.qrz_user);
+        let label = ui.label(t.password);
+        let edit = TextEdit::singleline(&mut d.password)
+            .password(true)
+            .desired_width(190.0);
+        ui.add(edit).labelled_by(label.id);
+        ui.end_row();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dial_takes_megahertz_and_kilohertz() {
+        assert_eq!(dial_from_text("14.074"), Some(14_074_000));
+        assert_eq!(dial_from_text(" 14.074 000 "), Some(14_074_000));
+        assert_eq!(dial_from_text("7,0475"), Some(7_047_500));
+        assert_eq!(dial_from_text("14074"), Some(14_074_000));
+        assert_eq!(dial_from_text("1840"), Some(1_840_000));
+        assert_eq!(dial_from_text("0"), None);
+        assert_eq!(dial_from_text("twenty"), None);
+    }
+
+    #[test]
+    fn a_highlight_finds_its_callsign_in_any_word() {
+        let h = Highlight {
+            call: "K1ABC".into(),
+            background: Some([255, 0, 0]),
+            foreground: None,
+            last_period_only: false,
+        };
+        let list = [h];
+        assert!(highlight(&list, "UR3PKI <k1abc> -10").is_some());
+        assert!(highlight(&list, "CQ K1ABCD FN42").is_none());
+    }
+}

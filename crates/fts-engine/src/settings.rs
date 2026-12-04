@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use fts_core::Mode;
-use fts_core::filter::FilterMode;
+/// The country filter's mode, for an interface that sets it.
+pub use fts_core::filter::FilterMode;
 use fts_core::grid::Grid;
 use fts_core::qso::{Automation, Limits};
 

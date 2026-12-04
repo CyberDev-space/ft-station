@@ -1,8 +1,26 @@
 [package]
 name = "ft-station-desktop"
+description = "FT Station in a desktop window laid out like WSJT-X's main window"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# eframe 0.36 and later want Rust 1.95; the libraries of the workspace build with 1.93.
+rust-version = "1.95"
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+
+[dependencies]
+fts-engine = { path = "../../crates/fts-engine" }
+# wgpu draws with what each system has (Vulkan, Metal, Direct3D 12) and is loaded at run time:
+# nothing to install to build it (rule 9).
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "links", "persistence", "wayland", "wgpu", "x11"] }
+# Ctrl+C and the system's "end" reach the window, which closes and so releases PTT.
+ctrlc = { version = "3.5", features = ["termination"] }
+sys-locale = "0.3"
+serde = { workspace = true }
+
+[dev-dependencies]
+# "wgpu" draws the window off screen for a look at it (`tests/window.rs`, ignored unless asked for).
+egui_kittest = { version = "0.38", features = ["wgpu"] }
+# The picture saved as PNG: the version egui_kittest takes, with its PNG encoder.
+image = { version = "0.25.10", default-features = false, features = ["png"] }
