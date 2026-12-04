@@ -481,6 +481,7 @@ impl State {
         let mut settings = loaded.settings;
         hound_rules(&mut settings, true);
         settings.waterfall.clamp();
+        settings.highlighting.tidy();
         let timing = Timing::of(settings.mode);
         let tx = inputs.clone();
         let decoder = Decoder::start(decoder_config(&settings), move |out| {
@@ -719,6 +720,7 @@ impl State {
                 freq,
                 on: true,
                 simulated,
+                colours: self.settings.highlighting.transmitted(),
             }));
             self.udp_status();
         }
@@ -811,6 +813,18 @@ impl State {
             }
             EngineCommand::Automation(a) => self.change(|s| s.automation = a),
             EngineCommand::Waterfall(w) => self.change(|s| s.waterfall = w),
+            // WSJT-X's words for it (`MainWindow`, `LogBook::finished_loading`).
+            EngineCommand::RescanLog => {
+                self.load_worked();
+                let mut said = format!(
+                    "Scanned ADIF log, {} worked-before records created.",
+                    self.worked.qsos()
+                );
+                if let Some(version) = self.cty.version() {
+                    said += &format!(" CTY: {version}");
+                }
+                self.notice(Level::Info, said);
+            }
             // WSJT-X refuses "Enable Tx" while tuning (`on_autoButton_clicked`).
             EngineCommand::EnableTx if self.tune.is_some() => {}
             EngineCommand::EnableTx => self.operator(Command::EnableTx),
@@ -911,6 +925,7 @@ impl State {
     fn apply_settings(&mut self, mut new: Settings) {
         hound_rules(&mut new, self.settings.hound);
         new.waterfall.clamp();
+        new.highlighting.tidy();
         if new == self.settings {
             return;
         }
@@ -1450,6 +1465,7 @@ impl State {
             my_grid: s.grid(),
             band,
             mode: s.mode,
+            highlighting: &s.highlighting,
         };
         let marked: Vec<_> = decodes
             .into_iter()
@@ -1851,6 +1867,7 @@ impl State {
                     freq,
                     on,
                     simulated: true,
+                    colours: self.settings.highlighting.transmitted(),
                 }));
             }
             return;
@@ -1909,6 +1926,7 @@ impl State {
                 freq,
                 on: true,
                 simulated,
+                colours: self.settings.highlighting.transmitted(),
             }));
         }
         self.tx = Some(TxRun {
@@ -1945,6 +1963,7 @@ impl State {
                 freq: run.freq,
                 on: false,
                 simulated: run.simulated,
+                colours: self.settings.highlighting.transmitted(),
             }));
         }
         self.update_split();
@@ -2568,6 +2587,111 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// WSJT-X's "Colors" tab: the decodes coloured as the settings say, by what the log and
+    /// `cty.dat` know; the log read again by "Rescan ADIF Log"; this station's own transmission in
+    /// its colours.
+    #[test]
+    fn the_decodes_take_the_colours_of_wsjtxs_colors_tab() {
+        use fts_core::highlight::{Colours, Kind};
+        // Two entities of AD1C's cty.dat (`VER20250115`), and a log with the US on 20 m.
+        let cty = "\
+Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:
+    DA,DB,DC,DD,DE,DF,DG,DH,DI,DJ,DK,DL,DM,DN,DO,DP,DQ,DR,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9;
+United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
+    AA,AB,AC,AD,AE,AF,AG,AI,AJ,AK,K,N,W;
+";
+        let files = temp_dir("engine-colours-files");
+        let (cty_file, log_file) = (files.join("cty.dat"), files.join("log.adi"));
+        fs::write(&cty_file, cty).unwrap();
+        let us = "<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <band:3>20m <eor>\n";
+        fs::write(&log_file, us).unwrap();
+        let s = Settings {
+            cty_file: Some(cty_file),
+            log_file: Some(log_file.clone()),
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-colours", s);
+        let heard = |state: &mut State, texts: &[&str]| {
+            let _ = ev_rx.try_iter().count();
+            let period = state.timing.period_at(now_ms() as i64);
+            let decodes = texts.iter().map(|t| decode(t, 1500.0, -5.0)).collect();
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes,
+            });
+            ev_rx
+                .try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Decode(d) => Some((d.marks.colours.background, d.marks.note)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let texts = ["CQ K1ABC FN42", "CQ DL1ABC JO62", "UR3PKI K1ABC -10"];
+        let green = Some([0x66, 0xff, 0x66]);
+        assert_eq!(
+            heard(&mut state, &texts),
+            [
+                (green, None),
+                (Some([0xff, 0x00, 0x63]), Some("EU".into())),
+                (Some([0xff, 0x66, 0x66]), None),
+            ],
+            "worked before, a new continent, to me"
+        );
+        // The colours as the settings change them.
+        let mut s = state.settings.clone();
+        s.highlighting.items.retain(|i| i.kind != Kind::Cq);
+        s.highlighting.items[1].enabled = false;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert_eq!(state.settings.highlighting.items.len(), 15, "tidied");
+        let cq = state.settings.highlighting.items.last().unwrap();
+        assert_eq!(cq.kind, Kind::Cq, "a kind lost comes back at the end");
+        assert_eq!(
+            heard(&mut state, &texts[..2]),
+            [(green, None), (Some([0xff, 0x99, 0xc2]), Some("EU".into()))],
+            "a new continent on the band once the new continent is off"
+        );
+        // Germany in the log, and the log read again.
+        let de = "<call:6>DL1ABC <gridsquare:4>JO62 <mode:3>FT8 <band:3>20m <eor>\n";
+        fs::write(&log_file, format!("{us}{de}")).unwrap();
+        state.command(EngineCommand::RescanLog);
+        let notices: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Notice(n) => Some(n.text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            ["Scanned ADIF log, 2 worked-before records created."]
+        );
+        assert_eq!(heard(&mut state, &texts[1..2]), [(green, None)]);
+        // This station's own transmission.
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+        state.command(EngineCommand::EnableTx);
+        state.slot(period);
+        let _ = ev_rx.try_iter().count();
+        state.tick(state.timing.start_ms(period) as f64 + 100.0);
+        let colours: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Transmit(t) => Some(t.colours),
+                _ => None,
+            })
+            .collect();
+        let yellow = Colours {
+            foreground: None,
+            background: Some([0xff, 0xff, 0x00]),
+        };
+        assert_eq!(colours, [yellow]);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&files);
+    }
+
     /// WSJT-X's "Wide Graph" controls: kept in the settings within WSJT-X's limits, and the lines
     /// made as they say.
     #[test]
@@ -2743,7 +2867,11 @@ mod tests {
         assert!(log.starts_with(&adif::header()), "{log}");
         assert!(log.contains("<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <rst_sent:3>-12 <rst_rcvd:3>+05 <qso_date:8>20261204 <time_on:6>101500"), "{log}");
         assert!(log.ends_with(" <eor>\n"));
-        assert!(state.worked.call("K1ABC", "20m", "FT8"));
+        assert!(
+            state
+                .worked
+                .call("K1ABC", fts_core::adif::On::band_mode("20m", "FT8"))
+        );
         // UDP: heartbeat and status first, then QSO Logged and Logged ADIF.
         let mut kinds = Vec::new();
         let mut buf = [0u8; 4096];

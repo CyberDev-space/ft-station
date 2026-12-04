@@ -7,11 +7,13 @@
 //! an optional header up to `<EOH>`, then records up to `<EOR>`, and FT4, which ADIF files as a
 //! submode of MFSK, under its own name. Nothing here touches a file: the engine reads and appends.
 
-use std::collections::HashSet;
+use std::borrow::Borrow;
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::hash::Hash;
 
 use crate::Mode;
-use crate::cty::Cty;
+use crate::cty::{Continent, Cty};
 use crate::grid::Grid;
 
 /// One record of an ADIF file: its fields in the order they came, names in lower case.
@@ -260,25 +262,89 @@ pub fn header() -> String {
     "ft-station ADIF log\n<adif_ver:5>3.1.4 <programid:10>ft-station <eoh>\n".to_string()
 }
 
-/// What was worked before, by band and mode: callsigns, DXCC entities and squares.
+/// Where something counts as worked, as WSJT-X's `WorkedBefore` looks it up: on a band or on
+/// any, in a mode or in any.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct On<'a> {
+    /// `20m`; `None` for any band.
+    pub band: Option<&'a str>,
+    /// `FT8`; `None` for any mode.
+    pub mode: Option<&'a str>,
+}
+
+impl<'a> On<'a> {
+    /// On `band` in `mode`.
+    pub fn band_mode(band: &'a str, mode: &'a str) -> Self {
+        On {
+            band: Some(band),
+            mode: Some(mode),
+        }
+    }
+}
+
+/// What was worked before, as WSJT-X's `logbook/WorkedBefore.cpp` keeps it: callsigns, DXCC
+/// entities, squares and their fields, continents and zones, each with the bands and modes it
+/// was worked on.
 #[derive(Clone, Debug, Default)]
 pub struct Worked {
-    calls: HashSet<(String, String, String)>,
-    entities: HashSet<(String, String, String)>,
-    squares: HashSet<(String, String, String)>,
+    calls: Seen<String>,
+    /// By primary prefix.
+    entities: Seen<String>,
+    /// By primary prefix, with DARC's own WAE entities apart: Sicily, not Italy.
+    listed: Seen<String>,
+    squares: Seen<String>,
+    fields: Seen<String>,
+    continents: Seen<Continent>,
+    cq_zones: Seen<u8>,
+    itu_zones: Seen<u8>,
+    qsos: usize,
+}
+
+/// Things worked, each with the bands (lower case) and modes (upper case) it was worked on.
+#[derive(Clone, Debug)]
+struct Seen<K>(HashMap<K, Vec<(String, String)>>);
+
+impl<K> Default for Seen<K> {
+    fn default() -> Self {
+        Seen(HashMap::new())
+    }
+}
+
+impl<K: Hash + Eq> Seen<K> {
+    fn add(&mut self, what: K, band: &str, mode: &str) {
+        let on = (band.to_ascii_lowercase(), mode.to_ascii_uppercase());
+        let list = self.0.entry(what).or_default();
+        if !list.contains(&on) {
+            list.push(on);
+        }
+    }
+
+    fn has<Q: Hash + Eq + ?Sized>(&self, what: &Q, on: On) -> bool
+    where
+        K: Borrow<Q>,
+    {
+        self.0.get(what).is_some_and(|list| {
+            list.iter().any(|(band, mode)| {
+                on.band.is_none_or(|b| band.eq_ignore_ascii_case(b))
+                    && on.mode.is_none_or(|m| mode.eq_ignore_ascii_case(m))
+            })
+        })
+    }
 }
 
 impl Worked {
-    /// Everything in the log `text`, the entities by `cty`. A record without a callsign, a band or
-    /// a mode is passed over, as WSJT-X passes over one without a callsign.
+    /// Everything in the log `text`, the entities by `cty`. A record without a callsign is passed
+    /// over, as WSJT-X passes it over; one without a band or a mode counts on no band or in no
+    /// mode, as in WSJT-X.
     pub fn from_log(text: &str, cty: &Cty) -> Self {
         let mut worked = Worked::default();
         for r in parse(text) {
-            if let (Some(call), Some(band), Some(mode)) = (r.get("call"), r.band(), r.mode()) {
+            if let Some(call) = r.get("call") {
                 let grid = r
                     .get("gridsquare")
                     .and_then(|g| Grid::parse(g.get(..4).unwrap_or(g)));
-                worked.add(call, grid, &band, &mode, cty);
+                let band = r.band().unwrap_or_default();
+                worked.add(call, grid, &band, &r.mode().unwrap_or_default(), cty);
             }
         }
         worked
@@ -287,15 +353,25 @@ impl Worked {
     /// Add a QSO with `call` on `band` (`20m`) in `mode` (`FT8`).
     pub fn add(&mut self, call: &str, grid: Option<Grid>, band: &str, mode: &str, cty: &Cty) {
         let call = call.trim().to_ascii_uppercase();
-        let key = |what: String| (what, band.to_ascii_lowercase(), mode.to_ascii_uppercase());
+        if call.is_empty() {
+            return;
+        }
         if let Some(place) = cty.lookup(&call) {
-            self.entities
-                .insert(key(place.entity.primary_prefix.clone()));
+            let entity = &place.entity.primary_prefix;
+            self.entities.add(entity.clone(), band, mode);
+            self.listed
+                .add(place.listed.primary_prefix.clone(), band, mode);
+            self.continents.add(place.continent, band, mode);
+            self.cq_zones.add(place.cq_zone, band, mode);
+            self.itu_zones.add(place.itu_zone, band, mode);
         }
         if let Some(grid) = grid {
-            self.squares.insert(key(grid.square().to_string()));
+            let square = grid.square();
+            self.squares.add(square.to_string(), band, mode);
+            self.fields.add(square[..2].to_string(), band, mode);
         }
-        self.calls.insert(key(call));
+        self.calls.add(call, band, mode);
+        self.qsos += 1;
     }
 
     /// Add a QSO just logged.
@@ -305,29 +381,46 @@ impl Worked {
         }
     }
 
-    pub fn call(&self, call: &str, band: &str, mode: &str) -> bool {
-        self.calls.contains(&(
-            call.trim().to_ascii_uppercase(),
-            band.to_ascii_lowercase(),
-            mode.to_ascii_uppercase(),
-        ))
+    /// The QSOs counted: WSJT-X's "worked-before records".
+    pub fn qsos(&self) -> usize {
+        self.qsos
+    }
+
+    pub fn call(&self, call: &str, on: On) -> bool {
+        self.calls
+            .has(call.trim().to_ascii_uppercase().as_str(), on)
     }
 
     /// Whether the DXCC entity of primary prefix `entity` was worked.
-    pub fn entity(&self, entity: &str, band: &str, mode: &str) -> bool {
-        self.entities.contains(&(
-            entity.to_string(),
-            band.to_ascii_lowercase(),
-            mode.to_ascii_uppercase(),
-        ))
+    pub fn entity(&self, entity: &str, on: On) -> bool {
+        self.entities.has(entity, on)
     }
 
-    pub fn square(&self, grid: Grid, band: &str, mode: &str) -> bool {
-        self.squares.contains(&(
-            grid.square().to_string(),
-            band.to_ascii_lowercase(),
-            mode.to_ascii_uppercase(),
-        ))
+    /// Whether the entity of primary prefix `entity` was worked, DARC's own WAE entities apart: a
+    /// QSO with Sicily counts for Sicily here, not for Italy.
+    pub fn listed(&self, entity: &str, on: On) -> bool {
+        self.listed.has(entity, on)
+    }
+
+    pub fn square(&self, grid: Grid, on: On) -> bool {
+        self.squares.has(grid.square(), on)
+    }
+
+    /// Whether a square in the field of `grid` (its two letters) was worked.
+    pub fn field(&self, grid: Grid, on: On) -> bool {
+        self.fields.has(&grid.square()[..2], on)
+    }
+
+    pub fn continent(&self, continent: Continent, on: On) -> bool {
+        self.continents.has(&continent, on)
+    }
+
+    pub fn cq_zone(&self, zone: u8, on: On) -> bool {
+        self.cq_zones.has(&zone, on)
+    }
+
+    pub fn itu_zone(&self, zone: u8, on: On) -> bool {
+        self.itu_zones.has(&zone, on)
     }
 }
 
@@ -379,16 +472,81 @@ Exported by some logger
     fn what_was_worked_is_known_by_band_and_mode() {
         let cty = Cty::parse(EXCERPT).unwrap();
         let worked = Worked::from_log(LOG, &cty);
-        assert!(worked.call("K1ABC", "20m", "FT8"));
-        assert!(worked.call("k1abc", "20M", "ft8"));
-        assert!(!worked.call("K1ABC", "40m", "FT8"));
-        assert!(!worked.call("K1ABC", "20m", "FT4"));
-        assert!(worked.entity("K", "20m", "FT8"));
-        assert!(worked.entity("JA", "20m", "FT4"));
-        assert!(!worked.entity("JA", "20m", "FT8"));
-        assert!(worked.square(Grid::parse("FN42").unwrap(), "20m", "FT8"));
-        assert!(worked.square(Grid::parse("FN42xx").unwrap(), "20m", "FT8"));
-        assert!(!worked.square(Grid::parse("FN43").unwrap(), "20m", "FT8"));
+        let on = On::band_mode;
+        assert_eq!(worked.qsos(), 2);
+        assert!(worked.call("K1ABC", on("20m", "FT8")));
+        assert!(worked.call("k1abc", on("20M", "ft8")));
+        assert!(!worked.call("K1ABC", on("40m", "FT8")));
+        assert!(!worked.call("K1ABC", on("20m", "FT4")));
+        assert!(worked.entity("K", on("20m", "FT8")));
+        assert!(worked.entity("JA", on("20m", "FT4")));
+        assert!(!worked.entity("JA", on("20m", "FT8")));
+        let fn42 = Grid::parse("FN42").unwrap();
+        assert!(worked.square(fn42, on("20m", "FT8")));
+        assert!(worked.square(Grid::parse("FN42xx").unwrap(), on("20m", "FT8")));
+        assert!(!worked.square(Grid::parse("FN43").unwrap(), on("20m", "FT8")));
+        // On any band, in any mode: WSJT-X's "New DXCC" without "on Band", and without
+        // "Highlight by Mode".
+        let anywhere = On::default();
+        assert!(worked.call(
+            "K1ABC",
+            On {
+                band: Some("20m"),
+                mode: None
+            }
+        ));
+        assert!(worked.call(
+            "K1ABC",
+            On {
+                band: None,
+                mode: Some("FT8")
+            }
+        ));
+        assert!(!worked.call(
+            "K1ABC",
+            On {
+                band: None,
+                mode: Some("FT4")
+            }
+        ));
+        assert!(worked.entity("JA", anywhere) && !worked.entity("DL", anywhere));
+        // The field of a square, the continent and the zones of the station's place.
+        assert!(worked.field(Grid::parse("FN31").unwrap(), anywhere));
+        assert!(!worked.field(Grid::parse("FM31").unwrap(), anywhere));
+        assert!(worked.continent(Continent::Asia, on("20m", "FT4")));
+        assert!(!worked.continent(Continent::Asia, on("20m", "FT8")));
+        assert!(!worked.continent(Continent::Europe, anywhere));
+        assert!(worked.cq_zone(5, anywhere) && worked.itu_zone(8, anywhere));
+        assert!(worked.cq_zone(25, anywhere) && !worked.cq_zone(14, anywhere));
+        assert!(worked.itu_zone(45, anywhere) && !worked.itu_zone(28, anywhere));
+    }
+
+    #[test]
+    fn a_wae_entity_is_kept_both_ways() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let log = "<call:6>IT9ABC <band:3>20m <mode:3>FT8 <eor> <call:5>K1ABC <eor>";
+        let worked = Worked::from_log(log, &cty);
+        let anywhere = On::default();
+        // Sicily is Italy for DXCC, and Sicily apart from Italy for WAE.
+        assert!(worked.entity("I", anywhere) && !worked.entity("IT9", anywhere));
+        assert!(worked.listed("IT9", anywhere) && !worked.listed("I", anywhere));
+        // A record with no band and no mode counts on no band and in no mode, as WSJT-X's does.
+        assert_eq!(worked.qsos(), 2);
+        assert!(worked.call("K1ABC", anywhere));
+        assert!(!worked.call(
+            "K1ABC",
+            On {
+                band: Some("20m"),
+                mode: None
+            }
+        ));
+        assert!(!worked.call(
+            "K1ABC",
+            On {
+                band: None,
+                mode: Some("FT8")
+            }
+        ));
     }
 
     fn qso() -> Qso {
@@ -430,10 +588,10 @@ Exported by some logger
         let cty = Cty::parse(EXCERPT).unwrap();
         let text = header() + &qso().to_adif() + "\n";
         let worked = Worked::from_log(&text, &cty);
-        assert!(worked.call("K1ABC", "20m", "FT8"));
+        assert!(worked.call("K1ABC", On::band_mode("20m", "FT8")));
         let mut more = Worked::default();
         more.add_qso(&qso(), &cty);
-        assert!(more.entity("K", "20m", "FT8"));
+        assert!(more.entity("K", On::band_mode("20m", "FT8")));
     }
 
     #[test]

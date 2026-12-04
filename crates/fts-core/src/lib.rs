@@ -6,6 +6,7 @@ pub mod adif;
 pub mod cty;
 pub mod filter;
 pub mod grid;
+pub mod highlight;
 pub mod ignore;
 pub mod marks;
 pub mod message;

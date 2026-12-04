@@ -197,6 +197,7 @@
       <button type="button" role="tab" aria-selected="false" data-page="set-radio" data-i18n="radio">Radio</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-audio" data-i18n="audio">Audio</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-reporting" data-i18n="reporting">Reporting</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-colors" data-i18n="colors">Colors</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-advanced" data-i18n="advanced">Advanced</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-filter" data-i18n="filter_tab">UaHam Filter</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-site" data-i18n="site_tab">UaHam Site</button>
@@ -286,6 +287,34 @@
           <label><span data-i18n="server_name">Server name or IP address:</span> <input data-path="n1mm.server" name="n1mm.server" size="15" spellcheck="false"></label>
           <label><span data-i18n="server_port">Server port number:</span> <input type="number" data-path="n1mm.port" name="n1mm.port" data-kind="number" min="1" max="65535"></label>
         </div>
+      </div>
+      <!-- WSJT-X's "Colors": its list of decode highlighting, highest in priority first, the
+           buttons under it and the boxes under them. A line's box turns it on and off, its menu sets
+           and unsets its colours, dragging it moves it. Its LoTW group is left out. -->
+      <div class="settings-page" id="set-colors" role="tabpanel" hidden>
+        <div class="group" role="group" aria-labelledby="g-decode_highlighting">
+          <span class="legend" id="g-decode_highlighting" data-i18n="decode_highlighting">Decode Highlighting</span>
+          <ul id="highlighting" class="highlighting" data-i18n-title="highlighting_tip"></ul>
+          <div class="buttons">
+            <button type="button" id="reset-1" data-i18n="reset_1" data-i18n-title="reset_tip">Reset Highlighting to Default 1</button>
+            <button type="button" id="reset-2" data-i18n="reset_2" data-i18n-title="reset_tip">Reset Highlighting to Default 2</button>
+            <button type="button" id="rescan-log" data-i18n="rescan_log" data-i18n-title="rescan_log_tip">Rescan ADIF Log</button>
+          </div>
+          <label class="wide" data-i18n-title="by_mode_tip"><input type="checkbox" data-path="highlighting.by_mode" name="highlighting.by_mode"> <span data-i18n="by_mode">Highlight by Mode</span></label>
+          <label class="wide" data-i18n-title="only_fields_tip"><input type="checkbox" data-path="highlighting.only_fields" name="highlighting.only_fields"> <span data-i18n="only_fields">Only grid Fields sought</span></label>
+          <label class="wide"><input type="checkbox" data-path="highlighting.wae" name="highlighting.wae"> <span data-i18n="wae">Include extra WAE entities</span></label>
+          <label class="wide"><input type="checkbox" data-path="highlighting.also_73" name="highlighting.also_73"> <span data-i18n="also_73">Highlight also messages with 73 or RR73</span></label>
+        </div>
+        <!-- The menu of a line of the list, as WSJT-X's; inside the dialog, which leaves nothing
+             outside it to click. -->
+        <div id="item-menu" class="menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-act="foreground" data-i18n="foreground_color">Foreground color ...</button>
+          <button type="button" role="menuitem" data-act="unset-foreground" data-i18n="unset_foreground">Unset foreground color</button>
+          <button type="button" role="menuitem" data-act="background" data-i18n="background_color">Background color ...</button>
+          <button type="button" role="menuitem" data-act="unset-background" data-i18n="unset_background">Unset background color</button>
+          <button type="button" role="menuitem" data-act="reset" data-i18n="reset_item">Reset this item to defaults</button>
+        </div>
+        <input type="color" id="item-colour" class="picker" tabindex="-1" aria-hidden="true">
       </div>
       <div class="settings-page" id="set-advanced" role="tabpanel" hidden>
         <div class="group" role="group" aria-labelledby="g-decoding">

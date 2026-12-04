@@ -77,6 +77,9 @@ pub struct Place<'a> {
     /// The DXCC entity. For a station in one of DARC's own WAE entities it is the DXCC entity
     /// that one lies in, as in WSJT-X with "Include extra WAE entities" off: Sicily is Italy.
     pub entity: &'a Entity,
+    /// The entity the file lists the callsign under: for a station in one of DARC's own WAE
+    /// entities that one, as in WSJT-X with "Include extra WAE entities" on: Sicily.
+    pub listed: &'a Entity,
     /// The zones, continent and position of the callsign itself, which `cty.dat` can set apart
     /// from the entity's: a US station in the 0 call area is in CQ zone 4, not 5.
     pub cq_zone: u8,
@@ -320,6 +323,7 @@ impl Cty {
         let (latitude, longitude) = p.position.unwrap_or((e.latitude, e.longitude));
         Place {
             entity: &self.entities[self.dxcc[listed]],
+            listed: e,
             cq_zone: p.cq_zone.unwrap_or(e.cq_zone),
             itu_zone: p.itu_zone.unwrap_or(e.itu_zone),
             continent: p.continent.unwrap_or(e.continent),
@@ -485,8 +489,10 @@ Ukraine:                  16:  29:  EU:   50.00:   -30.00:    -2.0:  UR:
         let sicily = cty.lookup("IT9ABC").unwrap();
         assert_eq!(sicily.entity.primary_prefix, "I");
         assert_eq!(sicily.entity.name, "Italy");
-        // The callsign's own place is still Sicily's.
+        // The callsign's own place is still Sicily's, and so is the entity it is listed under.
         assert_eq!(sicily.latitude, 37.5);
+        assert_eq!(sicily.listed.primary_prefix, "IT9");
+        assert_eq!(cty.lookup("I1ABC").unwrap().listed.primary_prefix, "I");
         assert!(cty.entities().all(|e| !e.wae_only));
         assert_eq!(cty.entities().count(), 11);
         assert_eq!(cty.lookup("II9HQ").unwrap().entity.primary_prefix, "I");

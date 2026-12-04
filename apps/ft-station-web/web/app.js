@@ -86,6 +86,25 @@ const STRINGS = {
     split_rig: 'Rig', split_rig_tip: 'Use VFO A+B for split operation (works with many rigs, but requires the use of both VFOs).',
     split_fake_it: 'Fake It',
     split_fake_it_tip: 'Use only VFO A for split operation (the program temporarily changes the QRG of your rig during transmission).',
+    colors: 'Colors', decode_highlighting: 'Decode Highlighting',
+    kind_cq: 'CQ in message', kind_my_call: 'My Call in message', kind_tx: 'Transmitted message',
+    kind_dxcc: 'New DXCC', kind_dxcc_band: 'New DXCC on Band',
+    kind_grid: 'New Grid', kind_grid_band: 'New Grid on Band',
+    kind_call: 'New Call', kind_call_band: 'New Call on Band',
+    kind_continent: 'New Continent', kind_continent_band: 'New Continent on Band',
+    kind_cq_zone: 'New CQ Zone', kind_cq_zone_band: 'New CQ Zone on Band',
+    kind_itu_zone: 'New ITU Zone', kind_itu_zone_band: 'New ITU Zone on Band',
+    fg_unset: 'f/g unset', bg_unset: 'b/g unset',
+    highlighting_tip: 'Enable or disable using the check boxes and right-click an item to change or unset the foreground color, background color, or reset the item to default values. Drag and drop the items to change their priority, higher in the list is higher in priority.\n\nNote that each foreground or background color may be either set or unset, unset means that it is not allocated for that item\'s type and lower priority items may apply.',
+    foreground_color: 'Foreground color ...', unset_foreground: 'Unset foreground color',
+    background_color: 'Background color ...', unset_background: 'Unset background color',
+    reset_item: 'Reset this item to defaults',
+    reset_1: 'Reset Highlighting to Default 1', reset_2: 'Reset Highlighting to Default 2',
+    reset_tip: 'Push to reset all highlight items above to default values and priorities.',
+    rescan_log: 'Rescan ADIF Log', rescan_log_tip: 'Click to scan the ADIF log again for worked before information',
+    by_mode: 'Highlight by Mode', by_mode_tip: 'Check to indicate new DXCC entities, grid squares, and callsigns per mode.',
+    only_fields: 'Only grid Fields sought', only_fields_tip: 'Check for grid highlighting to only apply to unworked grid fields',
+    wae: 'Include extra WAE entities', also_73: 'Highlight also messages with 73 or RR73',
     advanced: 'Advanced', decoding: 'Decoding', depth: 'Fast phase:', preset: 'Background:',
     fast: 'Fast', normal: 'Normal', deep: 'Deep',
     economy: 'Economy', recommended: 'Recommended', maximum: 'Maximum',
@@ -204,6 +223,25 @@ const STRINGS = {
     split_rig_tip: 'Використовувати для рознесення VFO A+B (працює з багатьма трансиверами, але задіює обидва VFO).',
     split_fake_it: 'Імітувати',
     split_fake_it_tip: 'Використовувати для рознесення лише VFO A (програма тимчасово змінює частоту трансивера під час передачі).',
+    colors: 'Кольори', decode_highlighting: 'Виділення декодів',
+    kind_cq: 'CQ у повідомленні', kind_my_call: 'Мій позивний у повідомленні', kind_tx: 'Передане повідомлення',
+    kind_dxcc: 'Нова країна', kind_dxcc_band: 'Нова країна на діапазоні',
+    kind_grid: 'Новий локатор', kind_grid_band: 'Новий локатор на діапазоні',
+    kind_call: 'Новий позивний', kind_call_band: 'Новий позивний на діапазоні',
+    kind_continent: 'Новий континент', kind_continent_band: 'Новий континент на діапазоні',
+    kind_cq_zone: 'Нова зона CQ', kind_cq_zone_band: 'Нова зона CQ на діапазоні',
+    kind_itu_zone: 'Нова зона ITU', kind_itu_zone_band: 'Нова зона ITU на діапазоні',
+    fg_unset: 'колір тексту не задано', bg_unset: 'колір тла не задано',
+    highlighting_tip: 'Вмикайте й вимикайте прапорцями; правий клік на рядку змінює або скидає колір тексту чи тла та повертає типові значення. Перетягуванням змінюється пріоритет.',
+    foreground_color: 'Колір тексту ...', unset_foreground: 'Скасувати колір тексту',
+    background_color: 'Колір тла ...', unset_background: 'Скасувати колір тла',
+    reset_item: 'Повернути типові значення',
+    reset_1: 'Типове виділення 1', reset_2: 'Типове виділення 2',
+    reset_tip: 'Натисніть, щоб повернути всім видам виділення типові кольори та пріоритети.',
+    rescan_log: 'Перечитати журнал ADIF', rescan_log_tip: 'Натисніть, щоб ще раз переглянути журнал ADIF і оновити відомості про попередні зв\'язки.',
+    by_mode: 'Виділяти за режимом', by_mode_tip: 'Позначте, щоб нові країни, локатори та позивні визначалися окремо для кожного режиму.',
+    only_fields: 'Лише потрібні поля локатора', only_fields_tip: 'Позначте, щоб виділення локаторів діяло лише для неопрацьованих полів',
+    wae: 'Враховувати додаткові суб\'єкти WAE', also_73: 'Виділяти також повідомлення з 73 або RR73',
     advanced: 'Додатково', decoding: 'Декодування', depth: 'Швидка фаза:', preset: 'Фонова фаза:',
     fast: 'Швидкий', normal: 'Звичайний', deep: 'Глибокий',
     economy: 'Економний', recommended: 'Рекомендований', maximum: 'Максимальний',
@@ -270,6 +308,7 @@ function translate() {
   for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
   for (const row of txRows) row.radio.setAttribute('aria-label', t('next_tx', row.radio.value));
   $('lang').value = lang;
+  if (items) renderHighlighting();
   if (view) renderAll();
 }
 
@@ -421,8 +460,7 @@ function decodeLine(d) {
   el.className = 'line';
   el.dataset.period = d.period;
   el.dataset.text = d.text;
-  if (d.cq) el.classList.add('cq');
-  if (d.to_me) el.classList.add('me');
+  el.colours = d.marks.colours;
   if (d.wave === 'background') el.classList.add('background');
   if (d.marks.worked) el.classList.add('worked');
   if (d.marks.cq_elsewhere) el.classList.add('dim');
@@ -430,10 +468,9 @@ function decodeLine(d) {
   const msg = cell(d.text, 'msg');
   if (d.apriori != null) msg.append(cell(`  a${d.apriori}${d.low_confidence ? ' ?' : ''}`, 'ap'));
   const info = cell('', 'info');
-  if (d.marks.entity) {
-    const e = cell(d.marks.entity, d.marks.new_entity ? 'badge entity' : '');
-    info.append(e);
-  }
+  // WSJT-X's continent or zone in place of the country when one of them coloured the line.
+  const entity = d.marks.note || d.marks.entity;
+  if (entity) info.append(cell(entity, d.marks.new_entity ? 'badge entity' : ''));
   if (d.marks.new_square) info.append(cell('■', 'badge square'));
   if (d.marks.km != null) info.append(` ${Math.round(d.marks.km)} km`);
   el.append(
@@ -478,13 +515,15 @@ function closeMenu() {
 
 function txLine(tx) {
   const el = document.createElement('div');
-  el.className = 'line own';
+  el.className = 'line';
   el.dataset.period = tx.period;
+  el.colours = tx.colours;
   el.append(
     cell(tx.time), cell('Tx'), cell(''), cell(String(tx.freq)),
     cell(MODE_MARK[view.settings.mode] || ''), cell(tx.text, 'msg'),
     cell(tx.simulated ? t('simulated') : '', 'info'),
   );
+  colour(el);
   return el;
 }
 
@@ -511,15 +550,38 @@ function renderWindows() {
   rx.scrollTop = rx.scrollHeight;
 }
 
-// The colours a program on UDP asked for a callsign.
+const TEXT = [0xd8, 0xe0, 0xea]; // --text
+const rgb = (c) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+const mix = (a, b, f) => a.map((x, i) => Math.round(x + (b[i] - x) * f));
+
+// The colour of the text of a line WSJT-X's "Colors" tab colours: its own, else one that reads on
+// the line's background, as WSJT-X's black reads on its pale colours; on no background the
+// page's own. As the window's `ink`.
+function ink(fg, bg) {
+  if (fg) return fg;
+  if (bg && (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) / 255 > 0.5) return [0, 0, 0];
+  return null;
+}
+
+// A line in the colours the engine gave it from WSJT-X's "Colors" tab, or in those a program on
+// UDP asked for a callsign in it.
 function colour(el) {
+  let { foreground, background } = el.colours || {};
   const text = el.dataset.text;
-  if (!text) return;
-  const words = text.replace(/[<>]/g, '').toUpperCase().split(/\s+/);
-  const h = view.highlights.find((x) => words.includes(x.call.toUpperCase()));
-  const rgb = (c) => (c ? `rgb(${c[0]}, ${c[1]}, ${c[2]})` : '');
-  el.style.backgroundColor = h ? rgb(h.background) : '';
-  el.style.color = h ? rgb(h.foreground) : '';
+  if (text) {
+    const words = text.replace(/[<>]/g, '').toUpperCase().split(/\s+/);
+    const h = view.highlights.find((x) => words.includes(x.call.toUpperCase()));
+    if (h) {
+      background = h.background || background;
+      foreground = h.foreground || foreground;
+    }
+  }
+  const fg = ink(foreground, background);
+  el.classList.toggle('lit', !!background);
+  el.style.backgroundColor = background ? rgb(background) : '';
+  el.style.color = fg ? rgb(fg) : '';
+  el.style.setProperty('--ink', background ? rgb(fg || TEXT) : '');
+  el.style.setProperty('--faint', background ? rgb(mix(fg || TEXT, background, 0.45)) : '');
 }
 
 function recolour() {
@@ -1092,6 +1154,154 @@ function renderSpecialOp() {
   $('special-hound').disabled = !on;
 }
 
+// ---------------------------------------------------------------- WSJT-X's "Colors"
+
+let defaults = null; // WSJT-X's "Default 1" and "Default 2", from the server
+let items = null;    // the list as the settings dialog has it, until "OK"
+let menuItem = null; // the line whose menu is open
+let picking = null;  // which of its colours is being chosen: 'foreground' or 'background'
+let dragFrom = null; // the line being dragged
+
+async function loadDefaults() {
+  try {
+    defaults = await (await fetch('/highlighting.json')).json();
+  } catch (e) {
+    setTimeout(loadDefaults, 2000);
+  }
+}
+
+const hex = (c) => '#' + c.map((x) => x.toString(16).padStart(2, '0')).join('');
+const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
+
+// An item as WSJT-X's list writes it: its name, and which of its colours are unset.
+function itemText(item) {
+  const unset = [];
+  if (!item.foreground) unset.push(t('fg_unset'));
+  if (!item.background) unset.push(t('bg_unset'));
+  const name = t('kind_' + item.kind);
+  return unset.length ? `${name} [${unset.join(' ')}]` : name;
+}
+
+// Move the item at `from` to stand before the one at `to` (`to` the length: last).
+function moveItem(from, to) {
+  const [item] = items.splice(from, 1);
+  items.splice(to > from ? to - 1 : to, 0, item);
+}
+
+function renderHighlighting() {
+  $('highlighting').replaceChildren(...items.map((item, i) => {
+    const li = document.createElement('li');
+    li.draggable = true;
+    li.dataset.index = i;
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = item.enabled;
+    box.addEventListener('change', () => { item.enabled = box.checked; });
+    const name = cell(itemText(item), 'name');
+    if (item.background) name.style.backgroundColor = rgb(item.background);
+    const fg = ink(item.foreground, item.background);
+    if (fg) name.style.color = rgb(fg);
+    const label = document.createElement('label');
+    label.append(box, name);
+    li.append(label);
+    return li;
+  }));
+}
+
+function openItemMenu(x, y, i) {
+  const menu = $('item-menu');
+  menuItem = i;
+  menu.hidden = false;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.min(x, window.innerWidth - w - 4) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - h - 4) + 'px';
+  menu.querySelector('button').focus();
+}
+
+function closeItemMenu() {
+  $('item-menu').hidden = true;
+}
+
+// Where a line dragged over `li` would go: before it in its upper half, after it in its lower.
+function dropAt(li, e) {
+  const r = li.getBoundingClientRect();
+  const i = Number(li.dataset.index);
+  return e.clientY < r.top + r.height / 2 ? i : i + 1;
+}
+
+function wireHighlighting() {
+  const list = $('highlighting');
+  list.addEventListener('contextmenu', (e) => {
+    const li = e.target.closest('li');
+    if (!li) return;
+    e.preventDefault();
+    openItemMenu(e.clientX, e.clientY, Number(li.dataset.index));
+  });
+  const unmark = () => { for (const li of list.children) li.classList.remove('above', 'below'); };
+  list.addEventListener('dragstart', (e) => {
+    const li = e.target.closest('li');
+    dragFrom = Number(li.dataset.index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', li.textContent);
+  });
+  list.addEventListener('dragover', (e) => {
+    const li = e.target.closest('li');
+    if (dragFrom == null || !li) return;
+    e.preventDefault();
+    const above = dropAt(li, e) === Number(li.dataset.index);
+    unmark();
+    li.classList.add(above ? 'above' : 'below');
+  });
+  list.addEventListener('drop', (e) => {
+    const li = e.target.closest('li');
+    if (dragFrom == null || !li) return;
+    e.preventDefault();
+    moveItem(dragFrom, dropAt(li, e));
+    dragFrom = null;
+    renderHighlighting();
+  });
+  list.addEventListener('dragend', () => { dragFrom = null; unmark(); });
+  $('item-menu').addEventListener('click', (e) => {
+    const act = e.target.closest('button')?.dataset.act;
+    const item = items[menuItem];
+    if (!act || !item) return;
+    closeItemMenu();
+    if (act === 'foreground' || act === 'background') {
+      // The system's colour chooser, as WSJT-X's QColorDialog, where the menu was.
+      picking = act;
+      const picker = $('item-colour');
+      picker.value = hex(item[act] || (act === 'foreground' ? [0, 0, 0] : [255, 255, 255]));
+      picker.style.left = $('item-menu').style.left;
+      picker.style.top = $('item-menu').style.top;
+      try { picker.showPicker(); } catch (err) { picker.click(); }
+      return;
+    }
+    if (act === 'unset-foreground') item.foreground = null;
+    if (act === 'unset-background') item.background = null;
+    if (act === 'reset' && defaults) Object.assign(item, defaults[0].find((d) => d.kind === item.kind));
+    renderHighlighting();
+  });
+  $('item-colour').addEventListener('input', (e) => {
+    const item = items[menuItem];
+    if (!item || !picking) return;
+    item[picking] = fromHex(e.target.value);
+    renderHighlighting();
+  });
+  // Esc closes the menu, not the dialog under it.
+  $('settings-dialog').addEventListener('cancel', (e) => {
+    if ($('item-menu').hidden) return;
+    e.preventDefault();
+    closeItemMenu();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!$('item-menu').contains(e.target)) closeItemMenu();
+  });
+  $('reset-1').addEventListener('click', () => { if (defaults) { items = structuredClone(defaults[0]); renderHighlighting(); } });
+  $('reset-2').addEventListener('click', () => { if (defaults) { items = structuredClone(defaults[1]); renderHighlighting(); } });
+  // As WSJT-X, at once: what was worked before is the log's, not a setting.
+  $('rescan-log').addEventListener('click', () => send('rescan_log'));
+}
+
 function openSettings() {
   send('list_devices');
   const s = view.settings;
@@ -1105,6 +1315,9 @@ function openSettings() {
   renderSpecialOp();
   renderSplit();
   fillDevices();
+  items = structuredClone(s.highlighting.items);
+  renderHighlighting();
+  closeItemMenu();
   $('settings-lang').value = lang;
   $('qrz-password').value = '';
   $('config-dir').textContent = t('config_dir', view.config_dir);
@@ -1128,6 +1341,7 @@ function saveSettings() {
     else v = el.value.trim();
     setPath(s, el.dataset.path, v);
   }
+  s.highlighting.items = items;
   send({ settings: s });
   const password = $('qrz-password').value;
   if (password) send({ qrz_password: password });
@@ -1160,6 +1374,7 @@ function wire() {
   $('hound').addEventListener('click', () => send({ settings: { ...view.settings, hound: !view.settings.hound } }));
   $('rx-all').addEventListener('change', (e) => send({ settings: { ...view.settings, rx_all_freqs: e.target.checked } }));
   $('special-op').addEventListener('change', renderSpecialOp);
+  wireHighlighting();
   $('settings-form').querySelector('[data-path="rig.kind"]').addEventListener('change', renderSplit);
   // WSJT-X's menu "Save".
   $('save').addEventListener('change', (e) => {
@@ -1320,4 +1535,5 @@ function wire() {
 wire();
 translate();
 loadPalettes();
+loadDefaults();
 connect();

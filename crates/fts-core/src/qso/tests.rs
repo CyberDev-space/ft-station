@@ -11,6 +11,7 @@ use crate::adif::Worked;
 use crate::cty::Cty;
 use crate::cty::tests::EXCERPT;
 use crate::filter::{CountryFilter, FilterMode};
+use crate::highlight::Highlighting;
 use crate::ignore::IgnoreList;
 use crate::marks::Marker;
 use crate::message::tests::over_the_air;
@@ -108,6 +109,7 @@ impl Air {
                 if sent[i].is_some() {
                     continue;
                 }
+                let highlighting = Highlighting::default();
                 let marker = Marker {
                     cty: &self.cty,
                     worked: &s.worked,
@@ -117,6 +119,7 @@ impl Air {
                     my_grid: s.machine.settings().my_grid,
                     band: "20m",
                     mode: Mode::Ft8,
+                    highlighting: &highlighting,
                 };
                 let mut heard = Vec::new();
                 for (j, text) in sent.iter().enumerate() {

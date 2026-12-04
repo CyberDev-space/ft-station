@@ -34,6 +34,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::TxFrequency(_) => "tx_frequency",
         EngineCommand::TxLevel(_) => "tx_level",
         EngineCommand::Waterfall(_) => "waterfall",
+        EngineCommand::RescanLog => "rescan_log",
         EngineCommand::EnableTx => "enable_tx",
         EngineCommand::HaltTx => "halt_tx",
         EngineCommand::Tune(_) => "tune",
@@ -63,7 +64,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 33] = [
+const FROM_THE_WINDOW: [&str; 34] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -75,6 +76,7 @@ const FROM_THE_WINDOW: [&str; 33] = [
     "tx_frequency",
     "tx_level",
     "waterfall",
+    "rescan_log",
     "enable_tx",
     "halt_tx",
     "tune",
@@ -426,6 +428,10 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.get_by_label("Location:")
         .set_text_value_accesskit("/data/save");
     h.run();
+    h.get_by_label("Colors").click();
+    h.run();
+    h.get_by_label("Rescan ADIF Log").click();
+    h.run();
     h.get_by_label("QRZ").click();
     h.run();
     h.get_by_label("Password:")
@@ -463,6 +469,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
             realtime: true,
         },
         EngineCommand::ListDevices,
+        EngineCommand::RescanLog,
         EngineCommand::QrzPassword("secret".into()),
     ] {
         assert!(rest.contains(&c), "{c:?} not in {rest:?}");
@@ -652,6 +659,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
             freq: 1500,
             on: true,
             simulated: true,
+            colours: Colours::default(),
         }),
     ] {
         h.state_mut().apply(&e);
@@ -699,6 +707,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
         freq: 1500,
         on: false,
         simulated: true,
+        colours: Colours::default(),
     }));
     h.run();
     h.get_by_label("Receiving");
@@ -862,6 +871,121 @@ fn split_is_set_on_the_radio_tab_as_in_wsjtx() {
     h.get_by_label("Rig: 14.074000 MHz: rigctld: I 14074500: RPRT -11");
 }
 
+/// WSJT-X's "Colors" tab: its list in its order and colours, checked with a click, coloured and
+/// reset from its menu, ordered by dragging; the buttons and boxes under it, as `wsjtx_uk.ts`
+/// names them. "Rescan ADIF Log" goes at once, the rest with "OK".
+#[test]
+fn the_colors_tab_is_wsjtxs() {
+    use fts_engine::highlight::{self, Kind};
+    let on = Some(egui::accesskit::Toggled::True);
+    let off = Some(egui::accesskit::Toggled::False);
+    let toggled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().toggled();
+    let top = |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).rect().top();
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Colors").click();
+    h.run();
+    // Default 1: no foreground of its own anywhere, in WSJT-X's order.
+    let order = [
+        "My Call in message [f/g unset]",
+        "New Continent [f/g unset]",
+        "New DXCC on Band [f/g unset]",
+        "CQ in message [f/g unset]",
+        "Transmitted message [f/g unset]",
+    ];
+    for pair in order.windows(2) {
+        assert!(top(&h, pair[0]) < top(&h, pair[1]), "{pair:?}");
+    }
+    assert_eq!(toggled(&h, "New Grid [f/g unset]"), off);
+    h.get_by_label("New Grid [f/g unset]").click();
+    h.run();
+    assert_eq!(toggled(&h, "New Grid [f/g unset]"), on);
+    // The menu of an item.
+    h.get_by_label("CQ in message [f/g unset]")
+        .click_secondary();
+    h.run();
+    h.get_by_label("Unset background color").click();
+    h.run();
+    h.get_by_label("CQ in message [f/g unset b/g unset]");
+    h.get_by_label("New DXCC [f/g unset]").click();
+    h.run();
+    assert_eq!(toggled(&h, "New DXCC [f/g unset]"), off);
+    h.get_by_label("New DXCC [f/g unset]").click_secondary();
+    h.run();
+    h.get_by_label("Reset this item to defaults").click();
+    h.run();
+    assert_eq!(toggled(&h, "New DXCC [f/g unset]"), on);
+    // "Transmitted message" dragged above "My Call in message": first in priority.
+    let from = h
+        .get_by_label("Transmitted message [f/g unset]")
+        .rect()
+        .center();
+    let to = h.get_by_label("My Call in message [f/g unset]").rect();
+    // Steps, not runs: the list's tip keeps the frames coming while the pointer is over it.
+    h.drag_at(from);
+    h.run_steps(2);
+    for y in [from.y - 20.0, to.center().y, to.top() + 3.0] {
+        h.hover_at(egui::pos2(from.x, y));
+        h.run_steps(2);
+    }
+    h.drop_at(egui::pos2(from.x, to.top() + 3.0));
+    h.run_steps(2);
+    assert!(top(&h, "Transmitted message [f/g unset]") < top(&h, "My Call in message [f/g unset]"));
+    h.get_by_label("Highlight by Mode").click();
+    h.run();
+    h.get_by_label("Rescan ADIF Log").click();
+    h.run();
+    let now = taken(&sent);
+    assert!(now.contains(&EngineCommand::RescanLog), "at once: {now:?}");
+    let settings = |c: &EngineCommand| matches!(c, EngineCommand::Settings(_));
+    assert!(!now.iter().any(settings), "the rest waits for OK");
+    h.get_by_label("OK").click();
+    h.run();
+    let saved = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.highlighting),
+        _ => None,
+    });
+    let saved = saved.expect("OK sends the settings");
+    let kinds: Vec<Kind> = saved.items.iter().map(|i| i.kind).collect();
+    assert_eq!(&kinds[..2], [Kind::Tx, Kind::MyCall]);
+    let item = |kind| *saved.items.iter().find(|i| i.kind == kind).unwrap();
+    assert!(item(Kind::Grid).enabled && item(Kind::Dxcc).enabled);
+    assert_eq!(item(Kind::Cq).background, None);
+    assert!(saved.by_mode && saved.also_73 && !saved.wae && !saved.only_fields);
+
+    // Default 2, and the tab in Ukrainian.
+    let (mut h, sent) = window(Lang::Uk, &[]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Кольори").click();
+    h.run();
+    for name in [
+        "Нова країна [колір тексту не задано]",
+        "Типове виділення 1",
+        "Перечитати журнал ADIF",
+        "Виділяти за режимом",
+        "Лише потрібні поля локатора",
+        "Враховувати додаткові суб'єкти WAE",
+        "Виділяти також повідомлення з 73 або RR73",
+    ] {
+        h.get_by_label(name);
+    }
+    h.get_by_label("Типове виділення 2").click();
+    h.run();
+    h.get_by_label("Нова країна");
+    h.get_by_label("Гаразд").click();
+    h.run();
+    let saved = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.highlighting.items),
+        _ => None,
+    });
+    assert_eq!(saved, Some(highlight::default_2()));
+}
+
 /// Under the waterfall, WSJT-X's "Wide Graph" controls, hidden and shown with its "Controls"
 /// box; a number is sent once set, as WSJT-X's Ukrainian names it.
 #[test]
@@ -1021,6 +1145,7 @@ fn the_settings_are_in_wsjtxs_tabs() {
         ("Radio", "Трансивер", "Rig:"),
         ("Audio", "Звук", "Input:"),
         ("Reporting", "Звітування", "UDP Server port number:"),
+        ("Colors", "Кольори", "Highlight by Mode"),
         ("Advanced", "Додатково", "Fast phase:"),
         ("UaHam Filter", "Фільтр країн", "Countries (prefixes):"),
         ("UaHam Site", "Сайт UaHam", "WebSocket port:"),
@@ -1243,22 +1368,39 @@ fn pictures_of_the_window() {
     let Some(dir) = std::env::var_os("FTS_PICTURES").map(PathBuf::from) else {
         return;
     };
+    // The colours WSJT-X's Default 1 gives them.
+    let lit = |rgb: [u8; 3]| Colours {
+        foreground: None,
+        background: Some(rgb),
+    };
     let mut cq = decode(1, "CQ JA1XYZ PM95");
     cq.marks.entity = Some("JA".into());
     cq.marks.new_entity = true;
     cq.marks.new_square = true;
     cq.marks.km = Some(8123.0);
+    cq.marks.colours = lit([0xff, 0x00, 0x63]);
+    cq.marks.note = Some("AS".into());
     let mut to_me = decode(2, "UR3PKI K1ABC -12");
     to_me.to_me = true;
     to_me.rx_window = true;
+    to_me.marks.colours = lit([0xff, 0x66, 0x66]);
     let mut worked = decode(3, "CQ DL1ABC JO62");
     worked.marks.worked = true;
     worked.marks.entity = Some("DL".into());
+    worked.marks.colours = lit([0x66, 0xff, 0x66]);
     let mut late = decode(4, "W9XYZ OH3NIV 73");
     late.wave = Wave::Background;
     late.apriori = Some(7);
+    late.marks.entity = Some("OH".into());
+    late.marks.colours = lit([0x66, 0xff, 0x66]);
     let mut elsewhere = decode(5, "CQ NA W1AW FN31");
     elsewhere.marks.cq_elsewhere = true;
+    elsewhere.marks.colours = lit([0x66, 0xff, 0x66]);
+    let mut dxcc = decode(6, "CQ EA1ABC IN53");
+    dxcc.marks.entity = Some("EA".into());
+    dxcc.marks.new_entity = true;
+    dxcc.marks.colours = lit([0xff, 0x00, 0xff]);
+    let plain = decode(7, "DL2XYZ EA1ABC -08");
     let mut filtering = settings();
     filtering.filter.mode = FilterMode::Hide;
     filtering.filter.entities = vec!["UA".into()];
@@ -1274,7 +1416,7 @@ fn pictures_of_the_window() {
             clipped: 0.0,
         }),
     ];
-    for d in [cq, to_me, worked, late, elsewhere] {
+    for d in [cq, to_me, worked, late, elsewhere, dxcc, plain] {
         events.push(EngineEvent::Decode(d));
     }
     events.push(EngineEvent::Transmit(Transmission {
@@ -1284,6 +1426,7 @@ fn pictures_of_the_window() {
         freq: 1500,
         on: true,
         simulated: false,
+        colours: lit([0xff, 0xff, 0x00]),
     }));
     // A band of noise with three signals in it.
     for line in 0..150u32 {
@@ -1321,6 +1464,7 @@ fn pictures_of_the_window() {
         ("Radio", "settings-radio.png"),
         ("Audio", "settings-audio.png"),
         ("Reporting", "settings-reporting.png"),
+        ("Colors", "settings-colors.png"),
         ("Advanced", "settings-advanced.png"),
         ("UaHam Filter", "settings-filter.png"),
         ("UaHam Site", "settings-site.png"),

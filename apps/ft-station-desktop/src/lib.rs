@@ -23,6 +23,7 @@ use fts_engine::api::{
     AudioLevel, Automation, DecodeEvent, Device, Grid, Highlight, Level, Listening, Mode, Notice,
     QrzAnswer, Transmission, Tx, Wave,
 };
+use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
     Channel, Depth, FilterMode, IgnoreList, Preset, Priority, RigKind, RigMode, SAVE_DIR,
     SavePeriods, Split, Waterfall as WideGraph,
@@ -46,8 +47,6 @@ const ACCENT: Color32 = Color32::from_rgb(0x46, 0xd3, 0x9a);
 const RX: Color32 = Color32::from_rgb(0x3f, 0xd4, 0x6b);
 const TX: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
 const CQ: Color32 = Color32::from_rgb(0x17, 0x39, 0x1f);
-const ME: Color32 = Color32::from_rgb(0x4a, 0x1a, 0x1c);
-const OWN: Color32 = Color32::from_rgb(0x46, 0x3f, 0x10);
 const NEW_ENTITY: Color32 = Color32::from_rgb(0xe2, 0x7b, 0xf0);
 const NEW_SQUARE: Color32 = Color32::from_rgb(0x5f, 0xd0, 0xe6);
 const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
@@ -110,6 +109,7 @@ enum SettingsTab {
     Radio,
     Audio,
     Reporting,
+    Colors,
     Advanced,
     Filter,
     Site,
@@ -1191,6 +1191,7 @@ impl Station {
         let devices = self.view.devices.clone().unwrap_or_default();
         let default_save = self.view.config_dir.join(SAVE_DIR).display().to_string();
         let mut done = None;
+        let mut rescan = false;
         let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width(SETTINGS_WIDTH);
             ui.heading(t.settings);
@@ -1201,6 +1202,7 @@ impl Station {
                     (SettingsTab::Radio, t.radio),
                     (SettingsTab::Audio, t.audio),
                     (SettingsTab::Reporting, t.reporting),
+                    (SettingsTab::Colors, t.colors),
                     (SettingsTab::Advanced, t.advanced),
                     (SettingsTab::Filter, t.filter_tab),
                     (SettingsTab::Site, t.site_tab),
@@ -1213,7 +1215,12 @@ impl Station {
             });
             ui.separator();
             let max = (ctx.content_rect().height() - 180.0).max(200.0);
-            egui::ScrollArea::vertical().max_height(max).show(ui, |ui| {
+            // A modal is as big as it was the frame before, and the list is given what is left
+            // in it: without a height of its own a long tab grew the window over several frames.
+            let scroll = egui::ScrollArea::vertical()
+                .max_height(max)
+                .min_scrolled_height(max);
+            scroll.show(ui, |ui| {
                 ui.set_width(SETTINGS_WIDTH);
                 ui.set_min_height(SETTINGS_HEIGHT.min(max));
                 let s = &mut d.settings;
@@ -1224,6 +1231,7 @@ impl Station {
                         audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t)
                     }
                     SettingsTab::Reporting => reporting_tab(ui, s, t),
+                    SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
                     SettingsTab::Advanced => advanced_tab(ui, s, t),
                     SettingsTab::Filter => filter_tab(ui, s, &mut d.entities, t),
                     SettingsTab::Site => site_tab(ui, s, t),
@@ -1250,6 +1258,9 @@ impl Station {
                 }
             });
         });
+        if rescan {
+            self.outbox.push(EngineCommand::RescanLog);
+        }
         match done {
             Some(true) => self.save_settings(d),
             Some(false) => {}
@@ -1426,9 +1437,9 @@ fn decode_window<'a>(
     called
 }
 
-/// A line as WSJT-X prints it, coloured as the web page colours it: a CQ green, a message to
-/// this station red, this station's own transmission yellow; then JTDX's marks of a new country
-/// and a new square, and the distance. A decode's menu has WSJT-Z's "Ignore station".
+/// A line as WSJT-X prints it, in the colours of WSJT-X's "Colors" tab that the engine gave it,
+/// or those a program on UDP asked for; then JTDX's marks of a new country and a new square, and
+/// the distance. A decode's menu has WSJT-Z's "Ignore station".
 fn line(
     ui: &mut egui::Ui,
     row: Row<'_>,
@@ -1445,26 +1456,23 @@ fn line(
     let format = |c: Color32| TextFormat::simple(font.clone(), fade(c));
     let mut job = LayoutJob::default();
     let mut notes = Vec::new();
-    let mut bg = Color32::TRANSPARENT;
-    let mut fg = TEXT;
+    let bg;
+    let fg;
     let mut background_wave = false;
     let mut id = None;
     match row {
         Row::Decode(d) => {
             id = Some(d.id);
-            if d.to_me {
-                bg = ME;
-            } else if d.cq {
-                bg = CQ;
-            }
+            let mut colours = d.marks.colours;
             if let Some(h) = highlight(&v.highlights, &d.text) {
-                if let Some([r, g, b]) = h.background {
-                    bg = Color32::from_rgb(r, g, b);
-                }
-                if let Some([r, g, b]) = h.foreground {
-                    fg = Color32::from_rgb(r, g, b);
-                }
+                colours.background = h.background.or(colours.background);
+                colours.foreground = h.foreground.or(colours.foreground);
             }
+            bg = colours.background.map(rgb);
+            fg = ink(colours.foreground, bg);
+            // JTDX's marks: on a coloured line, in the line's colour.
+            let dim = dim_on(fg, bg);
+            let lit = bg.is_some();
             background_wave = d.wave == Wave::Background;
             let head = format!(
                 "{} {:>3} {:>4.1} {:>4} {}  ",
@@ -1475,25 +1483,31 @@ fn line(
                 mode_mark(d.mode)
             );
             job.append(&head, 0.0, format(fg));
-            let message = if d.marks.worked { DIM } else { fg };
+            let message = if d.marks.worked { dim } else { fg };
             job.append(&format!("{:<22}", d.text), 0.0, format(message));
             if let Some(a) = d.apriori {
                 let guess = if d.low_confidence { " ?" } else { "" };
-                job.append(&format!(" a{a}{guess}"), 0.0, format(DIM));
+                job.append(&format!(" a{a}{guess}"), 0.0, format(dim));
             }
-            if let Some(entity) = &d.marks.entity {
-                let mut f = format(if d.marks.new_entity { NEW_ENTITY } else { DIM });
-                if d.marks.new_entity {
+            // WSJT-X's continent or zone in place of the country when one of them coloured it.
+            if let Some(entity) = d.marks.note.as_ref().or(d.marks.entity.as_ref()) {
+                let new = d.marks.new_entity;
+                let mut f = format(match (new, lit) {
+                    (true, false) => NEW_ENTITY,
+                    (true, true) => fg,
+                    (false, _) => dim,
+                });
+                if new && !lit {
                     f.background = fade(NEW_ENTITY.gamma_multiply(0.18));
                 }
-                job.append("  ", 0.0, format(DIM));
+                job.append("  ", 0.0, format(dim));
                 job.append(entity, 0.0, f);
             }
             if d.marks.new_square {
-                job.append(" ■", 0.0, format(NEW_SQUARE));
+                job.append(" ■", 0.0, format(if lit { fg } else { NEW_SQUARE }));
             }
             if let Some(km) = d.marks.km {
-                job.append(&format!(" {} km", km.round()), 0.0, format(DIM));
+                job.append(&format!(" {} km", km.round()), 0.0, format(dim));
             }
             for (on, note) in [
                 (d.marks.new_entity, t.new_entity),
@@ -1509,13 +1523,14 @@ fn line(
             }
         }
         Row::Transmit(x) => {
-            bg = OWN;
+            bg = x.colours.background.map(rgb);
+            fg = ink(x.colours.foreground, bg);
             let mark = mode_mark(v.settings.mode);
             let head = format!("{} {:>3} {:>4} {:>4} {mark}  ", x.time, "Tx", "", x.freq);
             job.append(&head, 0.0, format(fg));
             job.append(&x.text, 0.0, format(fg));
             if x.simulated {
-                job.append(&format!("  {}", t.simulated), 0.0, format(DIM));
+                job.append(&format!("  {}", t.simulated), 0.0, format(dim_on(fg, bg)));
             }
         }
     }
@@ -1523,7 +1538,7 @@ fn line(
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, 0.0, fade(bg));
+        painter.rect_filled(rect, 0.0, fade(bg.unwrap_or(Color32::TRANSPARENT)));
         if starts {
             painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, LINE));
         }
@@ -1554,6 +1569,26 @@ fn line(
         });
     }
     pick
+}
+
+fn rgb([r, g, b]: Rgb) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+/// The colour of the text of a line WSJT-X's "Colors" tab colours: its own, else one that reads
+/// on the line's background, as WSJT-X's black reads on its pale colours; on no background the
+/// window's own.
+fn ink(foreground: Option<Rgb>, background: Option<Color32>) -> Color32 {
+    match (foreground, background) {
+        (Some(c), _) => rgb(c),
+        (None, Some(bg)) if bg.intensity() > 0.5 => Color32::BLACK,
+        _ => TEXT,
+    }
+}
+
+/// What is said less loudly on a line: between its text and its background.
+fn dim_on(fg: Color32, bg: Option<Color32>) -> Color32 {
+    bg.map_or(DIM, |bg| fg.lerp_to_gamma(bg, 0.45))
 }
 
 /// The colours a program on UDP asked for a callsign in `text`.
@@ -2072,6 +2107,172 @@ fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
+/// WSJT-X's "Colors" (`Configuration.ui`): its list of decode highlighting, the buttons under it
+/// and the boxes under them; its LoTW group is left out. True when "Rescan ADIF
+/// Log" is pressed, which goes to the engine at once, as WSJT-X rescans before "OK".
+fn colors_tab(ui: &mut egui::Ui, h: &mut Highlighting, t: &Text) -> bool {
+    let mut rescan = false;
+    group(ui, RichText::new(t.decode_highlighting).strong(), |ui| {
+        highlight_list(ui, &mut h.items, t);
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t.reset_1).on_hover_text(t.reset_tip).clicked() {
+                h.items = highlight::default_1();
+            }
+            if ui.button(t.reset_2).on_hover_text(t.reset_tip).clicked() {
+                h.items = highlight::default_2();
+            }
+            let button = ui.button(t.rescan_log).on_hover_text(t.rescan_log_tip);
+            rescan = button.clicked();
+        });
+        ui.checkbox(&mut h.by_mode, t.by_mode)
+            .on_hover_text(t.by_mode_tip);
+        ui.checkbox(&mut h.only_fields, t.only_fields)
+            .on_hover_text(t.only_fields_tip);
+        ui.checkbox(&mut h.wae, t.wae);
+        ui.checkbox(&mut h.also_73, t.also_73);
+    });
+    rescan
+}
+
+/// The name WSJT-X's list gives a kind of highlighting.
+fn kind_name(kind: Kind, t: &Text) -> &'static str {
+    use Kind::*;
+    t.kinds[match kind {
+        Cq => 0,
+        MyCall => 1,
+        Tx => 2,
+        Dxcc => 3,
+        DxccBand => 4,
+        Grid => 5,
+        GridBand => 6,
+        Call => 7,
+        CallBand => 8,
+        Continent => 9,
+        ContinentBand => 10,
+        CqZone => 11,
+        CqZoneBand => 12,
+        ItuZone => 13,
+        ItuZoneBand => 14,
+    }]
+}
+
+/// An item as WSJT-X's list writes it: its name, and which of its colours are unset.
+fn item_text(item: &Item, t: &Text) -> String {
+    let unset: Vec<&str> = [(item.foreground, t.fg_unset), (item.background, t.bg_unset)]
+        .into_iter()
+        .filter_map(|(colour, said)| colour.is_none().then_some(said))
+        .collect();
+    let name = kind_name(item.kind, t);
+    if unset.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} [{}]", unset.join(" "))
+    }
+}
+
+/// Move the item at `from` to stand before the one at `to` (`to` the length: last).
+fn move_item(items: &mut Vec<Item>, from: usize, to: usize) {
+    let item = items.remove(from);
+    items.insert(if to > from { to - 1 } else { to }, item);
+}
+
+/// WSJT-X's `DecodeHighlightingListView`: each item a box with its name in its colours. A click
+/// checks it; its menu sets and unsets the colours or resets it to Default 1's; dragging it moves
+/// it, higher in the list being higher in priority.
+fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
+    let height = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+    let mut moved = None;
+    for (i, item) in items.iter_mut().enumerate() {
+        let name = item_text(item, t);
+        let size = vec2(ui.available_width(), height);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        if response.clicked() {
+            item.enabled = !item.enabled;
+        }
+        let on = item.enabled;
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &name));
+        response.dnd_set_drag_payload(i);
+        if let Some(from) = response.dnd_hover_payload::<usize>() {
+            let pointer = ui.input(|input| input.pointer.interact_pos());
+            let above = pointer.is_some_and(|p| p.y < rect.center().y);
+            let y = if above { rect.top() } else { rect.bottom() };
+            ui.painter()
+                .hline(rect.x_range(), y, Stroke::new(2.0, ACCENT));
+            if response.dnd_release_payload::<usize>().is_some() {
+                moved = Some((*from, if above { i } else { i + 1 }));
+            }
+        }
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            let look = ui.style().interact(&response);
+            let check =
+                Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(14.0, 14.0));
+            painter.rect(check, 2.0, look.bg_fill, look.bg_stroke, StrokeKind::Inside);
+            if on {
+                let tick = check.shrink(3.0);
+                let points = vec![
+                    pos2(tick.left(), tick.center().y),
+                    pos2(tick.center().x, tick.bottom()),
+                    pos2(tick.right(), tick.top()),
+                ];
+                painter.add(egui::Shape::line(points, look.fg_stroke));
+            }
+            let strip = Rect::from_min_max(
+                pos2(rect.left() + 24.0, rect.top() + 1.0),
+                rect.max - vec2(0.0, 1.0),
+            );
+            let bg = item.background.map(rgb);
+            if let Some(bg) = bg {
+                painter.rect_filled(strip, 0.0, bg);
+            }
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let at = pos2(strip.left() + 6.0, strip.center().y);
+            painter.text(
+                at,
+                egui::Align2::LEFT_CENTER,
+                &name,
+                font,
+                ink(item.foreground, bg),
+            );
+        }
+        let response = response.on_hover_text(t.highlighting_tip);
+        response.context_menu(|ui| {
+            let picker = |ui: &mut egui::Ui, colour: &mut Option<Rgb>, start: Color32| {
+                let mut c = colour.map_or(start, rgb);
+                let alpha = egui::color_picker::Alpha::Opaque;
+                if egui::color_picker::color_picker_color32(ui, &mut c, alpha) {
+                    *colour = Some([c.r(), c.g(), c.b()]);
+                }
+            };
+            ui.menu_button(t.foreground_color, |ui| {
+                picker(ui, &mut item.foreground, Color32::BLACK)
+            });
+            if ui.button(t.unset_foreground).clicked() {
+                item.foreground = None;
+                ui.close();
+            }
+            ui.menu_button(t.background_color, |ui| {
+                picker(ui, &mut item.background, Color32::WHITE)
+            });
+            if ui.button(t.unset_background).clicked() {
+                item.background = None;
+                ui.close();
+            }
+            if ui.button(t.reset_item).clicked() {
+                let kind = item.kind;
+                if let Some(d) = highlight::default_1().into_iter().find(|d| d.kind == kind) {
+                    *item = d;
+                }
+                ui.close();
+            }
+        });
+    }
+    if let Some((from, to)) = moved {
+        move_item(items, from, to);
+    }
+}
+
 /// WSJT-X's "Advanced", where its decoding parameters are: the program's own.
 fn advanced_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     section(ui, t.decoding, |ui| {
@@ -2167,6 +2368,46 @@ mod tests {
         assert_eq!(dial_from_text("1840"), Some(1_840_000));
         assert_eq!(dial_from_text("0"), None);
         assert_eq!(dial_from_text("twenty"), None);
+    }
+
+    #[test]
+    fn a_coloured_line_has_text_that_reads_on_it() {
+        // WSJT-X's pale colours take its black; a dark one the window's own; an item's own colour
+        // is its own.
+        assert_eq!(ink(None, Some(rgb([0x66, 0xff, 0x66]))), Color32::BLACK);
+        assert_eq!(ink(None, Some(rgb([0x20, 0x20, 0x60]))), TEXT);
+        assert_eq!(ink(None, None), TEXT);
+        assert_eq!(ink(Some([0xaa, 0, 0]), None), rgb([0xaa, 0, 0]));
+        assert_eq!(dim_on(TEXT, None), DIM);
+        let dim = dim_on(Color32::BLACK, Some(Color32::WHITE));
+        assert!(dim.r() > 0x60 && dim.r() < 0x90, "{dim:?}");
+    }
+
+    #[test]
+    fn an_item_is_written_and_moved_as_in_wsjtxs_list() {
+        let t = Lang::En.text();
+        let mut items = highlight::default_2();
+        assert_eq!(item_text(&items[0], t), "My Call in message");
+        items[0].background = None;
+        assert_eq!(item_text(&items[0], t), "My Call in message [b/g unset]");
+        items[0].foreground = None;
+        assert_eq!(
+            item_text(&items[0], t),
+            "My Call in message [f/g unset b/g unset]"
+        );
+        let kinds = |items: &[Item]| items.iter().map(|i| i.kind).take(3).collect::<Vec<_>>();
+        move_item(&mut items, 2, 0);
+        assert_eq!(
+            kinds(&items),
+            [Kind::ContinentBand, Kind::MyCall, Kind::Continent]
+        );
+        move_item(&mut items, 0, 2);
+        assert_eq!(
+            kinds(&items),
+            [Kind::MyCall, Kind::ContinentBand, Kind::Continent]
+        );
+        move_item(&mut items, 0, 15);
+        assert_eq!(items[14].kind, Kind::MyCall);
     }
 
     #[test]

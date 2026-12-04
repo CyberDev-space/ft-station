@@ -12,6 +12,7 @@ use fts_core::Mode;
 /// The country filter's mode, for an interface that sets it.
 pub use fts_core::filter::FilterMode;
 use fts_core::grid::Grid;
+pub use fts_core::highlight::Highlighting;
 pub use fts_core::ignore::IgnoreList;
 use fts_core::qso::{Automation, Limits};
 /// WSJT-Z's options of auto-call and Auto CQ, for an interface that sets them.
@@ -73,6 +74,8 @@ pub struct Settings {
     pub decoding: Decoding,
     /// WSJT-X's "Wide Graph": what the waterfall shows and how.
     pub waterfall: Waterfall,
+    /// WSJT-X's "Colors" tab: the colours of decodes.
+    pub highlighting: Highlighting,
     pub audio: Audio,
     pub save: Save,
     pub rig: Rig,
@@ -111,6 +114,7 @@ impl Default for Settings {
             tune_watchdog: 90,
             decoding: Decoding::default(),
             waterfall: Waterfall::default(),
+            highlighting: Highlighting::default(),
             audio: Audio::default(),
             save: Save::default(),
             rig: Rig::default(),

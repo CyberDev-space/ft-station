@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use fts_engine::{EngineCommand, EngineEvent, View, palette};
+use fts_engine::{EngineCommand, EngineEvent, View, highlight, palette};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 /// The port the page is served on unless told otherwise.
@@ -46,6 +46,13 @@ static PALETTES_JSON: LazyLock<String> = LazyLock::new(|| {
         })
         .collect();
     serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
+});
+
+/// The two lists WSJT-X's "Colors" tab resets to, "Default 1" and "Default 2", as the window has
+/// them (`fts_engine::highlight`).
+static HIGHLIGHTING_JSON: LazyLock<String> = LazyLock::new(|| {
+    let lists = [highlight::default_1(), highlight::default_2()];
+    serde_json::to_string(&lists).unwrap_or_else(|_| "[]".into())
 });
 
 /// What the page may load and connect to: itself, nothing else, and it is never put in a frame,
@@ -169,7 +176,8 @@ struct App {
     access: Arc<Access>,
 }
 
-/// The page, its script and style, the waterfall's palettes, and the WebSocket at `/ws`.
+/// The page, its script and style, the waterfall's palettes, the default colours of decodes, and
+/// the WebSocket at `/ws`.
 pub fn router(hub: Arc<Hub>, access: Access) -> Router {
     let app = App {
         hub,
@@ -191,6 +199,10 @@ pub fn router(hub: Arc<Hub>, access: Access) -> Router {
         .route(
             "/palettes.json",
             get(|| async { page("application/json", PALETTES_JSON.as_str()) }),
+        )
+        .route(
+            "/highlighting.json",
+            get(|| async { page("application/json", HIGHLIGHTING_JSON.as_str()) }),
         )
         .route("/ws", get(websocket))
         .fallback(|| async { StatusCode::NOT_FOUND })
@@ -300,6 +312,12 @@ mod tests {
         assert_eq!(colours.len(), 256 * 6);
         // Default.pal's second colour, 32 points up.
         assert_eq!(&colours[32 * 6..33 * 6], "000688");
+    }
+
+    #[test]
+    fn the_default_colours_go_to_the_page_as_the_window_has_them() {
+        let lists: Vec<Vec<highlight::Item>> = serde_json::from_str(&HIGHLIGHTING_JSON).unwrap();
+        assert_eq!(lists, [highlight::default_1(), highlight::default_2()]);
     }
 
     #[test]

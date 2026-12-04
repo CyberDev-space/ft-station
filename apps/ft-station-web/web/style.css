@@ -9,9 +9,6 @@
   --accent: #46d39a;
   --rx: #3fd46b;
   --tx: #ff5a4f;
-  --cq: #17391f;
-  --me: #4a1a1c;
-  --own: #463f10;
   --new-entity: #e27bf0;
   --new-square: #5fd0e6;
   --background-wave: #4a7fd0;
@@ -96,9 +93,6 @@ label { white-space: nowrap; }
 .line span:nth-child(2), .line span:nth-child(3), .line span:nth-child(4) { text-align: right; }
 .line .info { color: var(--dim); }
 .line.period-start { border-top: 1px solid var(--line); }
-.line.cq { background: var(--cq); }
-.line.me { background: var(--me); }
-.line.own { background: var(--own); }
 .line.background { border-left-color: var(--background-wave); }
 .line.dim { opacity: 0.55; }
 .line.worked .msg { color: var(--dim); }
@@ -106,6 +100,10 @@ label { white-space: nowrap; }
 .badge { font-size: 11px; padding: 0 4px; border-radius: 3px; margin-left: 4px; }
 .badge.entity { color: var(--new-entity); border: 1px solid var(--new-entity); }
 .badge.square { color: var(--new-square); border: 1px solid var(--new-square); }
+/* A line WSJT-X's "Colors" tab colours (`colour`): what is said less loudly between its text and
+   its background, JTDX's marks in its text's colour. */
+.line.lit .info, .line.lit .ap, .line.lit.worked .msg { color: var(--faint); }
+.line.lit .badge { color: var(--ink); border-color: currentColor; }
 .ap { color: var(--dim); }
 
 /* ---- the controls ---- */
@@ -222,6 +220,15 @@ dialog#settings-dialog { width: min(860px, 95vw); }
 .radios.column { flex-direction: column; }
 .radios label { display: flex; align-items: center; gap: 6px; }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+/* WSJT-X's list of decode highlighting: a box and a name in the item's colours on each line. */
+.highlighting { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.highlighting li { cursor: grab; }
+.highlighting li.above { box-shadow: 0 -2px 0 var(--accent); }
+.highlighting li.below { box-shadow: 0 2px 0 var(--accent); }
+.highlighting label { display: flex; align-items: center; gap: 6px; }
+.highlighting .name { flex: 1; padding: 1px 6px; }
+.buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.picker { position: fixed; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
 @media (max-width: 800px) {
   #windows { grid-template-columns: 1fr; }

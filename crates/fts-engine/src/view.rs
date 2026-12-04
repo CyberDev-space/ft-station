@@ -217,6 +217,7 @@ mod tests {
             freq: 1500,
             on,
             simulated: false,
+            colours: Colours::default(),
         })
     }
 

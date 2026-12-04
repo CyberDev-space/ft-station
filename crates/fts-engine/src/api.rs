@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub use fts_core::Mode;
 pub use fts_core::grid::Grid;
+pub use fts_core::highlight::Colours;
 pub use fts_core::marks::Marks;
 pub use fts_core::qso::{Automation, Tx};
 
@@ -44,6 +45,8 @@ pub enum EngineCommand {
     TxLevel(f32),
     /// The controls of WSJT-X's "Wide Graph" under the waterfall.
     Waterfall(Waterfall),
+    /// "Rescan ADIF Log" on WSJT-X's "Colors" tab: what was worked before, from the log again.
+    RescanLog,
     /// "Enable Tx": the one way transmitting is allowed.
     EnableTx,
     /// "Halt Tx": stop transmitting at once, release PTT, take the permission away. Tune stops
@@ -356,6 +359,8 @@ pub struct Transmission {
     pub on: bool,
     /// Played back, not transmitted: nothing went to the transceiver.
     pub simulated: bool,
+    /// WSJT-X's colours of a "Transmitted message".
+    pub colours: Colours,
 }
 
 /// A QSO as it went into the log.
@@ -502,6 +507,7 @@ mod tests {
                 realtime: false,
             },
             EngineCommand::Waterfall(Waterfall::default()),
+            EngineCommand::RescanLog,
         ];
         for c in commands {
             let json = serde_json::to_string(&c).unwrap();
