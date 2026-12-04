@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The transceiver: frequency, mode and PTT, through Hamlib, which the program does not
 //! rewrite (rule 9): its `rigctld` over TCP, spoken to by the program itself, or
-//! the library, loaded while the program runs ([`crate::hamlib`]).
+//! the library, loaded while the program runs ([`crate::hamlib`]). On Windows, through OmniRig
+//! too, as WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" (`crate::omnirig`).
 //!
 //! `rigctld` takes one command a line and answers each: a value a line for a query, `RPRT 0` for
 //! a command done, `RPRT -n` for an error.
@@ -146,12 +147,16 @@ impl RigController for Rigctld {
 
 /// The transceiver of the settings, connected: `rigctld` spoken to by the program, or the
 /// library's, which keys DTR and RTS too (WSJT-X's "Hamlib NET rigctl" is a model of the
-/// library).
+/// library); or OmniRig's rig.
 fn connect(
     settings: &Rig,
     hamlib: &Result<Arc<Hamlib>, String>,
     timeout: Duration,
 ) -> Result<Box<dyn RigController>, String> {
+    if let Some(n) = settings.kind.omnirig() {
+        let rig = crate::omnirig::connect(n, settings, hamlib)?;
+        return Ok(Box::new(rig));
+    }
     let serial_ptt = matches!(settings.ptt, PttMethod::Dtr | PttMethod::Rts);
     if settings.kind == RigKind::Rigctld && !serial_ptt {
         let mut r = Rigctld::connect(&settings.host, settings.port, timeout)
@@ -667,6 +672,21 @@ pub(crate) mod tests {
                 "T 0"
             ]
         );
+    }
+
+    /// OmniRig is Windows' alone: elsewhere its rigs say so, and the thread tries again.
+    #[cfg(not(windows))]
+    #[test]
+    fn omnirig_is_there_on_windows_only() {
+        let settings = Rig {
+            kind: RigKind::OmniRig2,
+            ptt: PttMethod::Cat,
+            ..Rig::default()
+        };
+        let (_rig, rx) = start(&settings, Err(String::new()));
+        let s = wait_for(&rx, |s| s.error.is_some());
+        assert!(!s.connected);
+        assert_eq!(s.error.unwrap(), "OmniRig is there on Windows only");
     }
 
     /// With no CAT Hamlib's "Dummy" keys PTT and nothing more: the dial stays the operator's,

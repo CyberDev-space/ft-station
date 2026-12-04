@@ -213,6 +213,8 @@ pub struct Rigs {
     /// itself, and the "Dummy" models, the first of which is "None".
     pub models: Vec<RigModel>,
     pub serial_ports: Vec<String>,
+    /// WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" can be chosen: on Windows.
+    pub omnirig: bool,
 }
 
 /// A transceiver Hamlib knows, with what WSJT-X's settings need of it

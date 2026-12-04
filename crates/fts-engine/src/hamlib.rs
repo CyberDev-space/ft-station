@@ -509,8 +509,8 @@ unsafe impl Send for HamlibRig {}
 
 impl HamlibRig {
     /// The transceiver of `settings` opened: its model with [`RigKind::Hamlib`]; Hamlib's own
-    /// "Hamlib NET rigctl" for `rigctld`, to key DTR or RTS; Hamlib's "Dummy" with no CAT, for
-    /// PTT on DTR or RTS.
+    /// "Hamlib NET rigctl" for `rigctld`, to key DTR or RTS; Hamlib's "Dummy" with no CAT, or
+    /// with OmniRig's rigs, for PTT on DTR or RTS of a port of its own.
     pub fn open(hamlib: Arc<Hamlib>, settings: &Rig) -> io::Result<HamlibRig> {
         let mut settings = settings.clone();
         let model = match settings.kind {
@@ -519,7 +519,7 @@ impl HamlibRig {
                 settings.network_port = format!("{}:{}", settings.host, settings.port);
                 NET_RIGCTL
             }
-            RigKind::None => DUMMY,
+            RigKind::None | RigKind::OmniRig1 | RigKind::OmniRig2 => DUMMY,
         };
         let settings = &settings;
         let caps = hamlib.model(model);

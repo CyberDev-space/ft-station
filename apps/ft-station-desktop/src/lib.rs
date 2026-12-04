@@ -2113,10 +2113,15 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
 
 /// WSJT-X's name for `rigctld` among Hamlib's transceivers.
 const NET_RIGCTL: &str = "Hamlib NET rigctl";
+/// WSJT-X's names of OmniRig's rigs.
+const OMNIRIG: [(RigKind, &str); 2] = [
+    (RigKind::OmniRig1, "OmniRig Rig 1"),
+    (RigKind::OmniRig2, "OmniRig Rig 2"),
+];
 
 /// WSJT-X's "Radio" (`Configuration.ui`; `Configuration::impl::set_rig_invariants` for what
 /// can be changed with which transceiver). "Rig:" lists Hamlib's transceivers, "Hamlib NET
-/// rigctl" among them, which the program speaks to itself.
+/// rigctl" among them, which the program speaks to itself, and OmniRig's rigs on Windows.
 fn radio_tab(
     ui: &mut egui::Ui,
     d: &mut Draft,
@@ -2136,6 +2141,8 @@ fn radio_tab(
         RigKind::Hamlib => model.map_or((CatPort::Serial, true, true), |m| {
             (m.port, m.cat_ptt, m.mic_data)
         }),
+        // WSJT-X's: COM is no port to give, and OmniRig's own settings choose the input.
+        RigKind::OmniRig1 | RigKind::OmniRig2 => (CatPort::None, true, false),
     };
     if !cat_ptt && r.ptt == PttMethod::Cat {
         r.ptt = PttMethod::Vox;
@@ -2161,7 +2168,7 @@ fn radio_tab(
             ui.end_row();
         })
     });
-    ui.add_enabled_ui(r.kind != RigKind::None, |ui| {
+    ui.add_enabled_ui(port != CatPort::None, |ui| {
         group(ui, RichText::new(t.cat_control).strong(), |ui| {
             form(ui, "cat", |ui| match (r.kind, port) {
                 (RigKind::Rigctld, _) => {
@@ -2252,7 +2259,7 @@ fn radio_tab(
         });
         form(ui, "ptt-port", |ui| {
             let serial_ptt = matches!(r.ptt, PttMethod::Dtr | PttMethod::Rts);
-            let hint = if r.kind == RigKind::Hamlib {
+            let hint = if r.kind == RigKind::Hamlib || r.kind.omnirig().is_some() {
                 t.the_cat_port
             } else {
                 ""
@@ -2313,8 +2320,16 @@ fn radio_tab(
         match rigs {
             Some(Rigs {
                 hamlib_error: Some(e),
+                omnirig,
                 ..
-            }) => ui.label(RichText::new(fill(t.hamlib_missing, &[e])).color(WARNING)),
+            }) => {
+                let missing = if *omnirig {
+                    t.hamlib_missing_omnirig
+                } else {
+                    t.hamlib_missing
+                };
+                ui.label(RichText::new(fill(missing, &[e])).color(WARNING))
+            }
             Some(l) => ui.label(RichText::new(&l.hamlib).color(DIM)),
             None => ui.label(""),
         };
@@ -2323,7 +2338,8 @@ fn radio_tab(
 }
 
 /// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among
-/// them. Without the library, the one chosen is still named.
+/// them, and OmniRig's rigs where the engine has OmniRig. Without the library, the one chosen is
+/// still named.
 fn rig_row(ui: &mut egui::Ui, r: &mut settings::Rig, rigs: Option<&Rigs>, t: &Text) {
     let label = ui.label(t.rig);
     let current = match r.kind {
@@ -2331,17 +2347,22 @@ fn rig_row(ui: &mut egui::Ui, r: &mut settings::Rig, rigs: Option<&Rigs>, t: &Te
         RigKind::Rigctld => NET_RIGCTL.to_string(),
         RigKind::Hamlib if r.model_name.is_empty() => format!("Hamlib #{}", r.model),
         RigKind::Hamlib => r.model_name.clone(),
+        RigKind::OmniRig1 => OMNIRIG[0].1.to_string(),
+        RigKind::OmniRig2 => OMNIRIG[1].1.to_string(),
     };
-    let mut entries: Vec<(Option<&RigModel>, &str)> = rigs
+    let mut entries: Vec<(RigKind, Option<&RigModel>, &str)> = rigs
         .map(|l| {
             l.models
                 .iter()
-                .map(|m| (Some(m), m.name.as_str()))
+                .map(|m| (RigKind::Hamlib, Some(m), m.name.as_str()))
                 .collect()
         })
         .unwrap_or_default();
-    entries.push((None, NET_RIGCTL));
-    entries.sort_by_key(|(_, name)| name.to_lowercase());
+    entries.push((RigKind::Rigctld, None, NET_RIGCTL));
+    if rigs.is_some_and(|l| l.omnirig) {
+        entries.extend(OMNIRIG.map(|(kind, name)| (kind, None, name)));
+    }
+    entries.sort_by_key(|(_, _, name)| name.to_lowercase());
     let combo = egui::ComboBox::from_id_salt("rig-model")
         .selected_text(current)
         .width(FIELD_WIDTH)
@@ -2353,19 +2374,13 @@ fn rig_row(ui: &mut egui::Ui, r: &mut settings::Rig, rigs: Option<&Rigs>, t: &Te
             {
                 r.kind = RigKind::None;
             }
-            for (model, name) in entries {
-                let selected = match model {
-                    None => r.kind == RigKind::Rigctld,
-                    Some(m) => r.kind == RigKind::Hamlib && r.model == m.model,
-                };
+            for (kind, model, name) in entries {
+                let selected = r.kind == kind && model.is_none_or(|m| m.model == r.model);
                 if ui.selectable_label(selected, name).clicked() {
-                    match model {
-                        None => r.kind = RigKind::Rigctld,
-                        Some(m) => {
-                            r.kind = RigKind::Hamlib;
-                            r.model = m.model;
-                            r.model_name = m.name.clone();
-                        }
+                    r.kind = kind;
+                    if let Some(m) = model {
+                        r.model = m.model;
+                        r.model_name = m.name.clone();
                     }
                 }
             }

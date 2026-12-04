@@ -299,6 +299,8 @@ pub struct Text {
     pub hamlib_library: &'static str,
     pub hamlib_library_tip: &'static str,
     pub hamlib_missing: &'static str,
+    /// The same where there is OmniRig.
+    pub hamlib_missing_omnirig: &'static str,
     pub colors: &'static str,
     pub decode_highlighting: &'static str,
     /// WSJT-X's names of its kinds of highlighting, in the order of its `Highlight` enum.
@@ -659,6 +661,7 @@ pub static EN: Text = Text {
     hamlib_library_tip: "Where the Hamlib library is. Empty for where the system keeps it; WSJT-X's own will \
                          do (libhamlib-4.dll in its bin folder on Windows).",
     hamlib_missing: "No Hamlib library (%1): Hamlib NET rigctl and VOX only.",
+    hamlib_missing_omnirig: "No Hamlib library (%1): Hamlib NET rigctl, OmniRig and VOX only.",
     colors: "Colors",
     decode_highlighting: "Decode Highlighting",
     kinds: [
@@ -1034,6 +1037,7 @@ pub static UK: Text = Text {
     hamlib_library_tip: "Де лежить бібліотека Hamlib. Порожнє — там, де її тримає система; підійде й \
                          бібліотека WSJT-X (libhamlib-4.dll у теці bin на Windows).",
     hamlib_missing: "Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl і VOX.",
+    hamlib_missing_omnirig: "Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl, OmniRig і VOX.",
     colors: "Кольори",
     decode_highlighting: "Виділення декодів",
     kinds: [

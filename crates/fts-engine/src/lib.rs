@@ -21,6 +21,7 @@ mod audio;
 mod decoder;
 mod engine;
 pub mod hamlib;
+mod omnirig;
 pub mod palette;
 pub mod playback;
 pub mod pskreporter;

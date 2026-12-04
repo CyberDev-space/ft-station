@@ -129,6 +129,7 @@ const STRINGS = {
     hamlib_library: 'Hamlib library:',
     hamlib_library_tip: "Where the Hamlib library is. Empty for where the system keeps it; WSJT-X's own will do (libhamlib-4.dll in its bin folder on Windows).",
     hamlib_missing: 'No Hamlib library (%1): Hamlib NET rigctl and VOX only.',
+    hamlib_missing_omnirig: 'No Hamlib library (%1): Hamlib NET rigctl, OmniRig and VOX only.',
     colors: 'Colors', decode_highlighting: 'Decode Highlighting',
     kind_cq: 'CQ in message', kind_my_call: 'My Call in message', kind_tx: 'Transmitted message',
     kind_dxcc: 'New DXCC', kind_dxcc_band: 'New DXCC on Band',
@@ -309,6 +310,7 @@ const STRINGS = {
     hamlib_library: 'Бібліотека Hamlib:',
     hamlib_library_tip: 'Де лежить бібліотека Hamlib. Порожнє — там, де її тримає система; підійде й бібліотека WSJT-X (libhamlib-4.dll у теці bin на Windows).',
     hamlib_missing: 'Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl і VOX.',
+    hamlib_missing_omnirig: 'Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl, OmniRig і VOX.',
     colors: 'Кольори', decode_highlighting: 'Виділення декодів',
     kind_cq: 'CQ у повідомленні', kind_my_call: 'Мій позивний у повідомленні', kind_tx: 'Передане повідомлення',
     kind_dxcc: 'Нова країна', kind_dxcc_band: 'Нова країна на діапазоні',
@@ -1273,17 +1275,22 @@ function setPath(obj, path, value) {
 
 // WSJT-X's name for rigctld among Hamlib's transceivers.
 const NET_RIGCTL = 'Hamlib NET rigctl';
+// WSJT-X's names of OmniRig's rigs.
+const OMNIRIG = [['omni_rig1', 'OmniRig Rig 1'], ['omni_rig2', 'OmniRig Rig 2']];
 // WSJT-X's "Test CAT": the transceiver settings the engine runs with until the dialog closes.
 let testing = null;
 
 const rigValue = (r) => (r.kind === 'hamlib' ? 'hamlib:' + r.model : r.kind);
+const rigName = (r) => OMNIRIG.find(([kind]) => kind === r.kind)?.[1] || r.model_name || 'Hamlib #' + r.model;
 
-// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among them.
-// Without the library, the one chosen is still named. And the serial ports there are.
+// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among them,
+// and OmniRig's rigs where the engine has OmniRig. Without the library, the one chosen is still
+// named. And the serial ports there are.
 function fillRigs(chosen = $('rig-model').value, name = $('rig-model').selectedOptions[0]?.text) {
   const sel = $('rig-model');
   const entries = (view.rigs?.models || []).map((m) => ['hamlib:' + m.model, m.name]);
   entries.push(['rigctld', NET_RIGCTL]);
+  if (view.rigs?.omnirig) entries.push(...OMNIRIG);
   const key = (e) => e[1].toLowerCase();
   entries.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
   sel.replaceChildren(new Option(t('rig_none'), 'none'), ...entries.map(([v, n]) => new Option(n, v)));
@@ -1317,15 +1324,19 @@ function renderRadio() {
   const kind = v.startsWith('hamlib:') ? 'hamlib' : v;
   const model = view.rigs?.models.find((m) => 'hamlib:' + m.model === v);
   // What a model Hamlib was not asked about can do is not known: everything is offered.
+  const omnirig = OMNIRIG.some(([k]) => k === kind);
+  // OmniRig's as WSJT-X has them: COM is no port to give, and OmniRig's own settings choose the
+  // input.
   const [port, catPtt, micData] =
     kind === 'none' ? ['none', false, false]
       : kind === 'rigctld' ? ['network', true, true]
-        : model ? [model.port, model.cat_ptt, model.mic_data] : ['serial', true, true];
+        : omnirig ? ['none', true, false]
+          : model ? [model.port, model.cat_ptt, model.mic_data] : ['serial', true, true];
   const shown = kind === 'rigctld' ? 'rigctld' : ['network', 'usb'].includes(port) ? port : 'serial';
   for (const l of form.querySelectorAll('.cat-port')) l.hidden = l.dataset.port !== shown;
   const cat = kind !== 'none';
-  for (const el of $('cat-control').querySelectorAll('input, select')) el.disabled = !cat;
-  $('cat-control').classList.toggle('off', !cat);
+  for (const el of $('cat-control').querySelectorAll('input, select')) el.disabled = port === 'none';
+  $('cat-control').classList.toggle('off', port === 'none');
   const serial = kind === 'hamlib' && port === 'serial';
   $('serial-parameters').classList.toggle('off', !serial);
   if (!catPtt && checked('rig.ptt') === 'cat') one('rig.ptt', 'vox').checked = true;
@@ -1338,7 +1349,7 @@ function renderRadio() {
   one('rig.ptt', 'rts').disabled = onCatPort && hardware;
   const serialPtt = ptt === 'dtr' || ptt === 'rts';
   $('ptt-port').disabled = !serialPtt;
-  $('ptt-port').placeholder = kind === 'hamlib' ? t('the_cat_port') : '';
+  $('ptt-port').placeholder = kind === 'hamlib' || omnirig ? t('the_cat_port') : '';
   for (const el of $('serial-parameters').querySelectorAll('input, select')) el.disabled = !serial;
   // The force of a control line PTT keys on the CAT port is the PTT's, and RTS is the port's own
   // with hardware handshake.
@@ -1366,7 +1377,8 @@ function renderRadio() {
   $('hamlib-path').placeholder = view.rigs?.library || '';
   const status = $('hamlib-status');
   const error = view.rigs?.hamlib_error;
-  status.textContent = !view.rigs ? '' : error ? t('hamlib_missing', error) : view.rigs.hamlib;
+  const missing = view.rigs?.omnirig ? 'hamlib_missing_omnirig' : 'hamlib_missing';
+  status.textContent = !view.rigs ? '' : error ? t(missing, error) : view.rigs.hamlib;
   status.classList.toggle('warning', !!error);
 }
 
@@ -1543,7 +1555,7 @@ function openSettings() {
   }
   renderSpecialOp();
   fillDevices();
-  fillRigs(rigValue(s.rig), s.rig.model_name || 'Hamlib #' + s.rig.model);
+  fillRigs(rigValue(s.rig), rigName(s.rig));
   $('poll-interval').value = Math.min(99, Math.max(1, Math.floor(s.rig.poll_ms / 1000)));
   testing = null;
   items = structuredClone(s.highlighting.items);

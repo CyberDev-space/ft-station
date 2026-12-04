@@ -1513,6 +1513,7 @@ dependencies = [
  "serde_json",
  "tungstenite 0.30.0",
  "ureq",
+ "windows",
 ]
 
 [[package]]

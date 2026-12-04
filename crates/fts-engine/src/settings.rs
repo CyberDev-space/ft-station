@@ -479,7 +479,9 @@ impl Rig {
     pub fn keys_ptt(&self) -> bool {
         match self.kind {
             RigKind::None => matches!(self.ptt, PttMethod::Dtr | PttMethod::Rts),
-            RigKind::Rigctld | RigKind::Hamlib => self.ptt != PttMethod::Vox,
+            RigKind::Rigctld | RigKind::Hamlib | RigKind::OmniRig1 | RigKind::OmniRig2 => {
+                self.ptt != PttMethod::Vox
+            }
         }
     }
 }
@@ -597,6 +599,21 @@ pub enum RigKind {
     Rigctld,
     /// A transceiver through the Hamlib library: [`Rig::model`].
     Hamlib,
+    /// WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2", on Windows: the transceiver OmniRig keeps
+    /// as its rig 1 or 2, through its COM object.
+    OmniRig1,
+    OmniRig2,
+}
+
+impl RigKind {
+    /// OmniRig's rig: 1 for "OmniRig Rig 1", 2 for "OmniRig Rig 2".
+    pub fn omnirig(self) -> Option<u8> {
+        match self {
+            RigKind::OmniRig1 => Some(1),
+            RigKind::OmniRig2 => Some(2),
+            _ => None,
+        }
+    }
 }
 
 /// WSJT-X's "Mode" in the radio settings.
@@ -790,6 +807,22 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::tests::temp_dir;
+
+    /// OmniRig's rigs by the names the page gives them, 1 and 2 as WSJT-X numbers them.
+    #[test]
+    fn omnirigs_rigs_are_named_for_the_page() {
+        let names =
+            [RigKind::OmniRig1, RigKind::OmniRig2].map(|k| serde_json::to_value(k).unwrap());
+        assert_eq!(
+            names,
+            [
+                serde_json::json!("omni_rig1"),
+                serde_json::json!("omni_rig2")
+            ]
+        );
+        assert_eq!(RigKind::OmniRig2.omnirig(), Some(2));
+        assert_eq!(RigKind::Hamlib.omnirig(), None);
+    }
 
     /// `cty.dat` beside the program comes before WSJT-X's.
     #[test]

@@ -947,6 +947,7 @@ fn rigs() -> Rigs {
             model(2028, "Kenwood TS-480", CatPort::Serial, false),
         ],
         serial_ports: vec!["/dev/ttyUSB0".into(), "/dev/ttyUSB1".into()],
+        omnirig: false,
     }
 }
 
@@ -1042,6 +1043,45 @@ fn radio_tab_driven() -> Vec<EngineCommand> {
 fn the_radio_tab_lists_hamlib_and_tests_cat_and_ptt() {
     let sent = radio_tab_driven();
     assert!(sent.contains(&EngineCommand::ListRigs), "{sent:?}");
+}
+
+/// WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" where the engine has OmniRig: no CAT port to
+/// give, CAT PTT, no audio input to choose, as WSJT-X has them; not listed where it has none.
+#[test]
+fn omnirig_rigs_are_listed_where_the_engine_has_them() {
+    let open = |omnirig: bool| {
+        let rigs = Rigs { omnirig, ..rigs() };
+        let (mut h, sent) = window(Lang::En, &[EngineEvent::Rigs(rigs)]);
+        h.run();
+        h.key_press(Key::F2);
+        h.run();
+        h.get_by_label("Radio").click();
+        h.run();
+        h.get_by_label("Rig:").click();
+        h.run();
+        (h, sent)
+    };
+    let (h, _) = open(false);
+    h.get_by_label("Kenwood TS-480");
+    assert!(h.query_by_label("OmniRig Rig 1").is_none());
+    let (mut h, sent) = open(true);
+    h.get_by_label("OmniRig Rig 1");
+    h.get_by_label("OmniRig Rig 2").click();
+    h.run();
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    assert!(disabled(&h, "Serial Port:") && disabled(&h, "Baud Rate:"));
+    h.get_by_label("CAT").click();
+    h.run();
+    assert!(disabled(&h, "Rear/Data"));
+    h.get_by_label("Test CAT").click();
+    h.run();
+    let rig = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::TestCat(Some(r)) => Some(r),
+        _ => None,
+    });
+    let rig = rig.expect("Test CAT");
+    assert_eq!((rig.kind, rig.ptt), (RigKind::OmniRig2, PttMethod::Cat));
 }
 
 /// WSJT-X's "Colors" tab: its list in its order and colours, checked with a click, coloured and

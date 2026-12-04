@@ -119,6 +119,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             mic_data: false,
         }],
         serial_ports: vec!["COM5".into()],
+        omnirig: true,
     }));
     assert_eq!(
         next_json(&mut page).await,
@@ -133,7 +134,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 "cat_ptt": true,
                 "mic_data": false
             }],
-            "serial_ports": ["COM5"]
+            "serial_ports": ["COM5"],
+            "omnirig": true
         }})
     );
     hub.publish(EngineEvent::Spectrum(SpectrumRow {

@@ -1803,6 +1803,8 @@ impl State {
                 RigKind::None => "No CAT control".into(),
                 RigKind::Rigctld => "Hamlib rigctld".into(),
                 RigKind::Hamlib => s.rig.model_name.clone(),
+                RigKind::OmniRig1 => "OmniRig Rig 1".into(),
+                RigKind::OmniRig2 => "OmniRig Rig 2".into(),
             },
         };
         let (tx, rx) = mpsc::channel();
@@ -2421,10 +2423,12 @@ impl State {
         Ok(h)
     }
 
-    /// What WSJT-X's "Radio" settings list: Hamlib's transceivers and the serial ports.
+    /// What WSJT-X's "Radio" settings list: Hamlib's transceivers, OmniRig's rigs on Windows and
+    /// the serial ports.
     fn list_rigs(&mut self) {
         let mut rigs = Rigs {
             serial_ports: hamlib::serial_ports(),
+            omnirig: cfg!(windows),
             ..Rigs::default()
         };
         let path = self.settings.rig.hamlib.clone();
@@ -4030,6 +4034,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         };
         let none = rigs("/nowhere/libhamlib.so.4");
         assert!(none.models.is_empty() && none.hamlib.is_empty());
+        // OmniRig's rigs with no Hamlib too, where there is OmniRig.
+        assert_eq!(none.omnirig, cfg!(windows));
         assert_eq!(none.library, "/nowhere/libhamlib.so.4");
         let error = none.hamlib_error.unwrap();
         assert!(error.contains("/nowhere/libhamlib.so.4"), "{error}");

@@ -31,3 +31,12 @@ ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 cpal = { version = "0.18", optional = true, features = ["realtime"] }
 # Hamlib, loaded while the program runs rather than linked: building needs no Hamlib.
 libloading = "0.8"
+
+# OmniRig's COM object: Windows' own COM, through Microsoft's bindings.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+] }
