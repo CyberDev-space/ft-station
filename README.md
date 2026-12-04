@@ -2,7 +2,7 @@
 
 An FT8/FT4 station program in Rust for Windows, macOS and Linux, on x86_64 and ARM64. By UR3PKI.
 
-**Status: early development, on Linux x86_64 first.** Both builds work on Linux x86_64. They decode the sound card or recordings, run the QSO automaton, filter countries and talk to the site: the web build from a page in the browser, the desktop build from a window laid out like WSJT-X's main window. The other platforms come next.
+**Status: early development, on Linux x86_64 first.** Both builds work on Linux x86_64. They decode the sound card or recordings, run the QSO automaton, filter countries and talk to the site: the web build from a page in the browser, the desktop build from a window laid out like WSJT-X's main window. Next: parity with WSJT-X on FT8 and FT4, then the other platforms.
 
 ```sh
 sudo apt install libasound2-dev             # Linux: ALSA headers for the sound card
