@@ -234,6 +234,14 @@ struct Udp {
     stop: Arc<AtomicBool>,
 }
 
+/// Gone with a Close to the server, as WSJT-X says goodbye, and the receiving thread stopped.
+impl Drop for Udp {
+    fn drop(&mut self) {
+        self.client.close();
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
 enum PskMessage {
     Spot(pskreporter::Spot),
 }
@@ -441,10 +449,6 @@ impl State {
         #[cfg(feature = "audio")]
         {
             self.output = None;
-        }
-        if let Some(u) = &mut self.udp {
-            u.client.close();
-            u.stop.store(true, Ordering::SeqCst);
         }
         self.udp = None;
         self.rig = None;
@@ -1458,10 +1462,6 @@ impl State {
     }
 
     fn start_udp(&mut self) {
-        if let Some(u) = &mut self.udp {
-            u.client.close();
-            u.stop.store(true, Ordering::SeqCst);
-        }
         self.udp = None;
         let u = &self.settings.udp;
         if !u.enabled {
