@@ -184,6 +184,8 @@ pub fn hamlib_mode(mode: RigMode) -> Option<&'static str> {
 
 enum Request {
     Frequency(u64),
+    /// The dial for when PTT is off: while it is on, the transceiver hears of no frequency.
+    FrequencyAfterPtt(u64),
     Ptt(bool),
     /// The Tx dial with split, or none for no split.
     Split(Option<u64>),
@@ -221,6 +223,14 @@ impl RigThread {
 
     pub fn set_frequency(&self, hz: u64) {
         self.send(Request::Frequency(hz));
+    }
+
+    /// The dial, of which the transceiver is to hear with PTT off: while PTT is on it waits, and
+    /// the transceiver goes there when PTT is released. WSJT-X's `setRig` sends no frequency
+    /// while transmitting unless its settings allow it, for the transceivers that take no CAT
+    /// command then.
+    pub fn set_frequency_after_ptt(&self, hz: u64) {
+        self.send(Request::FrequencyAfterPtt(hz));
     }
 
     pub fn ptt(&self, on: bool) {
@@ -267,6 +277,7 @@ fn run(
         rig_mode: hamlib_mode(settings.mode),
         tx: None,
         faking: false,
+        dial_waits: false,
     };
     // Split is set afresh on a new connection, before anything else waiting.
     let mut resplit = false;
@@ -320,22 +331,33 @@ fn run(
         let result = match (&mut rig, request) {
             (Some(r), Some(Request::Ptt(on))) => split.key(&mut **r, on, &mut status),
             // The "Dummy" has no dial to keep.
-            (Some(_), Some(Request::Frequency(_))) if ptt_only => Ok(()),
+            (Some(_), Some(Request::Frequency(_) | Request::FrequencyAfterPtt(_))) if ptt_only => {
+                Ok(())
+            }
             (Some(_), None) if ptt_only => {
                 next_poll = Instant::now() + poll;
                 Ok(())
             }
             // The VFO is on the Tx dial for "Fake It": the new dial is for after the transmission.
-            (Some(_), Some(Request::Frequency(hz))) if split.faking => {
+            (Some(_), Some(Request::Frequency(hz) | Request::FrequencyAfterPtt(hz)))
+                if split.faking =>
+            {
                 status.dial_hz = hz;
                 Ok(())
             }
-            (Some(r), Some(Request::Frequency(hz))) => {
+            // PTT is on: so is this one.
+            (Some(_), Some(Request::FrequencyAfterPtt(hz))) if status.ptt => {
+                status.dial_hz = hz;
+                split.dial_waits = true;
+                Ok(())
+            }
+            (Some(r), Some(Request::Frequency(hz) | Request::FrequencyAfterPtt(hz))) => {
                 r.set_frequency(hz).map(|_| status.dial_hz = hz)
             }
             (Some(r), Some(Request::Split(tx))) => split.set(&mut **r, tx, &mut status),
             // Transmitting with split, the transceiver may read out the Tx VFO: the dial stays.
-            (Some(_), None) if status.ptt && status.split => {
+            // So does one that waits for PTT to go off.
+            (Some(_), None) if status.ptt && (status.split || split.dial_waits) => {
                 next_poll = Instant::now() + poll;
                 Ok(())
             }
@@ -398,18 +420,23 @@ struct SplitState {
     tx: Option<u64>,
     /// "Fake It" has the VFO on the Tx dial: it goes back to the dial when PTT goes off.
     faking: bool,
+    /// The dial of the status is one the transceiver has not heard of: it goes there when PTT
+    /// goes off.
+    dial_waits: bool,
 }
 
 impl SplitState {
     /// A new Tx dial, or none: "Rig" has the second VFO set there, or split off if it was on.
     /// "Fake It" has nothing to set before PTT; it is split while the engine asks for it, as
-    /// WSJT-X shows it.
+    /// WSJT-X shows it. On the air its VFO is the Tx dial, and follows a new one
+    /// (`EmulateSplitTransceiver::set`).
     fn set(
         &mut self,
         r: &mut dyn RigController,
         tx: Option<u64>,
         status: &mut RigStatus,
     ) -> io::Result<()> {
+        let moved = tx != self.tx;
         self.tx = tx;
         match self.mode {
             Split::Rig if tx.is_some() || status.split => {
@@ -417,7 +444,15 @@ impl SplitState {
                 r.set_split(tx, self.rig_mode)?;
                 status.split = tx.is_some();
             }
-            mode => status.split = mode == Split::FakeIt && tx.is_some(),
+            mode => {
+                if self.faking
+                    && moved
+                    && let Some(hz) = tx
+                {
+                    r.set_frequency(hz)?;
+                }
+                status.split = mode == Split::FakeIt && tx.is_some();
+            }
         }
         Ok(())
     }
@@ -454,7 +489,10 @@ impl SplitState {
                 std::thread::sleep(Duration::from_millis(100));
                 r.set_frequency(status.dial_hz)?;
                 self.faking = false;
+            } else if self.dial_waits {
+                r.set_frequency(status.dial_hz)?;
             }
+            self.dial_waits = false;
         }
         Ok(())
     }
@@ -645,6 +683,64 @@ pub(crate) mod tests {
         assert!(!log.iter().any(|c| c.starts_with(['I', 'S'])));
     }
 
+    /// WSJT-X's `setRig` with "Allow Tx frequency changes while transmitting" off: a dial that
+    /// comes while PTT is on is the status's at once and the transceiver's when PTT goes off. The
+    /// frequency is not read out meanwhile, so the dial does not go back.
+    #[test]
+    fn a_dial_for_after_ptt_waits_for_it_to_go_off() {
+        let (port, log) = fake_rigctld(true);
+        let (rig, rx) = thread(port, Split::None);
+        wait_for(&rx, |s| s.connected && s.dial_hz == 14_074_000);
+        // With PTT off there is nothing to wait for.
+        rig.set_frequency_after_ptt(14_075_000);
+        wait_for(&rx, |s| s.dial_hz == 14_075_000);
+        rig.ptt(true);
+        wait_for(&rx, |s| s.ptt);
+        rig.set_frequency_after_ptt(14_076_000);
+        assert!(wait_for(&rx, |s| s.dial_hz == 14_076_000).ptt);
+        // Longer than the frequency is read out at.
+        std::thread::sleep(Duration::from_millis(350));
+        assert!(rx.try_recv().is_err(), "the dial stays");
+        rig.ptt(false);
+        assert_eq!(wait_for(&rx, |s| !s.ptt).dial_hz, 14_076_000);
+        drop(rig);
+        assert_eq!(
+            commands(&log)[1..],
+            ["F 14075000", "T 1", "T 0", "F 14076000", "T 0", "T 0"]
+        );
+    }
+
+    /// "Fake It" on the air has the VFO on the Tx dial, and a new Tx dial moves it, as WSJT-X's
+    /// `EmulateSplitTransceiver::set` does; a new dial is for after the transmission.
+    #[test]
+    fn fake_it_follows_a_new_tx_dial_on_the_air() {
+        let (port, log) = fake_rigctld(true);
+        let (rig, rx) = thread(port, Split::FakeIt);
+        wait_for(&rx, |s| s.connected && s.dial_hz == 14_074_000);
+        rig.split(Some(14_074_500));
+        wait_for(&rx, |s| s.split);
+        rig.ptt(true);
+        wait_for(&rx, |s| s.ptt);
+        rig.set_frequency_after_ptt(14_076_000);
+        rig.split(Some(14_076_500));
+        wait_for(&rx, |s| s.dial_hz == 14_076_000);
+        rig.ptt(false);
+        assert_eq!(wait_for(&rx, |s| !s.ptt).dial_hz, 14_076_000);
+        drop(rig);
+        assert_eq!(
+            commands(&log)[1..],
+            [
+                "F 14074500",
+                "T 1",
+                "F 14076500",
+                "T 0",
+                "F 14076000",
+                "T 0",
+                "T 0"
+            ]
+        );
+    }
+
     /// A transceiver that cannot split refuses it: the connection stays, the refusal is told, and
     /// PTT stays off rather than transmit off the frequency.
     #[test]
@@ -764,6 +860,7 @@ pub(crate) mod tests {
             rig_mode: None,
             tx: Some(14_074_500),
             faking: false,
+            dial_waits: false,
         };
         let mut status = RigStatus::default();
         split.key(&mut r, true, &mut status).unwrap();

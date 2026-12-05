@@ -337,6 +337,9 @@ struct State {
     tune: Option<TuneRun>,
     /// PTT is still on for a transmission that is over.
     ptt_tail: Option<PttTail>,
+    /// The dial moved while PTT was on and the transceiver was to hear of no frequency: the Tx
+    /// dial of split waits for PTT to go off, as the dial itself does in the transceiver's thread.
+    dial_held: bool,
     rig: Option<RigThread>,
     rig_status: RigStatus,
     /// The transceiver thread now running, counted from the program's start.
@@ -594,6 +597,7 @@ impl State {
             next_tx_id: 0,
             tune: None,
             ptt_tail: None,
+            dial_held: false,
             rig: None,
             rig_status: RigStatus::default(),
             rig_number: 0,
@@ -830,6 +834,10 @@ impl State {
             }
             self.update_split();
         }
+        if self.dial_held && !self.ptt_on() {
+            self.dial_held = false;
+            self.update_split();
+        }
         let mut tuned = false;
         if let Some(run) = &mut self.tune {
             let left = seconds_left(run.until, now);
@@ -896,7 +904,13 @@ impl State {
                 // again, started afresh if they did not change it.
                 let tested = self.rig_test.take().is_some();
                 let same_rig = s.rig == self.settings.rig;
-                self.apply_settings(*s);
+                let mut s = *s;
+                // WSJT-X's "Tx" field and "Hold Tx Freq" are disabled then (`transmitDisplay`).
+                if !self.qsy_allowed() {
+                    s.tx_hz = self.settings.tx_hz;
+                    s.hold_tx = self.settings.hold_tx;
+                }
+                self.apply_settings(s);
                 if tested && same_rig {
                     self.start_rig();
                 }
@@ -936,7 +950,8 @@ impl State {
             EngineCommand::Mode(mode) => self.change(|s| s.mode = mode),
             EngineCommand::Dial(hz) => self.dial(hz),
             EngineCommand::RxFrequency(hz) => self.change(|s| s.rx_hz = hz),
-            EngineCommand::TxFrequency(hz) => self.change(|s| s.tx_hz = hz),
+            EngineCommand::TxFrequency(hz) => self.tx_frequency(hz, false),
+            EngineCommand::TxFrequencyNow(hz) => self.tx_frequency(hz, true),
             EngineCommand::TxLevel(db) => {
                 self.change(|s| s.audio.tx_level_db = db.clamp(-60.0, 0.0))
             }
@@ -1131,7 +1146,18 @@ impl State {
             && self.rig_status.dial_hz != s.dial_hz
             && let Some(rig) = &self.rig
         {
-            rig.set_frequency(s.dial_hz);
+            // WSJT-X's `setRig`: while PTT is on the transceiver hears of no frequency, unless
+            // the settings allow it, and with split of the Tx dial alone then. Here it hears of
+            // the dial when PTT is off; WSJT-X leaves it where it was until the next
+            // transmission.
+            let ptt = self.ptt_on();
+            let held = ptt && !s.tx_qsy_allowed;
+            if held || (ptt && self.split()) {
+                rig.set_frequency_after_ptt(s.dial_hz);
+            } else {
+                rig.set_frequency(s.dial_hz);
+            }
+            self.dial_held |= held;
         }
         // The level needs no new sound: the next transmission takes it, and Tune at once.
         #[cfg(feature = "audio")]
@@ -1142,6 +1168,14 @@ impl State {
                 self.end_tune();
                 self.output = None;
                 self.start_live();
+            }
+        }
+        // WSJT-X's `setXIT` where it may retune while transmitting: Tune's tone stays in
+        // 1500–2000 Hz, and the transceiver hears of the new Tx dial below.
+        if old.tx_hz != s.tx_hz && s.tx_qsy_allowed {
+            let xit = self.fresh_xit();
+            if let Some(run) = &mut self.tune {
+                run.xit = xit;
             }
         }
         if old.tx_hz != s.tx_hz || old.audio.tx_level_db != s.audio.tx_level_db {
@@ -1951,6 +1985,20 @@ impl State {
         }
     }
 
+    /// WSJT-X's "Tx" frequency from the operator: typed in, or with `now` picked on the waterfall
+    /// (`setFreq4`), when the transmission of the period moves there at once, its waveform made
+    /// anew (`m_restart`). Nothing while the frequency is not the operator's to change.
+    fn tx_frequency(&mut self, hz: u32, now: bool) {
+        if !self.qsy_allowed() {
+            return;
+        }
+        self.change(|s| s.tx_hz = hz);
+        if now && let Some(run) = &self.tx {
+            let (period, text) = (run.period, run.text.clone());
+            self.transmit(period, text);
+        }
+    }
+
     /// The operator's dial: a band picked or a frequency typed. As WSJT-X's `band_changed` for a
     /// band edited (`m_bandEdited`): when the Tx frequency on the air leaves the band at the new
     /// dial, "Halt Tx" is pressed, and the transceiver does not carry the transmission, or the
@@ -2093,7 +2141,11 @@ impl State {
     }
 
     fn transmit(&mut self, period: i64, text: String) {
-        self.hound_tx();
+        // WSJT-X sets a Hound's Tx frequency when a transmission starts, not when one under way
+        // takes another message or frequency (`m_restart`).
+        if self.tx.as_ref().is_none_or(|r| r.period != period) {
+            self.hound_tx();
+        }
         let encoded = match encode(mfsk_mode(self.settings.mode), &text) {
             Ok(e) => e,
             Err(e) => {
@@ -2148,10 +2200,12 @@ impl State {
         }
         let id = self.next_tx_id;
         self.next_tx_id += 1;
-        // The transmission that goes on with PTT held keeps its Tx dial.
-        let xit = replaced
-            .as_ref()
-            .map_or_else(|| self.fresh_xit(), |r| r.xit);
+        // The transmission that goes on with PTT held keeps its Tx dial, unless the transceiver
+        // may be retuned then (WSJT-X's `setXIT`).
+        let xit = match &replaced {
+            Some(r) if r.on && !self.settings.tx_qsy_allowed => r.xit,
+            _ => self.fresh_xit(),
+        };
         let audio_hz = audio_hz(freq, xit);
         let mut simulated = true;
         #[cfg(feature = "audio")]
@@ -2567,6 +2621,24 @@ impl State {
             || self.ptt_tail.is_some()
     }
 
+    /// A transmission or Tune is on the air through the transceiver.
+    fn on_air(&self) -> bool {
+        self.tx.as_ref().is_some_and(|r| r.on && !r.simulated)
+            || self.tune.as_ref().is_some_and(|r| !r.simulated)
+    }
+
+    /// PTT is on: for a transmission or Tune on the air, or still on past one.
+    fn ptt_on(&self) -> bool {
+        self.on_air() || self.ptt_tail.is_some()
+    }
+
+    /// WSJT-X's `QSY_allowed` (`MainWindow::transmitDisplay`): the Tx frequency is the operator's
+    /// to change. Not while a transmission or Tune is on the air with split, unless the settings
+    /// allow frequency changes then: the transceiver would have to hear of a new Tx dial.
+    fn qsy_allowed(&self) -> bool {
+        !self.on_air() || self.settings.tx_qsy_allowed || !self.split()
+    }
+
     /// The transceiver hears of the Tx dial with split: the dial plus the XIT, while the sound
     /// card listens or a transmission is keyed, as WSJT-X sets it (`setXIT`); none otherwise, as
     /// WSJT-X takes the transceiver out of split when "Monitor" goes off (`sync_transceiver`).
@@ -2577,7 +2649,8 @@ impl State {
         let listening = false;
         let on = self.split() && (listening || self.keyed());
         let tx = on.then(|| self.settings.dial_hz.saturating_add_signed(self.xit()));
-        if tx != self.split_sent {
+        // The Tx dial waits with the dial for PTT to go off.
+        if tx != self.split_sent && !self.dial_held {
             self.split_sent = tx;
             if let Some(rig) = &self.rig {
                 rig.split(tx);
@@ -4234,6 +4307,197 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(
             crate::rig::tests::commands(&log),
             ["T 0", "T 0", "T 0", "T 0", "F 7074000", "T 1", "T 0", "T 0"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's `setFreq4`: a Tx frequency picked on the waterfall moves the transmission of the
+    /// period there at once, the interfaces told (`m_restart`); one typed in waits for the next
+    /// transmission.
+    #[test]
+    fn a_click_on_the_waterfall_moves_the_transmission_at_once() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-tx-click", Settings::default());
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+        state.command(EngineCommand::EnableTx);
+        state.slot(period);
+        state.tick(state.timing.start_ms(period) as f64 + 100.0);
+        let was = state.settings.tx_hz;
+        state.command(EngineCommand::TxFrequency(was + 300));
+        assert_eq!(state.settings.tx_hz, was + 300);
+        assert_eq!(state.tx.as_ref().unwrap().freq, was, "typed in");
+        state.command(EngineCommand::TxFrequencyNow(was + 700));
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.period, run.freq, run.on), (period, was + 700, true));
+        assert_eq!(state.tx_periods.iter().filter(|&&p| p == period).count(), 1);
+        let told = ev_rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Transmit(t) => Some((t.on, t.text, t.freq)),
+            _ => None,
+        });
+        let text = "K1ABC UR3PKI KN29".to_string();
+        assert_eq!(
+            told.collect::<Vec<_>>(),
+            [(true, text.clone(), was), (true, text, was + 700)],
+            "on the air all along"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Allow Tx frequency changes while transmitting" (`transmitDisplay`, `setXIT`,
+    /// `setRig`). Off: on the air with split the Tx frequency and "Hold Tx Freq" are not the
+    /// operator's to change, and the transceiver hears of no frequency while PTT is on. On: it
+    /// hears at once, and the transmission moved on the waterfall takes a new Tx dial.
+    #[test]
+    fn frequencies_wait_for_ptt_unless_the_settings_allow_them() {
+        let s = Settings {
+            tx_hz: 2100,
+            rig: settings::Rig {
+                split: Split::Rig,
+                ..settings::Rig::default()
+            },
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-qsy", s);
+        let (port, log) = crate::rig::tests::fake_rigctld(true);
+        let rig = settings::Rig {
+            kind: RigKind::Rigctld,
+            port,
+            ptt: PttMethod::Cat,
+            ..state.settings.rig.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            rig,
+            ..state.settings.clone()
+        })));
+        let period = state.timing.period_at(now_ms() as i64);
+        // Keyed as a transmission is: the Tx dial, then PTT.
+        let on_air = |state: &mut State| {
+            state.tx = Some(TxRun {
+                on: false,
+                end_ms: 0.0,
+                ..keyed_run(period, 2100, 500)
+            });
+            state.update_split();
+            state.tick(0.0);
+            assert!(state.tx.as_ref().is_some_and(|r| r.on));
+        };
+        on_air(&mut state);
+        assert_eq!(state.split_sent, Some(14_074_500));
+        state.command(EngineCommand::TxFrequency(700));
+        state.command(EngineCommand::TxFrequencyNow(700));
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            tx_hz: 700,
+            hold_tx: true,
+            ..state.settings.clone()
+        })));
+        assert_eq!(
+            (state.settings.tx_hz, state.settings.hold_tx),
+            (2100, false)
+        );
+        // The dial moves in the band: the transmission goes on where it is.
+        state.command(EngineCommand::Dial(14_075_000));
+        assert_eq!(state.settings.dial_hz, 14_075_000);
+        assert!(state.dial_held && state.tx.is_some());
+        assert_eq!(state.split_sent, Some(14_074_500));
+        state.end_tx();
+        assert!(state.dial_held, "PTT is still on");
+        state.tick(now_ms() + PTT_TAIL_MS);
+        assert!(!state.dial_held);
+        // Off the air the Tx frequency is the operator's again.
+        state.command(EngineCommand::TxFrequency(2100));
+        assert_eq!(state.settings.tx_hz, 2100);
+
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            tx_qsy_allowed: true,
+            ..state.settings.clone()
+        })));
+        on_air(&mut state);
+        assert_eq!(state.split_sent, Some(14_075_500));
+        state.command(EngineCommand::Dial(14_076_000));
+        assert!(!state.dial_held);
+        assert_eq!(state.split_sent, Some(14_076_500));
+        // Typed in: the next transmission takes it, and the Tx dial stays for this one.
+        state.command(EngineCommand::TxFrequency(1200));
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((state.settings.tx_hz, run.freq, run.xit), (1200, 2100, 500));
+        assert_eq!(state.split_sent, Some(14_076_500));
+        // Picked on the waterfall: the audio stays in 1500–2000 Hz at the new Tx dial.
+        state.command(EngineCommand::TxFrequencyNow(700));
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.freq, run.xit, run.on), (700, -1000, true));
+        assert_eq!(audio_hz(run.freq, run.xit), 1700);
+        assert_eq!(state.split_sent, Some(14_075_000));
+        // Tune's tone follows the Tx frequency with its Tx dial.
+        state.halt();
+        state.command(EngineCommand::Tune(true));
+        state.command(EngineCommand::TxFrequency(2600));
+        assert_eq!(state.tune.as_ref().unwrap().xit, 1000);
+        state.command(EngineCommand::Tune(false));
+        drop(state);
+        let told = crate::rig::tests::commands(&log);
+        // The Tx dial when the transmission is taken up, and again as PTT goes on.
+        let keyed = |tx: &str| [tx, "S 1 VFOB", tx, "S 1 VFOB", "T 1"].map(String::from);
+        assert_eq!(told[..5], keyed("I 14074500"));
+        // Nothing while PTT is on; the dial when it is off, and no split with the sound card off.
+        assert_eq!(told[5..8], ["T 0", "F 14075000", "S 0 VFOA"], "held");
+        assert_eq!(told[8..13], keyed("I 14075500"));
+        // Allowed: the Tx dial at once for the new dial and for the frequency picked on the
+        // waterfall. The dial itself still waits for PTT to go off, with split.
+        let at_once = ["I 14076500", "S 1 VFOB", "I 14075000", "S 1 VFOB"];
+        assert_eq!(told[13..17], at_once, "PTT on all along");
+        assert_eq!(told[17..20], ["T 0", "F 14076000", "S 0 VFOA"], "the halt");
+        // Tune's start and the engine's end, twice over: they release PTT whatever the state.
+        assert_eq!(told[20..], ["T 0", "T 0", "T 0"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X sets a Hound's Tx frequency when a transmission starts (`guiUpdate`), not when one
+    /// under way takes another message (`m_restart`): the R-report that takes the place of a call
+    /// on the air goes where the Fox gave the report, and so does the first one after it.
+    #[test]
+    fn a_hounds_r_report_in_place_of_its_call_is_not_one_sent() {
+        let s = Settings {
+            hound: true,
+            tx_hz: 500,
+            rx_hz: 600,
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-hound-restart", s);
+        state.command(EngineCommand::DxCall("KH7Z".into()));
+        state.command(EngineCommand::EnableTx);
+        let mut period = state.timing.period_at(now_ms() as i64) + 1;
+        period += period.rem_euclid(2) ^ 1;
+        state.slot(period);
+        state.tick(state.timing.start_ms(period) as f64 + 100.0);
+        assert_eq!(state.tx.as_ref().unwrap().text, "KH7Z UR3PKI KN29");
+        // The Fox's report, found late: the call on the air gives way to the R-report.
+        state.decoded(decoder::Output::Background {
+            generation: state.generation,
+            period: period - 1,
+            decode: decode("W9XYZ RR73; UR3PKI <KH7Z> -12", 660.0, -9.0),
+        });
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!(
+            (run.period, run.text.as_str(), run.freq),
+            (period, "KH7Z UR3PKI R-09", 660)
+        );
+        let fast = |state: &mut State, period| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes: vec![decode("K1ABC RR73; W9XYZ <KH7Z> -10", 600.0, -11.0)],
+            })
+        };
+        fast(&mut state, period + 1);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.period, run.freq), (period + 2, 660), "the first sent");
+        fast(&mut state, period + 3);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!(
+            (run.period, run.freq),
+            (period + 4, 360),
+            "300 Hz off after"
         );
         let _ = fs::remove_dir_all(&dir);
     }

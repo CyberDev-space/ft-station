@@ -83,6 +83,8 @@ const STRINGS = {
     blank_line_time_tip: 'Show the separator line between periods with time stamp of the decode period.',
     principal_prefix: 'Show principal prefix instead of country name',
     behavior: 'Behavior', rr73: 'RR73 rather than RRR',
+    tx_qsy_allowed: 'Allow Tx frequency changes while transmitting',
+    tx_qsy_allowed_tip: 'Some rigs are not able to process CAT commands while transmitting. This means that if you are operating in split mode you may have to uncheck this option.',
     tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
     watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
     tune_watchdog: 'Tune watchdog, seconds:',
@@ -263,6 +265,8 @@ const STRINGS = {
     blank_line_time_tip: 'Показувати в рядку-роздільнику час періоду декодування.',
     principal_prefix: 'Показувати основний префікс замість назви країни',
     behavior: 'Поведінка', rr73: 'RR73 замість RRR',
+    tx_qsy_allowed: 'Дозволити зміну частоти передачі під час передачі',
+    tx_qsy_allowed_tip: 'Деякі трансивери не обробляють команди CAT під час передачі. Тобто в режимі рознесення частот цей параметр, можливо, доведеться вимкнути.',
     tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
     watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
     tune_watchdog: 'Сторож налаштування тоном, секунд:',
@@ -808,14 +812,15 @@ function hzAt(clientX, el) {
   return Math.round(sp.start + f * sp.columns * sp.hpp);
 }
 
-// As on WSJT-X's waterfall: a click sets Rx, Shift or the right button sets Tx, Ctrl both.
+// As on WSJT-X's waterfall: a click sets Rx, Shift or the right button sets Tx, Ctrl both. A
+// transmission under way moves to the Tx frequency picked here at once (`setFreq4`).
 function clickFrequency(e) {
   if (!view) return;
   e.preventDefault();
   const hz = hzAt(e.clientX, e.currentTarget);
   const tx = e.shiftKey || e.button === 2;
   if (e.ctrlKey || !tx) send({ rx_frequency: hz });
-  if (e.ctrlKey || tx) send({ tx_frequency: hz });
+  if (e.ctrlKey || tx) send({ tx_frequency_now: hz });
 }
 
 // The scale's steps: a tick at least 20 pixels from the next, a number at least 120 (`ticks`).
@@ -971,6 +976,18 @@ function renderTx() {
     st.className = 'indicator' + (view.listening === 'off' ? '' : ' receiving');
   }
   $('period-bar').classList.toggle('tx', !!tx || !!tune);
+  renderTxHeld();
+}
+
+// WSJT-X disables "Tx" and "Hold Tx Freq" while a transmission or Tune goes out with split,
+// unless the settings allow frequency changes then (`transmitDisplay`); the engine takes neither
+// then.
+function renderTxHeld() {
+  const s = view.settings;
+  const onAir = [view.transmitting, view.tuning].some((on) => on && !on.simulated);
+  const held = onAir && s.rig.kind !== 'none' && s.rig.split !== 'none' && !s.tx_qsy_allowed;
+  $('tx-hz').disabled = held;
+  $('hold-tx').disabled = held || s.hound;
 }
 
 // WSJT-X writes the Tune watchdog's seconds on its "Tune" button while tuning.
@@ -1063,6 +1080,7 @@ function renderHound() {
   $('hound-label').hidden = !hound;
   $('hold-tx').checked = s.hold_tx || hound;
   for (const id of ['hold-tx', 'tx-first', 'auto-cq', 'auto-call']) $(id).disabled = hound;
+  renderTxHeld();
   txRows.forEach((row, i) => {
     const off = hound && i !== 0 && i !== 2;
     row.radio.disabled = off;

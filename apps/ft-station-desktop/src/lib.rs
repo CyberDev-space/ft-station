@@ -321,8 +321,9 @@ impl Station {
                     if c.rx {
                         self.outbox.push(EngineCommand::RxFrequency(c.hz));
                     }
+                    // WSJT-X's `setFreq4`: a transmission under way moves there at once.
                     if c.tx {
-                        self.outbox.push(EngineCommand::TxFrequency(c.hz));
+                        self.outbox.push(EngineCommand::TxFrequencyNow(c.hz));
                     }
                     if c.decode && !self.view.decoding {
                         self.outbox.push(EngineCommand::DecodeAgain);
@@ -769,9 +770,12 @@ impl Station {
                 }
                 indicator(ui, t.hound, Some(ALARM), Color32::WHITE);
             }
+            // WSJT-X disables "Hold Tx Freq" and "Tx" while a transmission goes out with split
+            // (`transmitDisplay`).
+            let held = self.view.tx_frequency_held();
             let mut hold = s.hold_tx || hound;
             let check = egui::Checkbox::new(&mut hold, t.hold_tx);
-            if ui.add_enabled(!hound, check).changed() {
+            if ui.add_enabled(!hound && !held, check).changed() {
                 self.outbox.push(EngineCommand::Settings(Box::new(Settings {
                     hold_tx: hold,
                     ..s.clone()
@@ -779,8 +783,10 @@ impl Station {
             }
             egui::Grid::new("tx-rx").num_columns(2).show(ui, |ui| {
                 let label = ui.label("Tx");
-                let hz = drag_field(ui, label.id, &mut self.tx_edit, s.tx_hz, 0..=5000, t.hz);
-                if let Some(hz) = hz {
+                let field = ui.add_enabled_ui(!held, |ui| {
+                    drag_field(ui, label.id, &mut self.tx_edit, s.tx_hz, 0..=5000, t.hz)
+                });
+                if let Some(hz) = field.inner {
                     self.outbox.push(EngineCommand::TxFrequency(hz));
                 }
                 ui.end_row();
@@ -2104,6 +2110,10 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
     section(ui, t.behavior, |ui| {
         check_row(ui, &mut s.rr73, t.rr73);
+        ui.label("");
+        ui.checkbox(&mut s.tx_qsy_allowed, t.tx_qsy_allowed)
+            .on_hover_text(t.tx_qsy_allowed_tip);
+        ui.end_row();
         let tx = (t.tx_watchdog, t.minutes, 99);
         watchdog_row(ui, &mut s.tx_watchdog, tx, t);
         let tune = (t.tune_watchdog, t.seconds, 300);

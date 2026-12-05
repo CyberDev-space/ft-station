@@ -48,8 +48,14 @@ pub enum EngineCommand {
     Dial(u64),
     /// Where in the passband to listen, Hz: WSJT-X's "Rx" frequency.
     RxFrequency(u32),
-    /// Where in the passband to transmit, Hz: WSJT-X's "Tx" frequency.
+    /// Where in the passband to transmit, Hz: WSJT-X's "Tx" frequency, typed in. A transmission
+    /// under way goes on where it is, and the next one takes it. Refused while the frequency is
+    /// not the operator's to change ([`View::tx_frequency_held`](crate::View::tx_frequency_held)).
     TxFrequency(u32),
+    /// The Tx frequency picked on the waterfall (WSJT-X's `setFreq4`): as
+    /// [`TxFrequency`](Self::TxFrequency), and a transmission under way moves there at once, its
+    /// waveform made anew (`m_restart`).
+    TxFrequencyNow(u32),
     /// The transmit level, dB below full scale, from -60 to 0: WSJT-X's "Pwr" slider. The next
     /// transmission takes it, and Tune at once.
     TxLevel(f32),

@@ -37,6 +37,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Dial(_) => "dial",
         EngineCommand::RxFrequency(_) => "rx_frequency",
         EngineCommand::TxFrequency(_) => "tx_frequency",
+        EngineCommand::TxFrequencyNow(_) => "tx_frequency_now",
         EngineCommand::TxLevel(_) => "tx_level",
         EngineCommand::Waterfall(_) => "waterfall",
         EngineCommand::RescanLog => "rescan_log",
@@ -70,7 +71,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 
 /// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
 /// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
-const FROM_THE_WINDOW: [&str; 38] = [
+const FROM_THE_WINDOW: [&str; 39] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -83,6 +84,7 @@ const FROM_THE_WINDOW: [&str; 38] = [
     "dial",
     "rx_frequency",
     "tx_frequency",
+    "tx_frequency_now",
     "tx_level",
     "waterfall",
     "rescan_log",
@@ -315,7 +317,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         picked,
         [
             EngineCommand::RxFrequency(2027),
-            EngineCommand::TxFrequency(2027)
+            EngineCommand::TxFrequencyNow(2027)
         ],
         "the middle of the waterfall from 0 Hz, a column four of WSJT-X's bins"
     );
@@ -359,6 +361,10 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     for name in ["Tx even/1st", "Hold Tx Freq", "Auto CQ", "Auto Call"] {
         h.get_by_label(name).click();
     }
+    h.run();
+
+    // "Tx", as typed: the next transmission takes it.
+    h.get_by_label("Tx").set_value_accesskit(1800.0);
     h.run();
 
     // "Pwr".
@@ -485,6 +491,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         EngineCommand::TxFirst(true),
         EngineCommand::Automation(Automation::AutoCq),
         EngineCommand::Automation(Automation::AutoCall),
+        EngineCommand::TxFrequency(1800),
         EngineCommand::TxLevel(-12.5),
         EngineCommand::DxCall("w9xyz".into()),
         EngineCommand::DxGrid(Grid::parse("EN37")),
@@ -1197,6 +1204,56 @@ fn the_colors_tab_is_wsjtxs() {
         _ => None,
     });
     assert_eq!(saved, Some(highlight::default_2()));
+}
+
+/// WSJT-X's "Tx" field and "Hold Tx Freq" while a transmission goes out with split
+/// (`MainWindow::transmitDisplay`): disabled, unless the settings' "Allow Tx frequency changes
+/// while transmitting" is on, WSJT-X's box on its "General" tab.
+#[test]
+fn the_tx_frequency_is_held_while_transmitting_with_split() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    let mut split = settings();
+    split.rig.kind = RigKind::Rigctld;
+    split.rig.split = Split::Rig;
+    h.state_mut().apply(&EngineEvent::Settings(split.clone()));
+    h.run();
+    assert!(!disabled(&h, "Tx") && !disabled(&h, "Hold Tx Freq"));
+    h.state_mut().apply(&EngineEvent::Transmit(Transmission {
+        period: 8,
+        time: "101515".into(),
+        text: "K1ABC UR3PKI R-12".into(),
+        freq: 1500,
+        on: true,
+        simulated: false,
+        colours: Colours::default(),
+    }));
+    h.run();
+    assert!(disabled(&h, "Tx") && disabled(&h, "Hold Tx Freq"));
+    assert!(!disabled(&h, "Rx"));
+
+    // The settings allow it.
+    taken(&sent);
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Settings…").click();
+    h.run();
+    h.get_by_label("Allow Tx frequency changes while transmitting")
+        .click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let allowed = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(*s),
+        _ => None,
+    });
+    let allowed = allowed.expect("the settings");
+    assert!(allowed.tx_qsy_allowed);
+    h.state_mut().apply(&EngineEvent::Settings(allowed));
+    h.run();
+    assert!(!disabled(&h, "Tx") && !disabled(&h, "Hold Tx Freq"));
 }
 
 /// Under the waterfall, WSJT-X's "Wide Graph" controls, hidden and shown with its "Controls"

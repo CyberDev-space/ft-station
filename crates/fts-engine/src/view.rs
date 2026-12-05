@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::api::*;
-use crate::settings::Settings;
+use crate::settings::{RigKind, Settings, Split};
 
 /// Decodes the "Band Activity" window keeps.
 pub const BAND_ACTIVITY_LINES: usize = 1000;
@@ -113,6 +113,18 @@ fn push<T>(list: &mut VecDeque<T>, item: T, limit: usize) {
 }
 
 impl View {
+    /// The Tx frequency and "Hold Tx Freq" are not the operator's to change now, and the engine
+    /// takes neither: WSJT-X disables both while a transmission or Tune is on the air with
+    /// split, unless "Allow Tx frequency changes while transmitting" is on
+    /// (`MainWindow::transmitDisplay`).
+    pub fn tx_frequency_held(&self) -> bool {
+        let on_air = self.transmitting.as_ref().is_some_and(|t| !t.simulated)
+            || self.tuning.as_ref().is_some_and(|t| !t.simulated);
+        let rig = &self.settings.rig;
+        let split = rig.kind != RigKind::None && rig.split != Split::None;
+        on_air && split && !self.settings.tx_qsy_allowed
+    }
+
     /// What `event` changes.
     pub fn apply(&mut self, event: &EngineEvent) {
         match event {
@@ -284,6 +296,44 @@ mod tests {
         v.apply(&EngineEvent::Stopped);
         assert!(!v.running);
         assert!(!v.decoding, "a stopped engine decodes nothing");
+    }
+
+    /// WSJT-X's "Tx" field and "Hold Tx Freq" (`transmitDisplay`): held while a transmission or
+    /// Tune is on the air with split, unless the settings allow frequency changes then.
+    #[test]
+    fn the_tx_frequency_is_held_on_the_air_with_split() {
+        let mut v = View::default();
+        let split = |v: &mut View, split, allowed| {
+            v.settings.rig.kind = RigKind::Rigctld;
+            v.settings.rig.split = split;
+            v.settings.tx_qsy_allowed = allowed;
+        };
+        split(&mut v, Split::Rig, false);
+        assert!(!v.tx_frequency_held(), "nothing on the air");
+        v.apply(&transmit(true));
+        assert!(v.tx_frequency_held());
+        split(&mut v, Split::FakeIt, false);
+        assert!(v.tx_frequency_held());
+        split(&mut v, Split::Rig, true);
+        assert!(!v.tx_frequency_held(), "the settings allow it");
+        split(&mut v, Split::None, false);
+        assert!(!v.tx_frequency_held(), "no split");
+        split(&mut v, Split::Rig, false);
+        v.settings.rig.kind = RigKind::None;
+        assert!(!v.tx_frequency_held(), "no CAT, no split");
+        v.settings.rig.kind = RigKind::Rigctld;
+        v.apply(&transmit(false));
+        assert!(!v.tx_frequency_held());
+        let tune = |simulated| {
+            EngineEvent::Tuning(Some(Tuning {
+                left_s: None,
+                simulated,
+            }))
+        };
+        v.apply(&tune(false));
+        assert!(v.tx_frequency_held());
+        v.apply(&tune(true));
+        assert!(!v.tx_frequency_held(), "nothing goes to the transceiver");
     }
 
     /// Band Activity has what the engine puts there (an ignored station that does not call me

@@ -108,6 +108,10 @@ pub struct Settings {
     /// WSJT-X's "Tune watchdog", seconds: Tune stops after this long. 0 is off; WSJT-X's default
     /// is 90, and its field goes to 300.
     pub tune_watchdog: u32,
+    /// WSJT-X's "Allow Tx frequency changes while transmitting". Off, as WSJT-X has it, the
+    /// transceiver hears of no frequency while PTT is on, and with split the Tx frequency is not
+    /// the operator's to change then: some transceivers take no CAT commands while transmitting.
+    pub tx_qsy_allowed: bool,
     pub display: Display,
     pub decoding: Decoding,
     /// WSJT-X's "Wide Graph": what the waterfall shows and how.
@@ -152,6 +156,7 @@ impl Default for Settings {
             limits: Limits::default(),
             tx_watchdog: 6,
             tune_watchdog: 90,
+            tx_qsy_allowed: false,
             display: Display::default(),
             decoding: Decoding::default(),
             waterfall: Waterfall::default(),
