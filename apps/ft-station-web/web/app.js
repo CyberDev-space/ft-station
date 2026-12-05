@@ -13,6 +13,7 @@ const STRINGS = {
     offline: 'No connection to the program. Trying again…',
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
+    enable_ap: 'Enable AP',
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
     remove_after_30_days: 'Remove saved files after 30 days',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
@@ -184,7 +185,7 @@ const STRINGS = {
     playback_done: 'Recordings played',
     new_entity: 'new country', new_square: 'new square', worked_before: 'worked before',
     cq_elsewhere: 'a CQ for others', background_wave: 'found after the reply deadline',
-    low_confidence: 'a guess from what was heard before',
+    low_confidence: 'a callsign was taken as known, not read from the signal',
     set_call: 'Set My Call and My Grid in Settings.',
     countries: (n) => (n === 1 ? 'country' : 'countries'),
   },
@@ -192,6 +193,7 @@ const STRINGS = {
     offline: 'Немає зв’язку з програмою. Пробую ще…',
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
+    enable_ap: 'Апріорне декодування',
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
     remove_after_30_days: 'Видаляти збережені файли через 30 днів',
     band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому',
@@ -368,7 +370,7 @@ const STRINGS = {
     playback_done: 'Записи відтворено',
     new_entity: 'нова країна', new_square: 'новий квадрат', worked_before: 'уже працювали',
     cq_elsewhere: 'CQ не для нас', background_wave: 'знайдено після дедлайну відповіді',
-    low_confidence: 'здогадка з почутого раніше',
+    low_confidence: 'позивний узято як відомий, а не прочитано з сигналу',
     set_call: 'Вкажіть свій позивний і локатор у Налаштуваннях.',
     countries: (n) => {
       const d = n % 10, h = n % 100;
@@ -937,6 +939,9 @@ function renderSettings() {
   $('hold-tx').checked = s.hold_tx;
   renderCqOnly();
   $('save').value = s.save.periods;
+  // WSJT-X has "Enable AP" for FT8 alone: its FT4 decoder tries what the QSO allows anyway.
+  $('ap').checked = s.decoding.ap;
+  $('ap-label').hidden = s.mode !== 'FT8';
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
   renderHound();
@@ -1662,6 +1667,11 @@ function wire() {
   $('settings-dialog').addEventListener('close', () => {
     if (testing) send({ test_cat: null });
     testing = null;
+  });
+  // WSJT-X's "Enable AP", of its menu "Decode".
+  $('ap').addEventListener('change', (e) => {
+    const decoding = { ...view.settings.decoding, ap: e.target.checked };
+    send({ settings: { ...view.settings, decoding } });
   });
   // WSJT-X's menu "Save".
   $('save').addEventListener('change', (e) => {

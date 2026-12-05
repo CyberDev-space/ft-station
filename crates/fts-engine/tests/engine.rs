@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fts_decode::{Ft8Session, Wave as DecodeWave};
-use fts_engine::api::{Automation, Listening, QrzAnswer, RigStatus, Wave};
+use fts_engine::api::{Automation, Listening, QrzAnswer, RigStatus, Tx, Wave};
 use fts_engine::playback::{period_from_name, read_wav};
 use fts_engine::rx::Timing;
 use fts_engine::settings::{PttMethod, RigKind};
@@ -408,6 +408,61 @@ fn the_station_at_the_rx_frequency_is_decoded_first() {
     };
     assert_eq!(fast(2000), ["UR3PKI W9XYZ RR73", "CQ K1ABC FN42"]);
     assert_eq!(fast(1000), ["CQ K1ABC FN42", "UR3PKI W9XYZ RR73"]);
+}
+
+/// WSJT-X's "Enable AP": with the QSO told, the partner's RR73 under the noise at Rx is found by
+/// the fast wave, in time to answer it; with AP off it is not.
+#[test]
+fn the_partners_reply_is_found_under_the_noise() {
+    let rec = temp_dir("ap");
+    let path = rec.join("261204_101500.wav");
+    // Noise of 1000 RMS, the same on every machine, and the RR73 at 1500 Hz, -22 dB in 2500 Hz.
+    let mut state = 101u64;
+    let mut uniform = move || {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut samples: Vec<i16> = (0..180_000)
+        .map(|_| (((0..12).map(|_| uniform()).sum::<f32>() - 6.0) * 1000.0) as i16)
+        .collect();
+    let e = encode(mfsk_core::Mode::Ft8, "UR3PKI W9XYZ RR73").unwrap();
+    let start = e.tx_buffer_start(12_000);
+    for (a, s) in samples[start..]
+        .iter_mut()
+        .zip(e.synthesize_i16(&TxAudio::new(12_000, 1500.0), 70))
+    {
+        *a = a.saturating_add(s);
+    }
+    write_wav(&path, &samples);
+    let fast = |ap: bool| {
+        let settings = Settings {
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            rx_hz: 1500,
+            decoding: settings::Decoding {
+                ap,
+                ..Default::default()
+            },
+            ..Settings::default()
+        };
+        let dir = temp_dir(&format!("ap-{ap}"));
+        // The R-report goes to W9XYZ next: the QSO waits for the rogers.
+        let before = [
+            EngineCommand::DxCall("W9XYZ".into()),
+            EngineCommand::Select(Tx::Tx3),
+        ];
+        let (_engine, _events, got) = play(&dir, settings, &before, vec![path.clone()]);
+        got.iter()
+            .filter_map(|e| match e {
+                EngineEvent::Decode(d) if d.wave == Wave::Fast => Some(d.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(fast(true), ["UR3PKI W9XYZ RR73"]);
+    assert_eq!(fast(false), [] as [String; 0]);
 }
 
 fn write_wav(path: &Path, samples: &[i16]) {

@@ -33,6 +33,7 @@ use crate::settings::{self, PttMethod, RigKind, SavePeriods, Settings, Split};
 use crate::site::{self, SiteServer};
 use crate::time::{now_ms, now_s};
 use crate::wsjtx_udp;
+use fts_decode::QsoProgress;
 
 /// The program, as it names itself to other programs.
 const PROGRAM: &str = "ft-station";
@@ -49,6 +50,9 @@ const PTT_TAIL_MS: f64 = 200.0;
 /// A Hound decodes up to here unless "Rx All Freqs": the Fox sends below it, the Hounds call
 /// above it (WSJT-X's `nfb=1000`).
 const HOUND_TOP_HZ: u32 = 1000;
+/// For how long after "Enable Tx" was on the decoder still takes the QSO as known, ms: WSJT-X's
+/// 300 s (`isecs_since_tx > 300`, `MainWindow::decode`).
+const LISTENING_AFTER_MS: f64 = 300_000.0;
 
 /// How the engine is started.
 #[derive(Clone, Debug, Default)]
@@ -366,6 +370,9 @@ struct State {
     /// When the ignore list was last the permanent one again: WSJT-Z's "List reset interval"
     /// counts from then.
     ignored_since: f64,
+    /// When "Enable Tx" was last on, or the station transmitted or tuned, ms: WSJT-X's
+    /// `m_dateTimeLastTX`. `None` until the first time.
+    went: Option<f64>,
     last_qso: Option<QsoStatus>,
     last_listening: Listening,
     /// WSJT-X's "Save": the period that waits for a decode to be written.
@@ -618,6 +625,7 @@ impl State {
             hidden: 0,
             ignored: settings.ignore.permanent.clone(),
             ignored_since: now_ms(),
+            went: None,
             last_qso: None,
             last_listening: Listening::Off,
             saver: Saver::default(),
@@ -795,6 +803,9 @@ impl State {
             self.next_heartbeat = now + wsjtx_udp::PULSE_SECONDS as f64 * 1000.0;
         }
         self.remove_old_saves(now);
+        if self.going() {
+            self.went = Some(now);
+        }
         let reset = self.settings.ignore.reset_minutes;
         if reset > 0 && now - self.ignored_since >= f64::from(reset) * 60_000.0 {
             self.clear_ignored(now);
@@ -1022,7 +1033,7 @@ impl State {
                 self.tell_busy();
                 self.decoder.send(Job::Again {
                     generation: self.generation,
-                    rx_hz: self.settings.rx_hz,
+                    context: self.context(),
                 });
                 self.udp_status();
             }
@@ -1446,10 +1457,60 @@ impl State {
                 samples,
                 fast_until: None,
                 background_until: None,
-                rx_hz: self.settings.rx_hz,
+                context: self.context(),
             });
             return;
         }
+    }
+
+    /// What the decoder is told each time it decodes, as WSJT-X's `decode()` fills the params
+    /// block from the window. Where the QSO stands follows the message that goes out next, as
+    /// WSJT-X's `m_QSOProgress` follows `m_ntx` (`guiUpdate`): Tx1, the call, waits for a
+    /// report; Tx3, the R-report, for the rogers; Tx6, the CQ, for a reply.
+    fn context(&self) -> decoder::Context {
+        let s = &self.settings;
+        let q = self.qso.settings();
+        let partner = self.qso.partner();
+        decoder::Context {
+            rx_hz: s.rx_hz,
+            tx_hz: s.tx_hz,
+            my_call: q.my_call.clone(),
+            my_grid: q.my_grid.map(|g| g.to_string()).unwrap_or_default(),
+            dx_call: partner.map(|p| p.call.clone()).unwrap_or_default(),
+            dx_grid: partner
+                .and_then(|p| p.grid)
+                .map(|g| g.to_string())
+                .unwrap_or_default(),
+            progress: match self.qso.next() {
+                qso::Tx::Tx1 => QsoProgress::Replying,
+                qso::Tx::Tx2 => QsoProgress::Report,
+                qso::Tx::Tx3 => QsoProgress::RogerReport,
+                qso::Tx::Tx4 => QsoProgress::Rogers,
+                qso::Tx::Tx5 => QsoProgress::Signoff,
+                qso::Tx::Tx6 => QsoProgress::Calling,
+            },
+            ap: s.decoding.ap,
+            cq_only: self.only_listens(),
+        }
+    }
+
+    /// WSJT-X's `m_transmitting or m_auto or m_tune`: "Enable Tx" is on, or the station transmits
+    /// or tunes.
+    fn going(&self) -> bool {
+        self.qso.tx_enabled() || self.tx.is_some() || self.tune.is_some()
+    }
+
+    /// WSJT-X's `lapcqonly` (`MainWindow::decode`): the station has not been going for
+    /// [`LISTENING_AFTER_MS`], or not at all since the program started, so nobody is calling it
+    /// and the decoder takes nothing of the QSO as known. Never for a recording played back
+    /// (`m_diskData`).
+    fn only_listens(&self) -> bool {
+        let recording = matches!(self.source, Source::Realtime { .. } | Source::Files { .. });
+        !recording
+            && !self.going()
+            && self
+                .went
+                .is_none_or(|at| now_ms() - at > LISTENING_AFTER_MS)
     }
 
     /// The sound card is heard, not a recording.
@@ -1586,7 +1647,7 @@ impl State {
             samples,
             fast_until: at(start + t.reply_deadline_ms() as f64),
             background_until: at(start + (t.period_ms + t.decode_ms) as f64),
-            rx_hz: self.settings.rx_hz,
+            context: self.context(),
         });
         self.udp_status();
     }
@@ -1753,7 +1814,10 @@ impl State {
             if marks.hidden {
                 self.hidden += 1;
             } else {
-                let low_confidence = matches!(d.apriori, Some(7 | 9));
+                // WSJT-X marks such a decode `?` by a quality figure the library does not
+                // give (`qual`, from `dmin`); here every one that took a callsign as known is
+                // marked.
+                let low_confidence = d.apriori.is_some_and(|a| a >= 2);
                 let to_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
                 let cq = matches!(message, Some(Message::Cq { .. }));
                 // What WSJT-X colours as a CQ, which is what its "CQ only" keeps, and WSJT-Z's
@@ -2061,10 +2125,7 @@ impl State {
         let band = hz + u64::from(s.decoding.low_hz)..hz + u64::from(s.decoding.high_hz);
         // PTT still on past a transmission goes off as well: the transceiver does not leave the
         // band with it.
-        let going = self.qso.tx_enabled()
-            || self.tx.is_some()
-            || self.tune.is_some()
-            || self.ptt_tail.is_some();
+        let going = self.going() || self.ptt_tail.is_some();
         if hz != s.dial_hz && !band.contains(&on_air) && going {
             self.command(EngineCommand::HaltTx);
         }
@@ -3555,6 +3616,84 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let run = state.tx.as_ref().unwrap();
         assert_eq!((run.period, run.on), (period, true));
         assert_eq!(state.tx_periods.iter().filter(|&&p| p == period).count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's `decode()`: the decoder is told the QSO each time, where it stands following
+    /// the message that goes out next, and "Enable AP", which is on from the start.
+    #[test]
+    fn the_decoder_is_told_the_qso() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-context", Settings::default());
+        let c = state.context();
+        assert_eq!((c.my_call.as_str(), c.my_grid.as_str()), ("UR3PKI", "KN29"));
+        assert_eq!(
+            (c.rx_hz, c.tx_hz),
+            (state.settings.rx_hz, state.settings.tx_hz)
+        );
+        assert_eq!((c.dx_call.as_str(), c.progress), ("", QsoProgress::Calling));
+        assert!(c.ap);
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::DxGrid(Grid::parse("FN42")));
+        let c = state.context();
+        assert_eq!(
+            (c.dx_call.as_str(), c.dx_grid.as_str(), c.progress),
+            ("K1ABC", "FN42", QsoProgress::Replying)
+        );
+        for (tx, progress) in [
+            (Tx::Tx2, QsoProgress::Report),
+            (Tx::Tx3, QsoProgress::RogerReport),
+            (Tx::Tx4, QsoProgress::Rogers),
+            (Tx::Tx5, QsoProgress::Signoff),
+        ] {
+            state.command(EngineCommand::Select(tx));
+            assert_eq!(state.context().progress, progress, "{tx:?}");
+        }
+        let decoding = settings::Decoding {
+            ap: false,
+            ..state.settings.decoding.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            decoding,
+            ..state.settings.clone()
+        })));
+        assert!(!state.context().ap);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's `lapcqonly`: the decoder takes the QSO as known while "Enable Tx" is on and for
+    /// 300 s after, and a recording played back is decoded with it known whenever.
+    #[test]
+    fn an_operator_who_only_listens_is_called_by_nobody() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-cq-only", Settings::default());
+        // Nothing has gone out since the program started.
+        assert!(state.context().cq_only);
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::EnableTx);
+        assert!(state.qso.tx_enabled() && !state.context().cq_only);
+        let now = now_ms();
+        state.tick(now);
+        state.command(EngineCommand::HaltTx);
+        assert!(!state.qso.tx_enabled());
+        // The answer may still come.
+        assert!(!state.context().cq_only);
+        state.went = Some(now - LISTENING_AFTER_MS + 2000.0);
+        assert!(!state.context().cq_only);
+        state.went = Some(now - LISTENING_AFTER_MS - 1.0);
+        assert!(state.context().cq_only);
+        // "Tune" counts as going, as `m_tune` does.
+        state.command(EngineCommand::Tune(true));
+        assert!(!state.context().cq_only);
+        state.tick(now_ms());
+        state.command(EngineCommand::Tune(false));
+        assert!(state.tune.is_none() && !state.context().cq_only);
+        state.went = None;
+        assert!(state.context().cq_only);
+        state.source = Source::Files {
+            files: VecDeque::new(),
+            last: None,
+            busy: false,
+        };
+        assert!(!state.context().cq_only);
         let _ = fs::remove_dir_all(&dir);
     }
 

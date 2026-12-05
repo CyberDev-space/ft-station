@@ -93,7 +93,11 @@ impl Message {
             } => (call1.as_str(), call2.as_str(), *exchange),
             _ => return None,
         };
-        let from = callsign(second)?;
+        // What sends is a station. Where the sender stands the bits can as well say `CQ`, `DE`,
+        // `QRZ` or a directed CQ: no transmitter sends that, and a decode that took my callsign
+        // as known (a2) finds it in noise. WSJT-X's `processMessage` leaves a message that does
+        // not pack back into what was read (`isStandardMessage`).
+        let from = callsign(second).filter(|call| is_callsign(call))?;
         if first == "CQ" || first == "QRZ" || first.starts_with("CQ ") {
             let grid = match exchange {
                 "" => None,
@@ -435,6 +439,34 @@ pub(crate) mod tests {
             Message::from_fields(&fields),
             to(UNRESOLVED, "UR3PKI", Exchange::Report(-10))
         );
+    }
+
+    #[test]
+    fn what_sends_a_message_is_a_station() {
+        // What a decode that took my callsign as known (a2) finds in noise: my callsign, and
+        // where the sender stands a directed CQ. No transmitter sends these bits.
+        let mut bits = pack77_message("UR3PKI K1ABC CM97", &Pack77Options::new())
+            .unwrap()
+            .bits;
+        // The second callsign's 28 bits as `pack28` packs `CQ HQMG`: 1003 and the four letters
+        // in base 27.
+        let cq_hqmg = 1003 + ((8 * 27 + 17) * 27 + 13) * 27 + 7_u32;
+        for (i, bit) in bits[29..57].iter_mut().enumerate() {
+            *bit = (cq_hqmg >> (27 - i) & 1) as u8;
+        }
+        let fields = unpack77_fields(&bits, &CallsignHashTable::new()).unwrap();
+        assert_eq!(fields.to_string(), "UR3PKI CQ HQMG CM97");
+        // WSJT-X shows it, and its `processMessage` leaves it (`isStandardMessage`): nobody is
+        // answered.
+        assert_eq!(Message::from_fields(&fields), None);
+        for sender in ["CQ", "DE", "QRZ", "CQ 123"] {
+            let fields = Wsjt77Fields::Standard {
+                call1: "UR3PKI".into(),
+                call2: sender.into(),
+                exchange: "-10".into(),
+            };
+            assert_eq!(Message::from_fields(&fields), None, "{sender}");
+        }
     }
 
     #[test]

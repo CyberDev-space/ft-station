@@ -4,8 +4,9 @@
 //! ```text
 //! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep]
 //!              [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS]
-//!              [--rx HZ] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE]
-//!              [--times FILE] [--diff] DIR_OR_WAV...
+//!              [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap]
+//!              [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE]
+//!              [--diff] DIR_OR_WAV...
 //! ```
 //!
 //! For every 12 kHz WAV file found it prints, per decoder, how many distinct messages were
@@ -15,7 +16,11 @@
 //! depth of the fast phase and `--preset` how much the background phase does. `--cut` stops the
 //! fast phase after that many seconds, as a station on the air does when the deadline comes:
 //! what the phase had not found by then is left to the background. `--rx` is the operator's Rx
-//! frequency, as the station gives it to the decoder: the one there is decoded first.
+//! frequency, as the station gives it to the decoder: the one there is decoded first. `--tx` is
+//! the Tx frequency and `--qso` the QSO, as the station gives them for a-priori decoding: the
+//! operator's callsign and square, the partner's (`-` for none), and where the QSO stands, one of
+//! `calling`, `replying`, `report`, `roger-report`, `rogers`, `signoff`. `--no-ap` is WSJT-X's
+//! "Enable AP" switched off.
 //!
 //! `--band` is the audio band every decoder searches, in Hz: 200 to 3000 unless given.
 //!
@@ -47,7 +52,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use fts_decode::{
-    DEFAULT_BAND, FastDepth, Ft4, Ft8, Preset, SAMPLE_RATE, Session, Wave, unlimited,
+    DEFAULT_BAND, FastDepth, Ft4, Ft8, Preset, QsoProgress, SAMPLE_RATE, Session, Wave, unlimited,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,6 +69,9 @@ struct Args {
     deadline: f64,
     cut: Option<f64>,
     rx: Option<f32>,
+    tx: Option<f32>,
+    qso: Option<Qso>,
+    no_ap: bool,
     no_signal: bool,
     series: bool,
     jt9: Option<PathBuf>,
@@ -74,9 +82,18 @@ struct Args {
     inputs: Vec<PathBuf>,
 }
 
+/// What `--qso` gives the decoder.
+struct Qso {
+    my_call: String,
+    my_grid: String,
+    dx_call: String,
+    dx_grid: String,
+    progress: QsoProgress,
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--rx HZ] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
+        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
     );
     std::process::exit(2);
 }
@@ -90,6 +107,9 @@ fn parse_args() -> Args {
         deadline: 1.0,
         cut: None,
         rx: None,
+        tx: None,
+        qso: None,
+        no_ap: false,
         no_signal: false,
         series: false,
         jt9: None,
@@ -153,6 +173,37 @@ fn parse_args() -> Args {
                         .unwrap_or_else(|| usage()),
                 )
             }
+            "--tx" => {
+                args.tx = Some(
+                    it.next()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or_else(|| usage()),
+                )
+            }
+            "--qso" => {
+                let mut word = || {
+                    let w = it.next().unwrap_or_else(|| usage());
+                    if w == "-" { String::new() } else { w }
+                };
+                let (my_call, my_grid, dx_call, dx_grid) = (word(), word(), word(), word());
+                let progress = match word().as_str() {
+                    "calling" => QsoProgress::Calling,
+                    "replying" => QsoProgress::Replying,
+                    "report" => QsoProgress::Report,
+                    "roger-report" => QsoProgress::RogerReport,
+                    "rogers" => QsoProgress::Rogers,
+                    "signoff" => QsoProgress::Signoff,
+                    _ => usage(),
+                };
+                args.qso = Some(Qso {
+                    my_call,
+                    my_grid,
+                    dx_call,
+                    dx_grid,
+                    progress,
+                });
+            }
+            "--no-ap" => args.no_ap = true,
             "--false" => args.no_signal = true,
             "--series" => args.series = true,
             "--jt9" => args.jt9 = Some(it.next().unwrap_or_else(|| usage()).into()),
@@ -339,6 +390,11 @@ impl Fts {
             session.set_fast_depth(args.fast);
             session.set_preset(args.preset);
             session.set_rx_freq(args.rx);
+            session.set_tx_freq(args.tx);
+            if let Some(q) = &args.qso {
+                session.set_qso(&q.my_call, &q.my_grid, &q.dx_call, &q.dx_grid, q.progress);
+            }
+            session.set_ap(!args.no_ap);
             session
         }
         match args.mode {

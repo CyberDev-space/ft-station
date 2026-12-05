@@ -15,7 +15,7 @@ use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
-    FilterMode, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
+    Depth, FilterMode, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
@@ -252,7 +252,8 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         "Tune",
         "Pounce",
     ] {
-        h.get_by_label(name).click();
+        // The button, not the menu "Decode", which comes before it.
+        h.get_all_by_label(name).last().unwrap().click();
     }
     h.run();
     assert_eq!(
@@ -1368,10 +1369,13 @@ fn tune_counts_its_seconds_on_its_button() {
 fn decode_waits_while_the_decoder_is_busy() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Decoding(true)]);
     h.run();
-    let disabled =
-        |h: &Harness<'_, Station>| h.get_by_label("Decode").accesskit_node().is_disabled();
+    // The button: the menu "Decode" comes before it.
+    fn button<'a>(h: &'a Harness<'_, Station>) -> egui_kittest::Node<'a> {
+        h.get_all_by_label("Decode").last().unwrap()
+    }
+    let disabled = |h: &Harness<'_, Station>| button(h).accesskit_node().is_disabled();
     assert!(disabled(&h));
-    h.get_by_label("Decode").click();
+    button(&h).click();
     h.get_by_label("Waterfall").click();
     h.get_by_label("Waterfall").click();
     h.run();
@@ -1385,7 +1389,7 @@ fn decode_waits_while_the_decoder_is_busy() {
     h.state_mut().apply(&EngineEvent::Decoding(false));
     h.run();
     assert!(!disabled(&h));
-    h.get_by_label("Decode").click();
+    button(&h).click();
     h.run_steps(2);
     assert_eq!(taken(&sent), [EngineCommand::DecodeAgain]);
 
@@ -1914,6 +1918,48 @@ fn pictures_of_the_window() {
         h.run();
         picture(&mut h, name);
     }
+}
+
+/// WSJT-X's menu "Decode": the depth, and FT8's "Enable AP", on from the start, which FT4 has not.
+#[test]
+fn the_decode_menu() {
+    // The menu's "Decode" is the first of the two: the menu bar comes before the button.
+    fn open(h: &mut Harness<'static, Station>) {
+        h.get_all_by_label("Decode").next().unwrap().click();
+        h.run();
+    }
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    open(&mut h);
+    h.get_by_label("Normal").click();
+    h.run();
+    open(&mut h);
+    assert_eq!(
+        h.get_by_label("Enable AP").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    h.get_by_label("Enable AP").click();
+    h.run();
+    let sent = sent.borrow();
+    let decoding: Vec<_> = sent
+        .iter()
+        .filter_map(|c| match c {
+            EngineCommand::Settings(s) => Some((s.decoding.depth, s.decoding.ap)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(decoding, [(Depth::Normal, true), (Depth::Deep, false)]);
+
+    let ft4 = Settings {
+        mode: Mode::Ft4,
+        ..settings()
+    };
+    let (mut h, _) = window(Lang::Uk, &[EngineEvent::Settings(ft4)]);
+    h.run();
+    h.get_all_by_label("Декодування").next().unwrap().click();
+    h.run();
+    assert!(h.query_by_label("Глибокий").is_some());
+    assert!(h.query_by_label("Апріорне декодування").is_none());
 }
 
 /// A recording played at the pace of the air by the engine itself, drawn off screen once its

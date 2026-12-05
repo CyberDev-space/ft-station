@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, TryRecvError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use fts_decode::{Decode, FastDepth, Ft4Session, Ft8Session, Preset};
+use fts_decode::{Decode, FastDepth, Ft4Session, Ft8Session, Preset, QsoProgress};
 
 use crate::api::Mode;
 
@@ -20,27 +20,45 @@ pub struct Config {
     pub preset: Preset,
 }
 
+/// What WSJT-X tells its decoder of the station and the QSO each time it decodes, as the window
+/// has them then (`decode()`, `mainwindow.cpp`): Rx (`nfqso`) and Tx (`nftx`), the operator's
+/// callsign and square (`mycall`, `mygrid`), DX Call and DX Grid (`hiscall`, `hisgrid`), where
+/// the QSO stands (`nQSOProgress`), "Enable AP" (`lft8apon`) and whether the operator only
+/// listens (`lapcqonly`). The station at Rx is decoded first, and a-priori decoding looks for the
+/// messages the QSO waits for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Context {
+    pub rx_hz: u32,
+    pub tx_hz: u32,
+    pub my_call: String,
+    pub my_grid: String,
+    pub dx_call: String,
+    pub dx_grid: String,
+    pub progress: QsoProgress,
+    pub ap: bool,
+    pub cq_only: bool,
+}
+
 pub enum Job {
     /// A new session: a new mode, band or depth. What the old one remembered goes.
     Configure(Config),
     /// Decode a period: the fast phase until `fast_until`, then the background phase until
-    /// `background_until` or the next job. `None` is no limit. The station at `rx_hz` is
-    /// decoded first, as WSJT-X's decoder takes the one at `nfqso` first.
+    /// `background_until` or the next job. `None` is no limit.
     Decode {
         generation: u64,
         period: i64,
         samples: Vec<i16>,
         fast_until: Option<Instant>,
         background_until: Option<Instant>,
-        rx_hz: u32,
+        context: Context,
     },
     /// The band or frequency changed: drop the period in hand and what was heard.
     Discard,
     /// A callsign the station sends hashed.
     Learn(String),
-    /// WSJT-X's "Decode": the period in hand again around `rx_hz`, until the next job. A
-    /// background phase it comes in goes on after it.
-    Again { generation: u64, rx_hz: u32 },
+    /// WSJT-X's "Decode": the period in hand again around Rx, until the next job. A background
+    /// phase it comes in goes on after it.
+    Again { generation: u64, context: Context },
 }
 
 pub enum Output {
@@ -92,6 +110,17 @@ impl Session {
         };
         each!(&mut s, x => { x.set_fast_depth(c.depth); x.set_preset(c.preset); });
         s
+    }
+
+    /// What is decoded from now on is decoded with `c` known.
+    fn tell(&mut self, c: &Context) {
+        each!(self, s => {
+            s.set_rx_freq(Some(c.rx_hz as f32));
+            s.set_tx_freq(Some(c.tx_hz as f32));
+            s.set_qso(&c.my_call, &c.my_grid, &c.dx_call, &c.dx_grid, c.progress);
+            s.set_ap(c.ap);
+            s.set_cq_only(c.cq_only);
+        });
     }
 }
 
@@ -194,7 +223,12 @@ fn run(
                 }
                 // Like a callsign to learn, it leaves the period in hand: a background phase it
                 // stopped is taken up again after it.
-                Job::Again { generation, rx_hz } => {
+                Job::Again {
+                    generation,
+                    context,
+                } => {
+                    let rx_hz = context.rx_hz;
+                    session.tell(&context);
                     let keep_going =
                         || pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed);
                     let period = each!(&session, s => s.period_in_hand());
@@ -220,10 +254,10 @@ fn run(
                     samples,
                     fast_until,
                     background_until,
-                    rx_hz,
+                    context,
                 } => {
                     end_background(background.take());
-                    each!(&mut session, s => s.set_rx_freq(Some(rx_hz as f32)));
+                    session.tell(&context);
                     let stop = &stop;
                     let keep_going = move || !stop.load(Ordering::Relaxed) && before(fast_until);
                     let decodes =

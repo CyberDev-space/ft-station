@@ -248,6 +248,11 @@ pub struct Decoding {
     /// The audio band searched, Hz.
     pub low_hz: u32,
     pub high_hz: u32,
+    /// WSJT-X's "Enable AP" of FT8, in its menu "Decode": a-priori decoding, which finds the
+    /// partner's reply under the noise near Rx in time to answer it. On here, where WSJT-X starts
+    /// with it off: the owner's decision of 2026-12-05. FT4 has no such switch in WSJT-X, its
+    /// decoder trying what the QSO allows whenever it decodes.
+    pub ap: bool,
 }
 
 impl Default for Decoding {
@@ -257,6 +262,7 @@ impl Default for Decoding {
             preset: Preset::Recommended,
             low_hz: fts_decode::DEFAULT_BAND.0 as u32,
             high_hz: fts_decode::DEFAULT_BAND.1 as u32,
+            ap: true,
         }
     }
 }

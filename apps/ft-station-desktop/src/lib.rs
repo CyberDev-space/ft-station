@@ -447,6 +447,34 @@ impl Station {
                     }
                 }
             });
+            // WSJT-X's menu "Decode": the depth, and "Enable AP", which WSJT-X has for FT8 alone,
+            // its FT4 decoder trying what the QSO allows whenever it decodes.
+            ui.menu_button(t.decode_menu, |ui| {
+                let s = &self.view.settings;
+                let mut decoding = s.decoding.clone();
+                for (depth, name) in [
+                    (Depth::Quick, t.fast),
+                    (Depth::Normal, t.normal),
+                    (Depth::Deep, t.deep),
+                ] {
+                    if ui.radio(decoding.depth == depth, name).clicked() {
+                        decoding.depth = depth;
+                    }
+                }
+                if s.mode == Mode::Ft8 {
+                    ui.separator();
+                    ui.checkbox(&mut decoding.ap, t.enable_ap);
+                }
+                if decoding != s.decoding {
+                    let settings = Settings {
+                        decoding,
+                        ..s.clone()
+                    };
+                    self.outbox
+                        .push(EngineCommand::Settings(Box::new(settings)));
+                    ui.close();
+                }
+            });
             // WSJT-X's menu "Save".
             ui.menu_button(t.save_menu, |ui| {
                 let s = &self.view.settings;

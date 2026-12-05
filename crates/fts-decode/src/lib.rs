@@ -30,9 +30,10 @@
 
 use std::collections::VecDeque;
 
+pub use mfsk_core::decoder::QsoProgress;
 use mfsk_core::decoder::{
     ApMode, Decodable, DecodeParams, Decoder, Depth, FrameState, Ft4Strategy, Ft8Candidate,
-    Ft8Strategy, MessageFilter, Row, SlotInput, SlotResult, Tuning,
+    Ft8Strategy, MessageFilter, QsoContext, Row, SlotInput, SlotResult, Station, Tuning,
 };
 use mfsk_core::engine::frame::{DecodeMethod, DecodeResult};
 pub use mfsk_core::ft4::Ft4;
@@ -60,6 +61,42 @@ const FT8_RESIDUAL_SYNC_MIN: f32 = 1.15;
 /// of 835 such decodes on 362 periods of 20 m, 790 disagree in no more than 55, and none that a
 /// decoder without memory confirms disagrees in more than 52.
 const FT8_LIST_MAX_ERRORS: u32 = 55;
+
+/// In how many of the 174 bits a message found with the operator's QSO taken as known (a2 to
+/// a6) may disagree with the signal.
+const QSO_MAX_ERRORS: u32 = 24;
+
+/// The library's a-priori passes, by what each takes as known (`ApPassMask`, its
+/// `msg/ap.rs`): a CQ (WSJT-X's a1), the operator's callsign (a2), the operator's and the
+/// partner's (a3), and those two with RRR, 73 or RR73 (a4, a5, a6).
+const PASS_CQ: u8 = 12;
+const PASS_MY_CALL: u8 = 5;
+const PASS_PARTNER: u8 = 8;
+const PASS_RRR: u8 = 9;
+const PASS_73: u8 = 11;
+const PASS_RR73: u8 = 10;
+
+/// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode this near Rx, Hz, Rx is not looked at
+/// for what the partner could send (a8).
+const RX_DECODED_HZ: f32 = 3.0;
+
+/// In how many of its 79 symbols the message the look at Rx picks (a8) may disagree with the
+/// signal; WSJT-X takes it up to 54 (`nhard`, `lib/ft8/ft8_a8d.f90`). The message is the best of
+/// some two hundred the partner could send, and half of its symbols, the sync and the two
+/// callsigns, are the same in all of them: a signal of the partner's carries any of them past
+/// WSJT-X's limit, whatever it says. Of the 29 messages the look gave under that limit for
+/// replies that come late (`decode-bench --example ap_qso`: 362 periods of 20 m, 268 of 15 m,
+/// 38 of 40 m), 7 said something else than the partner sent, another report, a roger too many,
+/// a report for an RR73: those disagree in 34 to 45 symbols, and 19 of the 22 that are right in
+/// no more than 33.
+/// The RR73 of nearly every station is not on the library's list, which has the one WSJT-X 3.3
+/// sends, and what the look makes of it is a report.
+const RX_LIST_MAX_SYMBOLS: u32 = 33;
+
+/// How far from Rx a signal found is taken out of the audio before the look at Rx, Hz. The look
+/// takes in 9 Hz below Rx to 53 Hz above it (the library's `ft8/downsample.rs`), and a signal is
+/// 50 Hz wide.
+const RX_NEIGHBOUR_HZ: f32 = 65.0;
 
 /// For how many periods a station is looked for after it was heard: three of its turns to send.
 const MEMORY_PERIODS: i64 = 6;
@@ -164,11 +201,14 @@ pub struct Decode {
     pub wave: Wave,
     /// What was assumed about the message to arrive at it, as the number WSJT-X prints after the
     /// text (`a1`, `a7`); `None` for a message decoded with nothing assumed. 1: the message is a
-    /// `CQ`. 7: it is one of those a station heard one cycle earlier could send next, picked by
-    /// its fit to the signal and not decoded, so it is wrong more often than the rest. 9, a
-    /// number WSJT-X does not have: it is from a station heard in one of the last three cycles,
-    /// looked for where it was heard with the callsign it called, or its own, taken as known.
-    /// What that search finds with nothing taken as known has no number.
+    /// `CQ`. 2 to 6, of the QSO told with [`Session::set_qso`]: it is to the operator (2), from
+    /// the partner to the operator (3), and that with RRR (4), 73 (5) or RR73 (6). 7: it is one
+    /// of those a station heard one cycle earlier could send next, picked by its fit to the
+    /// signal and not decoded, so it is wrong more often than the rest. 8: it is one of those
+    /// the partner could send to the operator, picked the same way at Rx. 9, a number WSJT-X
+    /// does not have: it is from a station heard in one of the last three cycles, looked for
+    /// where it was heard with the callsign it called, or its own, taken as known. What that
+    /// search finds with nothing taken as known has no number.
     pub apriori: Option<u8>,
 }
 
@@ -242,6 +282,8 @@ mod unit {
     pub enum Unit {
         /// The fast phase.
         Fast(FastDepth),
+        /// The look at Rx for what the partner could send.
+        AtRx,
         /// The full-depth decode of the audio as recorded.
         Deep,
         /// The decode of what is left when every message found so far is subtracted.
@@ -393,6 +435,18 @@ impl Heard {
     }
 }
 
+/// Whether `s` is a four-character square, as a standard message carries it. `RR73` is the
+/// roger, not the square.
+fn is_square(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 4
+        && (b'A'..=b'R').contains(&b[0])
+        && (b'A'..=b'R').contains(&b[1])
+        && b[2].is_ascii_digit()
+        && b[3].is_ascii_digit()
+        && s != "RR73"
+}
+
 /// Whether the message of `row` is a standard one sent by `call`.
 fn sent_by(row: &Row<DecodeResult>, call: &str, table: &CallsignHashTable) -> bool {
     matches!(
@@ -415,15 +469,36 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// before, with only its own callsign known.
     #[doc(hidden)]
     const TO_ANYONE: bool;
+    /// Whether WSJT-X's "Enable AP" turns the mode's a-priori decoding off, as FT8's does
+    /// (`lft8apon`). FT4's has no such switch: its decoder tries what the QSO allows whenever it
+    /// decodes (`ft4_decode.f90` takes no `lapon`).
+    #[doc(hidden)]
+    const AP_SWITCH: bool;
+    /// The library's passes for what the partner sends once it has the report, as WSJT-X's
+    /// decoder of the mode tries them (`naptypes`, the rows of the R-report and of the rogers):
+    /// a message from the partner whatever it says (a3), and FT8 one that says RRR, 73 or RR73
+    /// (a4 to a6), FT4 only RR73.
+    #[doc(hidden)]
+    const ROGER_PASSES: &'static [u8];
     /// The band [`Session::decode_again`] decodes, Hz, the operator listening at `rx_hz` and the
     /// session searching `band`.
     #[doc(hidden)]
     fn again_band(rx_hz: f32, band: (f32, f32)) -> (f32, f32);
-    /// Set `decoder` up for `unit`. With `listed` it also looks, where the mode can, for what
-    /// the stations heard one cycle earlier may be sending now, and remembers what it finds as
-    /// the period's.
+    /// Set `decoder` up for `unit`, taking `hint` as known. With `listed` it also looks, where
+    /// the mode can, for what the stations heard one cycle earlier may be sending now, and
+    /// remembers what it finds as the period's.
     #[doc(hidden)]
-    fn configure(decoder: &mut Decoder<Self>, unit: Unit, listed: bool);
+    fn configure(decoder: &mut Decoder<Self>, unit: Unit, listed: bool, hint: ApHint);
+    /// Whether the mode's decoder can look at Rx for what the partner could send (a8), as
+    /// WSJT-X's FT8 decoder does and its FT4 decoder does not.
+    #[doc(hidden)]
+    const AT_RX: bool;
+    /// Look at Rx for what the partner could send, picked by its fit to the signal (a8), with
+    /// the callsigns and the square of `hint` and nothing else tried. It cannot be stopped: on
+    /// the machine this was written on it takes 0.17 s, whatever the band holds. A mode with no
+    /// such decoder finds nothing.
+    #[doc(hidden)]
+    fn at_rx(decoder: &mut Decoder<Self>, audio: &[i16], hint: ApHint) -> Vec<Row<DecodeResult>>;
     /// Take the signal of `found` out of `audio`.
     #[doc(hidden)]
     fn subtract(audio: &mut [i16], found: &DecodeResult);
@@ -478,13 +553,16 @@ impl Mode for Ft8 {
     // On 362 periods of 20 m the station's own callsign finds 138 messages that the callsign it
     // called does not, and neither finds any in the 1086 periods that hold no signal.
     const TO_ANYONE: bool = true;
+    const AP_SWITCH: bool = true;
+    const AT_RX: bool = true;
+    const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RRR, PASS_73, PASS_RR73];
     // WSJT-X's own: `ifa=nfqso-20`, `ifb=nfqso+20` when it decodes a period again
     // (`lib/ft8_decode.f90`, `nagain`).
     fn again_band(rx_hz: f32, _: (f32, f32)) -> (f32, f32) {
         ((rx_hz - 20.0).max(0.0), rx_hz + 20.0)
     }
 
-    fn configure(decoder: &mut Decoder<Self>, unit: Unit, listed: bool) {
+    fn configure(decoder: &mut Decoder<Self>, unit: Unit, listed: bool, hint: ApHint) {
         let mut tuning = Tuning::default();
         decoder.params_mut().depth = match unit {
             Unit::Fast(FastDepth::Quick) => {
@@ -505,8 +583,21 @@ impl Mode for Ft8 {
         let extras = decoder.extras_mut();
         extras.tuning = tuning;
         extras.a7 = listed;
-        extras.ap_hint = None;
+        extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
+    }
+
+    fn at_rx(decoder: &mut Decoder<Self>, audio: &[i16], hint: ApHint) -> Vec<Row<DecodeResult>> {
+        // No candidate and no hypothesis: what is left of the decode is the list at Rx.
+        let extras = decoder.extras_mut();
+        extras.tuning.strategy = Some(Ft8Strategy::SinglePass);
+        extras.a7 = false;
+        extras.ap_hint = Some(hint.with_allow(ApPassMask::NONE));
+        let result = decoder.decode_candidates(&SlotInput::i16(audio), &[]);
+        decoder.extras_mut().ap_hint = None;
+        result
+            .expect("a single pass takes the candidates it is given")
+            .rows
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
@@ -604,6 +695,9 @@ impl Mode for Ft4 {
     // With only the station's own callsign known FT4 takes noise for a message of it, 11 times
     // in 6525 periods that hold no signal, and none with the callsign it called known.
     const TO_ANYONE: bool = false;
+    const AP_SWITCH: bool = false;
+    const AT_RX: bool = false;
+    const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RR73];
     // WSJT-X decodes all of FT4's band again (`lib/ft4_decode.f90` has no `nagain`); here as
     // far as 300 Hz past Rx too, when Rx lies outside it. Not a narrow band around Rx: FT4's
     // noise baseline is one curve over the band decoded, which a signal in a few hundred hertz
@@ -618,7 +712,7 @@ impl Mode for Ft4 {
     }
 
     // FT4 has no list decoder, in WSJT-X or in the library: `listed` changes nothing.
-    fn configure(decoder: &mut Decoder<Self>, unit: Unit, _listed: bool) {
+    fn configure(decoder: &mut Decoder<Self>, unit: Unit, _listed: bool, hint: ApHint) {
         decoder.params_mut().depth = match unit {
             Unit::Fast(FastDepth::Quick) => Depth::Fast,
             Unit::Fast(FastDepth::Normal) => Depth::Normal,
@@ -630,8 +724,12 @@ impl Mode for Ft4 {
         };
         let extras = decoder.extras_mut();
         extras.tuning = Tuning::default();
-        extras.ap_hint = None;
+        extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
+    }
+
+    fn at_rx(_: &mut Decoder<Self>, _: &[i16], _: ApHint) -> Vec<Row<DecodeResult>> {
+        Vec::new()
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
@@ -700,6 +798,18 @@ pub struct Session<P: Mode> {
     subtracted: usize,
     /// The stations heard in this period and in the [`MEMORY_PERIODS`] before it.
     heard: Vec<Heard>,
+    /// WSJT-X's "Enable AP": [`Session::set_ap`].
+    ap: bool,
+    /// WSJT-X's `lapcqonly`: [`Session::set_cq_only`].
+    cq_only: bool,
+    /// Where Rx was, and who the partner, when the period was looked at for what the partner
+    /// could send (a8): a period is looked at once for each.
+    looked_at: Option<(f32, String)>,
+    /// A message of the period found in the list (a7) names the partner: WSJT-X's `la8`, with
+    /// which Rx is not looked at.
+    partner_listed: bool,
+    /// How many times Rx has been looked at.
+    looks: u64,
 }
 
 /// FT8: 15 s periods.
@@ -735,6 +845,11 @@ impl<P: Mode> Session<P> {
             residual: Vec::new(),
             subtracted: 0,
             heard: Vec::new(),
+            ap: true,
+            cq_only: false,
+            looked_at: None,
+            partner_listed: false,
+            looks: 0,
         }
     }
 
@@ -758,6 +873,181 @@ impl<P: Mode> Session<P> {
         self.decoder.params_mut().rx_freq_hz = hz;
     }
 
+    /// WSJT-X's `nftx`: the Tx frequency in Hz, or `None`, for what is decoded from now on. FT8
+    /// tries what names the partner within 50 Hz of it as well as of Rx (`napwid`, `ft8b.f90`).
+    pub fn set_tx_freq(&mut self, hz: Option<f32>) {
+        self.decoder.params_mut().tx_freq_hz = hz;
+    }
+
+    /// What WSJT-X tells its decoder of the QSO before every period, for a-priori decoding: the
+    /// operator's callsign and square (`mycall`, `mygrid`), the partner's from DX Call and DX
+    /// Grid (`hiscall`, `hisgrid`; empty with none), and where the QSO stands (`nQSOProgress`,
+    /// which follows the message that goes out next).
+    ///
+    /// The decoder then tries the messages the QSO waits for, as WSJT-X's does (`naptypes`,
+    /// `ft8b.f90`, `ft4_decode.f90`): one to the operator anywhere in the band (a2), and one from
+    /// the partner to the operator, with a report or not, RRR, 73 or RR73 (a3–a6), within 50 Hz
+    /// of Rx or Tx. Which of them, the progress says: calling CQ, a reply to it; waiting for a
+    /// report, the call and the report; waiting for RR73, the rogers. FT8 also looks at Rx for
+    /// every message the partner could send, its square known (a8, `ft8_a8d.f90`). A callsign
+    /// the message carries only as a hash is not tried, nor a QSO with no Rx frequency.
+    ///
+    /// Two things are not WSJT-X's. A CQ (a1) is tried wherever the QSO stands, as it was before
+    /// the session was told of one; WSJT-X's rows of a QSO under way leave it out, and with it
+    /// the faintest CQs of the period. And the QSO is taken as known where WSJT-X itself
+    /// decodes, in the fast phase and in the full-depth decode: the residual, the stations heard
+    /// before and the ensemble are further tries at the same audio, and each would be one more
+    /// chance for noise to pass for a message of the QSO.
+    pub fn set_qso(
+        &mut self,
+        my_call: &str,
+        my_grid: &str,
+        dx_call: &str,
+        dx_grid: &str,
+        progress: QsoProgress,
+    ) {
+        let params = self.decoder.params_mut();
+        params.station = Station::new(my_call, my_grid);
+        params.qso = QsoContext::new(dx_call, dx_grid, progress);
+    }
+
+    /// WSJT-X's "Enable AP" of FT8 (`lft8apon`): whether the decoder takes anything as known,
+    /// for what is decoded from now on; on unless switched off. Off, FT8 tries no a-priori
+    /// hypothesis, a CQ (a1) and [`set_qso`](Self::set_qso)'s included, looks for nothing in the
+    /// list of what the stations heard a cycle earlier could send now (a7), and the stations heard
+    /// in the last cycles are not looked for (a9). FT4's decoder has no such switch in WSJT-X:
+    /// there this changes nothing.
+    pub fn set_ap(&mut self, on: bool) {
+        self.ap = on;
+    }
+
+    /// WSJT-X's `lapcqonly`: with `only`, of the QSO told with [`set_qso`](Self::set_qso) nothing
+    /// is taken as known but what FT8 looks for at Rx (a8), for what is decoded from now on; a CQ
+    /// (a1) still is. WSJT-X sets it when "Enable Tx" has been off, with no transmission and no
+    /// "Tune", for 300 s, and never for a recording played back (`MainWindow::decode`): an
+    /// operator who only listens is called by nobody. Not set unless told.
+    pub fn set_cq_only(&mut self, only: bool) {
+        self.cq_only = only;
+    }
+
+    /// Whether anything is taken as known: "Enable AP", which FT4 does not have.
+    fn ap_on(&self) -> bool {
+        self.ap || !P::AP_SWITCH
+    }
+
+    /// What the decoder takes as known in `unit`.
+    fn hint(&self, unit: Unit) -> ApHint {
+        if !self.ap_on() {
+            return ApHint::off();
+        }
+        let params = self.decoder.params();
+        let (my_call, dx_call) = (&params.station.call, &params.qso.his_call);
+        // A callsign a message carries in full, as the library's own hint asks (`apsym`,
+        // `ft8b.f90`).
+        let standard = |call: &str| !call.is_empty() && pack28(call).is_some();
+        let mut passes = vec![PASS_CQ];
+        let mut hint = ApHint::new();
+        // The QSO is for the decode WSJT-X makes too: the fast phase, and the full-depth decode
+        // that stands in for one cut short.
+        if matches!(unit, Unit::Fast(_) | Unit::Deep) && standard(my_call) {
+            hint = hint.with_call1(my_call);
+            if standard(dx_call) {
+                hint = hint.with_call2(dx_call);
+            }
+            // The partner's square is not told here: with it the library looks at Rx for the
+            // partner (a8) at the end of its decode, which the reply deadline does not stop.
+            // The session makes that look once the fast wave is out (`look_at_rx`).
+            if !self.cq_only {
+                let waited_for: &[u8] = match params.qso.progress {
+                    QsoProgress::Calling => &[PASS_MY_CALL],
+                    QsoProgress::Replying | QsoProgress::Report => &[PASS_MY_CALL, PASS_PARTNER],
+                    QsoProgress::Signoff => &[PASS_PARTNER, PASS_MY_CALL],
+                    // The R-report has gone out, or the rogers.
+                    _ => P::ROGER_PASSES,
+                };
+                passes.extend(
+                    waited_for
+                        .iter()
+                        .filter(|&&pass| pass == PASS_MY_CALL || standard(dx_call)),
+                );
+            }
+        }
+        hint.with_allow(ApPassMask::only(&passes))
+    }
+
+    /// What the look at Rx for the partner (a8) takes as known: both callsigns and the
+    /// partner's square, as WSJT-X's needs them (`lib/ft8_decode.f90`: `hiscall` of three
+    /// characters, `hisgrid` of four). `None` when no such look is made: a mode without one,
+    /// "Enable AP" off, no Rx, or a callsign or the square missing. An operator who only
+    /// listens does not change it (`lapcqonly` is for the hypotheses of `ft8b.f90`).
+    fn rx_hint(&self) -> Option<(f32, ApHint)> {
+        let params = self.decoder.params();
+        let (my_call, dx_call) = (&params.station.call, &params.qso.his_call);
+        let (dx_grid, rx) = (&params.qso.his_grid, params.rx_freq_hz?);
+        let standard = |call: &str| !call.is_empty() && pack28(call).is_some();
+        let known = P::AT_RX
+            && self.ap_on()
+            && standard(my_call)
+            && standard(dx_call)
+            && dx_call.len() >= 3
+            && dx_grid.len() >= 4;
+        let hint = ApHint::new()
+            .with_call1(my_call)
+            .with_call2(dx_call)
+            .with_his_grid(dx_grid);
+        known.then_some((rx, hint))
+    }
+
+    /// How many times the session has looked at Rx for the partner (a8).
+    #[doc(hidden)]
+    pub fn looks_at_rx(&self) -> u64 {
+        self.looks
+    }
+
+    /// Whether a message the pass `pass` found, with part of the QSO taken as known, is
+    /// believed. What is taken as known the signal does not vouch for, and the fewer bits are
+    /// left to it the less it says: so what the message adds has to fit the QSO, and the signal
+    /// has to agree with the message closely enough.
+    fn fits_the_qso(&self, pass: u8, hard_errors: u32, fields: Option<&Wsjt77Fields>) -> bool {
+        let exchange = match fields {
+            Some(Wsjt77Fields::Standard { exchange, .. }) => exchange.as_str(),
+            _ => "",
+        };
+        let (roger, rest) = match exchange.strip_prefix("R ") {
+            Some(rest) => (true, rest),
+            None => (false, exchange),
+        };
+        let square = is_square(rest).then_some(rest);
+        match pass {
+            // A square with a roger is a contest's exchange, which no caller sends here: half
+            // of what noise gives carries it.
+            PASS_MY_CALL => hard_errors <= QSO_MAX_ERRORS && !(roger && square.is_some()),
+            // The partner's square is the one in DX Grid. The sixteen bits left to the signal
+            // are a square, with a roger or without, in 99 of 100 that noise gives.
+            PASS_PARTNER => {
+                hard_errors <= QSO_MAX_ERRORS
+                    && square.is_none_or(|square| {
+                        let known = &self.decoder.params().qso.his_grid;
+                        !roger
+                            && known
+                                .get(..4)
+                                .is_some_and(|k| k.eq_ignore_ascii_case(square))
+                    })
+            }
+            PASS_RRR | PASS_73 | PASS_RR73 => hard_errors <= QSO_MAX_ERRORS,
+            _ => true,
+        }
+    }
+
+    /// Set the decoder up for `unit`: [`Mode::configure`] with what the unit takes as known.
+    fn configure(&mut self, unit: Unit, listed: bool) {
+        let hint = self.hint(unit);
+        // WSJT-X's a7 is a-priori decoding too, and "Enable AP" off leaves it out (`lft8apon`,
+        // `lib/ft8_decode.f90`).
+        let listed = listed && self.ap_on();
+        P::configure(&mut self.decoder, unit, listed, hint);
+    }
+
     /// The fast phase of a new period: decode `samples` (12 kHz mono, the whole period) and
     /// return what was found, in the order it was found, each message once.
     ///
@@ -779,6 +1069,8 @@ impl<P: Mode> Session<P> {
         self.audio.extend_from_slice(samples);
         self.found.clear();
         self.subtracted = 0;
+        self.looked_at = None;
+        self.partner_listed = false;
         let now = self.period;
         self.heard
             .retain(|h| (now - MEMORY_PERIODS..now).contains(&h.period));
@@ -788,7 +1080,7 @@ impl<P: Mode> Session<P> {
         // background's first unit when it is not. The decoder remembers what that decode found
         // as the period's, and drops the list it was given.
         let unit = Unit::Fast(self.fast);
-        P::configure(&mut self.decoder, unit, self.fast == FastDepth::Deep);
+        self.configure(unit, self.fast == FastDepth::Deep);
         let result = self.decoder.decode(
             &SlotInput::i16(&self.audio)
                 .period(self.period)
@@ -798,6 +1090,12 @@ impl<P: Mode> Session<P> {
         self.keep_new(result.rows, unit, &mut |d| decodes.push(d));
 
         self.queue.clear();
+        // WSJT-X's decode of a period ends with the look at Rx for the partner (a8). It cannot
+        // be stopped, so it is not for the reply deadline to wait on: it comes first once the
+        // fast wave is out.
+        if P::AT_RX {
+            self.queue.push_back(Unit::AtRx);
+        }
         // A fast phase that ran to the end at full depth has done the background's first unit.
         if self.fast != FastDepth::Deep || result.budget.exhausted {
             self.queue.push_back(Unit::Deep);
@@ -805,7 +1103,7 @@ impl<P: Mode> Session<P> {
         if self.preset.residual {
             self.queue.push_back(Unit::Residual);
         }
-        if self.preset.heard {
+        if self.preset.heard && self.ap_on() {
             self.queue.push_back(Unit::Heard);
         }
         if self.preset.ensemble {
@@ -886,7 +1184,7 @@ impl<P: Mode> Session<P> {
             units.push(Unit::Residual);
         }
         for unit in units {
-            P::configure(&mut self.decoder, unit, false);
+            self.configure(unit, false);
             let residual;
             let audio = if unit == Unit::Residual {
                 match self.less_everything_found(keep_going) {
@@ -931,6 +1229,11 @@ impl<P: Mode> Session<P> {
             if stopped {
                 return false;
             }
+        }
+        // WSJT-X's a8 runs when a period is decoded again too: here if Rx or the partner is
+        // another than the period was looked at for.
+        if keep_going() {
+            self.look_at_rx(on_decode);
         }
         true
     }
@@ -989,9 +1292,13 @@ impl<P: Mode> Session<P> {
         // finds becomes the period's list in place of what the stopped phase found. On 60
         // periods of 20 m with the fast phase stopped at 0.4 s, that gives 1790 messages, and
         // keeping the stopped phase's list instead 1769; not stopped, 1837.
-        P::configure(&mut self.decoder, unit, unit == Unit::Deep);
+        if unit == Unit::AtRx {
+            self.look_at_rx(on_decode);
+            return true;
+        }
+        self.configure(unit, unit == Unit::Deep);
         let result = match unit {
-            Unit::Fast(_) => unreachable!("the fast phase is not a background unit"),
+            Unit::Fast(_) | Unit::AtRx => unreachable!("not a decode of the background"),
             Unit::Deep => self.decoder.decode(
                 &SlotInput::i16(&self.audio)
                     .period(self.period)
@@ -1123,6 +1430,44 @@ impl<P: Mode> Session<P> {
         true
     }
 
+    /// WSJT-X's a8 (`ft8_a8d`, called from `lib/ft8_decode.f90`): once the search is over, Rx
+    /// is looked at for what the partner could send, the message picked by its fit to the
+    /// signal. As in WSJT-X, not when the period has a decode within 3 Hz of Rx (`ltry_a8`,
+    /// `lib/decoder.f90`) or one found in the list that names the partner (`la8`). A message
+    /// from the partner that fits the QSO and was not believed, the signal agreeing with it in
+    /// too few bits, is no decode: the look has it too, by what was missing.
+    ///
+    /// The library makes this look itself at the end of its decode, on what is left of the
+    /// audio, whatever was decoded at Rx, and the reply deadline does not stop it: the fast
+    /// phase would overrun by the 0.17 s it takes. The session makes it instead, as the
+    /// background's first unit, with what was found beside Rx taken out of the audio first.
+    /// What it finds reaches the operator that much after the fast wave, as WSJT-X's a8 follows
+    /// the rest of its decode. A period is looked at once for an Rx and a partner.
+    fn look_at_rx(&mut self, on_decode: &mut dyn FnMut(Decode)) {
+        let Some((rx, hint)) = self.rx_hint() else {
+            return;
+        };
+        let partner = self.decoder.params().qso.his_call.clone();
+        let looked = self
+            .looked_at
+            .as_ref()
+            .is_some_and(|(at, who)| *at == rx && *who == partner);
+        let decoded = |f: &DecodeResult| (f.freq_hz - rx).abs() < RX_DECODED_HZ;
+        if looked || self.partner_listed || self.found.iter().any(decoded) {
+            return;
+        }
+        let mut audio = self.audio.clone();
+        for found in &self.found {
+            if (found.freq_hz - rx).abs() <= RX_NEIGHBOUR_HZ {
+                P::subtract(&mut audio, found);
+            }
+        }
+        let rows = P::at_rx(&mut self.decoder, &audio, hint);
+        self.looked_at = Some((rx, partner));
+        self.looks += 1;
+        self.keep_new(rows, Unit::AtRx, on_decode);
+    }
+
     /// Hand on the rows of `unit` whose message this period has not had yet and that are to be
     /// believed, and remember them.
     fn keep_new(
@@ -1142,6 +1487,7 @@ impl<P: Mode> Session<P> {
             let method = row.detail.method;
             let limit = match (method, unit) {
                 (Some(DecodeMethod::ListA7), _) => FT8_LIST_MAX_ERRORS,
+                (Some(DecodeMethod::ListA8), _) => RX_LIST_MAX_SYMBOLS,
                 (_, Unit::Ensemble(_)) => P::ENSEMBLE_MAX_ERRORS,
                 _ => u32::MAX,
             };
@@ -1149,11 +1495,39 @@ impl<P: Mode> Session<P> {
                 continue;
             }
             let table = self.decoder.state().hash_table();
+            let fields = unpack77_fields(row.native.message77(), table);
+            if matches!(method, Some(DecodeMethod::Ap { .. }))
+                && unit != Unit::Heard
+                && !self.fits_the_qso(row.native.pass, row.native.hard_errors, fields.as_ref())
+            {
+                continue;
+            }
             self.heard
                 .extend(Heard::of(self.period, &row.native, table));
-            let fields = unpack77_fields(row.native.message77(), table);
+            let apriori = match method {
+                Some(DecodeMethod::Ap { .. }) if unit == Unit::Heard => Some(9),
+                // The library numbers what was taken as known only for the hypotheses it
+                // makes of the QSO itself. The session's are the same ones, under the same
+                // passes.
+                Some(DecodeMethod::Ap { .. }) => match row.native.pass {
+                    PASS_CQ => Some(1),
+                    PASS_MY_CALL => Some(2),
+                    PASS_PARTNER => Some(3),
+                    PASS_RRR => Some(4),
+                    PASS_73 => Some(5),
+                    PASS_RR73 => Some(6),
+                    _ => None,
+                },
+                Some(DecodeMethod::ListA7) => Some(7),
+                Some(DecodeMethod::ListA8) => Some(8),
+                _ => None,
+            };
             self.found.push(row.native);
             let d = row.decoded;
+            let partner = &self.decoder.params().qso.his_call;
+            self.partner_listed |= method == Some(DecodeMethod::ListA7)
+                && !partner.is_empty()
+                && d.text.contains(partner.as_str());
             on_decode(Decode {
                 freq_hz: d.freq_hz,
                 dt_sec: d.dt_sec,
@@ -1161,13 +1535,7 @@ impl<P: Mode> Session<P> {
                 text: d.text,
                 fields,
                 wave,
-                apriori: match method {
-                    Some(DecodeMethod::Ap { .. }) if unit == Unit::Heard => Some(9),
-                    Some(DecodeMethod::Ap { iaptype }) => iaptype,
-                    Some(DecodeMethod::ListA7) => Some(7),
-                    Some(DecodeMethod::ListA8) => Some(8),
-                    _ => None,
-                },
+                apriori,
             });
         }
     }
@@ -1452,6 +1820,222 @@ mod tests {
         let mut background = Vec::new();
         assert!(session.decode_background(&unlimited, &mut |d| background.push(d)));
         assert!(background.is_empty(), "{background:?}");
+    }
+
+    /// The passes `hint` allows, in the order of their numbers.
+    fn passes(hint: &ApHint) -> Vec<u8> {
+        (0..16).filter(|&pass| hint.allow.allows(pass)).collect()
+    }
+
+    /// A session of an operator at 1500 Hz with DX Call and DX Grid filled in.
+    fn told<P: Mode>(progress: QsoProgress) -> Session<P> {
+        let mut session = Session::<P>::new();
+        session.set_rx_freq(Some(1500.0));
+        session.set_qso("UR3PKI", "KO21", "W9XYZ", "EN52", progress);
+        session
+    }
+
+    #[test]
+    fn what_is_taken_as_known_follows_the_qso_as_in_wsjtx() {
+        use QsoProgress::*;
+        // WSJT-X's `naptypes` (`ft8b.f90`, `ft4_decode.f90`) in the library's pass numbers: 12
+        // is a1, 5 a2, 8 a3, 9 a4, 11 a5, 10 a6. A CQ is tried in every row, which WSJT-X's
+        // rows of a QSO under way leave out.
+        let fast = Unit::Fast(FastDepth::Deep);
+        for (progress, ft8, ft4) in [
+            (Calling, &[5, 12][..], &[5, 12][..]),
+            (Replying, &[5, 8, 12], &[5, 8, 12]),
+            (Report, &[5, 8, 12], &[5, 8, 12]),
+            (RogerReport, &[8, 9, 10, 11, 12], &[8, 10, 12]),
+            (Rogers, &[8, 9, 10, 11, 12], &[8, 10, 12]),
+            (Signoff, &[5, 8, 12], &[5, 8, 12]),
+        ] {
+            assert_eq!(
+                passes(&told::<Ft8>(progress).hint(fast)),
+                ft8,
+                "{progress:?}"
+            );
+            assert_eq!(
+                passes(&told::<Ft4>(progress).hint(fast)),
+                ft4,
+                "{progress:?}"
+            );
+        }
+        // With no DX Call there is no partner to take as known.
+        let mut nobody = told::<Ft8>(RogerReport);
+        nobody.set_qso("UR3PKI", "KO21", "", "", RogerReport);
+        assert_eq!(passes(&nobody.hint(fast)), [12]);
+        nobody.set_qso("UR3PKI", "KO21", "", "", Replying);
+        assert_eq!(passes(&nobody.hint(fast)), [5, 12]);
+        // A callsign that a message carries as a hash has no bits to take as known.
+        let mut compound = told::<Ft8>(Replying);
+        compound.set_qso("UR3PKI", "KO21", "PJ4/W9XYZ", "", Replying);
+        assert_eq!(passes(&compound.hint(fast)), [5, 12]);
+        compound.set_qso("UR3PKI/P", "KO21", "W9XYZ", "EN52", Replying);
+        let hint = compound.hint(fast);
+        assert_eq!(passes(&hint), [12]);
+        assert_eq!((hint.call1, hint.call2, hint.his_grid), (None, None, None));
+    }
+
+    #[test]
+    fn the_qso_is_told_to_the_decode_wsjtx_makes() {
+        let session = told::<Ft8>(QsoProgress::RogerReport);
+        for unit in [Unit::Fast(FastDepth::Quick), Unit::Deep] {
+            let hint = session.hint(unit);
+            assert_eq!(passes(&hint), [8, 9, 10, 11, 12], "{unit:?}");
+            assert_eq!(
+                (hint.call1.as_deref(), hint.call2.as_deref()),
+                (Some("UR3PKI"), Some("W9XYZ")),
+                "{unit:?}"
+            );
+            // The library is not told the square: with it it would look at Rx itself, at the
+            // end of its decode and whatever the time.
+            assert_eq!(hint.his_grid, None, "{unit:?}");
+        }
+        // What the background adds to WSJT-X's decode takes only a CQ as known, as it did
+        // before the session was told of any QSO.
+        for unit in [Unit::Residual, Unit::Heard, Unit::Ensemble(0)] {
+            let hint = session.hint(unit);
+            assert_eq!(passes(&hint), [12], "{unit:?}");
+            assert_eq!(
+                (hint.call1, hint.call2, hint.his_grid),
+                (None, None, None),
+                "{unit:?}"
+            );
+        }
+        // The callsigns and the square are what the session's look at Rx (a8) is told.
+        let (rx, at_rx) = session.rx_hint().unwrap();
+        assert_eq!(rx, 1500.0);
+        assert_eq!(
+            (
+                at_rx.call1.as_deref(),
+                at_rx.call2.as_deref(),
+                at_rx.his_grid.as_deref()
+            ),
+            (Some("UR3PKI"), Some("W9XYZ"), Some("EN52"))
+        );
+    }
+
+    #[test]
+    fn rx_is_looked_at_with_both_callsigns_the_square_and_rx_known() {
+        let looks = |session: &Session<Ft8>| session.rx_hint().is_some();
+        let mut session = told::<Ft8>(QsoProgress::RogerReport);
+        assert!(looks(&session));
+        // WSJT-X's a8 wants `hisgrid` of four characters and `hiscall` of three
+        // (`lib/ft8_decode.f90`).
+        for (dx_call, dx_grid, looked) in [
+            ("W9XYZ", "", false),
+            ("W9XYZ", "EN", false),
+            ("W9XYZ", "EN52ab", true),
+            ("", "EN52", false),
+            ("PJ4/W9XYZ", "EN52", false),
+        ] {
+            session.set_qso("UR3PKI", "KO21", dx_call, dx_grid, QsoProgress::RogerReport);
+            assert_eq!(looks(&session), looked, "{dx_call} {dx_grid}");
+        }
+        session.set_qso("", "KO21", "W9XYZ", "EN52", QsoProgress::RogerReport);
+        assert!(!looks(&session));
+        // There is no place to look at without Rx.
+        let mut session = told::<Ft8>(QsoProgress::RogerReport);
+        session.set_rx_freq(None);
+        assert!(!looks(&session));
+        // WSJT-X's FT4 decoder has no a8.
+        assert!(told::<Ft4>(QsoProgress::RogerReport).rx_hint().is_none());
+    }
+
+    #[test]
+    fn an_operator_who_only_listens_has_a_cq_and_rx_taken_as_known() {
+        // WSJT-X's `lapcqonly`: a1 alone, and a8, which it does not turn off.
+        let fast = Unit::Fast(FastDepth::Deep);
+        for mut session in [
+            told::<Ft8>(QsoProgress::RogerReport),
+            told(QsoProgress::Calling),
+        ] {
+            session.set_cq_only(true);
+            let hint = session.hint(fast);
+            assert_eq!(passes(&hint), [12]);
+            assert_eq!(
+                (hint.call1.as_deref(), hint.call2.as_deref()),
+                (Some("UR3PKI"), Some("W9XYZ"))
+            );
+            assert!(session.rx_hint().is_some());
+        }
+        // FT4's decoder is told the same (`ft4_decode.f90`, `lapcqonly`).
+        let mut ft4 = told::<Ft4>(QsoProgress::RogerReport);
+        ft4.set_cq_only(true);
+        assert_eq!(passes(&ft4.hint(fast)), [12]);
+    }
+
+    #[test]
+    fn enable_ap_off_takes_nothing_as_known_in_ft8_alone() {
+        let fast = Unit::Fast(FastDepth::Deep);
+        let mut ft8 = told::<Ft8>(QsoProgress::RogerReport);
+        ft8.set_ap(false);
+        for unit in [fast, Unit::Deep, Unit::Residual, Unit::Ensemble(0)] {
+            let hint = ft8.hint(unit);
+            assert!(passes(&hint).is_empty(), "{unit:?}");
+            assert_eq!(
+                (hint.call1, hint.call2, hint.his_grid),
+                (None, None, None),
+                "{unit:?}"
+            );
+        }
+        assert!(ft8.rx_hint().is_none());
+        let mut ft4 = told::<Ft4>(QsoProgress::RogerReport);
+        ft4.set_ap(false);
+        assert_eq!(passes(&ft4.hint(fast)), [8, 10, 12]);
+    }
+
+    #[test]
+    fn what_is_found_with_the_qso_known_has_to_fit_it() {
+        let message = |exchange: &str| Wsjt77Fields::Standard {
+            call1: "UR3PKI".into(),
+            call2: "W9XYZ".into(),
+            exchange: exchange.into(),
+        };
+        // DX Grid is EN52.
+        let session = told::<Ft8>(QsoProgress::Report);
+        let fits = |pass, errors, exchange: &str| {
+            session.fits_the_qso(pass, errors, Some(&message(exchange)))
+        };
+        // The signal has to agree with what was not taken as known.
+        for pass in [PASS_MY_CALL, PASS_PARTNER, PASS_RRR, PASS_73, PASS_RR73] {
+            assert!(fits(pass, QSO_MAX_ERRORS, "RR73"), "{pass}");
+            assert!(!fits(pass, QSO_MAX_ERRORS + 1, "RR73"), "{pass}");
+        }
+        // A CQ taken as known is believed as the library believes it.
+        assert!(fits(PASS_CQ, 35, "EN52"));
+        // Anyone calls from any square, and nobody with a roger and a square.
+        for (exchange, believed) in [
+            ("JO31", true),
+            ("-12", true),
+            ("R-12", true),
+            ("", true),
+            ("R JO31", false),
+        ] {
+            assert_eq!(fits(PASS_MY_CALL, 20, exchange), believed, "{exchange}");
+        }
+        // The partner's square is the one in DX Grid.
+        for (exchange, believed) in [
+            ("EN52", true),
+            ("-12", true),
+            ("R-12", true),
+            ("RRR", true),
+            ("RR73", true),
+            ("73", true),
+            ("", true),
+            ("EN53", false),
+            ("R EN52", false),
+        ] {
+            assert_eq!(fits(PASS_PARTNER, 20, exchange), believed, "{exchange}");
+        }
+        // Six characters of DX Grid name the same square; with none, no square is the partner's.
+        let mut session = told::<Ft8>(QsoProgress::Report);
+        session.set_qso("UR3PKI", "KO21", "W9XYZ", "en52ab", QsoProgress::Report);
+        assert!(session.fits_the_qso(PASS_PARTNER, 20, Some(&message("EN52"))));
+        session.set_qso("UR3PKI", "KO21", "W9XYZ", "", QsoProgress::Report);
+        assert!(!session.fits_the_qso(PASS_PARTNER, 20, Some(&message("EN52"))));
+        assert!(session.fits_the_qso(PASS_PARTNER, 20, Some(&message("-12"))));
     }
 
     #[test]

@@ -12,7 +12,7 @@ cargo run --release -p ft-station-desktop   # the station in a window (Rust 1.95
 
 The web build opens `http://127.0.0.1:7074/` and listens only there. `--listen ADDRESS:PORT` lets other machines in, and whoever reaches that address controls the station. `--help` lists each build's options. Both builds keep settings, the log and `cty.dat` in the same place, the system's configuration folder. Transmitting is off at every start.
 
-- Decoder: built on [mfsk-core](https://github.com/jl1nie/mfsk-core), with a deeper decoding layer on top (two-phase decoding, hint memory, ensemble).
+- Decoder: built on [mfsk-core](https://github.com/jl1nie/mfsk-core), with a deeper decoding layer on top (two-phase decoding, hint memory, a-priori decoding with the QSO known, ensemble).
 - Two builds over one engine: a web interface and a desktop window laid out like WSJT-X.
 - For [uahamaward.com](https://uahamaward.com) operators: a country filter by DXCC entity and a direct link to the site's award log.
 

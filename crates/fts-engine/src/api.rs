@@ -318,12 +318,14 @@ pub struct DecodeEvent {
     pub freq: u32,
     pub text: String,
     pub wave: Wave,
-    /// What was assumed to arrive at it: `7` for a message from the list of what a station heard
-    /// a cycle earlier could send, `9` for the search for a station heard before; see
+    /// What was assumed to arrive at it, the number WSJT-X prints after the text: `1` a CQ, `2`
+    /// to `6` and `8` the operator's own QSO, `7` a message from the list of what a station heard
+    /// a cycle earlier could send, `9` the search for a station heard before; see
     /// `fts_decode::Decode::apriori`.
     pub apriori: Option<u8>,
-    /// A guess from what was heard before, wrong more often than a decode: not reported to PSK
-    /// Reporter, flagged to the programs on UDP.
+    /// A callsign of the message was taken as known and not read from the signal (`2` and up),
+    /// which is wrong more often than a decode: not reported to PSK Reporter, flagged to the
+    /// programs on UDP.
     pub low_confidence: bool,
     /// New country, new square, worked before, distance, a CQ for others.
     pub marks: Marks,

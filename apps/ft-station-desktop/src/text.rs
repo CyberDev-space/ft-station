@@ -52,6 +52,9 @@ pub struct Text {
     pub settings_menu: &'static str,
     pub exit: &'static str,
     pub mode: &'static str,
+    /// WSJT-X's menu "Decode": the depth, and FT8's "Enable AP".
+    pub decode_menu: &'static str,
+    pub enable_ap: &'static str,
     /// WSJT-X's menu "Save".
     pub save_menu: &'static str,
     pub save_none: &'static str,
@@ -403,6 +406,8 @@ pub static EN: Text = Text {
     settings_menu: "Settings…",
     exit: "Exit",
     mode: "Mode",
+    decode_menu: "Decode",
+    enable_ap: "Enable AP",
     save_menu: "Save",
     save_none: "None",
     save_decoded: "Save decoded",
@@ -775,7 +780,7 @@ pub static EN: Text = Text {
     worked_before: "worked before",
     cq_elsewhere: "a CQ for others",
     background_wave: "found after the reply deadline",
-    low_confidence: "a guess from what was heard before",
+    low_confidence: "a callsign was taken as known, not read from the signal",
     countries: |n| if n == 1 { "country" } else { "countries" },
 };
 
@@ -785,6 +790,8 @@ pub static UK: Text = Text {
     settings_menu: "Налаштування…",
     exit: "Вихід",
     mode: "Режим",
+    decode_menu: "Декодування",
+    enable_ap: "Апріорне декодування",
     save_menu: "Зберегти",
     save_none: "Немає",
     save_decoded: "Зберегти декодовані",
@@ -1152,7 +1159,7 @@ pub static UK: Text = Text {
     worked_before: "уже працювали",
     cq_elsewhere: "CQ не для нас",
     background_wave: "знайдено після дедлайну відповіді",
-    low_confidence: "здогадка з почутого раніше",
+    low_confidence: "позивний узято як відомий, а не прочитано з сигналу",
     countries: |n| {
         let (d, h) = (n % 10, n % 100);
         if d == 1 && h != 11 {
