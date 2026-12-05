@@ -2311,7 +2311,7 @@ dependencies = [
 [[package]]
 name = "mfsk-core"
 version = "0.17.0"
-source = "git+https://github.com/jl1nie/mfsk-core?rev=ca2e0c175a972d618858cb05d0862c4c9290bfee#ca2e0c175a972d618858cb05d0862c4c9290bfee"
+source = "git+https://github.com/CyberDev-space/mfsk-core?rev=ca2e0c175a972d618858cb05d0862c4c9290bfee#ca2e0c175a972d618858cb05d0862c4c9290bfee"
 dependencies = [
  "crc",
  "num-complex",
