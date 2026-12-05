@@ -182,6 +182,9 @@ enum Input {
         level: AudioLevel,
     },
     AudioError(String),
+    /// A sound card found to run at another rate than it says: which, the rate it says and the
+    /// one found.
+    AudioRate(&'static str, u32, f64),
     Decoder(decoder::Output),
     /// A transceiver thread's state, with the number of the thread: one that has been replaced
     /// may still have told something.
@@ -888,6 +891,13 @@ impl State {
             }
             Input::Level { .. } => {}
             Input::AudioError(e) => self.notice(Level::Error, format!("sound: {e}")),
+            Input::AudioRate(which, nominal, found) => self.notice(
+                Level::Info,
+                format!(
+                    "the sound {which} runs at {found:.0} Hz, not {nominal} ({:+.2} %): corrected for",
+                    (found / nominal as f64 - 1.0) * 100.0
+                ),
+            ),
             Input::Decoder(out) => self.decoded(out),
             Input::Rig(n, status) if n == self.rig_number => self.rig_changed(status),
             Input::Rig(..) => {}
@@ -1269,7 +1279,8 @@ impl State {
         }
         self.source_id += 1;
         let id = self.source_id;
-        let (a, l, e) = (
+        let (a, l, r, e) = (
+            self.inputs.clone(),
             self.inputs.clone(),
             self.inputs.clone(),
             self.inputs.clone(),
@@ -1287,6 +1298,9 @@ impl State {
             move |level| {
                 let _ = l.send(Input::Level { source: id, level });
             },
+            move |nominal, found| {
+                let _ = r.send(Input::AudioRate("input", nominal, found));
+            },
             move |err| {
                 let _ = e.send(Input::AudioError(err));
             },
@@ -1298,11 +1312,18 @@ impl State {
             }
         }
         if self.output.is_none() {
-            let (d, e) = (self.inputs.clone(), self.inputs.clone());
+            let (d, r, e) = (
+                self.inputs.clone(),
+                self.inputs.clone(),
+                self.inputs.clone(),
+            );
             match crate::audio::Output::start(
                 self.settings.audio.output.clone(),
                 move |id| {
                     let _ = d.send(Input::TxDone(id));
+                },
+                move |nominal, found| {
+                    let _ = r.send(Input::AudioRate("output", nominal, found));
                 },
                 move |err| {
                     let _ = e.send(Input::AudioError(err));
@@ -1609,7 +1630,16 @@ impl State {
             self.events.spectrum(row);
         }
         let mut ready = Vec::new();
-        self.assembler.push(t0_ms, &samples, &mut ready);
+        let lost = self.assembler.push(t0_ms, &samples, &mut ready);
+        if lost > 0 {
+            self.notice(
+                Level::Error,
+                format!(
+                    "sound: {:.1} s of received audio was lost",
+                    lost as f64 / crate::rx::RATE as f64
+                ),
+            );
+        }
         for r in ready {
             self.period_ready(r.period, r.samples);
         }
@@ -2331,7 +2361,7 @@ impl State {
         {
             let level = 10f32.powf(self.settings.audio.tx_level_db / 20.0);
             let samples =
-                encoded.synthesize(&TxAudio::new(out.rate, audio_hz as f32).amplitude(level));
+                encoded.synthesize(&TxAudio::new(out.rate(), audio_hz as f32).amplitude(level));
             out.play(id, samples, audio_start);
             simulated = false;
         }
@@ -2440,7 +2470,7 @@ impl State {
             && let Some(out) = &self.output
         {
             let start = now + self.timing.tx_delay_ms as f64;
-            out.repeat(self.tone(out.rate), start);
+            out.repeat(self.tone(out.rate()), start);
             simulated = false;
         }
         let watchdog = self.settings.tune_watchdog;
@@ -2470,7 +2500,7 @@ impl State {
         if self.tune.as_ref().is_some_and(|r| !r.simulated)
             && let Some(out) = &self.output
         {
-            out.repeat(self.tone(out.rate), now_ms());
+            out.repeat(self.tone(out.rate()), now_ms());
         }
     }
 
@@ -3525,6 +3555,66 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             spectrum: Arc::default(),
         };
         (State::new(dir.clone(), tx, events, Vec::new()), ev_rx, dir)
+    }
+
+    /// The operator is told of audio that is missing, and of a sound card that runs at another
+    /// rate than it says, which WSJT-X neither finds nor allows for.
+    #[test]
+    fn lost_audio_and_a_sound_card_off_its_rate_are_told() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-sound-told", Settings::default());
+        let told = |rx: &mpsc::Receiver<EngineEvent>| {
+            let notices = rx.try_iter().filter_map(|e| match e {
+                EngineEvent::Notice(n) => Some((n.level, n.text)),
+                _ => None,
+            });
+            notices.collect::<Vec<_>>()
+        };
+        let start = 1000.0 * 15_000.0;
+        // A second of audio in blocks of 10 ms, then a quarter of a second of it gone.
+        for i in (0..100).chain(125..200) {
+            state.audio(start + i as f64 * 10.0, vec![0; 120]);
+        }
+        assert_eq!(
+            told(&ev_rx),
+            [(
+                Level::Error,
+                "sound: 0.2 s of received audio was lost".to_string()
+            )]
+        );
+        state.input(Input::AudioRate("input", 48_000, 48_177.3));
+        state.input(Input::AudioRate("output", 48_000, 47_990.0));
+        assert_eq!(
+            told(&ev_rx),
+            [
+                (
+                    Level::Info,
+                    "the sound input runs at 48177 Hz, not 48000 (+0.37 %): corrected for"
+                        .to_string()
+                ),
+                (
+                    Level::Info,
+                    "the sound output runs at 47990 Hz, not 48000 (-0.02 %): corrected for"
+                        .to_string()
+                ),
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A transmission is made for the rate the sound output is found to run at. On a card that
+    /// takes 48 177 samples a second, as many as an SDR Malamute's input gives, it then lasts
+    /// FT8's 79 symbols of 0.16 s; made for the 48 000 Hz the card says, it would be 46 ms
+    /// short, and its tones 0.37 % too high.
+    #[test]
+    fn a_transmission_made_for_the_rate_of_the_card_keeps_its_length() {
+        let encoded = encode(mfsk_mode(Mode::Ft8), "CQ UR3PKI KN29").unwrap();
+        let seconds = |made_for: u32| encoded.synth_len(made_for) as f64 / 48_177.0;
+        assert!(
+            (seconds(48_177) - 12.64).abs() < 0.001,
+            "{}",
+            seconds(48_177)
+        );
+        assert!(12.64 - seconds(48_000) > 0.046, "{}", seconds(48_000));
     }
 
     /// A decode of `text`, as the decoder gives it.

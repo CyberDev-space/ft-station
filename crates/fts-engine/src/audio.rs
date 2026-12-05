@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The sound card through cpal: which devices there are, the input taken down to 12 kHz and
-//! stamped with the time, the output that plays a transmission at its moment.
+//! stamped with the time, the output that plays a transmission at its moment. Each stream counts
+//! its frames against the clock, and works at the rate the card is found to run at
+//! ([`TrueRate`]).
 //!
 //! A cpal stream is not `Send` on every system, so each lives on a thread of its own, which
 //! builds it and keeps it until told to stop.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use mfsk_core::engine::dsp::resample::LinearResamplerI16To12k;
 
 use crate::api::{AudioLevel, Device, Devices};
-use crate::rx::Meter;
+use crate::rx::{Meter, TrueRate};
 use crate::settings::Channel;
 use crate::time::now_ms;
 
@@ -60,12 +64,15 @@ fn find(host: &cpal::Host, id: Option<&str>, input: bool) -> Result<cpal::Device
     }
 }
 
-/// What the operator is told of the input's trouble after its start: lost audio in plain words
-/// (WASAPI's data discontinuity, an ALSA or PipeWire overrun), the rest as cpal says it.
-fn input_trouble(e: &cpal::Error) -> String {
+/// What the operator is told of the input's trouble after its start, as cpal says it. Not its
+/// "xrun": on Windows that is WASAPI's mark of a break in the data, which an input whose clock
+/// runs faster than the computer's gets every few seconds with nothing lost (an SDR Malamute:
+/// over 300 a minute). Audio that is lost is missed where the periods are put together
+/// ([`crate::rx::Assembler`]), and told from there.
+fn input_trouble(e: &cpal::Error) -> Option<String> {
     match e.kind() {
-        cpal::ErrorKind::Xrun => "some received audio was lost".into(),
-        _ => e.to_string(),
+        cpal::ErrorKind::Xrun => None,
+        _ => Some(e.to_string()),
     }
 }
 
@@ -121,25 +128,34 @@ pub struct Capture {
     _kept: Kept,
 }
 
-struct Input<A, L> {
+struct Input<A, L, R> {
     channels: usize,
     channel: Channel,
     meter: Meter,
     resampler: LinearResamplerI16To12k,
+    clock: Instant,
+    rate: TrueRate,
     mono: Vec<f32>,
     pcm: Vec<i16>,
     out: Vec<i16>,
     on_audio: A,
     on_level: L,
+    on_rate: R,
 }
 
-impl<A: FnMut(f64, Vec<i16>), L: FnMut(AudioLevel)> Input<A, L> {
+impl<A: FnMut(f64, Vec<i16>), L: FnMut(AudioLevel), R: FnMut(f64)> Input<A, L, R> {
     fn push<T: Sample>(&mut self, data: &[T])
     where
         f32: FromSample<T>,
     {
         // The callback comes when its last sample is in.
         let end_ms = now_ms();
+        let frames = data.len() / self.channels;
+        if let Some(rate) = self.rate.push(self.clock.elapsed().as_secs_f64(), frames) {
+            // From the rate the card runs at, so that a second heard is 12 000 samples.
+            self.resampler = LinearResamplerI16To12k::new(rate.round() as u32);
+            (self.on_rate)(rate);
+        }
         self.mono.clear();
         for frame in data.chunks(self.channels) {
             let x = match self.channel {
@@ -183,12 +199,14 @@ impl<A: FnMut(f64, Vec<i16>), L: FnMut(AudioLevel)> Input<A, L> {
 impl Capture {
     /// Listen to `id` (`None`: the system's default input). `on_audio` gets 12 kHz audio and the
     /// time of its first sample, milliseconds since 1970; `on_level` the level four times a
-    /// second; `on_error` what goes wrong after the start.
+    /// second; `on_rate` the rate the card says it runs at and the one it is found to, when that
+    /// is another; `on_error` what goes wrong after the start.
     pub fn start(
         id: Option<String>,
         channel: Channel,
         on_audio: impl FnMut(f64, Vec<i16>) + Send + 'static,
         on_level: impl FnMut(AudioLevel) + Send + 'static,
+        on_rate: impl FnMut(u32, f64) + Send + 'static,
         on_error: impl FnMut(String) + Send + 'static,
     ) -> Result<Capture, String> {
         let (kept, ()) = keep("audio-in", move || {
@@ -196,19 +214,27 @@ impl Capture {
             let device = find(&host, id.as_deref(), true)?;
             let config = device.default_input_config().map_err(|e| e.to_string())?;
             let rate = config.sample_rate();
+            let mut on_rate = on_rate;
             let mut input = Input {
                 channels: config.channels().max(1) as usize,
                 channel,
                 meter: Meter::new(rate),
                 resampler: LinearResamplerI16To12k::new(rate),
+                clock: Instant::now(),
+                rate: TrueRate::new(rate),
                 mono: Vec::new(),
                 pcm: Vec::new(),
                 out: Vec::new(),
                 on_audio,
                 on_level,
+                on_rate: move |found| on_rate(rate, found),
             };
             let mut on_error = on_error;
-            let err = move |e: cpal::Error| on_error(input_trouble(&e));
+            let err = move |e: cpal::Error| {
+                if let Some(e) = input_trouble(&e) {
+                    on_error(e);
+                }
+            };
             let c = config.config();
             let stream = match config.sample_format() {
                 SampleFormat::F32 => {
@@ -293,15 +319,19 @@ fn fill(play: &mut Play, out: &mut [f32], now_ms: f64, rate: f64) -> Option<u64>
 pub struct Output {
     _kept: Kept,
     play: Arc<Mutex<Play>>,
-    pub rate: u32,
+    /// The rate the card is found to run at, a whole number of hertz: its nominal rate until
+    /// the count against the clock says otherwise.
+    rate: Arc<AtomicU32>,
 }
 
 impl Output {
     /// Open `id` (`None`: the system's default output). `on_done` hears the id of each signal as
-    /// it ends.
+    /// it ends; `on_rate` the rate the card says it runs at and the one it is found to, when
+    /// that is another.
     pub fn start(
         id: Option<String>,
         on_done: impl FnMut(u64) + Send + 'static,
+        on_rate: impl FnMut(u32, f64) + Send + 'static,
         on_error: impl FnMut(String) + Send + 'static,
     ) -> Result<Output, String> {
         let play = Arc::new(Mutex::new(Play::default()));
@@ -315,16 +345,27 @@ impl Output {
             let mut on_error = on_error;
             let err = move |e: cpal::Error| on_error(e.to_string());
             let c = config.config();
+            let found = Arc::new(AtomicU32::new(rate));
+            let f = found.clone();
             fn callback<T: SizedSample + FromSample<f32>>(
                 play: Arc<Mutex<Play>>,
                 channels: usize,
                 rate: u32,
+                found: Arc<AtomicU32>,
                 mut on_done: impl FnMut(u64) + Send + 'static,
+                mut on_rate: impl FnMut(u32, f64) + Send + 'static,
             ) -> impl FnMut(&mut [T], &cpal::OutputCallbackInfo) + Send + 'static {
                 let mut mono = Vec::new();
+                let clock = Instant::now();
+                let mut meter = TrueRate::new(rate);
                 move |data: &mut [T], _| {
                     mono.resize(data.len() / channels, 0.0);
-                    let done = fill(&mut play.lock().unwrap(), &mut mono, now_ms(), rate as f64);
+                    if let Some(r) = meter.push(clock.elapsed().as_secs_f64(), mono.len()) {
+                        found.store(r.round() as u32, Ordering::Relaxed);
+                        on_rate(rate, r);
+                    }
+                    let rate = found.load(Ordering::Relaxed) as f64;
+                    let done = fill(&mut play.lock().unwrap(), &mut mono, now_ms(), rate);
                     for (frame, &x) in data.chunks_mut(channels).zip(&mono) {
                         frame.fill(T::from_sample(x));
                     }
@@ -336,25 +377,25 @@ impl Output {
             let stream = match config.sample_format() {
                 SampleFormat::F32 => device.build_output_stream(
                     c,
-                    callback::<f32>(p, channels, rate, on_done),
+                    callback::<f32>(p, channels, rate, f, on_done, on_rate),
                     err,
                     None,
                 ),
                 SampleFormat::I16 => device.build_output_stream(
                     c,
-                    callback::<i16>(p, channels, rate, on_done),
+                    callback::<i16>(p, channels, rate, f, on_done, on_rate),
                     err,
                     None,
                 ),
                 SampleFormat::I32 => device.build_output_stream(
                     c,
-                    callback::<i32>(p, channels, rate, on_done),
+                    callback::<i32>(p, channels, rate, f, on_done, on_rate),
                     err,
                     None,
                 ),
                 SampleFormat::U16 => device.build_output_stream(
                     c,
-                    callback::<u16>(p, channels, rate, on_done),
+                    callback::<u16>(p, channels, rate, f, on_done, on_rate),
                     err,
                     None,
                 ),
@@ -362,13 +403,18 @@ impl Output {
             }
             .map_err(|e| e.to_string())?;
             stream.play().map_err(|e| e.to_string())?;
-            Ok((stream, rate))
+            Ok((stream, found))
         })?;
         Ok(Output {
             _kept: kept,
             play,
             rate,
         })
+    }
+
+    /// The samples the card takes in a second: what a signal for it is to be made at.
+    pub fn rate(&self) -> u32 {
+        self.rate.load(Ordering::Relaxed)
     }
 
     /// Play `samples` (at [`Output::rate`]) from `start_ms`, in place of anything playing.
@@ -405,13 +451,14 @@ impl Output {
 mod tests {
     use super::*;
 
-    /// Lost input is told in plain words, the rest as cpal says it.
+    /// The input's trouble is told as cpal says it, but for the break WASAPI marks in the data
+    /// of a card that runs fast.
     #[test]
-    fn lost_input_is_told_in_plain_words() {
+    fn a_break_marked_in_the_input_is_not_lost_audio() {
         let xrun = cpal::Error::from(cpal::ErrorKind::Xrun);
-        assert_eq!(input_trouble(&xrun), "some received audio was lost");
+        assert_eq!(input_trouble(&xrun), None);
         let gone = cpal::Error::from(cpal::ErrorKind::DeviceNotAvailable);
-        assert_eq!(input_trouble(&gone), gone.to_string());
+        assert_eq!(input_trouble(&gone), Some(gone.to_string()));
     }
 
     #[test]

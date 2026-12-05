@@ -2,6 +2,7 @@
 //! The receive side before the decoder: the period's timing, the audio of a period put together
 //! by the clock, the level and clipping of the input, the waterfall.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use rustfft::num_complex::Complex;
@@ -82,7 +83,7 @@ pub struct Ready {
 /// again when the clock passes a period's start; within the period the audio follows on, so a
 /// sound card whose clock runs a little fast or slow against the computer's shifts the signals by
 /// at most what it gains in one period. A gap of more than 0.1 s (a stall, lost buffers) places
-/// the audio by its time again.
+/// the audio by its time again, and what is missing then is told.
 pub struct Assembler {
     timing: Timing,
     period: Option<i64>,
@@ -109,10 +110,12 @@ impl Assembler {
     }
 
     /// Add `samples`, the first heard at `t0_ms` (milliseconds since 1970 UTC, fractional), and
-    /// hand out each period that reaches its decoding moment.
-    pub fn push(&mut self, t0_ms: f64, samples: &[i16], out: &mut Vec<Ready>) {
+    /// hand out each period that reaches its decoding moment. The samples missing before these
+    /// come back: audio that was lost, within a period.
+    pub fn push(&mut self, t0_ms: f64, samples: &[i16], out: &mut Vec<Ready>) -> usize {
         let per_ms = RATE as f64 / 1000.0;
         let period_ms = self.timing.period_ms as f64;
+        let mut lost = 0;
         let mut i = 0;
         while i < samples.len() {
             let t = t0_ms + i as f64 / per_ms;
@@ -125,6 +128,7 @@ impl Assembler {
                 // Heard from past its decoding moment: nothing of it to decode.
                 self.delivered = at >= self.timing.decode_samples();
             } else if at.abs_diff(self.pos) > RESYNC_SAMPLES {
+                lost += at.saturating_sub(self.pos);
                 self.pos = at;
             }
             // The first sample of the next period by the clock.
@@ -145,6 +149,114 @@ impl Assembler {
                 });
             }
         }
+        lost
+    }
+}
+
+/// The sample rate of a sound card as the computer's clock finds it.
+///
+/// A card gives, and takes, the samples its own clock counts, and calls that 48 kHz whatever it
+/// is; WSJT-X takes it at its word. A card that is fast stretches all that is heard, so that a
+/// signal slides against the decoder's symbols, further the later in the period, and squeezes
+/// all that is sent. The USB input of an SDR Malamute runs at 48 177 Hz, 0.37 % over, while
+/// its output takes the 48 000 it says: on a busy band a fifth to a quarter of the messages
+/// are lost to that, and Windows marks a break in the input every 2.7 s, when one more packet
+/// has come than it counted on
+/// (`docs/bench/own-recordings.md`, "Sample rate of the transceiver's audio").
+///
+/// Frames are counted against a steady clock, with a mark every second, and the rate is the
+/// slope of the line through the marks of the last two minutes. It is taken into use once it is
+/// further from the one in use than the marks could put it, which the rate of a card with an
+/// honest clock never is: such a card stays at its nominal rate.
+pub struct TrueRate {
+    nominal: f64,
+    in_use: f64,
+    frames: u64,
+    /// When counting started, and the last call.
+    since: Option<f64>,
+    last: Option<f64>,
+    /// The seconds and the frames counted by then.
+    marks: VecDeque<(f64, u64)>,
+}
+
+/// A mark this often; marks kept this long; no rate from less than this. Seconds. Two minutes
+/// of marks tell a rate from the one in use when it is 0.016 % from it: more than the crystals
+/// of an honest card and of the computer are apart, and less than the decoder would notice.
+const MARK_S: f64 = 1.0;
+const MARKS_S: f64 = 120.0;
+const SHORTEST_S: f64 = 20.0;
+/// The first second of a stream is not counted: an output fills its buffer then.
+const SETTLING_S: f64 = 1.0;
+/// A call this long after the one before is a stall: what was counted is dropped.
+const STALL_S: f64 = 0.5;
+/// How far a mark may be from the line, seconds: a callback late, a packet more or less.
+const MARK_OFF_S: f64 = 0.015;
+/// Further from the nominal rate than this is no clock running off.
+const FURTHEST: f64 = 0.02;
+
+impl TrueRate {
+    pub fn new(nominal: u32) -> Self {
+        TrueRate {
+            nominal: nominal as f64,
+            in_use: nominal as f64,
+            frames: 0,
+            since: None,
+            last: None,
+            marks: VecDeque::new(),
+        }
+    }
+
+    /// `frames` more have come, or gone, by `now`, seconds on a steady clock. The rate to use
+    /// from now on comes back when it changes.
+    pub fn push(&mut self, now: f64, frames: usize) -> Option<f64> {
+        if self
+            .last
+            .is_some_and(|last| !(0.0..=STALL_S).contains(&(now - last)))
+        {
+            self.marks.clear();
+            self.since = None;
+        }
+        self.last = Some(now);
+        if now - *self.since.get_or_insert(now) < SETTLING_S {
+            return None;
+        }
+        self.frames += frames as u64;
+        if self.marks.back().is_some_and(|&(t, _)| now - t < MARK_S) {
+            return None;
+        }
+        self.marks.push_back((now, self.frames));
+        while self.marks.front().is_some_and(|&(t, _)| now - t > MARKS_S) {
+            self.marks.pop_front();
+        }
+        let (rate, off) = self.measured()?;
+        if (rate / self.nominal - 1.0).abs() > FURTHEST
+            || (rate / self.in_use - 1.0).abs() <= 4.0 * off
+        {
+            return None;
+        }
+        self.in_use = rate;
+        Some(rate)
+    }
+
+    /// The slope of the line through the marks, and how far off it may be, as a part of it: that
+    /// of a line through as many points spread evenly, each off by [`MARK_OFF_S`].
+    fn measured(&self) -> Option<(f64, f64)> {
+        let (&(t0, n0), &(t1, _)) = (self.marks.front()?, self.marks.back()?);
+        let span = t1 - t0;
+        if span < SHORTEST_S {
+            return None;
+        }
+        let n = self.marks.len() as f64;
+        let (mut sx, mut sy, mut sxx, mut sxy) = (0.0, 0.0, 0.0, 0.0);
+        for &(t, f) in &self.marks {
+            let (x, y) = (t - t0, (f - n0) as f64);
+            sx += x;
+            sy += y;
+            sxx += x * x;
+            sxy += x * y;
+        }
+        let rate = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+        Some((rate, MARK_OFF_S * (12.0 / n).sqrt() / span))
     }
 }
 
@@ -534,6 +646,81 @@ mod tests {
         // The sample 0.5 s into the block is the first of period 11.
         assert_eq!(out[0].samples[0], samples[6_000]);
         assert_eq!(out[0].samples[72_575], samples[6_000 + 72_575]);
+    }
+
+    #[test]
+    fn audio_missing_within_a_period_is_told() {
+        let mut a = Assembler::new(Timing::of(Mode::Ft8));
+        let mut out = Vec::new();
+        let start = 1000.0 * 15_000.0;
+        let block = vec![1i16; 120];
+        let mut lost = 0;
+        // Blocks of 10 ms, each a little late or early, and 0.3 s of them gone 5 s in.
+        for i in (0..500).chain(530..900) {
+            let jitter = [0.0, 4.0, -3.0, 7.0][i % 4];
+            lost += a.push(start + i as f64 * 10.0 + jitter, &block, &mut out);
+        }
+        // 0.3 s at 12 kHz, as near as the blocks are on time.
+        assert!((3500..=3700).contains(&lost), "{lost}");
+        // The first block of a period is placed by its time whatever came before: nothing lost.
+        assert_eq!(a.push(start + 15_000.0 + 2_000.0, &block, &mut out), 0);
+    }
+
+    /// The card of the test, for `seconds`: `rate` frames a second, handed over every 10 ms, a
+    /// little late or early, in the packets of a card of 48 kHz: as a rule one, and now and then
+    /// two, or none.
+    fn card(meter: &mut TrueRate, rate: f64, from: f64, seconds: f64) -> Vec<(f64, f64)> {
+        let mut told = Vec::new();
+        let (mut ready, mut seed) = (0.0, 1u32);
+        for i in 0..(seconds * 100.0) as usize {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let now = from + i as f64 * 0.01 + (seed >> 16) as f64 % 6.0 * 0.001;
+            ready += rate / 100.0;
+            while ready >= 480.0 {
+                ready -= 480.0;
+                told.extend(meter.push(now, 480).map(|r| (now - from, r)));
+            }
+        }
+        told
+    }
+
+    #[test]
+    fn an_honest_card_keeps_its_nominal_rate() {
+        // As it says, and a hundred parts in a million over and under.
+        for rate in [48_000.0, 48_005.0, 47_995.0] {
+            let mut meter = TrueRate::new(48_000);
+            assert_eq!(card(&mut meter, rate, 5.0, 600.0), [], "{rate}");
+        }
+    }
+
+    #[test]
+    fn a_card_that_runs_off_is_measured() {
+        // An SDR Malamute's USB sound, 48 177 Hz called 48 000, and a card as slow as that is
+        // fast.
+        for rate in [48_177.0, 47_823.0] {
+            let mut meter = TrueRate::new(48_000);
+            let told = card(&mut meter, rate, 5.0, 300.0);
+            let (at, first) = told[0];
+            assert!((21.0..23.0).contains(&at), "{rate}: {at} s");
+            assert!((first / rate - 1.0).abs() < 5e-4, "{rate}: {first}");
+            let (_, last) = told[told.len() - 1];
+            assert!((last / rate - 1.0).abs() < 1e-4, "{rate}: {last}");
+            assert!(told.len() <= 4, "{rate}: {told:?}");
+        }
+    }
+
+    #[test]
+    fn a_stall_starts_the_count_again_and_a_wild_rate_is_not_believed() {
+        let mut meter = TrueRate::new(48_000);
+        // 15 s, a stall of 2 s, 15 s more: neither run is long enough.
+        assert_eq!(card(&mut meter, 48_177.0, 0.0, 15.0), []);
+        assert_eq!(card(&mut meter, 48_177.0, 17.0, 15.0), []);
+        // The count carries on: a rate comes 21 s after the stall.
+        let told = card(&mut meter, 48_177.0, 32.0, 10.0);
+        assert_eq!(told.len(), 1, "{told:?}");
+        // 5 % off is a fault, not a clock.
+        let mut meter = TrueRate::new(48_000);
+        assert_eq!(card(&mut meter, 50_400.0, 0.0, 120.0), []);
     }
 
     #[test]
