@@ -43,6 +43,9 @@ const RECENT: usize = 2000;
 /// A transmission starts only in the first three quarters of its period, as in WSJT-X
 /// (`MainWindow::guiUpdate`, `fTR < 0.75`); what is late of it is left out.
 const LATE_START: f64 = 0.75;
+/// PTT stays on this long, ms, past the end of the time to transmit, as WSJT-X's does: its
+/// end-of-transmission sequencer delay (`stopTx`, `ptt0Timer`, `stopTx2`).
+const PTT_TAIL_MS: f64 = 200.0;
 /// A Hound decodes up to here unless "Rx All Freqs": the Fox sends below it, the Hounds call
 /// above it (WSJT-X's `nfb=1000`).
 const HOUND_TOP_HZ: u32 = 1000;
@@ -239,6 +242,14 @@ struct TxRun {
     xit: i64,
 }
 
+/// PTT held past a transmission that is over.
+struct PttTail {
+    /// When PTT goes off, milliseconds since 1970.
+    until: f64,
+    /// The transmission's XIT, which holds while PTT is on.
+    xit: i64,
+}
+
 /// "Tune" under way.
 struct TuneRun {
     /// When the Tune watchdog ends it, milliseconds since 1970; none while the watchdog is off.
@@ -324,6 +335,8 @@ struct State {
     tx_periods: VecDeque<i64>,
     next_tx_id: u64,
     tune: Option<TuneRun>,
+    /// PTT is still on for a transmission that is over.
+    ptt_tail: Option<PttTail>,
     rig: Option<RigThread>,
     rig_status: RigStatus,
     /// The transceiver thread now running, counted from the program's start.
@@ -580,6 +593,7 @@ impl State {
             tx_periods: VecDeque::new(),
             next_tx_id: 0,
             tune: None,
+            ptt_tail: None,
             rig: None,
             rig_status: RigStatus::default(),
             rig_number: 0,
@@ -749,6 +763,9 @@ impl State {
         if let Some(run) = &self.tx {
             t = t.min(if run.on { run.end_ms } else { run.ptt_at });
         }
+        if let Some(tail) = &self.ptt_tail {
+            t = t.min(tail.until);
+        }
         if let Some(TuneRun {
             until: Some(until),
             left_s: Some(left),
@@ -788,6 +805,8 @@ impl State {
         }
         if let Some((period, text, freq, simulated)) = started {
             if !simulated && let Some(rig) = &self.rig {
+                // PTT held past the last transmission is this one's now.
+                self.ptt_tail = None;
                 rig.ptt(true);
             }
             self.events.send(EngineEvent::Transmit(Transmission {
@@ -803,6 +822,13 @@ impl State {
         }
         if ended {
             self.end_tx();
+        }
+        if self.ptt_tail.as_ref().is_some_and(|tail| now >= tail.until) {
+            self.ptt_tail = None;
+            if let Some(rig) = &self.rig {
+                rig.ptt(false);
+            }
+            self.update_split();
         }
         let mut tuned = false;
         if let Some(run) = &mut self.tune {
@@ -1934,7 +1960,12 @@ impl State {
         let s = &self.settings;
         let on_air = s.dial_hz + u64::from(s.tx_hz);
         let band = hz + u64::from(s.decoding.low_hz)..hz + u64::from(s.decoding.high_hz);
-        let going = self.qso.tx_enabled() || self.tx.is_some() || self.tune.is_some();
+        // PTT still on past a transmission goes off as well: the transceiver does not leave the
+        // band with it.
+        let going = self.qso.tx_enabled()
+            || self.tx.is_some()
+            || self.tune.is_some()
+            || self.ptt_tail.is_some();
         if hz != s.dial_hz && !band.contains(&on_air) && going {
             self.command(EngineCommand::HaltTx);
         }
@@ -2171,12 +2202,20 @@ impl State {
         self.tick(now_ms());
     }
 
+    /// The transmission is over: its audio has gone to the sound card. PTT stays on until 200 ms
+    /// past the end of the time to transmit, as WSJT-X releases it (`stopTx` when `m_bTxTime`
+    /// ends, `stopTx2` from `ptt0Timer`): the sound card and the transceiver still have the last
+    /// of the audio to send.
     fn end_tx(&mut self) {
         let Some(run) = self.tx.take() else { return };
-        if !run.simulated
-            && let Some(rig) = &self.rig
-        {
-            rig.ptt(false);
+        if !run.simulated && self.rig.is_some() {
+            // WSJT-X's time to transmit is the audio and a second (`tx_duration`), of which the
+            // audio waits out `tx_delay_ms`.
+            let over = run.end_ms + (1000 - self.timing.tx_delay_ms) as f64;
+            self.ptt_tail = Some(PttTail {
+                until: now_ms().max(over) + PTT_TAIL_MS,
+                xit: run.xit,
+            });
         }
         if run.on {
             self.events.send(EngineEvent::Transmit(Transmission {
@@ -2204,6 +2243,10 @@ impl State {
         }
         self.end_tx();
         self.end_tune();
+        // PTT went off above: nothing is held past a halt.
+        if self.ptt_tail.take().is_some() {
+            self.update_split();
+        }
     }
 
     /// "Tune", as WSJT-X's `on_tuneButton_clicked (true)`: the permission to transmit goes, and
@@ -2241,6 +2284,7 @@ impl State {
         // The transceiver has the Tx dial before PTT.
         self.update_split();
         if !simulated && let Some(rig) = &self.rig {
+            self.ptt_tail = None;
             rig.ptt(true);
         }
         self.events
@@ -2508,17 +2552,19 @@ impl State {
     /// The XIT now: a transmission's or Tune's holds while PTT is on, and a Tx frequency moved
     /// meanwhile moves only the audio, as in WSJT-X (`on_TxFreqSpinBox_valueChanged`).
     fn xit(&self) -> i64 {
-        match (&self.tx, &self.tune) {
-            (Some(r), _) => r.xit,
-            (_, Some(r)) => r.xit,
+        match (&self.tx, &self.tune, &self.ptt_tail) {
+            (Some(r), ..) => r.xit,
+            (_, Some(r), _) => r.xit,
+            (.., Some(tail)) => tail.xit,
             _ => self.fresh_xit(),
         }
     }
 
-    /// A transmission or Tune goes to the transceiver.
+    /// A transmission or Tune goes to the transceiver, or PTT is still on past one.
     fn keyed(&self) -> bool {
         self.tx.as_ref().is_some_and(|r| !r.simulated)
             || self.tune.as_ref().is_some_and(|r| !r.simulated)
+            || self.ptt_tail.is_some()
     }
 
     /// The transceiver hears of the Tx dial with split: the dial plus the XIT, while the sound
@@ -4094,12 +4140,17 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.command(EngineCommand::Tune(false));
         assert_eq!(state.xit(), 500);
         // The sound card's transmission: the transceiver hears of the Tx dial before PTT, and of
-        // no split once it is over, "Monitor" being off.
+        // no split once it is over and PTT is off, "Monitor" being off.
         assert_eq!(state.split_sent, None);
-        state.tx = Some(keyed_run(period, 2100, 500));
+        state.tx = Some(TxRun {
+            end_ms: 0.0,
+            ..keyed_run(period, 2100, 500)
+        });
         state.update_split();
         assert_eq!(state.split_sent, Some(14_074_500));
         state.end_tx();
+        assert_eq!(state.split_sent, Some(14_074_500));
+        state.tick(now_ms() + PTT_TAIL_MS);
         assert_eq!(state.split_sent, None);
         drop(state);
         // PTT off first from the halt and from Tune's Stop, which release it whatever the state.
@@ -4116,6 +4167,73 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 "T 0",
                 "T 0"
             ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's end of a transmission (`stopTx`, `stopTx2`): PTT stays on until 200 ms past the
+    /// end of the time to transmit, which is the audio and a second; the next transmission takes
+    /// it over, and a halt releases it at once.
+    #[test]
+    fn ptt_stays_on_past_the_audio_as_in_wsjtx() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-ptt-tail", Settings::default());
+        let (port, log) = crate::rig::tests::fake_rigctld(true);
+        let rig = settings::Rig {
+            kind: RigKind::Rigctld,
+            port,
+            ptt: PttMethod::Cat,
+            ..state.settings.rig.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            rig,
+            ..state.settings.clone()
+        })));
+        let period = state.timing.period_at(now_ms() as i64);
+        let done = |state: &mut State, id: u64, end_ms: f64| {
+            state.tx = Some(TxRun {
+                id,
+                end_ms,
+                ..keyed_run(period, 1500, 0)
+            });
+            state.input(Input::TxDone(id));
+            assert!(state.tx.is_none());
+            state.ptt_tail.as_ref().unwrap().until
+        };
+        // The audio ends on time: FT8's starts half a second into its time to transmit, so that
+        // goes on for half a second more, and PTT for 200 ms after it.
+        let end_ms = now_ms() + 60_000.0;
+        let until = done(&mut state, 1, end_ms);
+        assert_eq!(until, end_ms + 500.0 + PTT_TAIL_MS);
+        assert!(state.keyed());
+        state.tick(until - 1.0);
+        assert!(state.keyed());
+        state.tick(until);
+        assert!(!state.keyed());
+        // The sound card was late with it: 200 ms from when it says the audio has gone.
+        let before = now_ms();
+        let until = done(&mut state, 2, 0.0);
+        assert!((before + PTT_TAIL_MS..=now_ms() + PTT_TAIL_MS).contains(&until));
+        // A halt releases PTT at once.
+        state.halt();
+        assert!(!state.keyed());
+        // So does another band: the transceiver does not leave this one with PTT on.
+        done(&mut state, 3, 0.0);
+        state.command(EngineCommand::Dial(7_074_000));
+        assert!(!state.keyed());
+        // The next transmission takes the PTT over: it does not go off in between.
+        done(&mut state, 4, 0.0);
+        state.tx = Some(TxRun {
+            on: false,
+            ..keyed_run(period + 2, 1500, 0)
+        });
+        state.tick(now_ms());
+        assert!(state.ptt_tail.is_none() && state.keyed());
+        state.tick(now_ms() + 60_000.0);
+        assert!(state.keyed());
+        drop(state);
+        assert_eq!(
+            crate::rig::tests::commands(&log),
+            ["T 0", "T 0", "T 0", "T 0", "F 7074000", "T 1", "T 0", "T 0"]
         );
         let _ = fs::remove_dir_all(&dir);
     }
