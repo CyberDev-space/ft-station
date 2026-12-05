@@ -340,6 +340,9 @@ struct State {
     /// The dial moved while PTT was on and the transceiver was to hear of no frequency: the Tx
     /// dial of split waits for PTT to go off, as the dial itself does in the transceiver's thread.
     dial_held: bool,
+    /// The frequency on the air the operator was last told is in the WSPR guard band (WSJT-X's
+    /// `m_onAirFreq0`).
+    wspr_warned: u64,
     rig: Option<RigThread>,
     rig_status: RigStatus,
     /// The transceiver thread now running, counted from the program's start.
@@ -598,6 +601,7 @@ impl State {
             tune: None,
             ptt_tail: None,
             dial_held: false,
+            wspr_warned: 0,
             rig: None,
             rig_status: RigStatus::default(),
             rig_number: 0,
@@ -783,6 +787,7 @@ impl State {
     }
 
     fn tick(&mut self, now: f64) {
+        self.wspr_guard();
         if now >= self.next_heartbeat
             && let Some(u) = &mut self.udp
         {
@@ -1887,11 +1892,57 @@ impl State {
     // ---- the QSO ----
 
     fn qso_event(&mut self, event: Event) {
+        // Before the machine decides on a transmission: one it counts as gone out has to go out.
+        self.wspr_guard();
         let actions = self.qso.handle(event);
         self.apply(actions);
+        // WSJT-X presses "Halt Tx" as soon as the message picked to go next is empty, with
+        // "Enable Tx" on or a transmission under way (`guiUpdate`: `msgLength==0`). Here a
+        // message with no text cannot be picked, which leaves a Hound's Tx1 with no Fox in DX
+        // Call. Tune, which WSJT-X leaves alone, holds neither the permission nor a transmission.
+        if (self.qso.tx_enabled() || self.tx.is_some())
+            && self.qso.messages()[self.qso.next() as usize].is_empty()
+        {
+            self.stop();
+        }
         self.learn_partner();
         self.follow_automation();
         self.qso_status();
+    }
+
+    /// "Halt Tx" that the program presses itself: the permission goes and a transmission stops.
+    fn stop(&mut self) {
+        let actions = self.qso.handle(Event::Operator(Command::Stop));
+        self.apply(actions);
+    }
+
+    /// Whether the dial and the Tx frequency put a transmission in the WSPR part of 30 m:
+    /// between 10 139 900 and 10 140 320 Hz on the air (`guiUpdate`, `onAirFreq`).
+    fn wspr_band(&self) -> Option<u64> {
+        let on_air = self.settings.dial_hz + u64::from(self.settings.tx_hz);
+        (10_139_900 < on_air && on_air < 10_140_320).then_some(on_air)
+    }
+
+    /// WSJT-X's "WSPR Guard Band" (`guiUpdate`): nothing but WSPR is sent in the WSPR part of
+    /// 30 m. "Enable Tx" goes off there and a transmission stops; Tune goes on, as WSJT-X leaves
+    /// it. The operator is told once for a frequency (`m_onAirFreq0`).
+    fn wspr_guard(&mut self) {
+        let Some(on_air) = self.wspr_band() else {
+            return;
+        };
+        let busy = self.qso.tx_enabled() || self.tx.is_some();
+        if busy {
+            self.stop();
+            self.qso_status();
+        }
+        if (busy || self.tune.is_some()) && on_air != self.wspr_warned {
+            self.wspr_warned = on_air;
+            self.notice(
+                Level::Warning,
+                "WSPR Guard Band: please choose another Tx frequency. FT Station will not \
+                 knowingly transmit another mode in the WSPR sub-band on 30m.",
+            );
+        }
     }
 
     /// WSJT-Z's mode switching turned auto-call into Auto CQ, or back: the settings follow, and
@@ -2145,6 +2196,11 @@ impl State {
         // takes another message or frequency (`m_restart`).
         if self.tx.as_ref().is_none_or(|r| r.period != period) {
             self.hound_tx();
+        }
+        // A Hound's frequency is picked only now: nothing goes out in the WSPR guard band.
+        if self.wspr_band().is_some() {
+            self.wspr_guard();
+            return;
         }
         let encoded = match encode(mfsk_mode(self.settings.mode), &text) {
             Ok(e) => e,
@@ -3930,6 +3986,118 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         };
         let state = State::new(dir.clone(), tx, events, Vec::new());
         assert!(!state.settings.hound && state.settings.mode == Mode::Ft4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X presses "Halt Tx" when the message picked to go next is empty (`guiUpdate`,
+    /// `msgLength==0`). A Hound's Tx1 is empty with no Fox in DX Call: "Enable Tx" does not hold
+    /// then, and taking the Fox out of DX Call stops the call on the air.
+    #[test]
+    fn an_empty_message_halts_tx() {
+        let s = Settings {
+            hound: true,
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-empty-message", s);
+        assert_eq!(state.qso.messages()[0], "");
+        state.command(EngineCommand::EnableTx);
+        assert!(!state.qso.tx_enabled(), "there is nothing to send");
+        // With the Fox there is.
+        state.command(EngineCommand::DxCall("KH7Z".into()));
+        state.command(EngineCommand::EnableTx);
+        assert!(state.qso.tx_enabled());
+        let mut period = state.timing.period_at(now_ms() as i64) + 1;
+        period += period.rem_euclid(2) ^ 1;
+        state.slot(period);
+        assert_eq!(state.tx.as_ref().unwrap().text, "KH7Z UR3PKI KN29");
+        state.command(EngineCommand::DxCall(String::new()));
+        assert!(state.tx.is_none(), "the call stops with the Fox gone");
+        assert!(!state.qso.tx_enabled());
+        let _ = fs::remove_dir_all(&dir);
+
+        // Anyone else has the CQ to send.
+        let (mut state, _ev_rx, dir) = ur3pki("engine-empty-message-cq", Settings::default());
+        state.command(EngineCommand::EnableTx);
+        assert!(state.qso.tx_enabled());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "WSPR Guard Band" (`guiUpdate`): between 10 139 900 and 10 140 320 Hz on the air
+    /// "Enable Tx" goes off and a transmission stops, the operator is told once for a frequency,
+    /// and Tune goes on.
+    #[test]
+    fn nothing_goes_out_in_the_wspr_part_of_30_m() {
+        // FT4's 30 m dial: the guard band is Tx below 320 Hz.
+        let s = Settings {
+            mode: Mode::Ft4,
+            dial_hz: 10_140_000,
+            tx_hz: 319,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-wspr-guard", s);
+        let warned = |rx: &mpsc::Receiver<EngineEvent>| {
+            let told = rx.try_iter().filter(|e| {
+                matches!(e, EngineEvent::Notice(n)
+                    if n.level == Level::Warning && n.text.starts_with("WSPR Guard Band"))
+            });
+            told.count()
+        };
+        let tx = |state: &mut State, hz| {
+            state.command(EngineCommand::TxFrequency(hz));
+            state.tick(now_ms());
+        };
+        state.command(EngineCommand::EnableTx);
+        state.tick(now_ms());
+        assert!(!state.qso.tx_enabled());
+        assert_eq!(warned(&ev_rx), 1);
+        // Told once for a frequency, and stopped every time.
+        state.command(EngineCommand::EnableTx);
+        state.tick(now_ms());
+        assert!(!state.qso.tx_enabled());
+        assert_eq!(warned(&ev_rx), 0);
+
+        // 10 140 320 Hz on the air is past it.
+        tx(&mut state, 320);
+        state.command(EngineCommand::EnableTx);
+        state.tick(now_ms());
+        assert!(state.qso.tx_enabled());
+        // The station's own periods are the even ones.
+        let mut period = state.timing.period_at(now_ms() as i64) + 1;
+        period += period.rem_euclid(2);
+        state.slot(period);
+        assert_eq!(state.tx.as_ref().unwrap().text, "CQ UR3PKI KN29");
+        // The Tx frequency moves into the guard band: the transmission stops.
+        tx(&mut state, 250);
+        assert!(state.tx.is_none() && !state.qso.tx_enabled());
+        assert_eq!(warned(&ev_rx), 1);
+        // A transmission the machine decides on there does not start, and nothing of it counts.
+        state.command(EngineCommand::EnableTx);
+        state.slot(period + 2);
+        assert!(state.tx.is_none() && !state.qso.tx_enabled());
+        assert_eq!(warned(&ev_rx), 0);
+
+        // Tune goes on there, and the operator is told.
+        tx(&mut state, 200);
+        assert_eq!(warned(&ev_rx), 0, "nothing was to go out");
+        state.command(EngineCommand::Tune(true));
+        state.tick(now_ms());
+        assert!(state.tune.is_some());
+        assert_eq!(warned(&ev_rx), 1);
+        state.command(EngineCommand::Tune(false));
+
+        // FT8's 30 m dial: 10 139 900 Hz on the air is below the guard band.
+        state.command(EngineCommand::Mode(Mode::Ft8));
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            dial_hz: 10_136_000,
+            tx_hz: 3900,
+            ..state.settings.clone()
+        })));
+        state.command(EngineCommand::EnableTx);
+        state.tick(now_ms());
+        assert!(state.qso.tx_enabled());
+        tx(&mut state, 3901);
+        assert!(!state.qso.tx_enabled());
+        assert_eq!(warned(&ev_rx), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 
