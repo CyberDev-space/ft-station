@@ -55,6 +55,12 @@
 //!   checked, so its turns start one period late rather than alternate;
 //! * the Tx watchdog takes the permission in Auto CQ too; WSJT-Z goes back to its CQ and transmits
 //!   on;
+//! * a QSO starts, for the log, as `set_dateTimeQSO` has it: in the period of the call that our
+//!   report answers, or of our own call that their report answers, however long we called before.
+//!   WSJT-X keeps to that only for a station we call. When it picks a caller itself ("CQ: First"
+//!   and the like) it takes the period before, that of our CQ (`now - (m_ntx - 1)` periods); and
+//!   a double-click on a new caller loses the time as DX Call changes, so that the log counts it
+//!   back from the message picked then, to our report;
 //! * a Hound answers the Fox's report only with the permission the operator gave; WSJT-X turns
 //!   "Enable Tx" on itself (`hound_reply`). And the Fox's RR73 logs the QSO only once our R-report
 //!   went out, as for any QSO; WSJT-X logs on the RR73 alone.
@@ -320,7 +326,8 @@ pub struct Contact {
     /// The reports as they went over the air: `-10`, `+05`.
     pub rst_sent: String,
     pub rst_rcvd: String,
-    /// The period the QSO started in, and the one that completed it.
+    /// The period the QSO started in (WSJT-X's `m_dateTimeQSOOn`), and the one that completed
+    /// it.
     pub first: u64,
     pub last: u64,
 }
@@ -351,11 +358,12 @@ pub struct Partner {
     /// The last message that went to them, and how many times in a row.
     sent: Option<Tx>,
     repeats: u8,
-    first: u64,
+    /// The period the QSO started in, once Tx2 or Tx3 was picked: WSJT-X's `m_dateTimeQSOOn`.
+    started: Option<u64>,
 }
 
 impl Partner {
-    fn new(call: &str, grid: Option<Grid>, snr: i32, first: u64) -> Self {
+    fn new(call: &str, grid: Option<Grid>, snr: i32) -> Self {
         Partner {
             call: call.to_string(),
             grid,
@@ -371,8 +379,17 @@ impl Partner {
             heard: None,
             sent: None,
             repeats: 0,
-            first,
+            started: None,
         }
+    }
+
+    /// WSJT-X's `set_dateTimeQSO`: the QSO started when Tx2 was first picked, or a period before
+    /// Tx3 was, in the period our call went out that their report answers: "might have sat on
+    /// msg1 for a while". `now` is the period it is picked in; a message picked again changes
+    /// nothing.
+    fn start(&mut self, tx: Tx, now: u64) {
+        let back = u64::from(tx == Tx::Tx3);
+        self.started.get_or_insert(now.saturating_sub(back));
     }
 }
 
@@ -732,8 +749,15 @@ impl QsoStateMachine {
             self.next = Tx::Tx6;
         } else if !self.messages()[tx as usize].is_empty() {
             self.next = tx;
+            let now = self.now;
             if let Some(p) = &mut self.partner {
                 p.repeats = 0;
+                // `on_txrb1_toggled`, `on_txrb2_toggled`, `on_txrb3_toggled`.
+                match (tx, now) {
+                    (Tx::Tx1, _) => p.started = None,
+                    (Tx::Tx2 | Tx::Tx3, Some(now)) => p.start(tx, now),
+                    _ => {}
+                }
             }
         }
     }
@@ -757,10 +781,9 @@ impl QsoStateMachine {
             return;
         }
         self.given_up.remove(base_call(&call));
-        // Not heard yet: the report is "Report"'s, and the QSO starts when the first call goes
-        // out (`transmit`).
+        // Not heard yet: the report is "Report"'s.
         let report = i32::from(self.report());
-        self.set_partner(Partner::new(&call, None, report, u64::MAX));
+        self.set_partner(Partner::new(&call, None, report));
         self.next = Tx::Tx1;
     }
 
@@ -823,11 +846,11 @@ impl QsoStateMachine {
         self.tx_first = (period + 1).is_multiple_of(2) && !self.settings.hound;
         match to_me {
             Some(exchange) => {
-                self.set_partner(Partner::new(&from, grid, heard.snr, period));
+                self.set_partner(Partner::new(&from, grid, heard.snr));
                 self.answer(exchange, heard.snr, period, out);
             }
             None => {
-                self.set_partner(Partner::new(&from, grid, heard.snr, period + 1));
+                self.set_partner(Partner::new(&from, grid, heard.snr));
                 self.next = Tx::Tx1;
             }
         }
@@ -933,6 +956,7 @@ impl QsoStateMachine {
             Exchange::Report(report) => {
                 p.rst_rcvd = Some(report);
                 self.next = Tx::Tx3;
+                p.start(Tx::Tx3, period);
                 // The Fox's every report starts a Hound's R-reports afresh (`hound_reply`).
                 if hound {
                     p.repeats = 0;
@@ -948,6 +972,7 @@ impl QsoStateMachine {
             Exchange::Call(grid) => {
                 p.grid = grid.or(p.grid);
                 self.next = Tx::Tx2;
+                p.start(Tx::Tx2, period);
             }
             Exchange::RogerReport(report) => {
                 p.rst_rcvd = Some(report);
@@ -974,6 +999,7 @@ impl QsoStateMachine {
 
     /// Log the QSO once the exchange is complete: both reports through and both acknowledged.
     fn complete(&mut self, period: u64, out: &mut Vec<Action>) {
+        let next = self.next;
         let Some(p) = &mut self.partner else {
             return;
         };
@@ -984,12 +1010,15 @@ impl QsoStateMachine {
             return;
         };
         p.logged = true;
+        // A start that neither Tx2 nor Tx3 set is counted back from the message picked now, as
+        // `on_logQSOButton_clicked` counts it: none for Tx2, a period for Tx3, two for Tx4.
+        let first = (p.started).unwrap_or((period + 1).saturating_sub(next as u64));
         out.push(Action::Log(Contact {
             call: p.call.clone(),
             grid: p.grid,
             rst_sent: report_text(sent),
             rst_rcvd: report_text(rcvd),
-            first: p.first.min(period),
+            first: first.min(period),
             last: period,
         }));
     }
@@ -1207,11 +1236,11 @@ impl QsoStateMachine {
                 Message::Cq { grid, .. } => *grid,
                 _ => None,
             };
-            self.set_partner(Partner::new(from, grid, h.snr, period + 1));
+            self.set_partner(Partner::new(from, grid, h.snr));
             self.next = Tx::Tx1;
             return;
         };
-        self.set_partner(Partner::new(from, None, h.snr, period));
+        self.set_partner(Partner::new(from, None, h.snr));
         self.answer(exchange, h.snr, period, out);
     }
 
@@ -1225,8 +1254,6 @@ impl QsoStateMachine {
             _ => None,
         };
         if let Some(p) = &mut self.partner {
-            // A QSO with a callsign typed in starts with the first call.
-            p.first = p.first.min(period);
             if let Some((to, exchange)) = &told
                 && same_station(to, &p.call)
             {

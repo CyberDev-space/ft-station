@@ -251,6 +251,67 @@ fn a_manual_qso_ends_with_the_permission_gone() {
     assert!(b.partner().is_none());
 }
 
+/// WSJT-X's `set_dateTimeQSO`: the QSO starts with the call that was answered, however long the
+/// station was called before ("might have sat on msg1 for a while"). Tx2 and Tx3 sent again leave
+/// it where it was, and Tx1 picked again starts it afresh.
+#[test]
+fn a_qso_starts_with_the_call_that_was_answered() {
+    let mut air = cq_and_caller();
+    // K1ABC's first two calls are lost, and then UR3PKI's first report.
+    air.run(0..16, |period, _, _| matches!(period, 1 | 3 | 6));
+    assert_eq!(
+        air.said_from(5),
+        [
+            (5, "K1ABC", "UR3PKI K1ABC FN42"),
+            (6, "UR3PKI", "K1ABC UR3PKI -12"),
+            (7, "K1ABC", "UR3PKI K1ABC FN42"),
+            (8, "UR3PKI", "K1ABC UR3PKI -12"),
+            (9, "K1ABC", "UR3PKI K1ABC R-15"),
+            (10, "UR3PKI", "K1ABC UR3PKI RR73"),
+            (11, "K1ABC", "UR3PKI K1ABC 73"),
+            (12, "UR3PKI", "CQ UR3PKI KN29"),
+            (14, "UR3PKI", "CQ UR3PKI KN29"),
+        ]
+    );
+    // UR3PKI: the call of period 5 its first report answered. K1ABC: its call of period 7, the
+    // one the report it heard answered.
+    assert_eq!(
+        air.stations[0].log,
+        [contact("K1ABC", "FN42", "-12", "-15", 5, 10)]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 7, 10)]
+    );
+
+    // The operator goes back to Tx1 and the report comes again: the QSO starts afresh.
+    let mut m = ur3pki();
+    operator(
+        &mut m,
+        Command::Call {
+            heard: heard("CQ K1ABC FN42", -15),
+            period: 0,
+        },
+    );
+    operator(&mut m, Command::EnableTx);
+    m.handle(Event::Slot { period: 1 });
+    decodes(&mut m, 2, &[("UR3PKI K1ABC -12", -15)]);
+    operator(&mut m, Command::Select(Tx::Tx1));
+    for period in [3, 5] {
+        assert_eq!(
+            m.handle(Event::Slot { period }),
+            [transmit(period, "K1ABC UR3PKI KN29")]
+        );
+    }
+    decodes(&mut m, 6, &[("UR3PKI K1ABC -12", -15)]);
+    m.handle(Event::Slot { period: 7 });
+    let done = decodes(&mut m, 8, &[("UR3PKI K1ABC RR73", -15)]);
+    assert_eq!(
+        done,
+        [Action::Log(contact("K1ABC", "FN42", "-15", "-12", 5, 8))]
+    );
+}
+
 #[test]
 fn a_lost_rr73_is_sent_again() {
     let mut air = cq_and_caller();
@@ -843,13 +904,15 @@ fn a_caller_that_skips_tx1_gets_the_roger_at_once() {
             (6, "UR3PKI", "CQ UR3PKI KN29"),
         ]
     );
+    // The QSO starts a period before Tx3 was picked, with the CQ their report answers; and for
+    // K1ABC in the period its operator picked Tx2 in (`set_dateTimeQSO`).
     assert_eq!(
         air.stations[0].log,
-        [contact("K1ABC", "", "-12", "-15", 1, 3)]
+        [contact("K1ABC", "", "-12", "-15", 0, 3)]
     );
     assert_eq!(
         air.stations[1].log,
-        [contact("UR3PKI", "KN29", "-15", "-12", 1, 3)]
+        [contact("UR3PKI", "KN29", "-15", "-12", 0, 3)]
     );
     assert!(!air.stations[1].machine.tx_enabled());
 }
@@ -1143,7 +1206,7 @@ fn ur3pki() -> QsoStateMachine {
 }
 
 /// WSJT-X's DX Call and DX Grid typed in: the station is called with Tx1 and worked. The log
-/// has the square typed, and the QSO from the first call.
+/// has the square typed, and the QSO from the call that was answered.
 #[test]
 fn a_callsign_typed_into_dx_call_is_called_and_worked() {
     let mut a = Station::new("K1ABC", "FN42", Automation::AutoCq, -12);
@@ -1575,10 +1638,11 @@ fn a_hound_works_the_fox_as_wsjtx_does() {
         m.handle(Event::Slot { period: 5 }),
         [transmit(5, "KH7Z UR3PKI R-09")]
     );
+    // The QSO started with the call the Fox answered, the one of period 3.
     let done = decodes(&mut m, 6, &[("UR3PKI RR73; K1ABC <KH7Z> -16", -9)]);
     assert_eq!(
         done,
-        [Action::Log(contact("KH7Z", "BL01", "-09", "-12", 1, 6))]
+        [Action::Log(contact("KH7Z", "BL01", "-09", "-12", 3, 6))]
     );
     assert_eq!(m.handle(Event::Slot { period: 7 }), []);
     assert!(!m.tx_enabled() && m.partner().is_none());
