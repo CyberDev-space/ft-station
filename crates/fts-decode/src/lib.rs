@@ -68,13 +68,24 @@ const QSO_MAX_ERRORS: u32 = 24;
 
 /// The library's a-priori passes, by what each takes as known (`ApPassMask`, its
 /// `msg/ap.rs`): a CQ (WSJT-X's a1), the operator's callsign (a2), the operator's and the
-/// partner's (a3), and those two with RRR, 73 or RR73 (a4, a5, a6).
+/// partner's (a3), and those two with RRR, 73 or RR73 (a4, a5, a6). RR73 has a pass for each
+/// of its two codes, the acknowledgment WSJT-X 3.3 sends and the square RR73 nearly every
+/// station sends; the library tries the second wherever the first is allowed ([`BOTH_RR73`]).
 const PASS_CQ: u8 = 12;
 const PASS_MY_CALL: u8 = 5;
 const PASS_PARTNER: u8 = 8;
 const PASS_RRR: u8 = 9;
 const PASS_73: u8 = 11;
 const PASS_RR73: u8 = 10;
+const PASS_RR73_SQUARE: u8 = 13;
+
+/// RR73 is looked for in both of its codes (the library's `grid_rr73`, a change of the fork):
+/// with the QSO taken as known (a6), in the list of what a station heard a cycle earlier may
+/// send (a7) and at Rx (a8). The library alone knows the acknowledgment of WSJT-X 3.3,
+/// `MAXGRID4 + 3`; WSJT-X up to 3.2, JTDX and the programs on their code send RR73 as the
+/// square RR73 (`pack77_1`, `lib/77bit/packjt77.f90`) and take that as known (`mrr73`,
+/// `lib/ft8/ft8b.f90`): of 120 RR73 in 91 periods of 20 m, 118.
+const BOTH_RR73: bool = true;
 
 /// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode this near Rx, Hz, Rx is not looked at
 /// for what the partner could send (a8).
@@ -84,13 +95,18 @@ const RX_DECODED_HZ: f32 = 3.0;
 /// signal; WSJT-X takes it up to 54 (`nhard`, `lib/ft8/ft8_a8d.f90`). The message is the best of
 /// some two hundred the partner could send, and half of its symbols, the sync and the two
 /// callsigns, are the same in all of them: a signal of the partner's carries any of them past
-/// WSJT-X's limit, whatever it says. Of the 29 messages the look gave under that limit for
-/// replies that come late (`decode-bench --example ap_qso`: 362 periods of 20 m, 268 of 15 m,
-/// 38 of 40 m), 7 said something else than the partner sent, another report, a roger too many,
-/// a report for an RR73: those disagree in 34 to 45 symbols, and 19 of the 22 that are right in
-/// no more than 33.
-/// The RR73 of nearly every station is not on the library's list, which has the one WSJT-X 3.3
-/// sends, and what the look makes of it is a report.
+/// WSJT-X's limit, whatever it says. What the look gives under that limit for replies that come
+/// late (`decode-bench --example ap_qso`: 362 periods of 20 m, 268 of 15 m, 38 of 40 m):
+/// - the recordings as they are, the list with the RR73 of WSJT-X 3.3 alone: 29 messages, 7
+///   of them not what the partner sent, another report, a roger too many, a report for an
+///   RR73; those disagree in 34 to 45 symbols, and 19 of the 22 that are right in no more
+///   than 33;
+/// - read at the rate the transceiver's sound runs at (`TrueRate`, the engine's `rx.rs`): 47
+///   messages, 6 of them wrong, five a report for an RR73, and two of those within this
+///   limit, at 28 and 32 symbols;
+/// - at that rate with RR73 in both codes ([`BOTH_RR73`]): 47 messages, one of them wrong,
+///   another report, at 39 symbols; of the 46 that are right 37 disagree in no more than 33
+///   and 43 in no more than 38.
 const RX_LIST_MAX_SYMBOLS: u32 = 33;
 
 /// How far from Rx a signal found is taken out of the audio before the look at Rx, Hz. The look
@@ -583,6 +599,7 @@ impl Mode for Ft8 {
         let extras = decoder.extras_mut();
         extras.tuning = tuning;
         extras.a7 = listed;
+        extras.grid_rr73 = BOTH_RR73;
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
     }
@@ -724,6 +741,7 @@ impl Mode for Ft4 {
         };
         let extras = decoder.extras_mut();
         extras.tuning = Tuning::default();
+        extras.grid_rr73 = BOTH_RR73;
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
     }
@@ -1034,7 +1052,7 @@ impl<P: Mode> Session<P> {
                                 .is_some_and(|k| k.eq_ignore_ascii_case(square))
                     })
             }
-            PASS_RRR | PASS_73 | PASS_RR73 => hard_errors <= QSO_MAX_ERRORS,
+            PASS_RRR | PASS_73 | PASS_RR73 | PASS_RR73_SQUARE => hard_errors <= QSO_MAX_ERRORS,
             _ => true,
         }
     }
@@ -1515,7 +1533,7 @@ impl<P: Mode> Session<P> {
                     PASS_PARTNER => Some(3),
                     PASS_RRR => Some(4),
                     PASS_73 => Some(5),
-                    PASS_RR73 => Some(6),
+                    PASS_RR73 | PASS_RR73_SQUARE => Some(6),
                     _ => None,
                 },
                 Some(DecodeMethod::ListA7) => Some(7),

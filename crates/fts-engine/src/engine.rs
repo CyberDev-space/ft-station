@@ -19,7 +19,7 @@ use fts_core::ignore::IgnoreList;
 use fts_core::marks::Marker;
 use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, same_station};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
-use mfsk_core::encoder::{TxAudio, encode};
+use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
 
 use crate::api::*;
 use crate::decoder::{self, Decoder, Job};
@@ -499,6 +499,16 @@ fn mfsk_mode(mode: Mode) -> mfsk_core::Mode {
         Mode::Ft8 => mfsk_core::Mode::Ft8,
         Mode::Ft4 => mfsk_core::Mode::Ft4,
     }
+}
+
+/// `text` as it goes out in `mode`. The RR73 that ends a standard message is sent as the square
+/// RR73: so WSJT-X up to 3.2, JTDX and the programs on their code send it (`pack77_1`,
+/// `lib/77bit/packjt77.f90`), of 120 RR73 in 91 periods of 20 m 118, and that is the one their
+/// decoders take as known when they wait for it (`mrr73`, `lib/ft8/ft8b.f90`) and have in their
+/// lists (`lib/ft8/ft8_a7.f90`). WSJT-X 3.3 sends an acknowledgment in its place, as the library
+/// does unless told (`grid_rr73`, a change of the fork). Every decoder reads both as RR73.
+fn encoded(mode: Mode, text: &str) -> Result<Encoded, EncodeError> {
+    encode_with(mfsk_mode(mode), text, &EncodeOptions::new().grid_rr73(true))
 }
 
 /// WSJT-X's "Blank line between decoding periods" (`MainWindow::readFromStdout`): the band
@@ -2293,7 +2303,7 @@ impl State {
             self.wspr_guard();
             return;
         }
-        let encoded = match encode(mfsk_mode(self.settings.mode), &text) {
+        let encoded = match encoded(self.settings.mode, &text) {
             Ok(e) => e,
             Err(e) => {
                 self.notice(Level::Error, format!("{text}: {e}"));
@@ -3607,7 +3617,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     /// short, and its tones 0.37 % too high.
     #[test]
     fn a_transmission_made_for_the_rate_of_the_card_keeps_its_length() {
-        let encoded = encode(mfsk_mode(Mode::Ft8), "CQ UR3PKI KN29").unwrap();
+        let encoded = encoded(Mode::Ft8, "CQ UR3PKI KN29").unwrap();
         let seconds = |made_for: u32| encoded.synth_len(made_for) as f64 / 48_177.0;
         assert!(
             (seconds(48_177) - 12.64).abs() < 0.001,
@@ -3615,6 +3625,31 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             seconds(48_177)
         );
         assert!(12.64 - seconds(48_000) > 0.046, "{}", seconds(48_000));
+    }
+
+    /// RR73 goes out as nearly every station sends it and waits for it, the square RR73 (32373
+    /// of the fifteen bits a square takes), not as the acknowledgment the library packs unless
+    /// told (32403).
+    #[test]
+    fn rr73_goes_out_as_the_square() {
+        use mfsk_core::engine::tx::message_to_tones;
+        use mfsk_core::msg::wsjt77::{Pack77Options, pack77_message};
+        let text = "K1ABC UR3PKI RR73";
+        let mut bits = pack77_message(text, &Pack77Options::new()).unwrap().bits;
+        let field = |bits: &[u8; 77]| bits[59..74].iter().fold(0u32, |v, &b| v << 1 | b as u32);
+        assert_eq!(field(&bits), 32_403);
+        for (i, bit) in bits[59..74].iter_mut().enumerate() {
+            *bit = (32_373 >> (14 - i) & 1) as u8;
+        }
+        let ft8 = encoded(Mode::Ft8, text).unwrap();
+        assert_eq!(ft8.tones(), message_to_tones::<mfsk_core::ft8::Ft8>(&bits));
+        assert_eq!(ft8.text(), text);
+        let ft4 = encoded(Mode::Ft4, text).unwrap();
+        assert_eq!(ft4.tones(), message_to_tones::<mfsk_core::ft4::Ft4>(&bits));
+        // Nothing else changes: a message with no RR73 is the library's own.
+        let cq = "CQ UR3PKI KN29";
+        let plain = mfsk_core::encoder::encode(mfsk_mode(Mode::Ft8), cq).unwrap();
+        assert_eq!(encoded(Mode::Ft8, cq).unwrap().tones(), plain.tones());
     }
 
     /// A decode of `text`, as the decoder gives it.
