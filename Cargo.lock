@@ -2310,10 +2310,11 @@ dependencies = [
 
 [[package]]
 name = "mfsk-core"
-version = "0.17.0"
-source = "git+https://github.com/CyberDev-space/mfsk-core?rev=38a1dae1d27bc04720d4bc5c73b893fa4ec1dcd7#38a1dae1d27bc04720d4bc5c73b893fa4ec1dcd7"
+version = "0.18.0"
+source = "git+https://github.com/CyberDev-space/mfsk-core?rev=dc39cb6751f7c3f2d7807eea78f20101845d5b97#dc39cb6751f7c3f2d7807eea78f20101845d5b97"
 dependencies = [
  "crc",
+ "libm",
  "num-complex",
  "num-traits",
  "rayon",

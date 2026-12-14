@@ -126,7 +126,7 @@ fn the_partners_rr73_is_found_under_the_noise_with_the_qso_known() {
                 assert!(found.is_empty(), "seed {seed}: {found:?}");
             }
         }
-        // At -22 dB, as the decoder stands: five of ten acknowledgments and seven of ten
+        // At -22 dB, as the decoder stands: five of ten acknowledgments and eight of ten
         // squares, and two more of each at Rx.
         assert!(without_dx_grid >= 4, "{without_dx_grid}");
         assert_eq!(in_time, without_dx_grid);

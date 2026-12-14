@@ -37,6 +37,12 @@ const ATTESTED: &[(&str, &str)] = &[
     ("websdr_test4", "CQ CU2DX HM77"),
     ("websdr_test7", "CU2DX R2DQA KO96"),
     ("websdr_test7", "EA8PP JH0INP PM96"),
+    // The end of the QSO `jt9` decodes in the four periods before (`EA8BEV LU3DW -14` and
+    // `-13`, `LU3DW EA8BEV R-03`), on LU3DW's frequency and at his DT, -1.5 s: his signal
+    // starts a second before the recording does. ft8_lib's own list of this recording has it
+    // (`websdr_test13.txt`). It is decoded since the fine sync compares its positions over the
+    // symbols that lie inside the audio at all of them (the library's `audio_end`).
+    ("websdr_test13", "EA8BEV LU3DW RR73"),
     // Background wave, the residual pass.
     //
     // YC2FCE is the station of the first line above, four periods earlier, in another message

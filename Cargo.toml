@@ -18,10 +18,11 @@ repository = "https://github.com/CyberDev-space/ft-station"
 publish = false
 
 [workspace.dependencies]
-# Our fork of jl1nie/mfsk-core, branch `cyberdev`: the original's revision ca2e0c1 and our changes
-# on top. Pinned: raise the revision in a commit of its own, after decode-bench has been run
-# before and after. The original changes several times a day; taking it in is such a commit too.
-mfsk-core = { git = "https://github.com/CyberDev-space/mfsk-core", rev = "38a1dae1d27bc04720d4bc5c73b893fa4ec1dcd7", default-features = false, features = ["std", "ft8", "ft4", "parallel", "fft-rustfft"] }
+# Our fork of jl1nie/mfsk-core, branch `cyberdev`: the original up to its revision 8752444 (0.18.0)
+# and our changes on top. Pinned: raise the revision in a commit of its own, after decode-bench has
+# been run before and after. The original changes several times a day; taking it in is such a
+# commit too.
+mfsk-core = { git = "https://github.com/CyberDev-space/mfsk-core", rev = "dc39cb6751f7c3f2d7807eea78f20101845d5b97", default-features = false, features = ["std", "ft8", "ft4", "parallel", "fft-rustfft"] }
 hound = "3.5"
 rustfft = "6.4"
 rayon = "1.12"

@@ -87,6 +87,15 @@ const PASS_RR73_SQUARE: u8 = 13;
 /// `lib/ft8/ft8b.f90`): of 120 RR73 in 91 periods of 20 m, 118.
 const BOTH_RR73: bool = true;
 
+/// A late signal is read to the end of what was recorded (the library's `audio_end`, a change
+/// of the fork). WSJT-X reads 14.06 s of a period (`NP2=2812`, `lib/ft8/ft8b.f90` and
+/// `lib/ft8/sync8d.f90`), where its own audio is sure to have got to, and from 0.18 the
+/// library does as well: a signal that starts later than +0.92 s is left without the end of
+/// its closing Costas array, though the period is recorded up to the moment it is decoded
+/// at, 14.4 s, and a recording may hold all 15 s. Nothing is read past the end of the audio:
+/// a symbol that lies half in the zeros after it moves the fine sync of a weak signal.
+const TO_THE_END: bool = true;
+
 /// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode this near Rx, Hz, Rx is not looked at
 /// for what the partner could send (a8).
 const RX_DECODED_HZ: f32 = 3.0;
@@ -502,9 +511,16 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     fn again_band(rx_hz: f32, band: (f32, f32)) -> (f32, f32);
     /// Set `decoder` up for `unit`, taking `hint` as known. With `listed` it also looks, where
     /// the mode can, for what the stations heard one cycle earlier may be sending now, and
-    /// remembers what it finds as the period's.
+    /// remembers what it finds as the period's. The audio the unit decodes ends at sample
+    /// `audio_end`, and what follows is padding.
     #[doc(hidden)]
-    fn configure(decoder: &mut Decoder<Self>, unit: Unit, listed: bool, hint: ApHint);
+    fn configure(
+        decoder: &mut Decoder<Self>,
+        unit: Unit,
+        listed: bool,
+        hint: ApHint,
+        audio_end: usize,
+    );
     /// Whether the mode's decoder can look at Rx for what the partner could send (a8), as
     /// WSJT-X's FT8 decoder does and its FT4 decoder does not.
     #[doc(hidden)]
@@ -578,7 +594,13 @@ impl Mode for Ft8 {
         ((rx_hz - 20.0).max(0.0), rx_hz + 20.0)
     }
 
-    fn configure(decoder: &mut Decoder<Self>, unit: Unit, listed: bool, hint: ApHint) {
+    fn configure(
+        decoder: &mut Decoder<Self>,
+        unit: Unit,
+        listed: bool,
+        hint: ApHint,
+        audio_end: usize,
+    ) {
         let mut tuning = Tuning::default();
         decoder.params_mut().depth = match unit {
             Unit::Fast(FastDepth::Quick) => {
@@ -600,6 +622,7 @@ impl Mode for Ft8 {
         extras.tuning = tuning;
         extras.a7 = listed;
         extras.grid_rr73 = BOTH_RR73;
+        extras.audio_end = TO_THE_END.then_some(audio_end);
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
     }
@@ -729,7 +752,13 @@ impl Mode for Ft4 {
     }
 
     // FT4 has no list decoder, in WSJT-X or in the library: `listed` changes nothing.
-    fn configure(decoder: &mut Decoder<Self>, unit: Unit, _listed: bool, hint: ApHint) {
+    fn configure(
+        decoder: &mut Decoder<Self>,
+        unit: Unit,
+        _listed: bool,
+        hint: ApHint,
+        _audio_end: usize,
+    ) {
         decoder.params_mut().depth = match unit {
             Unit::Fast(FastDepth::Quick) => Depth::Fast,
             Unit::Fast(FastDepth::Normal) => Depth::Normal,
@@ -1063,7 +1092,20 @@ impl<P: Mode> Session<P> {
         // WSJT-X's a7 is a-priori decoding too, and "Enable AP" off leaves it out (`lft8apon`,
         // `lib/ft8_decode.f90`).
         let listed = listed && self.ap_on();
-        P::configure(&mut self.decoder, unit, listed, hint);
+        // Where the audio ends: the zeros after it are what a period decoded before its end
+        // is padded with. A member of the ensemble that sees the audio later sees its end
+        // later too.
+        let mut end = self
+            .audio
+            .iter()
+            .rposition(|&s| s != 0)
+            .map_or(0, |i| i + 1);
+        if let Unit::Ensemble(member) = unit
+            && let View::Delay(samples) = P::ENSEMBLE[member].view
+        {
+            end = (end + samples).min(self.audio.len());
+        }
+        P::configure(&mut self.decoder, unit, listed, hint, end);
     }
 
     /// The fast phase of a new period: decode `samples` (12 kHz mono, the whole period) and
