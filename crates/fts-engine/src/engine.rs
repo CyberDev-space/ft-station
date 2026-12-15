@@ -3789,7 +3789,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     /// 300 s after, and a recording played back is decoded with it known whenever.
     #[test]
     fn an_operator_who_only_listens_is_called_by_nobody() {
-        let (mut state, _ev_rx, dir) = ur3pki("engine-cq-only", Settings::default());
+        let (mut state, _ev_rx, dir) = ur3pki("engine-only-listens", Settings::default());
         // Nothing has gone out since the program started.
         assert!(state.context().cq_only);
         state.command(EngineCommand::DxCall("K1ABC".into()));
