@@ -16,6 +16,8 @@ const TEXT: &str = "K1ABC UR3PKI KN29";
 const LOUD: i16 = 300;
 /// One it does not: -22 dB.
 const FAINT: i16 = 70;
+/// One that even the look in the list makes out too poorly to be believed: -24 dB.
+const FAINTER: i16 = 54;
 
 /// Gaussian noise, 1000 RMS, the same for a seed on every machine: a period of FT8.
 fn noise(seed: u64) -> Vec<i16> {
@@ -179,6 +181,66 @@ fn with_a_shallow_fast_phase_it_is_found_in_the_background() {
     assert_eq!(texts(&background), [TEXT]);
     assert_eq!(background[0].apriori, Some(7));
     assert_eq!(background[0].wave, Wave::Background);
+}
+
+#[test]
+fn a_fast_phase_stopped_by_the_deadline_leaves_the_list_to_the_background() {
+    // Another station, 12 dB louder, sends two tones above the one heard a cycle earlier, over
+    // six of its eight. The reply deadline stops the fast phase before it has read the louder
+    // one, and its look in the list finds nothing under it. The background phase starts from a
+    // full-depth decode, which takes the louder signal out of the audio and then looks in the
+    // same list.
+    let over = "CQ DL1XYZ JO62";
+    let mut audio = on_air(TEXT, FAINT, 101);
+    let tx = encode(CoreMode::Ft8, over).unwrap();
+    let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, 1512.5), LOUD);
+    for (a, f) in audio[tx.tx_buffer_start(SAMPLE_RATE)..]
+        .iter_mut()
+        .zip(&frame)
+    {
+        *a = a.saturating_add(*f);
+    }
+
+    let mut session = heard();
+    let fast = session.decode_fast(12, &audio, &|| false);
+    assert!(fast.is_empty(), "{fast:?}");
+    let mut background = Vec::new();
+    assert!(session.decode_background(&unlimited, &mut |d| background.push(d)));
+    assert_eq!(texts(&background), [over, TEXT]);
+    assert_eq!(background[1].apriori, Some(7));
+    assert_eq!(background[1].wave, Wave::Background);
+}
+
+#[test]
+fn what_the_background_found_is_in_the_list_a_cycle_later() {
+    // Period 12 was not decoded, so in 14 the station is found by the search, in the background.
+    let mut session = heard();
+    let found = session.decode(14, &on_air(TEXT, FAINT, 101));
+    assert_eq!(texts(&found), [TEXT]);
+    assert_eq!(found[0].apriori, Some(9));
+    assert_eq!(found[0].wave, Wave::Background);
+    // What the background found is the period's as much as what the fast phase did: a cycle
+    // later the station is in the list, and the fast phase finds it.
+    let found = session.decode(16, &on_air(TEXT, FAINT, 102));
+    assert_eq!(texts(&found), [TEXT]);
+    assert_eq!(found[0].apriori, Some(7));
+    assert_eq!(found[0].wave, Wave::Fast);
+}
+
+#[test]
+fn what_the_list_gave_and_was_not_believed_is_looked_for_a_cycle_later() {
+    // In period 12 the station is further under the noise: the look in the list makes its
+    // message out with more wrong bits than the session accepts, and nothing is shown.
+    let mut session = heard();
+    let found = session.decode(12, &on_air(TEXT, FAINTER, 301));
+    assert!(found.is_empty(), "{found:?}");
+    // It is a lead all the same, as every a7 decode is in WSJT-X's table: in period 14 the
+    // fast phase looks for the station in the list. Without the lead only the search for the
+    // stations heard before finds it there, in the background (a9).
+    let found = session.decode(14, &on_air(TEXT, FAINT, 101));
+    assert_eq!(texts(&found), [TEXT]);
+    assert_eq!(found[0].apriori, Some(7));
+    assert_eq!(found[0].wave, Wave::Fast);
 }
 
 #[test]

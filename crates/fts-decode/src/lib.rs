@@ -509,15 +509,15 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// session searching `band`.
     #[doc(hidden)]
     fn again_band(rx_hz: f32, band: (f32, f32)) -> (f32, f32);
-    /// Set `decoder` up for `unit`, taking `hint` as known. With `listed` it also looks, where
-    /// the mode can, for what the stations heard one cycle earlier may be sending now, and
-    /// remembers what it finds as the period's. The audio the unit decodes ends at sample
-    /// `audio_end`, and what follows is padding.
+    /// Set `decoder` up for `unit`, taking `hint` as known. With `list`, what was found one
+    /// cycle earlier, it also looks, where the mode can, for what those stations may be sending
+    /// now (a7). The audio the unit decodes ends at sample `audio_end`, and what follows is
+    /// padding.
     #[doc(hidden)]
     fn configure(
         decoder: &mut Decoder<Self>,
         unit: Unit,
-        listed: bool,
+        list: Option<Vec<DecodeResult>>,
         hint: ApHint,
         audio_end: usize,
     );
@@ -597,7 +597,7 @@ impl Mode for Ft8 {
     fn configure(
         decoder: &mut Decoder<Self>,
         unit: Unit,
-        listed: bool,
+        list: Option<Vec<DecodeResult>>,
         hint: ApHint,
         audio_end: usize,
     ) {
@@ -620,7 +620,7 @@ impl Mode for Ft8 {
         }
         let extras = decoder.extras_mut();
         extras.tuning = tuning;
-        extras.a7 = listed;
+        extras.a7_list = list;
         extras.grid_rr73 = BOTH_RR73;
         extras.audio_end = TO_THE_END.then_some(audio_end);
         extras.ap_hint = Some(hint);
@@ -631,7 +631,7 @@ impl Mode for Ft8 {
         // No candidate and no hypothesis: what is left of the decode is the list at Rx.
         let extras = decoder.extras_mut();
         extras.tuning.strategy = Some(Ft8Strategy::SinglePass);
-        extras.a7 = false;
+        extras.a7_list = None;
         extras.ap_hint = Some(hint.with_allow(ApPassMask::NONE));
         let result = decoder.decode_candidates(&SlotInput::i16(audio), &[]);
         decoder.extras_mut().ap_hint = None;
@@ -751,11 +751,11 @@ impl Mode for Ft4 {
         }
     }
 
-    // FT4 has no list decoder, in WSJT-X or in the library: `listed` changes nothing.
+    // FT4 has no list decoder, in WSJT-X or in the library: the list changes nothing.
     fn configure(
         decoder: &mut Decoder<Self>,
         unit: Unit,
-        _listed: bool,
+        _list: Option<Vec<DecodeResult>>,
         hint: ApHint,
         _audio_end: usize,
     ) {
@@ -821,17 +821,19 @@ pub struct Session<P: Mode> {
     decoder: Decoder<P>,
     fast: FastDepth,
     preset: Preset,
-    /// The period [`Session::decode_fast`] was last given, as the decoder numbers it: the
-    /// caller's number plus `shift`.
+    /// The number of the period [`Session::decode_fast`] was last given.
     period: i64,
-    /// What separates the decoder's numbers from the caller's. The decoder looks two periods
-    /// back and keeps two, so moving its numbers on by two puts what it remembers out of its
-    /// reach.
-    shift: i64,
     /// Its audio.
     audio: Vec<i16>,
     /// What has been found in it, in the order it was found.
     found: Vec<DecodeResult>,
+    /// What the look in the list made out in it and the session did not believe
+    /// ([`FT8_LIST_MAX_ERRORS`]): shown to nobody, and looked for again a cycle later.
+    leads: Vec<DecodeResult>,
+    /// What was found in the two periods before it, each with its number, and after it the
+    /// period's leads: the list of the period two back is where the stations of this period's
+    /// turn to send are looked for (a7).
+    lists: VecDeque<(i64, Vec<DecodeResult>)>,
     /// The background units still to run, the next one first: none when the period is done or
     /// was discarded.
     queue: VecDeque<Unit>,
@@ -884,9 +886,10 @@ impl<P: Mode> Session<P> {
             fast: FastDepth::default(),
             preset: Preset::default(),
             period: 0,
-            shift: 0,
             audio: Vec::new(),
             found: Vec::new(),
+            leads: Vec::new(),
+            lists: VecDeque::new(),
             queue: VecDeque::new(),
             known: 0,
             residual: Vec::new(),
@@ -1087,11 +1090,13 @@ impl<P: Mode> Session<P> {
     }
 
     /// Set the decoder up for `unit`: [`Mode::configure`] with what the unit takes as known.
+    /// With `listed` the stations found one cycle earlier are looked for in the list of what
+    /// each could send now (WSJT-X's a7).
     fn configure(&mut self, unit: Unit, listed: bool) {
         let hint = self.hint(unit);
         // WSJT-X's a7 is a-priori decoding too, and "Enable AP" off leaves it out (`lft8apon`,
         // `lib/ft8_decode.f90`).
-        let listed = listed && self.ap_on();
+        let list = (listed && self.ap_on()).then(|| self.list());
         // Where the audio ends: the zeros after it are what a period decoded before its end
         // is padded with. A member of the ensemble that sees the audio later sees its end
         // later too.
@@ -1105,7 +1110,21 @@ impl<P: Mode> Session<P> {
         {
             end = (end + samples).min(self.audio.len());
         }
-        P::configure(&mut self.decoder, unit, listed, hint, end);
+        P::configure(&mut self.decoder, unit, list, hint, end);
+    }
+
+    /// What was found one cycle earlier, in the period two before this one: all of it, the
+    /// background phase's finds too, and what the look in the list made out there without being
+    /// believed. WSJT-X keeps that list for every decode of the period (`msg0(:,jseq,0)`,
+    /// `lib/ft8_decode.f90`), so a decode that stands in for a fast phase cut short looks in it
+    /// as that phase did; and it enters every a7 decode in it (`ft8_a7_save`), so a station that
+    /// came through too poorly to be believed is still looked for where it was.
+    fn list(&self) -> Vec<DecodeResult> {
+        self.lists
+            .iter()
+            .find(|(period, _)| *period == self.period - 2)
+            .map(|(_, list)| list.clone())
+            .unwrap_or_default()
     }
 
     /// The fast phase of a new period: decode `samples` (12 kHz mono, the whole period) and
@@ -1124,28 +1143,31 @@ impl<P: Mode> Session<P> {
         samples: &[i16],
         keep_going: KeepGoing<'_>,
     ) -> Vec<Decode> {
-        self.period = period + self.shift;
+        let mut found = std::mem::take(&mut self.found);
+        let leads: Vec<_> = std::mem::take(&mut self.leads)
+            .into_iter()
+            .filter(|lead| !found.iter().any(|f| f.message77() == lead.message77()))
+            .collect();
+        found.extend(leads);
+        self.lists.push_back((self.period, found));
+        self.lists.retain(|(p, _)| (period - 2..period).contains(p));
+        self.period = period;
         self.audio.clear();
         self.audio.extend_from_slice(samples);
-        self.found.clear();
         self.subtracted = 0;
         self.looked_at = None;
         self.partner_listed = false;
-        let now = self.period;
         self.heard
-            .retain(|h| (now - MEMORY_PERIODS..now).contains(&h.period));
+            .retain(|h| (period - MEMORY_PERIODS..period).contains(&h.period));
 
-        // The stations heard a cycle earlier are looked for in the list once a period, by the
-        // full-depth decode of the audio as recorded: this phase when it is that deep, the
-        // background's first unit when it is not. The decoder remembers what that decode found
-        // as the period's, and drops the list it was given.
+        // The stations heard a cycle earlier are looked for in the list by the full-depth decode
+        // of the audio as recorded: this phase when it is that deep, and the background's first
+        // unit when it is not or when the reply deadline cut it short.
         let unit = Unit::Fast(self.fast);
         self.configure(unit, self.fast == FastDepth::Deep);
-        let result = self.decoder.decode(
-            &SlotInput::i16(&self.audio)
-                .period(self.period)
-                .budget(keep_going),
-        );
+        let result = self
+            .decoder
+            .decode(&SlotInput::i16(&self.audio).budget(keep_going));
         let mut decodes = Vec::new();
         self.keep_new(result.rows, unit, &mut |d| decodes.push(d));
 
@@ -1209,7 +1231,7 @@ impl<P: Mode> Session<P> {
     /// [`decode_again`](Self::decode_again) decodes. `None` before the first period and after
     /// [`discard_period`](Self::discard_period).
     pub fn period_in_hand(&self) -> Option<i64> {
-        (!self.audio.is_empty()).then_some(self.period - self.shift)
+        (!self.audio.is_empty()).then_some(self.period)
     }
 
     /// WSJT-X's "Decode": the period in hand once more, where the operator listens, and every
@@ -1334,9 +1356,10 @@ impl<P: Mode> Session<P> {
     pub fn discard_period(&mut self) {
         self.audio.clear();
         self.found.clear();
+        self.leads.clear();
+        self.lists.clear();
         self.queue.clear();
         self.heard.clear();
-        self.shift += 2;
     }
 
     /// One background unit. `false` when `keep_going` stopped it.
@@ -1347,11 +1370,8 @@ impl<P: Mode> Session<P> {
         on_decode: &mut dyn FnMut(Decode),
     ) -> bool {
         // A full-depth decode in the background is there because the fast phase was not one, or
-        // was stopped: it is the one that looks in the list. After a stopped fast phase the
-        // decoder has dropped the list already, so this decode finds nothing in it, but what it
-        // finds becomes the period's list in place of what the stopped phase found. On 60
-        // periods of 20 m with the fast phase stopped at 0.4 s, that gives 1790 messages, and
-        // keeping the stopped phase's list instead 1769; not stopped, 1837.
+        // was stopped: it looks in the list too, and after a stopped phase finds there what
+        // that phase, with less of the band taken out of the audio, did not.
         if unit == Unit::AtRx {
             self.look_at_rx(on_decode);
             return true;
@@ -1359,11 +1379,9 @@ impl<P: Mode> Session<P> {
         self.configure(unit, unit == Unit::Deep);
         let result = match unit {
             Unit::Fast(_) | Unit::AtRx => unreachable!("not a decode of the background"),
-            Unit::Deep => self.decoder.decode(
-                &SlotInput::i16(&self.audio)
-                    .period(self.period)
-                    .budget(keep_going),
-            ),
+            Unit::Deep => self
+                .decoder
+                .decode(&SlotInput::i16(&self.audio).budget(keep_going)),
             Unit::Residual => {
                 if !self.subtract_known(keep_going) {
                     return false;
@@ -1552,6 +1570,16 @@ impl<P: Mode> Session<P> {
                 _ => u32::MAX,
             };
             if row.native.hard_errors > limit {
+                // A message the list gave and the audio bears out too poorly to be shown is a
+                // lead: the station may come through a cycle later.
+                if method == Some(DecodeMethod::ListA7)
+                    && !self
+                        .leads
+                        .iter()
+                        .any(|lead| lead.message77() == row.native.message77())
+                {
+                    self.leads.push(row.native);
+                }
                 continue;
             }
             let table = self.decoder.state().hash_table();
