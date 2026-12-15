@@ -194,6 +194,15 @@ fn also_accept(message: &Wsjt77Fields) -> bool {
 /// has found so far.
 pub type KeepGoing<'a> = &'a (dyn Fn() -> bool + Sync);
 
+/// How long before the reply deadline the search of a fast phase is to be told to stop
+/// ([`Session::decode_fast_in`]): the time of what follows the word. The candidates in hand are
+/// finished, and then the list is read (a7). On 60 periods of a busy 20 m band, one thread,
+/// the two took 17 ms on average and 28 ms at most on a fast core of the machine this was
+/// written on, and 27 and 47 ms on a slow one, which is about what the computer at the
+/// transceiver has. A list that needs more is stopped by the deadline, and the background
+/// wave reads it.
+pub const TAIL_TIME: std::time::Duration = std::time::Duration::from_millis(50);
+
 /// The [`KeepGoing`] that never stops a phase: `&unlimited`.
 pub fn unlimited() -> bool {
     true
@@ -1141,11 +1150,35 @@ impl<P: Mode> Session<P> {
     /// number that never comes.
     ///
     /// `keep_going` is the reply deadline. When it says stop the search ends with the strongest
-    /// candidates done, and the background phase starts from a full-depth decode.
+    /// candidates done, and the background phase starts from a full-depth decode. The look in
+    /// the list (a7) is stopped by the same word, so a phase stopped here reads no list; a
+    /// caller with a deadline to keep gives the list a time of its own with
+    /// [`decode_fast_in`](Self::decode_fast_in).
     pub fn decode_fast(
         &mut self,
         period: i64,
         samples: &[i16],
+        keep_going: KeepGoing<'_>,
+    ) -> Vec<Decode> {
+        self.decode_fast_in(period, samples, keep_going, keep_going)
+    }
+
+    /// [`decode_fast`](Self::decode_fast) stopped in two steps, which is what keeps it to the
+    /// reply deadline. `candidates` is asked while the candidates are decoded, and is to say stop
+    /// [`TAIL_TIME`] before the deadline; `keep_going` is the deadline itself, asked while the
+    /// list is read (a7), which ends the decode.
+    ///
+    /// WSJT-X's decoder has no deadline, and the library's lists asked for none: after a fast
+    /// phase the deadline had stopped, the candidates in hand were finished and then the whole
+    /// list of the cycle before was read, tens of milliseconds past the deadline (rule 3).
+    /// Stopped by the same word as the candidates, the list would lose its finds to the
+    /// background wave whenever the candidates took all of the time, and a message of the list
+    /// finds far more in a millisecond than a candidate at the end of the search does.
+    pub fn decode_fast_in(
+        &mut self,
+        period: i64,
+        samples: &[i16],
+        candidates: KeepGoing<'_>,
         keep_going: KeepGoing<'_>,
     ) -> Vec<Decode> {
         let mut found = std::mem::take(&mut self.found);
@@ -1170,9 +1203,11 @@ impl<P: Mode> Session<P> {
         // unit when it is not or when the reply deadline cut it short.
         let unit = Unit::Fast(self.fast);
         self.configure(unit, self.fast == FastDepth::Deep);
-        let result = self
-            .decoder
-            .decode(&SlotInput::i16(&self.audio).budget(keep_going));
+        let result = self.decoder.decode(
+            &SlotInput::i16(&self.audio)
+                .budget(candidates)
+                .list_budget(keep_going),
+        );
         let mut decodes = Vec::new();
         self.keep_new(result.rows, unit, &mut |d| decodes.push(d));
 
@@ -1384,9 +1419,13 @@ impl<P: Mode> Session<P> {
         self.configure(unit, unit == Unit::Deep);
         let result = match unit {
             Unit::Fast(_) | Unit::AtRx => unreachable!("not a decode of the background"),
-            Unit::Deep => self
-                .decoder
-                .decode(&SlotInput::i16(&self.audio).budget(keep_going)),
+            // The list is read within the background's time too: it gives way to the next
+            // period's decode as the candidates do.
+            Unit::Deep => self.decoder.decode(
+                &SlotInput::i16(&self.audio)
+                    .budget(keep_going)
+                    .list_budget(keep_going),
+            ),
             Unit::Residual => {
                 if !self.subtract_known(keep_going) {
                     return false;

@@ -14,7 +14,8 @@
 //! For this project's decoder it also says what the fast phase alone found, how long that took
 //! and in how many periods it was done within `--deadline` (1 s unless given); `--fast` sets the
 //! depth of the fast phase and `--preset` how much the background phase does. `--cut` stops the
-//! fast phase after that many seconds, as a station on the air does when the deadline comes:
+//! fast phase after that many seconds, as a station on the air does when the deadline comes
+//! (its search `fts_decode::TAIL_TIME` earlier, the look in the list at the deadline itself):
 //! what the phase had not found by then is left to the background. `--rx` is the operator's Rx
 //! frequency, as the station gives it to the decoder: the one there is decoded first. `--tx` is
 //! the Tx frequency and `--qso` the QSO, as the station gives them for a-priori decoding: the
@@ -420,8 +421,16 @@ fn run_fts<P: fts_decode::Mode>(
 ) -> FileResult {
     let t = Instant::now();
     let mut decodes = match cut {
+        // As the engine stops it: the search `TAIL_TIME` before the deadline, the look in the
+        // list at it.
         Some(seconds) => {
-            session.decode_fast(period, audio, &|| t.elapsed().as_secs_f64() < seconds)
+            let candidates = seconds - fts_decode::TAIL_TIME.as_secs_f64();
+            session.decode_fast_in(
+                period,
+                audio,
+                &|| t.elapsed().as_secs_f64() < candidates,
+                &|| t.elapsed().as_secs_f64() < seconds,
+            )
         }
         None => session.decode_fast(period, audio, &unlimited),
     };

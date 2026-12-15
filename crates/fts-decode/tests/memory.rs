@@ -187,9 +187,8 @@ fn with_a_shallow_fast_phase_it_is_found_in_the_background() {
 fn a_fast_phase_stopped_by_the_deadline_leaves_the_list_to_the_background() {
     // Another station, 12 dB louder, sends two tones above the one heard a cycle earlier, over
     // six of its eight. The reply deadline stops the fast phase before it has read the louder
-    // one, and its look in the list finds nothing under it. The background phase starts from a
-    // full-depth decode, which takes the louder signal out of the audio and then looks in the
-    // same list.
+    // one, and the list with it. The background phase starts from a full-depth decode, which
+    // takes the louder signal out of the audio and then looks in the same list.
     let over = "CQ DL1XYZ JO62";
     let mut audio = on_air(TEXT, FAINT, 101);
     let tx = encode(CoreMode::Ft8, over).unwrap();
@@ -209,6 +208,30 @@ fn a_fast_phase_stopped_by_the_deadline_leaves_the_list_to_the_background() {
     assert_eq!(texts(&background), [over, TEXT]);
     assert_eq!(background[1].apriori, Some(7));
     assert_eq!(background[1].wave, Wave::Background);
+}
+
+#[test]
+fn the_list_has_a_time_of_its_own_when_the_candidates_are_stopped() {
+    // The candidates are stopped at once, as a slow machine's are before long on a busy band,
+    // and the look in the list has its time: the station heard a cycle earlier is found by it,
+    // in the fast wave.
+    let faint = on_air(TEXT, FAINT, 101);
+    let mut session = heard();
+    let fast = session.decode_fast_in(12, &faint, &|| false, &unlimited);
+    assert_eq!(texts(&fast), [TEXT]);
+    assert_eq!((fast[0].apriori, fast[0].wave), (Some(7), Wave::Fast));
+    // Stopped by the same word as the candidates, the list is not read, and the background
+    // wave reads it.
+    let mut session = heard();
+    let fast = session.decode_fast(12, &faint, &|| false);
+    assert!(fast.is_empty(), "{fast:?}");
+    let mut background = Vec::new();
+    assert!(session.decode_background(&unlimited, &mut |d| background.push(d)));
+    assert_eq!(texts(&background), [TEXT]);
+    assert_eq!(
+        (background[0].apriori, background[0].wave),
+        (Some(7), Wave::Background)
+    );
 }
 
 #[test]

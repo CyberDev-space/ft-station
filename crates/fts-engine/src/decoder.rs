@@ -260,8 +260,16 @@ fn run(
                     session.tell(&context);
                     let stop = &stop;
                     let keep_going = move || !stop.load(Ordering::Relaxed) && before(fast_until);
-                    let decodes =
-                        each!(&mut session, s => s.decode_fast(period, &samples, &keep_going));
+                    // The search is told to stop this much before the reply deadline: the
+                    // candidates in hand and the look in the list (a7) are what follows the
+                    // word, and the deadline stops the list.
+                    let candidates_until =
+                        fast_until.map(|t| t.checked_sub(fts_decode::TAIL_TIME).unwrap_or(t));
+                    let candidates =
+                        move || !stop.load(Ordering::Relaxed) && before(candidates_until);
+                    let decodes = each!(&mut session, s => {
+                        s.decode_fast_in(period, &samples, &candidates, &keep_going)
+                    });
                     out(Output::Fast {
                         generation,
                         period,
