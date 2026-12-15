@@ -11,3 +11,7 @@ publish.workspace = true
 fts-decode.workspace = true
 hound.workspace = true
 rustfft.workspace = true
+
+[dev-dependencies]
+# The example `doubts` marks decodes with the program's own code.
+fts-core.workspace = true

@@ -20,8 +20,8 @@ use eframe::egui::{
     StrokeKind, TextEdit, TextFormat, pos2, text::LayoutJob, vec2,
 };
 use fts_engine::api::{
-    AudioLevel, Automation, CatPort, DecodeEvent, Device, Grid, Highlight, Level, Listening, Mode,
-    Notice, QrzAnswer, RigModel, RigStatus, Rigs, Transmission, Tx, Wave,
+    AudioLevel, Automation, CatPort, DecodeEvent, Device, Doubt, Grid, Highlight, Level, Listening,
+    Mode, Notice, QrzAnswer, RigModel, RigStatus, Rigs, Transmission, Tx, Wave,
 };
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
@@ -1596,10 +1596,15 @@ fn line(
             job.append(&head, 0.0, format(fg));
             let message = if d.marks.worked { dim } else { fg };
             job.append(&format!("{:<22}", d.text), 0.0, format(message));
-            if let Some(a) = d.apriori {
-                // As WSJT-X prints the two: `? a1`.
-                let guess = if d.low_confidence { "? " } else { "" };
-                job.append(&format!(" {guess}a{a}"), 0.0, format(dim));
+            // WSJT-X's `?` for a message that fits the signal poorly, and for one that most
+            // likely nobody sent, while that doubt holds; as WSJT-X prints it before the number:
+            // `? a1`.
+            let guess = d.low_confidence || d.marks.held;
+            match d.apriori {
+                Some(a) if guess => job.append(&format!(" ? a{a}"), 0.0, format(dim)),
+                Some(a) => job.append(&format!(" a{a}"), 0.0, format(dim)),
+                None if guess => job.append(" ?", 0.0, format(dim)),
+                None => {}
             }
             // WSJT-X's continent or zone in place of the country when one of them coloured it.
             if let Some(country) = d.marks.note.as_ref().or(d.marks.country.as_ref()) {
@@ -1628,6 +1633,14 @@ fn line(
                 (d.marks.cq_elsewhere, t.cq_elsewhere),
                 (background_wave, t.background_wave),
                 (d.low_confidence, t.low_confidence),
+                (
+                    d.marks.held && d.marks.doubt == Some(Doubt::Square),
+                    t.doubt_square,
+                ),
+                (
+                    d.marks.held && d.marks.doubt == Some(Doubt::NoCountry),
+                    t.doubt_no_country,
+                ),
             ] {
                 if on {
                     notes.push(note);

@@ -1189,13 +1189,15 @@ impl QsoStateMachine {
     /// The station to start a QSO with: one calling us, the best of them first; in auto-call
     /// mode, failing that, the station calling CQ that its priority puts first, and with "Treat
     /// 73's as CQ" one that has just signed off with another. None the filter hides or the ignore
-    /// list names, none left at the attempt limit.
+    /// list names, none left at the attempt limit, and none whose message is most likely one
+    /// nobody sent ([`Marks::held`]): the operator can still call such a station by hand.
     fn pick(&self) -> Option<Heard> {
         let callers = self.heard.iter().filter(|h| {
             matches!(&h.message, Message::To { to, from, exchange: Exchange::Call(_) | Exchange::Report(_) }
                 if self.is_me(to) && !self.is_me(from) && !self.left(from))
                 && !h.marks.hidden
                 && !h.marks.ignored
+                && !h.marks.held
         });
         if let Some(h) = best(callers) {
             return Some(h.clone());
@@ -1217,6 +1219,7 @@ impl QsoStateMachine {
                 && !self.left(from)
                 && !h.marks.hidden
                 && !h.marks.ignored
+                && !h.marks.held
                 && !h.marks.worked
                 && !h.marks.cq_elsewhere
         });

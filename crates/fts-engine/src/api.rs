@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 pub use fts_core::Mode;
 pub use fts_core::grid::Grid;
 pub use fts_core::highlight::Colours;
-pub use fts_core::marks::Marks;
+pub use fts_core::marks::{Doubt, Marks};
 pub use fts_core::qso::{Automation, Tx};
 
 use crate::settings::{Rig, Settings, Waterfall};

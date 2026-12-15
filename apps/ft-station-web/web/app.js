@@ -188,6 +188,8 @@ const STRINGS = {
     new_entity: 'new country', new_square: 'new square', worked_before: 'worked before',
     cq_elsewhere: 'a CQ for others', background_wave: 'found after the reply deadline',
     low_confidence: 'found with part of it taken as known, and fits the signal poorly',
+    doubt_square: 'the square is not in the country of the callsign: most likely nobody sent this',
+    doubt_no_country: 'no country has this callsign: most likely nobody sent this',
     set_call: 'Set My Call and My Grid in Settings.',
     countries: (n) => (n === 1 ? 'country' : 'countries'),
   },
@@ -375,6 +377,8 @@ const STRINGS = {
     new_entity: 'нова країна', new_square: 'новий квадрат', worked_before: 'уже працювали',
     cq_elsewhere: 'CQ не для нас', background_wave: 'знайдено після дедлайну відповіді',
     low_confidence: 'знайдено з частиною, узятою як відома, і з сигналом збігається слабо',
+    doubt_square: 'квадрат не в країні позивного: найімовірніше, цього ніхто не передавав',
+    doubt_no_country: 'жодна країна не має такого позивного: найімовірніше, цього ніхто не передавав',
     set_call: 'Вкажіть свій позивний і локатор у Налаштуваннях.',
     countries: (n) => {
       const d = n % 10, h = n % 100;
@@ -566,8 +570,11 @@ function decodeLine(d) {
   if (d.marks.cq_elsewhere) el.classList.add('dim');
 
   const msg = cell(d.text, 'msg');
-  // As WSJT-X prints the two: `? a1`.
-  if (d.apriori != null) msg.append(cell(`  ${d.low_confidence ? '? ' : ''}a${d.apriori}`, 'ap'));
+  // WSJT-X's `?` for a message that fits the signal poorly, and for one that most likely nobody
+  // sent, while that doubt holds; as WSJT-X prints it before the number: `? a1`.
+  const guess = d.low_confidence || d.marks.held ? '?' : '';
+  const ap = [guess, d.apriori != null ? `a${d.apriori}` : ''].filter(Boolean).join(' ');
+  if (ap) msg.append(cell(`  ${ap}`, 'ap'));
   const info = cell('', 'info');
   // WSJT-X's continent or zone in place of the country when one of them coloured the line.
   const country = d.marks.note || d.marks.country;
@@ -586,6 +593,7 @@ function decodeLine(d) {
   if (d.marks.cq_elsewhere) notes.push(t('cq_elsewhere'));
   if (d.wave === 'background') notes.push(t('background_wave'));
   if (d.low_confidence) notes.push(t('low_confidence'));
+  if (d.marks.held && d.marks.doubt) notes.push(t(`doubt_${d.marks.doubt}`));
   if (notes.length) el.title = notes.join('; ');
 
   el.addEventListener('dblclick', () => send({ call: d.id }));

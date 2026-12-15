@@ -16,7 +16,7 @@ use fts_core::adif::{self, Qso, UtcTime, Worked};
 use fts_core::cty::Cty;
 use fts_core::filter::CountryFilter;
 use fts_core::ignore::IgnoreList;
-use fts_core::marks::Marker;
+use fts_core::marks::{Doubts, Marker};
 use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, same_station};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
 use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
@@ -368,6 +368,8 @@ struct State {
     recent: VecDeque<Recent>,
     next_decode_id: u64,
     hidden: u64,
+    /// Who has been heard with a square outside the country of the callsign, and how often.
+    doubts: Doubts,
     /// WSJT-Z's ignore list: the permanent one of the settings, and what the session added.
     ignored: IgnoreList,
     /// When the ignore list was last the permanent one again: WSJT-Z's "List reset interval"
@@ -636,6 +638,7 @@ impl State {
             recent: VecDeque::new(),
             next_decode_id: 0,
             hidden: 0,
+            doubts: Doubts::default(),
             ignored: settings.ignore.permanent.clone(),
             ignored_since: now_ms(),
             went: None,
@@ -1845,7 +1848,17 @@ impl State {
             && !matches!(self.source, Source::None);
         let mut heard = Vec::new();
         let hidden_before = self.hidden;
-        for (d, message, marks) in marked {
+        for (d, message, mut marks) in marked {
+            if let Some(m) = &message {
+                // A decode that was given its sender's callsign is no hearing of the station: a7,
+                // a9 and the hypotheses of a QSO past its first call (a3 to a6, a8).
+                let heard = matches!(d.apriori, None | Some(1 | 2));
+                marks.held = self.doubts.holds(m, marks.doubt, period, heard);
+            }
+            // A doubt that holds keeps the station from PSK Reporter and goes to the programs on
+            // UDP as WSJT-X's `?` does (`Verdict::lowConfidence` of JTDX_CONTEST's
+            // `phantomdecodes.h`).
+            let held = marks.held;
             let snr = d.snr_db.round() as i32;
             let h = message.clone().map(|message| Heard {
                 message,
@@ -1907,7 +1920,7 @@ impl State {
                     }
                     .into(),
                     message: d.text.clone(),
-                    low_confidence,
+                    low_confidence: low_confidence || held,
                     off_air: false,
                 };
                 self.events.send(EngineEvent::Decode(event.clone()));
@@ -1916,6 +1929,7 @@ impl State {
                 }
                 if spot
                     && !low_confidence
+                    && !held
                     && let Some(m) = &message
                 {
                     self.spot(m, snr, dial + freq as u64, mode, &my_call);
@@ -3955,6 +3969,104 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         );
         let on_udp: Vec<bool> = state.recent.iter().map(|r| r.udp.low_confidence).collect();
         assert_eq!(on_udp, [true, false]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A message most likely nobody sent (`fts_core::marks::Doubt`): the interfaces are told why,
+    /// the programs on UDP get it as they get WSJT-X's `?`, and auto-call passes its sender by
+    /// until the same callsign has sent the same square in another period. A decode that was
+    /// given the callsign is no hearing of it.
+    #[test]
+    fn a_message_nobody_sent_is_doubted_until_it_comes_again() {
+        use fts_core::marks::Doubt;
+        let cty = "\
+Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:
+    DA,DB,DC,DD,DE,DF,DG,DH,DI,DJ,DK,DL,DM,DN,DO,DP,DQ,DR,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9;
+United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
+    AA,AB,AC,AD,AE,AF,AG,AI,AJ,AK,K,N,W;
+";
+        let s = Settings {
+            automation: Automation::AutoCall,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-doubt", s);
+        fs::write(dir.join(settings::CTY_FILE), cty).unwrap();
+        state.load_cty();
+        state.command(EngineCommand::EnableTx);
+        let told = |state: &State, rx: &mpsc::Receiver<EngineEvent>| {
+            let shown: Vec<_> = rx
+                .try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Decode(d) => Some((d.text, d.marks.doubt, d.marks.held)),
+                    _ => None,
+                })
+                .collect();
+            let on_udp: Vec<bool> = state
+                .recent
+                .iter()
+                .rev()
+                .take(shown.len())
+                .rev()
+                .map(|r| r.udp.low_confidence)
+                .collect();
+            (shown, on_udp)
+        };
+        let fast = |state: &mut State, period: i64, decodes: Vec<fts_decode::Decode>| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes,
+            });
+        };
+        let away = || decode("CQ DL1ABC EN80", 900.0, 3.0);
+        let period = state.timing.period_at(now_ms() as i64);
+
+        // Germany is not in Ohio, and the file has no country for ZS6.
+        fast(
+            &mut state,
+            period,
+            vec![away(), decode("CQ ZS6ABC KG33", 1200.0, 5.0)],
+        );
+        assert_eq!(
+            told(&state, &ev_rx),
+            (
+                vec![
+                    ("CQ DL1ABC EN80".to_string(), Some(Doubt::Square), true),
+                    ("CQ ZS6ABC KG33".to_string(), Some(Doubt::NoCountry), true),
+                ],
+                vec![true, true]
+            )
+        );
+        assert!(state.qso.partner().is_none(), "neither is called");
+
+        // The background wave of the same period is the same hearing, and a7 two periods later
+        // was given the callsign.
+        state.decoded(decoder::Output::Background {
+            generation: state.generation,
+            period,
+            decode: away(),
+        });
+        let listed = fts_decode::Decode {
+            apriori: Some(7),
+            ..away()
+        };
+        fast(&mut state, period + 2, vec![listed]);
+        let (shown, on_udp) = told(&state, &ev_rx);
+        assert!(shown.iter().all(|(_, _, held)| *held), "{shown:?}");
+        assert_eq!(on_udp, [true, true]);
+        assert!(state.qso.partner().is_none());
+
+        // Heard again: a station away from home. The mark stays, and auto-call calls it.
+        fast(&mut state, period + 4, vec![away()]);
+        assert_eq!(
+            told(&state, &ev_rx),
+            (
+                vec![("CQ DL1ABC EN80".to_string(), Some(Doubt::Square), false)],
+                vec![false]
+            )
+        );
+        let partner = state.qso.partner().map(|p| p.call.clone());
+        assert_eq!(partner.as_deref(), Some("DL1ABC"));
         let _ = fs::remove_dir_all(&dir);
     }
 

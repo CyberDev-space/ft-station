@@ -399,6 +399,8 @@ pub struct Text {
     pub cq_elsewhere: &'static str,
     pub background_wave: &'static str,
     pub low_confidence: &'static str,
+    pub doubt_square: &'static str,
+    pub doubt_no_country: &'static str,
     /// "country" after a number.
     pub countries: fn(usize) -> &'static str,
 }
@@ -786,6 +788,8 @@ pub static EN: Text = Text {
     cq_elsewhere: "a CQ for others",
     background_wave: "found after the reply deadline",
     low_confidence: "found with part of it taken as known, and fits the signal poorly",
+    doubt_square: "the square is not in the country of the callsign: most likely nobody sent this",
+    doubt_no_country: "no country has this callsign: most likely nobody sent this",
     countries: |n| if n == 1 { "country" } else { "countries" },
 };
 
@@ -1167,6 +1171,8 @@ pub static UK: Text = Text {
     cq_elsewhere: "CQ не для нас",
     background_wave: "знайдено після дедлайну відповіді",
     low_confidence: "знайдено з частиною, узятою як відома, і з сигналом збігається слабо",
+    doubt_square: "квадрат не в країні позивного: найімовірніше, цього ніхто не передавав",
+    doubt_no_country: "жодна країна не має такого позивного: найімовірніше, цього ніхто не передавав",
     countries: |n| {
         let (d, h) = (n % 10, n % 100);
         if d == 1 && h != 11 {

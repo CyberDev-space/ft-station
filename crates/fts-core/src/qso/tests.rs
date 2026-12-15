@@ -13,7 +13,7 @@ use crate::cty::tests::EXCERPT;
 use crate::filter::{CountryFilter, FilterMode};
 use crate::highlight::Highlighting;
 use crate::ignore::IgnoreList;
-use crate::marks::Marker;
+use crate::marks::{Doubt, Marker};
 use crate::message::tests::over_the_air;
 
 struct Station {
@@ -791,6 +791,75 @@ fn an_ignored_station_is_neither_called_nor_answered() {
     air.run(3..7, no_loss);
     assert_eq!(air.said_from(0), QSO.to_vec());
     assert_eq!(air.stations[0].log.len(), 1);
+}
+
+/// A station whose message is most likely one nobody sent (a square outside its country, a
+/// callsign of no country) is neither called nor answered by the automaton itself, however new
+/// and far it looks. Once the doubt no longer holds it is called as any other, and the operator's
+/// double-click calls it at any time.
+#[test]
+fn a_station_in_doubt_is_called_by_the_operator_alone() {
+    let held = Marks {
+        doubt: Some(Doubt::Square),
+        held: true,
+        new_entity: true,
+        new_square: true,
+        km: Some(15_000.0),
+        ..Marks::default()
+    };
+    let other = || cq("W1AW", -20, Marks::default());
+    assert_eq!(called(vec![cq("K1ABC", 10, held.clone()), other()]), "W1AW");
+    let caller = |marks: &Marks| Heard {
+        message: over_the_air("UR3PKI K1ABC FN42").unwrap(),
+        snr: 0,
+        marks: marks.clone(),
+    };
+    assert_eq!(called(vec![caller(&held), other()]), "W1AW");
+    let nowhere = Marks {
+        doubt: Some(Doubt::NoCountry),
+        ..held.clone()
+    };
+    assert_eq!(called(vec![caller(&nowhere), other()]), "W1AW");
+    // Heard twice with the same square: the mark stays, the doubt holds no longer.
+    let twice = Marks {
+        held: false,
+        ..held.clone()
+    };
+    assert_eq!(
+        called(vec![cq("K1ABC", 10, twice.clone()), other()]),
+        "K1ABC"
+    );
+    assert_eq!(called(vec![other(), caller(&twice)]), "K1ABC");
+
+    // Auto CQ goes on calling CQ past such a caller, and the double-click answers it.
+    let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+    settings.automation = Automation::AutoCq;
+    let mut m = QsoStateMachine::new(settings);
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(
+        m.handle(Event::Slot { period: 0 }),
+        [transmit(0, "CQ UR3PKI KN29")]
+    );
+    m.handle(Event::Decodes {
+        period: 1,
+        heard: vec![caller(&held)],
+        under_way: None,
+    });
+    assert_eq!(
+        m.handle(Event::Slot { period: 2 }),
+        [transmit(2, "CQ UR3PKI KN29")]
+    );
+    operator(
+        &mut m,
+        Command::Call {
+            heard: caller(&held),
+            period: 1,
+        },
+    );
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [transmit(4, "K1ABC UR3PKI +00")]
+    );
 }
 
 /// WSJT-Z's mode switching: auto-call's turn goes by in periods with nobody to call, Auto CQ's in

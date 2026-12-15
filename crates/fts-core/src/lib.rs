@@ -11,6 +11,7 @@ pub mod ignore;
 pub mod marks;
 pub mod message;
 pub mod qso;
+pub mod squares;
 
 /// The two modes the station works.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

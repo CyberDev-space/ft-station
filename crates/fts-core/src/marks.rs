@@ -6,6 +6,8 @@
 //! marks JTDX shows; the colours of WSJT-X's "Colors" tab) and weigh in the automaton's choice of
 //! whom to answer and whom to call.
 
+use std::collections::HashMap;
+
 use crate::Mode;
 use crate::adif::{On, Worked};
 use crate::cty::{Continent, Cty, Place};
@@ -13,7 +15,26 @@ use crate::filter::CountryFilter;
 use crate::grid::{Grid, path};
 use crate::highlight::{Colours, Highlighting, Kind};
 use crate::ignore::IgnoreList;
-use crate::message::{Exchange, Message, same_station};
+use crate::message::{Exchange, Message, UNRESOLVED, base_call, same_station};
+use crate::squares;
+
+/// Why a message is most likely one nobody sent: it passed every check of the decoder, and names
+/// a station that cannot be where it says it is, or one of no country. The decoder finds such a
+/// message in noise once in some tens of periods, its callsign and its square as good as drawn at
+/// random, and a square so drawn seldom lies in the country of the callsign drawn with it.
+///
+/// After the "phantom decodes" of JTDX_CONTEST (`phantomdecodes.h`, CE3TSK), which are marked and
+/// never dropped: a station away from home that sends its home square is real, and so is one
+/// `cty.dat` has not heard of. JTDX drops such a decode in its decoder (`lib/chkfalse8.f90`,
+/// `lib/chkgrid.f90`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Doubt {
+    /// The square the message carries is none the sender's entity reaches ([`squares::fits`]).
+    Square,
+    /// `cty.dat` has no entity for the sender's callsign.
+    NoCountry,
+}
 
 /// The marks of one decode.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -46,6 +67,12 @@ pub struct Marks {
     /// What WSJT-X writes after a CQ in place of the country when a new continent or zone
     /// coloured it: `EU`, `CQ Zone 14`, `ITU Zone 28`.
     pub note: Option<String>,
+    /// Why the message is most likely one nobody sent, if it is.
+    pub doubt: Option<Doubt>,
+    /// The doubt holds: the automaton starts nothing with the sender on its own, and the station
+    /// is not reported as heard. A doubtful square holds until the callsign has sent it in two
+    /// periods ([`Doubts`]); a callsign of no country holds always.
+    pub held: bool,
 }
 
 /// Everything the marks are made of.
@@ -92,6 +119,7 @@ impl Marker<'_> {
         });
         let here = On::band_mode(self.band, self.mode.name());
         let (colours, note) = self.colours(message, call, grid, place);
+        let doubt = self.doubt(call, grid, place);
         Marks {
             new_entity: entity
                 .as_deref()
@@ -108,7 +136,34 @@ impl Marker<'_> {
             country,
             colours,
             note,
+            doubt,
+            held: doubt.is_some(),
         }
+    }
+
+    /// Why a message from `call` that carries `grid` is most likely one nobody sent.
+    fn doubt(&self, call: &str, grid: Option<Grid>, place: Option<Place>) -> Option<Doubt> {
+        let Some(place) = place else {
+            // A station at sea or in the air is in no country by design ([`Cty::lookup`]): it is
+            // judged by its callsign ashore. So is one whose suffix WSJT-X's search takes for
+            // the prefix of a country and finds none (`A65DF/55`, `JA2RL/18`, both on the air in
+            // the recordings of 20 m): by the callsign the suffix is added to. An unresolved hash
+            // names nobody, and with no `cty.dat` read every callsign would be of no country.
+            let ashore = call
+                .strip_suffix("/MM")
+                .or_else(|| call.strip_suffix("/AM"))
+                .unwrap_or(call);
+            let nowhere = call != UNRESOLVED
+                && self.cty.entities().next().is_some()
+                && self.cty.lookup(ashore).is_none()
+                && self.cty.lookup(base_call(ashore)).is_none();
+            return nowhere.then_some(Doubt::NoCountry);
+        };
+        // `AA00` is what some programs send when no locator is set.
+        let grid = grid.filter(|g| g.square() != "AA00")?;
+        let fits = squares::fits(&place.listed.primary_prefix, grid)
+            .or_else(|| squares::fits(&place.entity.primary_prefix, grid));
+        (fits == Some(false)).then_some(Doubt::Square)
     }
 
     /// WSJT-X's colours for a decode (`DisplayText::displayDecodedText`): a CQ, or with "Highlight
@@ -213,6 +268,60 @@ impl Marker<'_> {
             Some(wanted) => mine != Some(wanted),
             None => false,
         }
+    }
+}
+
+/// Who has been heard with a doubtful square. A message found in noise does not come twice: a
+/// callsign that sends the same doubtful square in two periods is most likely a station away from
+/// home, and its doubt holds no longer (`phantom_decodes::Judge` of JTDX_CONTEST's
+/// `phantomdecodes.h`).
+#[derive(Clone, Debug, Default)]
+pub struct Doubts {
+    /// By callsign: the doubtful square, the period it was first heard in, and whether it has
+    /// come in another period since.
+    seen: HashMap<String, (Grid, i64, bool)>,
+}
+
+impl Doubts {
+    /// Whether the doubt of `message`, heard in `period`, holds ([`Marks::held`]). `heard` is
+    /// false for a decode that took its sender as known (a7, a9, the hypotheses of a QSO): the
+    /// decoder was given the callsign, so finding it again is no second hearing.
+    pub fn holds(
+        &mut self,
+        message: &Message,
+        doubt: Option<Doubt>,
+        period: i64,
+        heard: bool,
+    ) -> bool {
+        let (call, grid) = match message {
+            Message::Cq { from, grid, .. }
+            | Message::To {
+                from,
+                exchange: Exchange::Call(grid),
+                ..
+            } => (from, *grid),
+            _ => return doubt.is_some(),
+        };
+        let Some(grid) = grid.filter(|_| doubt == Some(Doubt::Square)) else {
+            // A square that fits: what was remembered of the callsign is moot.
+            if heard && doubt.is_none() && grid.is_some() {
+                self.seen.remove(call);
+            }
+            return doubt.is_some();
+        };
+        if heard {
+            match self.seen.get_mut(call) {
+                Some((square, first, again)) if *square == grid => *again |= *first != period,
+                _ => {
+                    // A bound that what is on the air never nears.
+                    if self.seen.len() >= 4096 {
+                        self.seen.clear();
+                    }
+                    self.seen.insert(call.clone(), (grid, period, false));
+                }
+            }
+        }
+        !matches!(self.seen.get(call), Some((square, _, true)) if *square == grid)
     }
 }
 
@@ -326,6 +435,109 @@ mod tests {
         assert!(elsewhere("CQ 290 K1ABC FN42"));
         assert!(!elsewhere("CQ POTA K1ABC FN42"));
         assert!(!elsewhere("CQ K1ABC FN42"));
+    }
+
+    /// What a message is doubted for, the automaton holding its sender back with it.
+    fn doubt_with(cty: &Cty, text: &str) -> Option<Doubt> {
+        let (worked, filter) = (Worked::default(), CountryFilter::default());
+        let ignored = IgnoreList::default();
+        let highlighting = Highlighting::default();
+        let marker = Marker {
+            cty,
+            worked: &worked,
+            filter: &filter,
+            ignored: &ignored,
+            my_call: "UR3PKI",
+            my_grid: Grid::parse("KN29"),
+            band: "20m",
+            mode: Mode::Ft8,
+            highlighting: &highlighting,
+            principal_prefix: false,
+        };
+        let m = marker.marks(&over_the_air(text).unwrap());
+        assert_eq!(m.held, m.doubt.is_some(), "{text}");
+        m.doubt
+    }
+
+    #[test]
+    fn a_message_nobody_sent_is_doubted() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let doubt = |text: &str| doubt_with(&cty, text);
+        // Germany is not in Ohio, for one who calls CQ and for one who calls me.
+        assert_eq!(doubt("CQ DL1ABC JO62"), None);
+        assert_eq!(doubt("CQ DL1ABC EN80"), Some(Doubt::Square));
+        assert_eq!(doubt("CQ DX DL1ABC EN80"), Some(Doubt::Square));
+        assert_eq!(doubt("UR3PKI DL1ABC EN80"), Some(Doubt::Square));
+        assert_eq!(doubt("UR3PKI DL1ABC JO62"), None);
+        // Nothing to judge without a square, and `RR73` is not one.
+        assert_eq!(doubt("UR3PKI DL1ABC -10"), None);
+        assert_eq!(doubt("UR3PKI DL1ABC RR73"), None);
+        assert_eq!(doubt("CQ DL1ABC"), None);
+        // The square next to the country is near enough: 150 km out in the North Sea.
+        assert_eq!(doubt("CQ DL1ABC JO24"), None);
+        assert_eq!(doubt("CQ DL1ABC JO14"), Some(Doubt::Square));
+        // One administration: a Hawaiian callsign in Massachusetts, a Sicilian one in Milan.
+        assert_eq!(doubt("CQ KH6ABC FN42"), None);
+        assert_eq!(doubt("CQ IT9ABC JN45"), None);
+        // Crimea is Ukraine.
+        assert_eq!(doubt("CQ UU4JWM KN74"), None);
+        // What some programs send with no locator set.
+        assert_eq!(doubt("CQ DL1ABC AA00"), None);
+        // No country has the callsign, whatever the message; the excerpt has no South Africa.
+        assert_eq!(doubt("CQ ZS6ABC KG33"), Some(Doubt::NoCountry));
+        assert_eq!(doubt("UR3PKI ZS6ABC -10"), Some(Doubt::NoCountry));
+        // At sea a station is in no country, and is judged by its callsign ashore.
+        assert_eq!(doubt("CQ K1ABC/MM"), None);
+        assert_eq!(doubt("CQ ZS6ABC/MM"), Some(Doubt::NoCountry));
+        // A suffix that WSJT-X's search takes for a prefix and finds no country for: the
+        // callsign it is added to has one.
+        assert_eq!(cty.lookup("JA2RL/18").map(|p| p.entity.name.as_str()), None);
+        assert_eq!(doubt("CQ JA2RL/18"), None);
+        assert_eq!(doubt("UR3PKI <JA2RL/18> -08"), None);
+        assert_eq!(doubt("CQ ZS6ABC/18"), Some(Doubt::NoCountry));
+        // With no `cty.dat` read nothing is doubted.
+        assert_eq!(doubt_with(&Cty::default(), "CQ ZS6ABC KG33"), None);
+        assert_eq!(doubt_with(&Cty::default(), "CQ DL1ABC EN80"), None);
+    }
+
+    #[test]
+    fn a_doubtful_square_heard_in_two_periods_holds_no_longer() {
+        let square = Some(Doubt::Square);
+        let away = over_the_air("CQ DL1ABC EN80").unwrap();
+        let mut doubts = Doubts::default();
+        // The fast wave and the background wave of one period are one hearing.
+        assert!(doubts.holds(&away, square, 10, true));
+        assert!(doubts.holds(&away, square, 10, true));
+        // The same square two periods later: a station away from home.
+        assert!(!doubts.holds(&away, square, 12, true));
+        assert!(!doubts.holds(&away, square, 14, true));
+        // A decode that was given the callsign is not asked, and is told what the others earned.
+        assert!(!doubts.holds(&away, square, 16, false));
+        // Another doubtful square from the same callsign starts afresh.
+        let elsewhere = over_the_air("UR3PKI DL1ABC EM10").unwrap();
+        assert!(doubts.holds(&elsewhere, square, 18, true));
+        assert!(doubts.holds(&away, square, 20, true));
+        assert!(!doubts.holds(&away, square, 22, true));
+
+        // Found twice by decodes that were given the callsign: heard not once.
+        let mut doubts = Doubts::default();
+        assert!(doubts.holds(&away, square, 10, false));
+        assert!(doubts.holds(&away, square, 12, false));
+        assert!(doubts.holds(&away, square, 14, true));
+        assert!(!doubts.holds(&away, square, 16, true));
+        // At home again, the callsign is remembered for nothing.
+        let home = over_the_air("CQ DL1ABC JO62").unwrap();
+        assert!(!doubts.holds(&home, None, 18, true));
+        assert!(doubts.holds(&away, square, 20, true));
+
+        // A callsign of no country holds however often it comes, and no doubt holds nothing.
+        let nowhere = over_the_air("CQ ZS6ABC KG33").unwrap();
+        let mut doubts = Doubts::default();
+        for period in [10, 12, 14] {
+            assert!(doubts.holds(&nowhere, Some(Doubt::NoCountry), period, true));
+        }
+        let report = over_the_air("UR3PKI DL1ABC -10").unwrap();
+        assert!(!doubts.holds(&report, None, 16, true));
     }
 
     /// The country after the message, as WSJT-X writes it: the name shortened, the primary prefix

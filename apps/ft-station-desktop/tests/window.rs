@@ -696,6 +696,17 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     let mut found_late = decode(3, "W9XYZ K1ABC RR73");
     found_late.wave = Wave::Background;
     found_late.apriori = Some(7);
+    // Germany is not in Ohio: most likely nobody sent it.
+    let mut nobody = decode(4, "CQ DL1ABC EN80");
+    nobody.marks.doubt = Some(Doubt::Square);
+    nobody.marks.held = true;
+    let mut guessed = decode(5, "CQ ZS6ABC KG33");
+    guessed.apriori = Some(1);
+    guessed.marks.doubt = Some(Doubt::NoCountry);
+    guessed.marks.held = true;
+    // Heard with that square in a second period: a station away from home.
+    let mut away = decode(6, "CQ A45XC JN61");
+    away.marks.doubt = Some(Doubt::Square);
     for e in [
         EngineEvent::Settings(filtering),
         EngineEvent::Hidden(5),
@@ -704,6 +715,9 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
         EngineEvent::Decode(new_country),
         EngineEvent::Decode(to_me),
         EngineEvent::Decode(found_late),
+        EngineEvent::Decode(nobody),
+        EngineEvent::Decode(guessed),
+        EngineEvent::Decode(away),
         EngineEvent::Transmit(Transmission {
             period: 8,
             time: "101515".into(),
@@ -728,6 +742,20 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
         "{text}"
     );
     h.get_by_label_contains(" a7");
+    // WSJT-X's `?` after a message most likely nobody sent, alone or before the number, for as
+    // long as the doubt holds.
+    for (message, mark) in [
+        ("CQ DL1ABC EN80", Some(" ?")),
+        ("CQ ZS6ABC KG33", Some(" ? a1")),
+        ("CQ A45XC JN61", None),
+    ] {
+        let line = h.get_by_label_contains(message);
+        let text = line.accesskit_node().label().unwrap_or_default();
+        match mark {
+            Some(mark) => assert!(text.ends_with(mark), "{text:?}"),
+            None => assert!(!text.contains('?'), "{text:?}"),
+        }
+    }
     assert_eq!(
         h.get_all_by_label_contains("UR3PKI K1ABC -12").count(),
         2,
@@ -1761,6 +1789,12 @@ fn pictures_of_the_window() {
     dxcc.marks.new_entity = true;
     dxcc.marks.colours = lit([0xff, 0x00, 0xff]);
     let plain = decode(7, "DL2XYZ EA1ABC -08");
+    // Most likely a message nobody sent: an Omani callsign in an Italian square.
+    let mut nobody = decode(8, "CQ A45XC JN61");
+    nobody.marks.entity = Some("A4".into());
+    nobody.marks.country = Some("Oman".into());
+    nobody.marks.doubt = Some(Doubt::Square);
+    nobody.marks.held = true;
     let mut filtering = settings();
     filtering.filter.mode = FilterMode::Hide;
     filtering.filter.entities = vec!["UA".into()];
@@ -1776,7 +1810,7 @@ fn pictures_of_the_window() {
             clipped: 0.0,
         }),
     ];
-    for d in [cq, to_me, worked, late, elsewhere, dxcc, plain] {
+    for d in [cq, to_me, worked, late, elsewhere, dxcc, plain, nobody] {
         events.push(EngineEvent::Decode(d));
     }
     events.push(EngineEvent::Transmit(Transmission {
