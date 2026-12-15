@@ -24,8 +24,8 @@ pub struct Config {
 /// has them then (`decode()`, `mainwindow.cpp`): Rx (`nfqso`) and Tx (`nftx`), the operator's
 /// callsign and square (`mycall`, `mygrid`), DX Call and DX Grid (`hiscall`, `hisgrid`), where
 /// the QSO stands (`nQSOProgress`), "Enable AP" (`lft8apon`) and whether the operator only
-/// listens (`lapcqonly`). The station at Rx is decoded first, and a-priori decoding looks for the
-/// messages the QSO waits for.
+/// listens (`lapcqonly`), and JTDX its "AGCc" as well (`nagcc`). The station at Rx is decoded
+/// first, and a-priori decoding looks for the messages the QSO waits for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Context {
     pub rx_hz: u32,
@@ -37,6 +37,7 @@ pub struct Context {
     pub progress: QsoProgress,
     pub ap: bool,
     pub cq_only: bool,
+    pub agcc: bool,
 }
 
 pub enum Job {
@@ -120,6 +121,7 @@ impl Session {
             s.set_qso(&c.my_call, &c.my_grid, &c.dx_call, &c.dx_grid, c.progress);
             s.set_ap(c.ap);
             s.set_cq_only(c.cq_only);
+            s.set_agc_compensation(c.agcc);
         });
     }
 }

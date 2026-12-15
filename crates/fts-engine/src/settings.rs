@@ -253,6 +253,11 @@ pub struct Decoding {
     /// with it off: the owner's decision of 2026-12-05. FT4 has no such switch in WSJT-X, its
     /// decoder trying what the QSO allows whenever it decodes.
     pub ap: bool,
+    /// JTDX's "AGCc": a receiver with its AGC on holds its gain raised from the end of one
+    /// period's transmissions until the next one's come up, and with this the start of each
+    /// period is evened out before the period is decoded, FT4's as FT8's. Off unless switched
+    /// on, as in JTDX.
+    pub agcc: bool,
 }
 
 impl Default for Decoding {
@@ -263,6 +268,7 @@ impl Default for Decoding {
             low_hz: fts_decode::DEFAULT_BAND.0 as u32,
             high_hz: fts_decode::DEFAULT_BAND.1 as u32,
             ap: true,
+            agcc: false,
         }
     }
 }

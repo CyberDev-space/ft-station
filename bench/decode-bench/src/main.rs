@@ -5,8 +5,8 @@
 //! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep]
 //!              [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS]
 //!              [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap]
-//!              [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE]
-//!              [--diff] DIR_OR_WAV...
+//!              [--agcc] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE]
+//!              [--times FILE] [--diff] DIR_OR_WAV...
 //! ```
 //!
 //! For every 12 kHz WAV file found it prints, per decoder, how many distinct messages were
@@ -21,7 +21,8 @@
 //! the Tx frequency and `--qso` the QSO, as the station gives them for a-priori decoding: the
 //! operator's callsign and square, the partner's (`-` for none), and where the QSO stands, one of
 //! `calling`, `replying`, `report`, `roger-report`, `rogers`, `signoff`. `--no-ap` is WSJT-X's
-//! "Enable AP" switched off.
+//! "Enable AP" switched off, and `--agcc` JTDX's "AGCc" switched on: the receiver's gain at the
+//! start of each period is evened out before the period is decoded.
 //!
 //! `--band` is the audio band every decoder searches, in Hz: 200 to 3000 unless given.
 //!
@@ -74,6 +75,7 @@ struct Args {
     tx: Option<f32>,
     qso: Option<Qso>,
     no_ap: bool,
+    agcc: bool,
     no_signal: bool,
     series: bool,
     jt9: Option<PathBuf>,
@@ -95,7 +97,7 @@ struct Qso {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
+        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap] [--agcc] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
     );
     std::process::exit(2);
 }
@@ -112,6 +114,7 @@ fn parse_args() -> Args {
         tx: None,
         qso: None,
         no_ap: false,
+        agcc: false,
         no_signal: false,
         series: false,
         jt9: None,
@@ -206,6 +209,7 @@ fn parse_args() -> Args {
                 });
             }
             "--no-ap" => args.no_ap = true,
+            "--agcc" => args.agcc = true,
             "--false" => args.no_signal = true,
             "--series" => args.series = true,
             "--jt9" => args.jt9 = Some(it.next().unwrap_or_else(|| usage()).into()),
@@ -399,6 +403,7 @@ impl Fts {
                 session.set_qso(&q.my_call, &q.my_grid, &q.dx_call, &q.dx_grid, q.progress);
             }
             session.set_ap(!args.no_ap);
+            session.set_agc_compensation(args.agcc);
             session
         }
         match args.mode {

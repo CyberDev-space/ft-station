@@ -465,6 +465,80 @@ fn the_partners_reply_is_found_under_the_noise() {
     assert_eq!(fast(false), [] as [String; 0]);
 }
 
+/// JTDX's "AGCc": a receiver with its AGC on holds its gain raised until the stations of a
+/// period come up, and weak signals are lost to the loud start. Switched on, the start is evened
+/// out before the period is decoded, and they are found.
+#[test]
+fn agcc_evens_out_the_start_of_a_period() {
+    let rec = temp_dir("agcc");
+    let path = rec.join("261204_101500.wav");
+    // Noise of 1000 RMS, the same on every machine, and eight stations at -21 dB in 2500 Hz.
+    let mut state = 8u64;
+    let mut uniform = move || {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut samples: Vec<i16> = (0..180_000)
+        .map(|_| (((0..12).map(|_| uniform()).sum::<f32>() - 6.0) * 1000.0) as i16)
+        .collect();
+    let stations = [
+        ("CQ K1ABC FN42", 420.0),
+        ("CQ W9XYZ EN52", 760.0),
+        ("CQ DL1ABC JO62", 1090.0),
+        ("CQ G4ABC IO91", 1410.0),
+        ("CQ JA1ABC PM95", 1750.0),
+        ("CQ VK2ABC QF56", 2080.0),
+        ("CQ PY2ABC GG66", 2400.0),
+        ("CQ ZS6ABC KG33", 2730.0),
+    ];
+    for (text, hz) in stations {
+        let e = encode(mfsk_core::Mode::Ft8, text).unwrap();
+        let start = e.tx_buffer_start(12_000);
+        for (a, s) in samples[start..]
+            .iter_mut()
+            .zip(e.synthesize_i16(&TxAudio::new(12_000, hz), 80))
+        {
+            *a = a.saturating_add(s);
+        }
+    }
+    // The receiver's gain: 12 dB up over the pause, let go between 0.64 s and 0.88 s.
+    for (i, s) in samples.iter_mut().enumerate().take(10_560) {
+        let left = ((10_560 - i) as f32 / 2_880.0).min(1.0);
+        let v = f32::from(*s) * 10f32.powf(12.0 * left / 20.0);
+        *s = v.round().clamp(-32_768.0, 32_767.0) as i16;
+    }
+    write_wav(&path, &samples);
+    let heard = |agcc: bool| {
+        let settings = Settings {
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            decoding: settings::Decoding {
+                agcc,
+                ..Default::default()
+            },
+            ..Settings::default()
+        };
+        let dir = temp_dir(&format!("agcc-{agcc}"));
+        let (_engine, _events, got) = play(&dir, settings, &[], vec![path.clone()]);
+        let mut texts: Vec<String> = got
+            .iter()
+            .filter_map(|e| match e {
+                EngineEvent::Decode(d) => Some(d.text.clone()),
+                _ => None,
+            })
+            .collect();
+        texts.sort();
+        texts.dedup();
+        texts
+    };
+    let (off, on) = (heard(false), heard(true));
+    // Measured: four of the eight as the receiver gave them, all eight evened out.
+    assert!(off.len() + 2 <= on.len(), "{off:?} and {on:?}");
+    assert!(off.iter().all(|t| on.contains(t)), "{off:?} and {on:?}");
+}
+
 fn write_wav(path: &Path, samples: &[i16]) {
     let spec = hound::WavSpec {
         channels: 1,

@@ -448,7 +448,8 @@ impl Station {
                 }
             });
             // WSJT-X's menu "Decode": the depth, and "Enable AP", which WSJT-X has for FT8 alone,
-            // its FT4 decoder trying what the QSO allows whenever it decodes.
+            // its FT4 decoder trying what the QSO allows whenever it decodes. After them JTDX's
+            // "AGCc", a button of its main window, which is the decoder's switch as they are.
             ui.menu_button(t.decode_menu, |ui| {
                 let s = &self.view.settings;
                 let mut decoding = s.decoding.clone();
@@ -461,10 +462,12 @@ impl Station {
                         decoding.depth = depth;
                     }
                 }
+                ui.separator();
                 if s.mode == Mode::Ft8 {
-                    ui.separator();
                     ui.checkbox(&mut decoding.ap, t.enable_ap);
                 }
+                ui.checkbox(&mut decoding.agcc, t.agcc)
+                    .on_hover_text(t.agcc_tip);
                 if decoding != s.decoding {
                     let settings = Settings {
                         decoding,

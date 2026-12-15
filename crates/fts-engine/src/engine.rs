@@ -1522,6 +1522,7 @@ impl State {
             },
             ap: s.decoding.ap,
             cq_only: self.only_listens(),
+            agcc: s.decoding.agcc,
         }
     }
 
@@ -3745,7 +3746,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     }
 
     /// WSJT-X's `decode()`: the decoder is told the QSO each time, where it stands following
-    /// the message that goes out next, and "Enable AP", which is on from the start.
+    /// the message that goes out next, and "Enable AP", which is on from the start; and JTDX's
+    /// "AGCc", which is off.
     #[test]
     fn the_decoder_is_told_the_qso() {
         let (mut state, _ev_rx, dir) = ur3pki("engine-context", Settings::default());
@@ -3756,7 +3758,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             (state.settings.rx_hz, state.settings.tx_hz)
         );
         assert_eq!((c.dx_call.as_str(), c.progress), ("", QsoProgress::Calling));
-        assert!(c.ap);
+        assert!(c.ap && !c.agcc);
         state.command(EngineCommand::DxCall("K1ABC".into()));
         state.command(EngineCommand::DxGrid(Grid::parse("FN42")));
         let c = state.context();
@@ -3775,13 +3777,15 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         }
         let decoding = settings::Decoding {
             ap: false,
+            agcc: true,
             ..state.settings.decoding.clone()
         };
         state.command(EngineCommand::Settings(Box::new(Settings {
             decoding,
             ..state.settings.clone()
         })));
-        assert!(!state.context().ap);
+        let c = state.context();
+        assert!(!c.ap && c.agcc);
         let _ = fs::remove_dir_all(&dir);
     }
 

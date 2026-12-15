@@ -36,6 +36,7 @@ use mfsk_core::decoder::{
     Ft8Strategy, MessageFilter, QsoContext, Row, SlotInput, SlotResult, Station, Tuning,
 };
 use mfsk_core::engine::frame::{DecodeMethod, DecodeResult};
+use mfsk_core::engine::rx_gain;
 pub use mfsk_core::ft4::Ft4;
 pub use mfsk_core::ft8::Ft8;
 pub use mfsk_core::msg::wsjt77::Wsjt77Fields;
@@ -550,6 +551,11 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// WSJT-X's FT8 decoder does and its FT4 decoder does not.
     #[doc(hidden)]
     const AT_RX: bool;
+    /// Where the stations of a period are all on the air, seconds from its start: what the
+    /// receiver's gain at the start of the period is measured against
+    /// ([`Session::set_agc_compensation`]).
+    #[doc(hidden)]
+    const MIDDLE: (f32, f32);
     /// Look at Rx for what the partner could send, picked by its fit to the signal (a8), with
     /// the callsigns and the square of `hint` and nothing else tried. It cannot be stopped: on
     /// the machine this was written on it takes 0.17 s, whatever the band holds. A mode with no
@@ -608,6 +614,7 @@ impl Mode for Ft8 {
     const TO_ANYONE: bool = true;
     const AP_SWITCH: bool = true;
     const AT_RX: bool = true;
+    const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT8;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RRR, PASS_73, PASS_RR73];
     // WSJT-X's own: `ifa=nfqso-20`, `ifb=nfqso+20` when it decodes a period again
     // (`lib/ft8_decode.f90`, `nagain`).
@@ -738,6 +745,7 @@ impl Mode for Ft4 {
     const TO_ANYONE: bool = false;
     const AP_SWITCH: bool = false;
     const AT_RX: bool = false;
+    const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT4;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RR73];
     // WSJT-X decodes all of FT4's band again (`lib/ft4_decode.f90` has no `nagain`); here as
     // far as 300 Hz past Rx too, when Rx lies outside it. Not a narrow band around Rx: FT4's
@@ -845,6 +853,8 @@ pub struct Session<P: Mode> {
     ap: bool,
     /// WSJT-X's `lapcqonly`: [`Session::set_cq_only`].
     cq_only: bool,
+    /// JTDX's "AGCc": [`Session::set_agc_compensation`].
+    agc_compensation: bool,
     /// Where Rx was, and who the partner, when the period was looked at for what the partner
     /// could send (a8): a period is looked at once for each.
     looked_at: Option<(f32, String)>,
@@ -891,6 +901,7 @@ impl<P: Mode> Session<P> {
             heard: Vec::new(),
             ap: true,
             cq_only: false,
+            agc_compensation: false,
             looked_at: None,
             partner_listed: false,
             looks: 0,
@@ -972,6 +983,23 @@ impl<P: Mode> Session<P> {
     /// operator who only listens is called by nobody. Not set unless told.
     pub fn set_cq_only(&mut self, only: bool) {
         self.cq_only = only;
+    }
+
+    /// JTDX's "AGCc", for the periods decoded from now on; off unless switched on, as in JTDX.
+    /// A receiver with its AGC on holds its gain raised from the end of one period's
+    /// transmissions until the next one's come up. On the recordings of the operator's
+    /// transceiver the first 0.6 s of a period of a busy band stand 10 dB over the rest of it,
+    /// and the first symbol of a signal that starts on time lies across the fall. On, the gain
+    /// of the start is measured against the middle of the period and the start of the audio
+    /// divided by it, before anything of the period is decoded
+    /// (`mfsk_core::engine::rx_gain`); what decodes the period again later has the same
+    /// audio. A period whose start is as loud as its middle is left as it is, to within what
+    /// such a measurement scatters by. FT4's periods are evened out as FT8's are.
+    ///
+    /// On those recordings it finds 16 771 messages in 362 periods of 20 m where 16 524 are
+    /// found without it, and 1321 in 200 periods of FT4 where 1294 are.
+    pub fn set_agc_compensation(&mut self, on: bool) {
+        self.agc_compensation = on;
     }
 
     /// Whether anything is taken as known: "Enable AP", which FT4 does not have.
@@ -1177,6 +1205,9 @@ impl<P: Mode> Session<P> {
         self.period = period;
         self.audio.clear();
         self.audio.extend_from_slice(samples);
+        if self.agc_compensation {
+            rx_gain::level_start(&mut self.audio, P::MIDDLE);
+        }
         self.subtracted = 0;
         self.looked_at = None;
         self.partner_listed = false;

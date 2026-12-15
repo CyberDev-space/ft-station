@@ -1921,6 +1921,7 @@ fn pictures_of_the_window() {
 }
 
 /// WSJT-X's menu "Decode": the depth, and FT8's "Enable AP", on from the start, which FT4 has not.
+/// After them JTDX's "AGCc", off from the start, which both modes have.
 #[test]
 fn the_decode_menu() {
     // The menu's "Decode" is the first of the two: the menu bar comes before the button.
@@ -1940,15 +1941,29 @@ fn the_decode_menu() {
     );
     h.get_by_label("Enable AP").click();
     h.run();
+    open(&mut h);
+    assert_eq!(
+        h.get_by_label("AGCc").accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+    h.get_by_label("AGCc").click();
+    h.run();
     let sent = sent.borrow();
     let decoding: Vec<_> = sent
         .iter()
         .filter_map(|c| match c {
-            EngineCommand::Settings(s) => Some((s.decoding.depth, s.decoding.ap)),
+            EngineCommand::Settings(s) => Some((s.decoding.depth, s.decoding.ap, s.decoding.agcc)),
             _ => None,
         })
         .collect();
-    assert_eq!(decoding, [(Depth::Normal, true), (Depth::Deep, false)]);
+    assert_eq!(
+        decoding,
+        [
+            (Depth::Normal, true, false),
+            (Depth::Deep, false, false),
+            (Depth::Deep, true, true)
+        ]
+    );
 
     let ft4 = Settings {
         mode: Mode::Ft4,
@@ -1960,6 +1975,7 @@ fn the_decode_menu() {
     h.run();
     assert!(h.query_by_label("Глибокий").is_some());
     assert!(h.query_by_label("Апріорне декодування").is_none());
+    assert!(h.query_by_label("AGCc").is_some());
 }
 
 /// A recording played at the pace of the air by the engine itself, drawn off screen once its

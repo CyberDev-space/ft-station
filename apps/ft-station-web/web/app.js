@@ -14,6 +14,8 @@ const STRINGS = {
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
     enable_ap: 'Enable AP',
+    agcc: 'AGCc',
+    agcc_tip: "AGC compensation: evens out the receiver's gain at the start of each period. For a receiver with its AGC on.",
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
     remove_after_30_days: 'Remove saved files after 30 days',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
@@ -194,6 +196,8 @@ const STRINGS = {
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
     enable_ap: 'Апріорне декодування',
+    agcc: 'AGCc',
+    agcc_tip: 'Компенсація АРУ: вирівнює підсилення приймача на початку кожного періоду. Для приймача з увімкненою АРУ.',
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
     remove_after_30_days: 'Видаляти збережені файли через 30 днів',
     band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому',
@@ -943,6 +947,7 @@ function renderSettings() {
   // WSJT-X has "Enable AP" for FT8 alone: its FT4 decoder tries what the QSO allows anyway.
   $('ap').checked = s.decoding.ap;
   $('ap-label').hidden = s.mode !== 'FT8';
+  $('agcc').checked = s.decoding.agcc;
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
   renderHound();
@@ -1672,6 +1677,11 @@ function wire() {
   // WSJT-X's "Enable AP", of its menu "Decode".
   $('ap').addEventListener('change', (e) => {
     const decoding = { ...view.settings.decoding, ap: e.target.checked };
+    send({ settings: { ...view.settings, decoding } });
+  });
+  // JTDX's "AGCc".
+  $('agcc').addEventListener('change', (e) => {
+    const decoding = { ...view.settings.decoding, agcc: e.target.checked };
     send({ settings: { ...view.settings, decoding } });
   });
   // WSJT-X's menu "Save".
