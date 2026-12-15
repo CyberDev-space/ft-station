@@ -281,6 +281,34 @@ fn one_thread_and_many_give_the_same_decodes() {
     }
 }
 
+#[test]
+fn what_is_left_is_decoded_again_when_there_is_more_to_subtract() {
+    // The background finds nothing in this period: what the fast phase left is decoded once.
+    let mut session = Ft8Session::new();
+    let found = session.decode(0, &load(FIRST));
+    assert!(found.iter().all(|d| d.wave == Wave::Fast), "{found:?}");
+    assert_eq!(session.residual_decodes(), 1);
+
+    // Three stations share 1560 Hz in these periods. In the third the fast phase decodes the
+    // strongest, RA3TPE, and the search for the stations heard before finds OK2BV, 2 s late.
+    // With that subtracted too, what is left is decoded once more and holds DF2FE's call of
+    // 7Z1AL: the one it sent two periods earlier at that place, and ft8_lib's list of the
+    // recordings has it there two periods later (`test_21.txt`).
+    let mut session = Ft8Session::new();
+    for period in [17, 18] {
+        session.decode(period, &load(&format!("20m_busy/test_{period}")));
+    }
+    let before = session.residual_decodes();
+    let background: Vec<String> = session
+        .decode(19, &load("20m_busy/test_19"))
+        .into_iter()
+        .filter(|d| d.wave == Wave::Background)
+        .map(|d| d.text)
+        .collect();
+    assert_eq!(background, ["JA1FWS OK2BV R-13", "7Z1AL DF2FE JO51"]);
+    assert_eq!(session.residual_decodes() - before, 2);
+}
+
 /// Gaussian noise at about the level of a quiet receiver, the same for a given seed.
 fn noise(samples: usize, mut seed: u64) -> Vec<i16> {
     let mut uniform = move || {

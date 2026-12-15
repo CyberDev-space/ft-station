@@ -11,7 +11,8 @@
 //!   for as long as the caller lets it and as far as the [`Preset`] goes: a full-depth decode
 //!   if the fast phase was not one, a pass over what is left once every message found so far
 //!   has been subtracted, a search for the stations heard in the last periods and not in this
-//!   one, and the ensemble, which decodes the period again seen a little differently.
+//!   one, that pass once more when there is more to subtract, and the ensemble, which decodes
+//!   the period again seen a little differently.
 //!
 //! Nothing here reads a clock or starts a thread. Both phases take a predicate that says whether
 //! to go on, so the caller decides what a deadline is and when the next period is due; a phase
@@ -298,6 +299,10 @@ pub enum FastDepth {
 /// The times are processor seconds for one period of FT8 and of FT4 on one performance core of
 /// an i7-12650H, on 60 and 400 periods of 20 m; the gains are on the operator's recordings, 362
 /// periods of FT8 and 2175 of FT4 on 20 m.
+///
+/// The residual has since been decoded a second time when there is more to subtract from it,
+/// which those figures lack: on a busy band 0.40 s more for a period of FT8, and under 0.01 s
+/// for FT4, for 0.4 % and 0.5 % more messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preset {
     /// Whether what is left of the audio, with every message found subtracted, is decoded.
@@ -878,6 +883,11 @@ pub struct Session<P: Mode> {
     partner_listed: bool,
     /// How many times Rx has been looked at.
     looks: u64,
+    /// How many of `found` the residual lacked when it was last decoded to the end in this
+    /// period: lacking as many it is the same audio, and holds nothing more.
+    residual_decoded: Option<usize>,
+    /// How many times a residual has been decoded to the end.
+    residual_decodes: u64,
 }
 
 /// FT8: 15 s periods.
@@ -920,6 +930,8 @@ impl<P: Mode> Session<P> {
             looked_at: None,
             partner_listed: false,
             looks: 0,
+            residual_decoded: None,
+            residual_decodes: 0,
         }
     }
 
@@ -1098,6 +1110,12 @@ impl<P: Mode> Session<P> {
         self.looks
     }
 
+    /// How many times the session has decoded what is left of a period to the end.
+    #[doc(hidden)]
+    pub fn residual_decodes(&self) -> u64 {
+        self.residual_decodes
+    }
+
     /// Whether a message the pass `pass` found, with part of the QSO taken as known, is
     /// believed. What is taken as known the signal does not vouch for, and the fewer bits are
     /// left to it the less it says: so what the message adds has to fit the QSO, and the signal
@@ -1226,6 +1244,7 @@ impl<P: Mode> Session<P> {
             rx_gain::level_start(&mut self.audio, P::MIDDLE);
         }
         self.subtracted = 0;
+        self.residual_decoded = None;
         self.looked_at = None;
         self.partner_listed = false;
         self.heard
@@ -1260,6 +1279,15 @@ impl<P: Mode> Session<P> {
         }
         if self.preset.heard && self.ap_on() {
             self.queue.push_back(Unit::Heard);
+        }
+        // What is left is decoded once more when those two have found more to subtract: the two
+        // passes are JTDX's second and third decoding cycles (`lib/ft8_decode.f90`, `npass` 6
+        // and 9), whose passes 4 to 9 search what its first three left. JTDX takes the audio
+        // of a cycle half a sample earlier or later, the mean of each two neighbouring
+        // samples. That is not done: in 296 periods of the recordings it brought 4 messages
+        // more, and 2 more false decodes in the versions of those periods that hold no signal.
+        if self.preset.residual {
+            self.queue.push_back(Unit::Residual);
         }
         if self.preset.ensemble {
             self.queue
@@ -1453,8 +1481,18 @@ impl<P: Mode> Session<P> {
                 if !self.subtract_known(keep_going) {
                     return false;
                 }
-                self.decoder
-                    .decode(&SlotInput::i16(&self.residual).budget(keep_going))
+                // Nothing was found since this audio was decoded.
+                if self.residual_decoded == Some(self.subtracted) {
+                    return true;
+                }
+                let result = self
+                    .decoder
+                    .decode(&SlotInput::i16(&self.residual).budget(keep_going));
+                if !result.budget.exhausted {
+                    self.residual_decoded = Some(self.subtracted);
+                    self.residual_decodes += 1;
+                }
+                result
             }
             Unit::Heard => return self.look_for_heard(keep_going, on_decode),
             Unit::Ensemble(member) => {
