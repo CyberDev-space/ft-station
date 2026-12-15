@@ -559,16 +559,12 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// Take the signal of `found` out of `audio`.
     #[doc(hidden)]
     fn subtract(audio: &mut [i16], found: &DecodeResult);
-    /// The SNR of `found` with the band the decoder is set to behind it. FT8 decodes it again
-    /// where it was found; FT4 has it already, its band taking in the session's. `None` when it
-    /// does not decode there.
+    /// Tell `decoder` the band whose noise its reports are measured against, when that is
+    /// another than the one it searches; `None` for the one it searches. For FT8, which is
+    /// decoded again in 40 Hz; FT4's band then takes in the session's, and it has nothing to
+    /// be told.
     #[doc(hidden)]
-    fn snr_in_band(
-        decoder: &mut Decoder<Self>,
-        audio: &[i16],
-        found: &DecodeResult,
-        keep_going: KeepGoing<'_>,
-    ) -> Option<f32>;
+    fn noise_band(decoder: &mut Decoder<Self>, band: Option<(f32, f32)>);
     /// Decode `audio` where `station` was heard, taking `hint` as known. The decoder is set up
     /// for [`Unit::Heard`].
     #[doc(hidden)]
@@ -669,28 +665,8 @@ impl Mode for Ft8 {
         mfsk_core::ft8::subtract::subtract_signal_lpf(audio, found);
     }
 
-    fn snr_in_band(
-        decoder: &mut Decoder<Self>,
-        audio: &[i16],
-        found: &DecodeResult,
-        keep_going: KeepGoing<'_>,
-    ) -> Option<f32> {
-        let strategy = decoder
-            .extras_mut()
-            .tuning
-            .strategy
-            .replace(Ft8Strategy::SinglePass);
-        let result = decoder.decode_candidates(
-            &SlotInput::i16(audio).budget(keep_going),
-            &[Ft8Candidate::new(found.freq_hz, found.dt_sec)],
-        );
-        decoder.extras_mut().tuning.strategy = strategy;
-        result
-            .expect("a single pass takes the candidates it is given")
-            .rows
-            .into_iter()
-            .find(|row| row.native.message77() == found.message77())
-            .map(|row| row.native.snr_db)
+    fn noise_band(decoder: &mut Decoder<Self>, band: Option<(f32, f32)>) {
+        decoder.extras_mut().baseline_band = band;
     }
 
     fn look_for(
@@ -808,14 +784,7 @@ impl Mode for Ft4 {
         mfsk_core::ft4::subtract::subtract_signal_lpf(audio, found);
     }
 
-    fn snr_in_band(
-        _: &mut Decoder<Self>,
-        _: &[i16],
-        found: &DecodeResult,
-        _: KeepGoing<'_>,
-    ) -> Option<f32> {
-        Some(found.snr_db)
-    }
+    fn noise_band(_: &mut Decoder<Self>, _: Option<(f32, f32)>) {}
 
     fn look_for(
         decoder: &mut Decoder<Self>,
@@ -1337,34 +1306,24 @@ impl<P: Mode> Session<P> {
             };
             let band = self.decoder.params_mut().band_hz;
             self.decoder.params_mut().band_hz = near;
+            // The report is measured against the noise of the session's band and this one
+            // together, as the period's own decode measures its reports. In 40 Hz the signal
+            // looked for is most of what the decoder's noise baseline is fitted to, and the
+            // report came out tens of decibels off, up to +56 dB on the recordings; WSJT-X
+            // takes another estimate when it decodes again (`xsnr` for `xsnr2`,
+            // `lib/ft8/ft8b.f90`, `nagain`), on another scale. The decoder's own check of a
+            // doubtful decode (`nsync`, -25 dB) judges by the same report.
+            P::noise_band(
+                &mut self.decoder,
+                Some((band.0.min(near.0), band.1.max(near.1))),
+            );
             let result = self
                 .decoder
                 .decode(&SlotInput::i16(audio).budget(keep_going));
-            // The SNR is taken again over the session's band and this one together. In 40 Hz
-            // the signal itself lifts the noise baseline the decoder measures it against, and
-            // it comes out at up to +56 dB; WSJT-X takes another estimate when it decodes again
-            // (`xsnr` for `xsnr2`, `lib/ft8/ft8b.f90`, `nagain`), which the library does not
-            // have. A message that does not decode there with the wider baseline is left out:
-            // the decoder's own check (`nsync`, -25 dB) has turned it down.
-            self.decoder.params_mut().band_hz = (band.0.min(near.0), band.1.max(near.1));
-            let mut stopped = result.budget.exhausted;
-            let mut rows = Vec::new();
-            for mut row in result.rows {
-                if self.has(&row.native) {
-                    continue;
-                }
-                let Some(snr) = P::snr_in_band(&mut self.decoder, audio, &row.native, keep_going)
-                else {
-                    stopped |= !keep_going();
-                    continue;
-                };
-                row.native.snr_db = snr;
-                row.decoded.snr_db = snr;
-                rows.push(row);
-            }
+            P::noise_band(&mut self.decoder, None);
             self.decoder.params_mut().band_hz = band;
-            self.keep_new(rows, unit, on_decode);
-            if stopped {
+            self.keep_new(result.rows, unit, on_decode);
+            if result.budget.exhausted {
                 return false;
             }
         }

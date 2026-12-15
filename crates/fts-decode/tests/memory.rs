@@ -330,6 +330,45 @@ fn a_period_is_decoded_again_around_rx_wherever_the_band_ends() {
 }
 
 #[test]
+fn decoded_again_a_station_under_a_louder_one_is_found_with_it() {
+    // A station at -16 dB sends two tones under one 6 dB louder, over six of its eight, and is
+    // not read until the louder signal is out of the audio. Decoded again between the two, the
+    // decoder reads the louder one, subtracts it and reads the other, and both come with the
+    // report the band gives them. While the report was had by decoding each find once more
+    // where it was found, the audio as recorded did not give the weaker one there, and it was
+    // left out.
+    let over = "CQ DL1XYZ JO62";
+    let mut audio = on_air(TEXT, LOUD / 2, 1);
+    let tx = encode(CoreMode::Ft8, over).unwrap();
+    let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, 1512.5), LOUD);
+    for (a, f) in audio[tx.tx_buffer_start(SAMPLE_RATE)..]
+        .iter_mut()
+        .zip(&frame)
+    {
+        *a = a.saturating_add(*f);
+    }
+    let whole = Ft8Session::new().decode(10, &audio);
+    assert_eq!(texts(&whole), [over, TEXT]);
+
+    // The preset with no pass over the residual: the one decode has both to find.
+    let mut session = Ft8Session::with_band((200.0, 1000.0));
+    session.set_preset(Preset::ECONOMY);
+    assert!(session.decode(10, &audio).is_empty());
+    let mut found = Vec::new();
+    assert!(session.decode_again(1506.0, &unlimited, &mut |d| found.push(d)));
+    assert_eq!(texts(&found), [over, TEXT]);
+    for (again, first) in found.iter().zip(&whole) {
+        assert!(
+            (again.snr_db - first.snr_db).abs() <= 1.0,
+            "{}: {} dB again, {} dB over the band",
+            again.text,
+            again.snr_db,
+            first.snr_db
+        );
+    }
+}
+
+#[test]
 fn ft4_is_decoded_again_over_its_band_and_as_far_as_rx() {
     // WSJT-X decodes all of FT4's band again; a narrow band around Rx would put the station
     // itself under the noise baseline.
