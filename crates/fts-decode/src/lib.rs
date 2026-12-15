@@ -997,7 +997,9 @@ impl<P: Mode> Session<P> {
     /// such a measurement scatters by. FT4's periods are evened out as FT8's are.
     ///
     /// On those recordings it finds 16 771 messages in 362 periods of 20 m where 16 524 are
-    /// found without it, and 1321 in 200 periods of FT4 where 1294 are.
+    /// found without it, and 1321 in 200 periods of FT4 where 1294 are. The reports come out
+    /// higher, by 1.6 dB on average there: the noise a report is measured against is that of
+    /// the whole period, and the raised start no longer adds to it.
     pub fn set_agc_compensation(&mut self, on: bool) {
         self.agc_compensation = on;
     }
