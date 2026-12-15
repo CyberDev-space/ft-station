@@ -996,7 +996,12 @@ impl<P: Mode> Session<P> {
         // `ft8b.f90`).
         let standard = |call: &str| !call.is_empty() && pack28(call).is_some();
         let mut passes = vec![PASS_CQ];
-        let mut hint = ApHint::new();
+        // The library is told how closely the signal has to agree with what a hypothesis of
+        // the QSO finds (`fits_the_qso`), and looks past a find that does not, on to the LLR
+        // sets and the hypotheses that follow, for one that does. When there is none it hands
+        // back the first one, which the session refuses as it did before; the library has
+        // subtracted it as before too, and that uncovers what lies under it.
+        let mut hint = ApHint::new().with_look_past(QSO_MAX_ERRORS);
         // The QSO is for the decode WSJT-X makes too: the fast phase, and the full-depth decode
         // that stands in for one cut short.
         if matches!(unit, Unit::Fast(_) | Unit::Deep) && standard(my_call) {

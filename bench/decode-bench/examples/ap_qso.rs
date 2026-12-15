@@ -4,7 +4,7 @@
 //! they belong to, as WSJT-X's does with "Enable AP".
 //!
 //! ```text
-//! cargo run --release -p decode-bench --example ap_qso -- [--mode ft8|ft4] WAV...
+//! cargo run --release -p decode-bench --example ap_qso -- [--mode ft8|ft4] [--told FILE] WAV...
 //! ```
 //!
 //! The recordings are one receiver's consecutive periods, decoded in order by one session, as a
@@ -19,8 +19,14 @@
 //! what its background does first, FT8's look at Rx for what the partner could send (a8), which
 //! is out 0.2 s after the fast wave. Printed: each reply and whether the two found it, then what
 //! the told session found that the period's whole decode did not, which may be false.
+//!
+//! `--told FILE` writes every decode of the sessions told a QSO, a line each (file, Rx, the reply
+//! waited for, then the decode: Hz, dB, wave, what was assumed, text). A change in how a find of
+//! a hypothesis is judged shows there in the signals beside the reply as well, which the count of
+//! replies does not see: a find the decoder no longer subtracts takes with it what lay under it.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -111,7 +117,7 @@ fn learn(grids: &mut HashMap<String, String>, decodes: &[Decode]) {
     }
 }
 
-fn run<P: fts_decode::Mode>(files: &[String], ft4: bool) {
+fn run<P: fts_decode::Mode>(files: &[String], ft4: bool, mut told_out: Option<std::fs::File>) {
     let mut session = Session::<P>::new();
     let mut grids: HashMap<String, String> = HashMap::new();
     let (mut replies, mut plain_found, mut told_found, mut looked_found) = (0, 0, 0, 0);
@@ -161,6 +167,23 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool) {
             };
             let (p, t) = (found(&plain, Wave::Fast), found(&told, Wave::Fast));
             let looked = found(&told, Wave::Background);
+            if let Some(out) = told_out.as_mut() {
+                let name = Path::new(file).file_name().unwrap().to_string_lossy();
+                for x in &told {
+                    writeln!(
+                        out,
+                        "{name}\t{:.0}\t{}\t{:.0}\t{:.0}\t{:?}\ta{}\t{}",
+                        d.freq_hz,
+                        d.text,
+                        x.freq_hz,
+                        x.snr_db,
+                        x.wave,
+                        x.apriori.unwrap_or(0),
+                        x.text
+                    )
+                    .expect("the file is written");
+                }
+            }
             println!(
                 "{file}\t{:.0} Hz\t{:.0} dB\t{}\t{progress:?}\tgrid {}\tplain {}\ttold {}",
                 d.freq_hz,
@@ -218,6 +241,7 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool) {
 
 fn main() {
     let mut ft4 = false;
+    let mut told = None;
     let mut files = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -229,6 +253,13 @@ fn main() {
                     _ => usage(),
                 }
             }
+            "--told" => {
+                let path = args.next().unwrap_or_else(|| usage());
+                told = Some(std::fs::File::create(&path).unwrap_or_else(|e| {
+                    eprintln!("{path}: {e}");
+                    std::process::exit(2);
+                }));
+            }
             s if s.starts_with("--") => usage(),
             _ => files.push(a),
         }
@@ -237,13 +268,13 @@ fn main() {
         usage();
     }
     if ft4 {
-        run::<Ft4>(&files, true);
+        run::<Ft4>(&files, true, told);
     } else {
-        run::<Ft8>(&files, false);
+        run::<Ft8>(&files, false, told);
     }
 }
 
 fn usage() -> ! {
-    eprintln!("usage: ap_qso [--mode ft8|ft4] WAV...");
+    eprintln!("usage: ap_qso [--mode ft8|ft4] [--told FILE] WAV...");
     std::process::exit(2);
 }
