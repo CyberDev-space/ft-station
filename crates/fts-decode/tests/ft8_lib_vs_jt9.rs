@@ -43,6 +43,18 @@ const ATTESTED: &[(&str, &str)] = &[
     // (`websdr_test13.txt`). It is decoded since the fine sync compares its positions over the
     // symbols that lie inside the audio at all of them (the library's `audio_end`).
     ("websdr_test13", "EA8BEV LU3DW RR73"),
+    // Under a stronger signal: 1357 Hz and -2 dB, while `RA1CP OM7JG JN98` (+14 dB) and
+    // `RA1CP R2ZBK KO80` sit at 1385 Hz, inside its eight tones. In the next period DL8FBD
+    // answers it with `ON6OM DL8FBD 73`, which `jt9` decodes (`websdr_test5`): a 73 follows an
+    // RR73. Decoded since some passes of the coarse search score the magnitude of the spectrum
+    // and not its power, as JTDX's do (the library's `search_cells`): a strong tone among the
+    // bins taken for a signal's noise weighs less there.
+    ("websdr_test4", "DL8FBD ON6OM RR73"),
+    // Six hertz below `EA8TH F8DBF R-04` (+2 dB) and 0.4 s later, at -6 dB. ft8_lib's own list of
+    // the recording has it (`websdr_test6.txt`), UT9LB answers RZ3OA on the same frequency two
+    // periods later (`RZ3OA UT9LB -06`, which `jt9` decodes in `websdr_test8`), and KN89 is in
+    // Ukraine, the country of the callsign. Decoded since `search_cells`, as the one above.
+    ("websdr_test6", "CQ UT9LB KN89"),
     // Background wave, the residual pass.
     //
     // YC2FCE is the station of the first line above, four periods earlier, in another message

@@ -37,6 +37,7 @@ use mfsk_core::decoder::{
 };
 use mfsk_core::engine::frame::{DecodeMethod, DecodeResult};
 use mfsk_core::engine::rx_gain;
+use mfsk_core::engine::search_cells::SearchCells;
 pub use mfsk_core::ft4::Ft4;
 pub use mfsk_core::ft8::Ft8;
 pub use mfsk_core::msg::wsjt77::Wsjt77Fields;
@@ -96,6 +97,18 @@ const BOTH_RR73: bool = true;
 /// at, 14.4 s, and a recording may hold all 15 s. Nothing is read past the end of the audio:
 /// a symbol that lies half in the zeros after it moves the fine sync of a weak signal.
 const TO_THE_END: bool = true;
+
+/// The coarse search scores each of its passes on another figure of the spectrum, as JTDX
+/// (`lib/sync8.f90`; the library's `search_cells`, a change of the fork): the magnitude in the
+/// first pass of three, the power in the second and `|re| + |im|` in the third, where WSJT-X
+/// scores them all on the power.
+const SEARCH_CELLS: SearchCells = SearchCells::ByPass;
+
+/// The coarse search counts the nine symbols a plain CQ fixes beside the Costas arrays and keeps
+/// the better score, with them or without, as JTDX (`lib/sync8.f90`; the library's `search_cq`,
+/// a change of the fork), but on WSJT-X's figure of the noise: with JTDX's own, as with the frame
+/// of a spectrum JTDX takes, the search found fewer messages here.
+const SEARCH_CQ: bool = true;
 
 /// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode this near Rx, Hz, Rx is not looked at
 /// for what the partner could send (a8).
@@ -651,6 +664,8 @@ impl Mode for Ft8 {
         extras.a7_list = list;
         extras.grid_rr73 = BOTH_RR73;
         extras.audio_end = TO_THE_END.then_some(audio_end);
+        extras.search_cells = SEARCH_CELLS;
+        extras.search_cq = SEARCH_CQ;
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
     }

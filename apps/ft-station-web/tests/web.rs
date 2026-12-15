@@ -357,10 +357,11 @@ async fn recordings_played_by_the_engine_reach_every_page() {
     let mut page = open(addr).await;
     assert!(next_json(&mut page).await.get("view").is_some());
 
+    // The last of the three holds a message only the background wave decodes, `<...> DF1XG JO53`.
     let files: Vec<PathBuf> = [
-        "191111_110115.wav",
-        "191111_110130.wav",
-        "191111_110145.wav",
+        "191111_110630.wav",
+        "191111_110645.wav",
+        "191111_110700.wav",
     ]
     .iter()
     .map(|f| std::fs::canonicalize(PathBuf::from("../../testdata/ft8/ft8_lib").join(f)).unwrap())

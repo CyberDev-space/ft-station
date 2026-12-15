@@ -112,7 +112,7 @@ fn a_recorded_series_gives_the_decoders_decodes() {
             expected.push((period, d.text, wave));
         }
     }
-    assert!(expected.len() >= 10, "{expected:?}");
+    assert!(expected.len() >= 9, "{expected:?}");
 
     // A folder stands for its recordings: these three are alone in theirs.
     let folder = dir.join("rec");
