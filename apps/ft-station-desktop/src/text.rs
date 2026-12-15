@@ -780,7 +780,7 @@ pub static EN: Text = Text {
     worked_before: "worked before",
     cq_elsewhere: "a CQ for others",
     background_wave: "found after the reply deadline",
-    low_confidence: "a callsign was taken as known, not read from the signal",
+    low_confidence: "found with part of it taken as known, and fits the signal poorly",
     countries: |n| if n == 1 { "country" } else { "countries" },
 };
 
@@ -1159,7 +1159,7 @@ pub static UK: Text = Text {
     worked_before: "уже працювали",
     cq_elsewhere: "CQ не для нас",
     background_wave: "знайдено після дедлайну відповіді",
-    low_confidence: "позивний узято як відомий, а не прочитано з сигналу",
+    low_confidence: "знайдено з частиною, узятою як відома, і з сигналом збігається слабо",
     countries: |n| {
         let (d, h) = (n % 10, n % 100);
         if d == 1 && h != 11 {

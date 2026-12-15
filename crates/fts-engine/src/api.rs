@@ -323,9 +323,9 @@ pub struct DecodeEvent {
     /// a cycle earlier could send, `9` the search for a station heard before; see
     /// `fts_decode::Decode::apriori`.
     pub apriori: Option<u8>,
-    /// A callsign of the message was taken as known and not read from the signal (`2` and up),
-    /// which is wrong more often than a decode: not reported to PSK Reporter, flagged to the
-    /// programs on UDP.
+    /// WSJT-X's `?` before that number: the message was arrived at with something assumed and
+    /// fits the signal poorly (`fts_decode::Decode::low_confidence`). Not reported to PSK
+    /// Reporter, flagged to the programs on UDP.
     pub low_confidence: bool,
     /// New country, new square, worked before, distance, a CQ for others.
     pub marks: Marks,

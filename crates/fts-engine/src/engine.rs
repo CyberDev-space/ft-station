@@ -1854,10 +1854,9 @@ impl State {
             if marks.hidden {
                 self.hidden += 1;
             } else {
-                // WSJT-X marks such a decode `?` by a quality figure the library does not
-                // give (`qual`, from `dmin`); here every one that took a callsign as known is
-                // marked.
-                let low_confidence = d.apriori.is_some_and(|a| a >= 2);
+                // WSJT-X's `?`: kept from PSK Reporter (`MainWindow::pskPost`) and told to
+                // the programs on UDP (`MainWindow::postDecode`).
+                let low_confidence = d.low_confidence;
                 let to_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
                 let cq = matches!(message, Some(Message::Cq { .. }));
                 // What WSJT-X colours as a CQ, which is what its "CQ only" keeps, and WSJT-Z's
@@ -3667,6 +3666,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             fields: unpack77_fields(&packed.bits, &table),
             wave: fts_decode::Wave::Fast,
             apriori: None,
+            low_confidence: false,
         }
     }
 
@@ -3912,6 +3912,45 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             (run.period, run.text.as_str()),
             (period + 1, "K1ABC UR3PKI KN29")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's `?` is the decoder's: the interfaces and the programs on UDP are told of the
+    /// message it marks, and one that took a callsign as known is not marked for that alone.
+    #[test]
+    fn the_question_mark_is_the_decoders() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-question-mark", Settings::default());
+        let period = state.timing.period_at(now_ms() as i64);
+        let poor = fts_decode::Decode {
+            apriori: Some(1),
+            low_confidence: true,
+            ..decode("CQ K1ABC FN42", 900.0, -22.0)
+        };
+        let fair = fts_decode::Decode {
+            apriori: Some(2),
+            ..decode("UR3PKI W9XYZ EN37", 1200.0, -20.0)
+        };
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![poor, fair],
+        });
+        let shown: Vec<(String, Option<u8>, bool)> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Decode(d) => Some((d.text, d.apriori, d.low_confidence)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("CQ K1ABC FN42".to_string(), Some(1), true),
+                ("UR3PKI W9XYZ EN37".to_string(), Some(2), false)
+            ]
+        );
+        let on_udp: Vec<bool> = state.recent.iter().map(|r| r.udp.low_confidence).collect();
+        assert_eq!(on_udp, [true, false]);
         let _ = fs::remove_dir_all(&dir);
     }
 

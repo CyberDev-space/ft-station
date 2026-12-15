@@ -203,6 +203,10 @@ pub type KeepGoing<'a> = &'a (dyn Fn() -> bool + Sync);
 /// wave reads it.
 pub const TAIL_TIME: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// WSJT-X's limit for [`Decode::low_confidence`]: `if(qual.lt.0.17) decoded0(37:37)='?'`
+/// (`lib/decoder.f90`).
+const LOW_QUALITY: f32 = 0.17;
+
 /// The [`KeepGoing`] that never stops a phase: `&unlimited`.
 pub fn unlimited() -> bool {
     true
@@ -244,6 +248,18 @@ pub struct Decode {
     /// where it was heard with the callsign it called, or its own, taken as known. What that
     /// search finds with nothing taken as known has no number.
     pub apriori: Option<u8>,
+    /// WSJT-X's `?` before that number: the message was arrived at with something assumed, and
+    /// it fits the signal poorly. The figure is WSJT-X's `qual`, which the library gives with
+    /// the decode (`DecodeResult::quality`), and the limit is WSJT-X's 0.17 (`ft8_decoded`
+    /// and `ft4_decoded`, `lib/decoder.f90`). WSJT-X keeps a decode so marked from PSK
+    /// Reporter (`MainWindow::pskPost`) and tells the programs on UDP of it
+    /// (`MainWindow::postDecode`), and does nothing else with the mark: its sequencer
+    /// answers such a message as any other. A message from a list (7, 8) is picked and not
+    /// decoded, and WSJT-X has constants for those (`lib/ft8_decode.f90`): none of the first
+    /// kind is marked, and of the second those the symbols speak for too weakly (`plog`
+    /// under -147). FT4's figure is that of the set of soft bits the message was found on,
+    /// which is not always the set `jt9` would have found it on.
+    pub low_confidence: bool,
 }
 
 /// How much the fast phase does. What it leaves out the background phase does afterwards, so the
@@ -1654,6 +1670,9 @@ impl<P: Mode> Session<P> {
                 Some(DecodeMethod::ListA8) => Some(8),
                 _ => None,
             };
+            // `nap.ne.0 .and. qual.lt.0.17`.
+            let low_confidence =
+                apriori.is_some() && row.native.quality.is_some_and(|q| q < LOW_QUALITY);
             self.found.push(row.native);
             let d = row.decoded;
             let partner = &self.decoder.params().qso.his_call;
@@ -1668,6 +1687,7 @@ impl<P: Mode> Session<P> {
                 fields,
                 wave,
                 apriori,
+                low_confidence,
             });
         }
     }

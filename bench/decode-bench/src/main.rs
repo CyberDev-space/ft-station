@@ -41,10 +41,11 @@
 //! such a period having heard real stations one and three cycles earlier, and only those
 //! periods are counted.
 //!
-//! `--csv` writes one line per decoder, file and message; `--times` one line per decoder and file,
-//! with the number of messages and the seconds it took. `--diff` lists the messages only one
-//! side decoded. Two decodes are the same message when their texts agree apart from how a hashed
-//! callsign is shown (`<...>` or `<9A9A>`).
+//! `--csv` writes one line per decoder, file and message (`low` is WSJT-X's `?`, the mark of a
+//! message found with something assumed that fits the signal poorly); `--times` one line per
+//! decoder and file, with the number of messages and the seconds it took. `--diff` lists the
+//! messages only one side decoded. Two decodes are the same message when their texts agree apart
+//! from how a hashed callsign is shown (`<...>` or `<9A9A>`).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -352,6 +353,8 @@ struct Message {
     /// What the decoder assumed about the message to arrive at it: the number WSJT-X prints after
     /// the text as `a1` or `a7`.
     apriori: Option<u8>,
+    /// WSJT-X's `?` before that number: such a message fits the signal poorly.
+    low_confidence: bool,
 }
 
 /// One decoder's result on one file.
@@ -447,6 +450,7 @@ fn run_fts<P: fts_decode::Mode>(
                 text: d.text,
                 wave: Some(d.wave),
                 apriori: d.apriori,
+                low_confidence: d.low_confidence,
             })
             .collect(),
         seconds,
@@ -556,12 +560,10 @@ fn parse_jt9_line(line: &str) -> Option<Message> {
     let freq_hz = f.next()?.parse().ok()?;
     let text: String = tail.chars().take(37).collect();
     let marker: String = tail.chars().skip(37).collect();
-    // The multithreaded decoder marks a low-confidence decode with `?` at the end of the field.
+    // A low-confidence decode has `?` at the end of the field.
     let text = text.trim();
-    let text = text
-        .strip_suffix('?')
-        .filter(|t| t.ends_with(' '))
-        .map_or(text, str::trim);
+    let marked = text.strip_suffix('?').filter(|t| t.ends_with(' '));
+    let text = marked.map_or(text, str::trim);
     Some(Message {
         freq_hz,
         dt_sec,
@@ -569,6 +571,7 @@ fn parse_jt9_line(line: &str) -> Option<Message> {
         text: text.to_string(),
         wave: None,
         apriori: marker.trim().strip_prefix('a').and_then(|n| n.parse().ok()),
+        low_confidence: marked.is_some(),
     })
 }
 
@@ -778,13 +781,13 @@ fn main() {
     }
 
     if let Some(path) = &args.csv {
-        let mut csv = String::from("engine,file,freq_hz,dt_s,snr_db,message,wave,ap\n");
+        let mut csv = String::from("engine,file,freq_hz,dt_s,snr_db,message,wave,ap,low\n");
         for (e, engine) in engines.iter().enumerate() {
             for (f, name) in names.iter().enumerate() {
                 for m in &results[e][f].messages {
                     writeln!(
                         csv,
-                        "{engine},\"{name}\",{:.1},{:.2},{:.0},\"{}\",{},{}",
+                        "{engine},\"{name}\",{:.1},{:.2},{:.0},\"{}\",{},{},{}",
                         m.freq_hz,
                         m.dt_sec,
                         m.snr_db,
@@ -794,7 +797,8 @@ fn main() {
                             Some(Wave::Background) => "background",
                             None => "",
                         },
-                        marker(m.apriori)
+                        marker(m.apriori),
+                        if m.low_confidence { "?" } else { "" }
                     )
                     .unwrap();
                 }
@@ -931,16 +935,25 @@ fn main() {
     if reference.is_some() {
         println!("shared, only own and missed are against jt9");
     }
-    // How many messages each decoder arrived at with something assumed about them.
+    // How many messages each decoder arrived at with something assumed about them, and how many
+    // of those it marked `?`.
     for (e, engine) in engines.iter().enumerate() {
-        let mut assumed = std::collections::BTreeMap::<u8, usize>::new();
+        let mut assumed = std::collections::BTreeMap::<u8, (usize, usize)>::new();
         for m in results[e].iter().flat_map(|r| &r.messages) {
             if let Some(n) = m.apriori {
-                *assumed.entry(n).or_default() += 1;
+                let (all, marked) = assumed.entry(n).or_default();
+                *all += 1;
+                *marked += usize::from(m.low_confidence);
             }
         }
         if !assumed.is_empty() {
-            let counts: Vec<String> = assumed.iter().map(|(n, c)| format!("a{n} {c}")).collect();
+            let counts: Vec<String> = assumed
+                .iter()
+                .map(|(n, (all, marked))| match marked {
+                    0 => format!("a{n} {all}"),
+                    _ => format!("a{n} {all} ({marked} ?)"),
+                })
+                .collect();
             println!("{engine}: {}", counts.join(", "));
         }
     }
@@ -951,10 +964,11 @@ fn main() {
             for (f, name) in names.iter().enumerate() {
                 for m in &results[e][f].messages {
                     println!(
-                        "  {name}\t{:.0} Hz\t{:.0} dB\t{}\t{}",
+                        "  {name}\t{:.0} Hz\t{:.0} dB\t{}\t{}{}",
                         m.freq_hz,
                         m.snr_db,
                         m.text,
+                        if m.low_confidence { "? " } else { "" },
                         marker(m.apriori)
                     );
                 }
@@ -999,7 +1013,11 @@ mod tests {
         assert_eq!(d.apriori, Some(1));
         let d = parse_jt9_line("072315 -22  0.2  333 ~  CQ US3EW KN78                         a7")
             .unwrap();
-        assert_eq!(d.apriori, Some(7));
+        assert_eq!((d.apriori, d.low_confidence), (Some(7), false));
+        let d = parse_jt9_line("000000 -20  0.1 1591 ~  CQ F4GWY JN25                       ? a1")
+            .unwrap();
+        assert_eq!(d.text, "CQ F4GWY JN25");
+        assert_eq!((d.apriori, d.low_confidence), (Some(1), true));
         let d = parse_jt9_line("110115  11  0.9 1234 ~  GJ0KYZ RK9AX MO05                       ")
             .unwrap();
         assert_eq!(d.apriori, None);

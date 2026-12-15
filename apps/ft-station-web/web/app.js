@@ -185,7 +185,7 @@ const STRINGS = {
     playback_done: 'Recordings played',
     new_entity: 'new country', new_square: 'new square', worked_before: 'worked before',
     cq_elsewhere: 'a CQ for others', background_wave: 'found after the reply deadline',
-    low_confidence: 'a callsign was taken as known, not read from the signal',
+    low_confidence: 'found with part of it taken as known, and fits the signal poorly',
     set_call: 'Set My Call and My Grid in Settings.',
     countries: (n) => (n === 1 ? 'country' : 'countries'),
   },
@@ -370,7 +370,7 @@ const STRINGS = {
     playback_done: 'Записи відтворено',
     new_entity: 'нова країна', new_square: 'новий квадрат', worked_before: 'уже працювали',
     cq_elsewhere: 'CQ не для нас', background_wave: 'знайдено після дедлайну відповіді',
-    low_confidence: 'позивний узято як відомий, а не прочитано з сигналу',
+    low_confidence: 'знайдено з частиною, узятою як відома, і з сигналом збігається слабо',
     set_call: 'Вкажіть свій позивний і локатор у Налаштуваннях.',
     countries: (n) => {
       const d = n % 10, h = n % 100;
@@ -562,7 +562,8 @@ function decodeLine(d) {
   if (d.marks.cq_elsewhere) el.classList.add('dim');
 
   const msg = cell(d.text, 'msg');
-  if (d.apriori != null) msg.append(cell(`  a${d.apriori}${d.low_confidence ? ' ?' : ''}`, 'ap'));
+  // As WSJT-X prints the two: `? a1`.
+  if (d.apriori != null) msg.append(cell(`  ${d.low_confidence ? '? ' : ''}a${d.apriori}`, 'ap'));
   const info = cell('', 'info');
   // WSJT-X's continent or zone in place of the country when one of them coloured the line.
   const country = d.marks.note || d.marks.country;

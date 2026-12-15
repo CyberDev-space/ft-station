@@ -163,3 +163,54 @@ fn recordings_played_backwards_decode_to_nothing_new() {
         tolerated()
     );
 }
+
+/// WSJT-X's `?`. `jt9` made eleven of the 402 with the message taken for a CQ (`a1` in the
+/// reference's last column) and marked three of them. The session makes the eleven the same
+/// way and marks the same three: the figure is `jt9`'s, the ones that sit on its limit of 0.17
+/// included (0.1665 and 0.1678 marked, 0.1703 not; mfsk-core's `tests/decode_quality.rs` has
+/// the figures). A decode with nothing assumed has no mark.
+#[test]
+fn the_question_mark_is_where_jt9_puts_it() {
+    let tagged: Vec<(&str, &str, bool)> = REFERENCE
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let tag = f.get(5).copied().unwrap_or("");
+            tag.contains("a1").then(|| (f[0], f[4], tag.contains('?')))
+        })
+        .collect();
+    assert_eq!(tagged.len(), 11, "{tagged:?}");
+    let files: BTreeSet<&str> = tagged.iter().map(|t| t.0).collect();
+
+    // (made with the message taken for a CQ, marked) of the eleven.
+    let (mut compared, mut marked) = (0, 0);
+    let mut differ = Vec::new();
+    for file in &files {
+        let found = session().decode(0, &load(file));
+        for d in &found {
+            assert!(
+                d.apriori.is_some() || !d.low_confidence,
+                "{file}: {} is marked with nothing assumed",
+                d.text
+            );
+        }
+        for (_, msg, jt9_marks) in tagged.iter().filter(|t| t.0 == *file) {
+            let d = found
+                .iter()
+                .find(|d| d.text == *msg)
+                .unwrap_or_else(|| panic!("{file}: {msg} is not decoded"));
+            compared += usize::from(d.apriori == Some(1));
+            marked += usize::from(d.low_confidence);
+            if d.low_confidence != *jt9_marks {
+                differ.push(format!("{file}: {msg}"));
+            }
+        }
+    }
+    // Three of the figures are within 0.004 of the limit: where the FFT rounds differently
+    // each of them may fall on the other side.
+    assert!(differ.len() <= 3 * tolerated(), "{differ:#?}");
+    if tolerated() == 0 {
+        assert_eq!((compared, marked), (11, 3));
+    }
+}

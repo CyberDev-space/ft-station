@@ -1594,8 +1594,9 @@ fn line(
             let message = if d.marks.worked { dim } else { fg };
             job.append(&format!("{:<22}", d.text), 0.0, format(message));
             if let Some(a) = d.apriori {
-                let guess = if d.low_confidence { " ?" } else { "" };
-                job.append(&format!(" a{a}{guess}"), 0.0, format(dim));
+                // As WSJT-X prints the two: `? a1`.
+                let guess = if d.low_confidence { "? " } else { "" };
+                job.append(&format!(" {guess}a{a}"), 0.0, format(dim));
             }
             // WSJT-X's continent or zone in place of the country when one of them coloured it.
             if let Some(country) = d.marks.note.as_ref().or(d.marks.country.as_ref()) {
