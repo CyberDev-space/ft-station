@@ -1657,6 +1657,70 @@ fn a_station_called_again_starts_a_qso_afresh() {
     );
 }
 
+/// A QSO the operator logged by hand ("Log QSO") is not logged again: not when the exchange
+/// completes, nor when a QSO left with the station is taken up again.
+#[test]
+fn a_qso_logged_by_hand_is_not_logged_again() {
+    let mut m = ur3pki();
+    double_click(&mut m, "UR3PKI F4BYA JN19", 3, 1);
+    operator(&mut m, Command::EnableTx);
+    m.handle(Event::Slot { period: 2 });
+    operator(&mut m, Command::Logged("F4BYA".into()));
+    decodes(&mut m, 3, &[("UR3PKI F4BYA R+00", 2)]);
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [transmit(4, "F4BYA UR3PKI RR73")]
+    );
+
+    let mut m = ur3pki();
+    double_click(&mut m, "UR3PKI 9A5ZD JN75", -21, 1);
+    operator(&mut m, Command::EnableTx);
+    m.handle(Event::Slot { period: 2 });
+    double_click(&mut m, "UR3PKI IZ1HJU JN44", -11, 3);
+    // "Log QSO" offers the partner first, then the QSO left, with what went over the air in it.
+    let to_log: Vec<_> = m
+        .to_log()
+        .into_iter()
+        .map(|p| (p.call.as_str(), p.rst_sent, p.logged))
+        .collect();
+    assert_eq!(
+        to_log,
+        [("IZ1HJU", None, false), ("9A5ZD", Some(-21), false)]
+    );
+    operator(&mut m, Command::Logged("9A5ZD".into()));
+    let to_log: Vec<_> = m.to_log().into_iter().map(|p| p.call.as_str()).collect();
+    assert_eq!(to_log, ["IZ1HJU"]);
+    double_click(&mut m, "UR3PKI 9A5ZD R-18", -24, 3);
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [transmit(4, "9A5ZD UR3PKI RR73")]
+    );
+}
+
+/// With no partner, "Log QSO" opens with the QSO just over, logged or not, as WSJT-X's DX Call
+/// keeps the station; with a partner, the QSO just over comes after it only when not logged.
+#[test]
+fn log_qso_offers_the_qso_just_over() {
+    let mut m = ur3pki();
+    double_click(&mut m, "UR3PKI F4BYA JN19", 3, 1);
+    operator(&mut m, Command::EnableTx);
+    m.handle(Event::Slot { period: 2 });
+    decodes(&mut m, 3, &[("UR3PKI F4BYA R+00", 2)]);
+    m.handle(Event::Slot { period: 4 });
+    decodes(&mut m, 5, &[("UR3PKI F4BYA 73", 2)]);
+    m.handle(Event::Slot { period: 6 });
+    assert_eq!(m.partner(), None);
+    let to_log: Vec<_> = m
+        .to_log()
+        .into_iter()
+        .map(|p| (p.call.as_str(), p.logged))
+        .collect();
+    assert_eq!(to_log, [("F4BYA", true)]);
+    double_click(&mut m, "UR3PKI 9A5ZD JN75", -21, 5);
+    let to_log: Vec<_> = m.to_log().into_iter().map(|p| p.call.as_str()).collect();
+    assert_eq!(to_log, ["9A5ZD"]);
+}
+
 /// A reply that comes late, from the background wave, while the transmission of the period after
 /// is under way: the QSO moves on, and the next message goes out in place of the one under way,
 /// as WSJT-X restarts the transmission from `processMessage` (`m_restart`). Once the transmission

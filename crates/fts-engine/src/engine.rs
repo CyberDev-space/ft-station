@@ -29,7 +29,7 @@ use crate::qrz::Qrz;
 use crate::rig::RigThread;
 use crate::rx::{Assembler, Look, Spectrum, Timing};
 use crate::save::{self, Recording, Saver};
-use crate::settings::{self, PttMethod, RigKind, SavePeriods, Settings, Split};
+use crate::settings::{self, LogWindow, PttMethod, RigKind, SavePeriods, Settings, Split};
 use crate::site::{self, SiteServer};
 use crate::time::{now_ms, now_s};
 use crate::wsjtx_udp;
@@ -1108,6 +1108,7 @@ impl State {
                     .send(EngineEvent::Site(self.site_status.clone()));
             }
             EngineCommand::Lookup(call) => self.qrz.lookup(&call),
+            EngineCommand::LogQso(entry) => self.log_by_hand(*entry),
             EngineCommand::IgnoreDxCall => {
                 if let Some(call) = self.qso.partner().map(|p| p.call.clone()) {
                     self.ignore(&call);
@@ -2712,18 +2713,25 @@ impl State {
 
     fn qso_status(&mut self) {
         let q = &self.qso;
+        let t = self.timing;
+        let partner = |p: &qso::Partner| Partner {
+            call: p.call.clone(),
+            grid: p.grid,
+            rst_sent: p.rst_sent.map(report_text),
+            rst_rcvd: p.rst_rcvd.map(report_text),
+            started_ms: p.started.map(|n| t.start_ms(n as i64)),
+            acked: p.acked,
+            rogered: p.rogered,
+            logged: p.logged,
+        };
         let status = QsoStatus {
             tx_enabled: q.tx_enabled(),
             tx_first: q.tx_first(),
             automation: q.settings().automation,
             next: q.next(),
             messages: q.messages(),
-            partner: q.partner().map(|p| Partner {
-                call: p.call.clone(),
-                grid: p.grid,
-                rst_sent: p.rst_sent.map(report_text),
-                rst_rcvd: p.rst_rcvd.map(report_text),
-            }),
+            partner: q.partner().map(partner),
+            log: q.to_log().into_iter().map(partner).collect(),
             report: q.report(),
             pounce: q.pounce(),
             watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),
@@ -2766,7 +2774,65 @@ impl State {
             freq_hz: s.dial_hz + s.tx_hz as u64,
             my_call: s.call(),
             my_grid: s.grid(),
+            tx_power: String::new(),
+            comment: String::new(),
+            name: String::new(),
         };
+        self.enter(qso, start_ms, end_ms);
+    }
+
+    /// "Log QSO": the QSO the operator confirmed, as the automaton's own goes.
+    fn log_by_hand(&mut self, e: QsoEntry) {
+        let call = e.call.trim().to_ascii_uppercase();
+        if !is_callsign(&call) {
+            let said = format!("Log QSO: \"{}\" is not a callsign", e.call.trim());
+            self.notice(Level::Warning, said);
+            return;
+        }
+        if self.excludes(&call) {
+            self.refuse(&call);
+            return;
+        }
+        // WSJT-X: "if (dateTimeQSOOff < m_dateTimeQSOOn) dateTimeQSOOff = m_dateTimeQSOOn".
+        let end_ms = e.end_ms.max(e.start_ms);
+        let s = &self.settings;
+        let qso = Qso {
+            call: call.clone(),
+            grid: e.grid,
+            mode: e.mode,
+            rst_sent: e.rst_sent.trim().to_string(),
+            rst_rcvd: e.rst_rcvd.trim().to_string(),
+            start: UtcTime::from_unix(e.start_ms.div_euclid(1000)),
+            end: UtcTime::from_unix(end_ms.div_euclid(1000)),
+            freq_hz: e.freq_hz,
+            my_call: s.call(),
+            my_grid: s.grid(),
+            tx_power: e.tx_power.trim().to_string(),
+            comment: e.comment.trim().to_string(),
+            name: e.name.trim().to_string(),
+        };
+        self.enter(qso, e.start_ms, end_ms);
+        // What the window keeps for next time.
+        let kept = LogWindow {
+            keep_tx_power: e.keep_tx_power,
+            tx_power: if e.keep_tx_power {
+                e.tx_power.trim().into()
+            } else {
+                String::new()
+            },
+            keep_comment: e.keep_comment,
+            comment: if e.keep_comment {
+                e.comment.trim().into()
+            } else {
+                String::new()
+            },
+        };
+        self.change(|s| s.log_window = kept);
+        self.qso_event(Event::Operator(Command::Logged(call)));
+    }
+
+    /// A QSO for the log, the programs on UDP, N1MM, the site and the interfaces.
+    fn enter(&mut self, qso: Qso, start_ms: i64, end_ms: i64) {
         let adif = qso.to_adif();
         // A QSO made with a recording was never made: it goes nowhere.
         if !self.simulating {
@@ -2806,6 +2872,9 @@ impl State {
                 time_on_ms: start_ms,
                 my_call: qso.my_call.clone(),
                 my_grid: qso.my_grid.map(|g| g.to_string()).unwrap_or_default(),
+                tx_power: qso.tx_power.clone(),
+                comments: qso.comment.clone(),
+                name: qso.name.clone(),
                 ..Default::default()
             });
             u.client.logged_adif(PROGRAM, record);
@@ -3719,6 +3788,136 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(p["activatorCallsign"], "UR3PKI");
         assert!(!p["rawAdif"].as_str().unwrap().contains("<eor>"));
         assert_eq!(state.site_status.sent, 1);
+    }
+
+    /// A QSO the operator logs by hand ("Log QSO") goes where a completed one goes, with what the
+    /// operator wrote into the window. A callsign that is none logs nothing.
+    #[test]
+    fn a_qso_logged_by_hand_goes_where_a_completed_one_goes() {
+        let mut s = Settings::default();
+        s.site.port = 0;
+        let (mut state, ev_rx, dir) = ur3pki("engine-log-by-hand", s);
+        state.start_site();
+        let port = state.site.as_ref().unwrap().port();
+        let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).unwrap();
+        let _hello = ws.read().unwrap();
+        for _ in 0..100 {
+            if state.site.as_ref().unwrap().clients() == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The lab's QSO with F4BYA, 2026-12-16, 20:22:30 to 20:23:15 UTC.
+        let entry = |call: &str| QsoEntry {
+            call: call.into(),
+            grid: Grid::parse("JN19"),
+            mode: Mode::Ft8,
+            start_ms: 1_797_452_550_000,
+            end_ms: 1_797_452_595_000,
+            freq_hz: 7_074_417,
+            rst_sent: "+03".into(),
+            rst_rcvd: " +00".into(),
+            tx_power: " 50".into(),
+            comment: "Δοκιμή ".into(),
+            name: String::new(),
+            keep_tx_power: true,
+            keep_comment: false,
+        };
+        state.command(EngineCommand::LogQso(Box::new(entry(" f4bya "))));
+        let log = fs::read_to_string(dir.join(settings::LOG_FILE)).unwrap();
+        assert!(
+            log.ends_with(
+                "<call:5>F4BYA <gridsquare:4>JN19 <mode:3>FT8 <rst_sent:3>+03 <rst_rcvd:3>+00 \
+                 <qso_date:8>20261216 <time_on:6>202230 <qso_date_off:8>20261216 \
+                 <time_off:6>202315 <band:3>40m <freq:8>7.074417 <station_callsign:6>UR3PKI \
+                 <my_gridsquare:4>KN29 <tx_pwr:2>50 <comment:6>Δοκιμή <eor>\n"
+            ),
+            "{log}"
+        );
+        // "Retain": the power is kept for the next QSO, the comment is not.
+        assert_eq!(
+            state.settings.log_window,
+            LogWindow {
+                keep_tx_power: true,
+                tx_power: "50".into(),
+                keep_comment: false,
+                comment: String::new(),
+            }
+        );
+        let qso: serde_json::Value =
+            serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(qso["type"], "qso_logged");
+        assert_eq!(qso["payload"]["workedCallsign"], "F4BYA");
+        assert_eq!(qso["payload"]["workedAt"], "2026-12-16T20:22:30Z");
+        assert_eq!(state.site_status.sent, 1);
+        let logged = |rx: &mpsc::Receiver<EngineEvent>| {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Logged(l) => Some(l.call),
+                    EngineEvent::Notice(n) => Some(n.text),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(logged(&ev_rx), ["F4BYA"]);
+
+        state.command(EngineCommand::LogQso(Box::new(entry(" "))));
+        assert_eq!(logged(&ev_rx), [r#"Log QSO: "" is not a callsign"#]);
+        assert_eq!(
+            fs::read_to_string(dir.join(settings::LOG_FILE)).unwrap(),
+            log
+        );
+        let _ = fs::remove_dir_all(&dir);
+
+        // A station of an excluded country is not worked, and not logged either (rule 13).
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-log-by-hand-excluded",
+            excluding(true, &["UA"]),
+            Settings::default(),
+        );
+        state.command(EngineCommand::LogQso(Box::new(entry("RA3XYZ"))));
+        assert_eq!(warnings(&ev_rx), [format!("RA3XYZ: {RUSSIA_EXCLUDED}")]);
+        assert!(!dir.join(settings::LOG_FILE).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// "Log QSO" is offered the partner's QSO, and the one logged by hand is marked logged. A
+    /// station picked and left with nothing on the air is no QSO to log.
+    #[test]
+    fn log_qso_is_offered_the_partners_qso() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-log-offered", Settings::default());
+        let offered = |rx: &mpsc::Receiver<EngineEvent>| {
+            let last = rx.try_iter().filter_map(|e| match e {
+                EngineEvent::Qso(q) => Some(q.log),
+                _ => None,
+            });
+            last.last().map(|log| {
+                log.into_iter()
+                    .map(|p| (p.call, p.logged))
+                    .collect::<Vec<_>>()
+            })
+        };
+        state.command(EngineCommand::DxCall("9A5ZD".into()));
+        state.command(EngineCommand::DxCall("IZ1HJU".into()));
+        assert_eq!(offered(&ev_rx), Some(vec![("IZ1HJU".into(), false)]));
+        let entry = QsoEntry {
+            call: "IZ1HJU".into(),
+            grid: Grid::parse("JN44"),
+            mode: Mode::Ft8,
+            start_ms: 1_797_452_670_000,
+            end_ms: 1_797_452_835_000,
+            freq_hz: 7_074_417,
+            rst_sent: "-11".into(),
+            rst_rcvd: "-06".into(),
+            tx_power: String::new(),
+            comment: String::new(),
+            name: String::new(),
+            keep_tx_power: false,
+            keep_comment: false,
+        };
+        state.command(EngineCommand::LogQso(Box::new(entry)));
+        assert_eq!(offered(&ev_rx), Some(vec![("IZ1HJU".into(), true)]));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// An engine of UR3PKI with these settings, its events, and its folder.

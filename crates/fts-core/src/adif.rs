@@ -192,6 +192,53 @@ impl UtcTime {
     pub fn adif_time(&self) -> String {
         format!("{:02}{:02}{:02}", self.hour, self.minute, self.second)
     }
+
+    /// The seconds since 1970-01-01 00:00:00 UTC: [`UtcTime::from_unix`] undone.
+    pub fn to_unix(&self) -> i64 {
+        // Howard Hinnant's `days_from_civil`.
+        let (m, d) = (i64::from(self.month), i64::from(self.day));
+        let y = i64::from(self.year) - i64::from(m <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y.rem_euclid(400);
+        let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        days * 86_400
+            + i64::from(self.hour) * 3600
+            + i64::from(self.minute) * 60
+            + i64::from(self.second)
+    }
+
+    /// `dd/MM/yyyy HH:mm:ss`, as WSJT-X's "Log QSO" window shows the start and the end.
+    pub fn text(&self) -> String {
+        format!(
+            "{:02}/{:02}/{:04} {:02}:{:02}:{:02}",
+            self.day, self.month, self.year, self.hour, self.minute, self.second
+        )
+    }
+
+    /// What [`UtcTime::text`] writes, read back; `None` for a moment there is no such.
+    pub fn parse_text(text: &str) -> Option<UtcTime> {
+        let (date, time) = text.trim().split_once(char::is_whitespace)?;
+        let date: Vec<&str> = date.split('/').collect();
+        let time: Vec<&str> = time.trim().split(':').collect();
+        let [day, month, year] = date[..] else {
+            return None;
+        };
+        let [hour, minute, second] = time[..] else {
+            return None;
+        };
+        let t = UtcTime {
+            year: year.parse().ok()?,
+            month: month.parse().ok()?,
+            day: day.parse().ok()?,
+            hour: hour.parse().ok()?,
+            minute: minute.parse().ok()?,
+            second: second.parse().ok()?,
+        };
+        // The 31st of April or 25 o'clock turns into another moment and back.
+        (UtcTime::from_unix(t.to_unix()) == t).then_some(t)
+    }
 }
 
 /// A finished QSO, as it goes into the log.
@@ -211,6 +258,10 @@ pub struct Qso {
     pub freq_hz: u64,
     pub my_call: String,
     pub my_grid: Option<Grid>,
+    /// What WSJT-X's "Log QSO" window adds when the operator fills it in; left out when empty.
+    pub tx_power: String,
+    pub comment: String,
+    pub name: String,
 }
 
 impl Qso {
@@ -251,6 +302,16 @@ impl Qso {
         field("station_callsign", &self.my_call);
         if let Some(grid) = self.my_grid {
             field("my_gridsquare", &grid.to_string());
+        }
+        // In WSJT-X's order (`LogBook::QSOToADIF`).
+        for (name, value) in [
+            ("tx_pwr", &self.tx_power),
+            ("comment", &self.comment),
+            ("name", &self.name),
+        ] {
+            if !value.is_empty() {
+                field(name, value);
+            }
         }
         t.push_str(" <eor>");
         t
@@ -561,6 +622,9 @@ Exported by some logger
             freq_hz: 14_075_512,
             my_call: "UR3PKI".into(),
             my_grid: Grid::parse("KN29"),
+            tx_power: String::new(),
+            comment: String::new(),
+            name: String::new(),
         }
     }
 
@@ -581,6 +645,16 @@ Exported by some logger
             ft4.to_adif()
                 .contains("<gridsquare:0> <mode:4>MFSK <submode:3>FT4 ")
         );
+        // What the operator wrote into "Log QSO", after the station, as WSJT-X writes it.
+        let filled = Qso {
+            tx_power: "50".into(),
+            comment: "Δοκιμή, 73".into(),
+            name: "John".into(),
+            ..qso()
+        };
+        assert!(filled.to_adif().ends_with(
+            "<my_gridsquare:4>KN29 <tx_pwr:2>50 <comment:10>Δοκιμή, 73 <name:4>John <eor>"
+        ));
     }
 
     #[test]
@@ -603,6 +677,19 @@ Exported by some logger
             (t.adif_date(), t.adif_time()),
             ("20261203".into(), "072115".into())
         );
+        // Back to the second, and as "Log QSO" writes it.
+        assert_eq!(t.to_unix(), 1_796_282_475);
+        assert_eq!(t.text(), "03/12/2026 07:21:15");
+        assert_eq!(UtcTime::parse_text(" 03/12/2026  07:21:15 "), Some(t));
+        for wrong in [
+            "31/04/2026 07:21:15",
+            "03/12/2026 25:00:00",
+            "03/12/2026",
+            "x",
+        ] {
+            assert_eq!(UtcTime::parse_text(wrong), None, "{wrong}");
+        }
+        assert_eq!(UtcTime::from_unix(-1).to_unix(), -1);
         // 2024 was a leap year.
         let t = UtcTime::from_unix(1_709_164_800);
         assert_eq!(t.adif_date(), "20240229");

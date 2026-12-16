@@ -8,9 +8,12 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub use fts_core::Mode;
+/// What the "Log QSO" window reads and writes its fields with.
+pub use fts_core::adif::{UtcTime, band_of};
 pub use fts_core::grid::Grid;
 pub use fts_core::highlight::Colours;
 pub use fts_core::marks::{Doubt, Marks};
+pub use fts_core::message::is_callsign;
 pub use fts_core::qso::{Automation, Tx};
 
 use crate::settings::{Rig, Settings, Waterfall};
@@ -132,6 +135,11 @@ pub enum EngineCommand {
     ResetCounters,
     /// Look a callsign up on QRZ.com.
     Lookup(String),
+    /// WSJT-X's "Log QSO" and its window (`on_logQSOButton_clicked`, `LogQSO::accept`,
+    /// `acceptQSO`): the QSO as the operator confirmed it goes where a QSO the automaton completes
+    /// goes, into the log, to the programs on UDP, N1MM and the site, and the automaton does not
+    /// log it again. Not with a station of an excluded country (rule 13), nor without a callsign.
+    LogQso(Box<QsoEntry>),
     /// The operator is at the station: a key or a click in the window or on the page. It
     /// restarts the Tx watchdog, as every key and click in WSJT-X's main window does, and allows
     /// nothing.
@@ -409,6 +417,11 @@ pub struct QsoStatus {
     /// Tx1–Tx6, the operator's texts among them.
     pub messages: [String; 6],
     pub partner: Option<Partner>,
+    /// What "Log QSO" can log, the QSO its window opens with first: the partner's, or with no
+    /// partner the one just over, as WSJT-X's DX Call keeps the station once the QSO is over;
+    /// then the QSOs left before they were logged, the latest first.
+    #[serde(default)]
+    pub log: Vec<Partner>,
     /// WSJT-X's "Report": what our messages report to the partner, dB.
     pub report: i8,
     /// WSJT-Z's "Pounce" waits for the station in DX Call.
@@ -433,8 +446,17 @@ pub struct QsoStatus {
 pub struct Partner {
     pub call: String,
     pub grid: Option<Grid>,
+    /// Our report as it went out to the station, and theirs as it came.
     pub rst_sent: Option<String>,
     pub rst_rcvd: Option<String>,
+    /// When the QSO started, milliseconds since 1970 UTC: once Tx2 or Tx3 was picked.
+    pub started_ms: Option<i64>,
+    /// They acknowledged our report, and we theirs: with both reports through, the exchange is
+    /// complete (rule 6).
+    pub acked: bool,
+    pub rogered: bool,
+    /// The QSO is in the log.
+    pub logged: bool,
 }
 
 /// "Tune" under way: WSJT-X's "Tx: TUNE".
@@ -461,6 +483,36 @@ pub struct Transmission {
     pub simulated: bool,
     /// WSJT-X's colours of a "Transmitted message".
     pub colours: Colours,
+}
+
+/// A QSO the operator writes into the log: what WSJT-X's "Log QSO" window holds when OK is pressed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QsoEntry {
+    pub call: String,
+    #[serde(default)]
+    pub grid: Option<Grid>,
+    pub mode: Mode,
+    /// When it started and ended, milliseconds since 1970 UTC. An end before the start is the
+    /// start, as in WSJT-X.
+    pub start_ms: i64,
+    pub end_ms: i64,
+    /// The frequency transmitted on: the dial and Tx.
+    pub freq_hz: u64,
+    #[serde(default)]
+    pub rst_sent: String,
+    #[serde(default)]
+    pub rst_rcvd: String,
+    #[serde(default)]
+    pub tx_power: String,
+    #[serde(default)]
+    pub comment: String,
+    #[serde(default)]
+    pub name: String,
+    /// WSJT-X's "Retain" beside "Tx power" and "Comments": the window opens with them next time.
+    #[serde(default)]
+    pub keep_tx_power: bool,
+    #[serde(default)]
+    pub keep_comment: bool,
 }
 
 /// A QSO as it went into the log.

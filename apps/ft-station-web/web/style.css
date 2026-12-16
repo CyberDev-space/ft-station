@@ -268,6 +268,10 @@ dialog#settings-dialog { width: min(860px, 95vw); }
 #test-cat.failed { background: #6a1f1b; border-color: var(--tx); }
 #test-ptt[aria-pressed=true] { background: #6a1f1b; border-color: var(--tx); }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+/* WSJT-X's "Log QSO": a name, and its field beside it. */
+.log-fields { display: grid; grid-template-columns: max-content auto; gap: 4px 10px; align-items: center; }
+.log-fields > label { color: var(--dim); }
+.log-fields > input { justify-self: start; }
 /* WSJT-X's list of decode highlighting: a box and a name in the item's colours on each line. */
 .highlighting { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .highlighting li { cursor: grab; }

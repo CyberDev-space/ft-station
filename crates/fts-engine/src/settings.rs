@@ -134,6 +134,7 @@ pub struct Settings {
     pub cty_file: Option<PathBuf>,
     /// The ADIF log; `None` is [`LOG_FILE`] in the configuration folder.
     pub log_file: Option<PathBuf>,
+    pub log_window: LogWindow,
 }
 
 impl Default for Settings {
@@ -175,6 +176,7 @@ impl Default for Settings {
             filter: Filter::default(),
             cty_file: None,
             log_file: None,
+            log_window: LogWindow::default(),
         }
     }
 }
@@ -716,6 +718,17 @@ impl Default for Site {
             port: 8080,
         }
     }
+}
+
+/// What WSJT-X's "Log QSO" window keeps from one QSO to the next: "Tx power" and "Comments" with
+/// "Retain" checked beside them (`LogQSO::m_txPower`, `m_comments`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogWindow {
+    pub keep_tx_power: bool,
+    pub tx_power: String,
+    pub keep_comment: bool,
+    pub comment: String,
 }
 
 /// Who the web build serves its page to (`ft-station-web`).

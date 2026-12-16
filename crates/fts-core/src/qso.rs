@@ -298,6 +298,9 @@ pub enum Command {
     /// The operator is at the station: a key or a click in the program (WSJT-X's
     /// `MainWindow::eventFilter`). It restarts the Tx watchdog and allows nothing.
     Activity,
+    /// The operator logged a QSO with the station by hand (WSJT-X's "Log QSO"): the QSO with it
+    /// under way, just over or left is logged, and the automaton does not log it again.
+    Logged(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -373,7 +376,7 @@ pub struct Partner {
     sent: Option<Tx>,
     repeats: u8,
     /// The period the QSO started in, once Tx2 or Tx3 was picked: WSJT-X's `m_dateTimeQSOOn`.
-    started: Option<u64>,
+    pub started: Option<u64>,
 }
 
 impl Partner {
@@ -533,6 +536,27 @@ impl QsoStateMachine {
 
     pub fn partner(&self) -> Option<&Partner> {
         self.partner.as_ref()
+    }
+
+    /// The QSOs "Log QSO" can log, the one its window opens with first: the partner's, or with no
+    /// partner the QSO just over, as WSJT-X's DX Call keeps the station once the QSO is over;
+    /// then that one if it was not logged, and the QSOs left before they were logged, the latest
+    /// first: those of them a report went or came in. A station comes once.
+    pub fn to_log(&self) -> Vec<&Partner> {
+        let partner = self.partner.as_ref();
+        let aired = |p: &&Partner| p.rst_sent.is_some() || p.rst_rcvd.is_some();
+        let last = self
+            .last
+            .as_ref()
+            .filter(|p| partner.is_none() || (!p.logged && aired(p)));
+        let left = self.left.iter().filter(aired);
+        let mut out: Vec<&Partner> = Vec::new();
+        for p in partner.into_iter().chain(last).chain(left) {
+            if !out.iter().any(|o| same_station(&o.call, &p.call)) {
+                out.push(p);
+            }
+        }
+        out
     }
 
     /// WSJT-X's "WD:Nm" in periods: how many are left on the Tx watchdog, none while it is off.
@@ -763,6 +787,14 @@ impl QsoStateMachine {
                 }
             }
             Command::Activity => {}
+            Command::Logged(call) => {
+                for p in self.partner.iter_mut().chain(self.last.iter_mut()) {
+                    if same_station(&p.call, &call) {
+                        p.logged = true;
+                    }
+                }
+                self.left.retain(|p| !same_station(&p.call, &call));
+            }
         }
     }
 

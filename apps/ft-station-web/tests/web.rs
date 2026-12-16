@@ -10,7 +10,8 @@ use ft_station_web::{
     Access, Hub, Reach, lan_address, router, serve_by_setting, serve_to_network_by_setting,
 };
 use fts_engine::api::{
-    CatPort, Country, DecodeEvent, Grid, Level, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
+    CatPort, Country, DecodeEvent, Grid, Level, Marks, Mode, QsoEntry, RigModel, Rigs, SpectrumRow,
+    Tx, Wave,
 };
 use fts_engine::settings::{
     Continent, Depth, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind,
@@ -231,6 +232,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
         // What the settings' "Web Interface" sends.
         r#"{"settings":{"web":{"lan":true}}}"#,
+        // WSJT-X's "Log QSO", as the page's window sends it.
+        r#"{"log_qso":{"call":"F4BYA","grid":"JN19","mode":"FT8","start_ms":1797452550000,"end_ms":1797452595000,"freq_hz":7074417,"rst_sent":"+03","rst_rcvd":"+00","tx_power":"50","comment":"","name":"","keep_tx_power":true,"keep_comment":false}}"#,
         r#""shutdown""#,
     ] {
         page.send(Message::text(text)).await.unwrap();
@@ -313,6 +316,21 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             EngineCommand::Settings(Box::new(Settings {
                 web: Web { lan: true },
                 ..Settings::default()
+            })),
+            EngineCommand::LogQso(Box::new(QsoEntry {
+                call: "F4BYA".into(),
+                grid: Grid::parse("JN19"),
+                mode: Mode::Ft8,
+                start_ms: 1_797_452_550_000,
+                end_ms: 1_797_452_595_000,
+                freq_hz: 7_074_417,
+                rst_sent: "+03".into(),
+                rst_rcvd: "+00".into(),
+                tx_power: "50".into(),
+                comment: String::new(),
+                name: String::new(),
+                keep_tx_power: true,
+                keep_comment: false,
             })),
         ]
     );

@@ -75,6 +75,7 @@
 <section id="controls">
   <div class="row buttons">
     <label id="cq-only-box"><input type="checkbox" id="cq-only"> <span id="cq-only-name"></span></label>
+    <button id="log-qso" data-i18n="log_qso" data-i18n-title="log_qso_tip">Log QSO</button>
     <button id="monitor" data-i18n="monitor">Monitor</button>
     <button id="erase" data-i18n="erase" data-i18n-title="erase_tip">Erase</button>
     <button id="decode" data-i18n="decode" data-i18n-title="decode_tip">Decode</button>
@@ -198,6 +199,48 @@
     <div class="dialog-buttons">
       <button type="button" class="cancel" data-i18n="cancel">Cancel</button>
       <button type="submit" data-i18n="play">Play</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- WSJT-X's "Log QSO": its fields in its order, the QSOs of the session to pick from, and a line
+     on how far the exchange went. -->
+<dialog id="log-dialog">
+  <form id="log-form">
+    <h3 data-i18n="log_qso">Log QSO</h3>
+    <p data-i18n="log_confirm">Click OK to confirm the following QSO:</p>
+    <div class="log-fields">
+      <label for="log-call" data-i18n="log_call">Call</label>
+      <span><input id="log-call" size="11" autocomplete="off" spellcheck="false">
+        <select id="log-pick" data-i18n-title="log_pick"></select></span>
+      <label for="log-start" data-i18n="log_start">Start</label>
+      <input id="log-start" size="19" autocomplete="off" spellcheck="false" data-i18n-title="log_time_tip">
+      <label for="log-end" data-i18n="log_end">End</label>
+      <input id="log-end" size="19" autocomplete="off" spellcheck="false" data-i18n-title="log_time_tip">
+      <label for="log-mode" data-i18n="mode">Mode</label>
+      <span><select id="log-mode"><option>FT8</option><option>FT4</option></select></span>
+      <label for="log-freq" data-i18n="band">Band</label>
+      <span><input id="log-freq" size="11" autocomplete="off" spellcheck="false" data-i18n-title="log_freq_tip">
+        <span data-i18n="mhz">MHz</span> <output id="log-band"></output></span>
+      <label for="log-sent" data-i18n="rpt_sent">Rpt Sent</label>
+      <input id="log-sent" size="5" autocomplete="off" spellcheck="false">
+      <label for="log-rcvd" data-i18n="rpt_rcvd">Rpt Rcvd</label>
+      <input id="log-rcvd" size="5" autocomplete="off" spellcheck="false">
+      <label for="log-grid" data-i18n="log_grid">Grid</label>
+      <input id="log-grid" size="6" autocomplete="off" spellcheck="false">
+      <label for="log-name" data-i18n="log_name">Name</label>
+      <input id="log-name" size="19" autocomplete="off">
+      <label for="log-power" data-i18n="tx_power">Tx power</label>
+      <span><input id="log-power" size="6" autocomplete="off">
+        <label><input type="checkbox" id="log-keep-power"> <span data-i18n="retain">Retain</span></label></span>
+      <label for="log-comment" data-i18n="comments">Comments</label>
+      <span><input id="log-comment" size="34" autocomplete="off">
+        <label><input type="checkbox" id="log-keep-comment"> <span data-i18n="retain">Retain</span></label></span>
+    </div>
+    <p id="log-said" class="hint" aria-live="polite"></p>
+    <div class="dialog-buttons">
+      <button type="button" class="cancel" data-i18n="cancel">Cancel</button>
+      <button type="submit" id="log-ok" data-i18n="ok">OK</button>
     </div>
   </form>
 </dialog>

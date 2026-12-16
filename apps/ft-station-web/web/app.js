@@ -25,6 +25,8 @@ const STRINGS = {
     palette: 'Palette', palette_tip: 'Select waterfall palette',
     flatten: 'Flatten', flatten_tip: 'Flatten spectral baseline over the band decoded.',
     gain: 'Gain', gain_tip: 'Waterfall gain', zero: 'Zero', zero_tip: 'Waterfall zero',
+    log_qso: 'Log QSO',
+    log_qso_tip: 'Write a QSO into the log: the window shows what goes there, and OK writes it.',
     monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
     tune: 'Tune', tune_tip: 'Toggle a pure Tx tone On/Off', seconds_left: '%1 s',
     pwr: 'Pwr', pwr_tip: 'Transmit digital gain %1 dB',
@@ -79,6 +81,22 @@ const STRINGS = {
     open_hint: 'A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.',
     realtime: 'At the pace of the air, waterfall and all',
     cancel: 'Cancel', play: 'Play', ok: 'OK',
+    log_confirm: 'Click OK to confirm the following QSO:',
+    log_call: 'Call', log_start: 'Start', log_end: 'End',
+    log_time_tip: 'UTC: day/month/year hours:minutes:seconds',
+    log_freq_tip: 'The frequency transmitted on, MHz',
+    rpt_sent: 'Rpt Sent', rpt_rcvd: 'Rpt Rcvd', log_grid: 'Grid', log_name: 'Name',
+    tx_power: 'Tx power', retain: 'Retain', comments: 'Comments', log_pick: 'QSOs',
+    log_no_call: 'Warning: DX Call field is empty.',
+    log_bad_time: '%1: day/month/year hours:minutes:seconds, UTC.',
+    log_bad_freq: 'Band: the frequency transmitted on, in MHz.',
+    log_bad_grid: 'Grid: four or six characters, or none.',
+    log_logged: '%1 is in the log already: OK writes the QSO once more.',
+    log_complete: 'The exchange is complete: both reports went through.',
+    log_no_report: 'The exchange is not complete: their report has not come.',
+    log_not_sent: 'The exchange is not complete: our report has not gone out.',
+    log_not_acked: 'The exchange is not complete: they have not confirmed our report.',
+    log_not_rogered: 'The exchange is not complete: we have not confirmed their report.',
     general: 'General', station_details: 'Station Details', my_call: 'My Call:', my_grid: 'My Grid:',
     display: 'Display', blank_line: 'Blank line between decoding periods',
     blank_line_tip: 'Include a separator line between periods in the band activity window.',
@@ -229,6 +247,8 @@ const STRINGS = {
     palette: 'Палітра', palette_tip: 'Оберіть палітру водоспаду',
     flatten: 'Вирівняти', flatten_tip: 'Вирівняти основу спектра в смузі, яку декодуємо',
     gain: 'Підсилення', gain_tip: 'Підсилення водоспаду', zero: 'Нуль', zero_tip: 'Нуль водоспаду',
+    log_qso: 'Записати QSO',
+    log_qso_tip: 'Записати зв’язок у журнал: вікно покаже, що туди піде, а «Гаразд» запише.',
     monitor: 'Прослуховування', erase: 'Очистити',
     erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
     decode: 'Декодувати', decode_tip: 'Декодувати останній період прийому на частоті зв\'язку',
@@ -286,6 +306,22 @@ const STRINGS = {
     open_hint: 'Тека з файлами «Зберегти все» WSJT-X або один файл .wav на машині, де працює програма.',
     realtime: 'У темпі ефіру, з водоспадом',
     cancel: 'Скасувати', play: 'Відтворити', ok: 'Гаразд',
+    log_confirm: 'Натисніть «Гаразд», щоб підтвердити зв’язок:',
+    log_call: 'Позивний', log_start: 'Початок', log_end: 'Кінець',
+    log_time_tip: 'UTC: день/місяць/рік години:хвилини:секунди',
+    log_freq_tip: 'Частота передачі, МГц',
+    rpt_sent: 'Рапорт надано', rpt_rcvd: 'Рапорт отримано', log_grid: 'Локатор', log_name: 'Ім’я',
+    tx_power: 'Потужність', retain: 'Зберігати', comments: 'Коментар', log_pick: 'Зв’язки',
+    log_no_call: 'Увага: поле позивного DX порожнє.',
+    log_bad_time: '%1: день/місяць/рік години:хвилини:секунди, UTC.',
+    log_bad_freq: 'Діапазон: частота передачі в МГц.',
+    log_bad_grid: 'Локатор: чотири чи шість знаків або жодного.',
+    log_logged: '%1 уже в журналі: «Гаразд» запише зв’язок ще раз.',
+    log_complete: 'Обмін завершено: обидва рапорти пройшли.',
+    log_no_report: 'Обмін не завершено: їхній рапорт не надійшов.',
+    log_not_sent: 'Обмін не завершено: наш рапорт не пішов.',
+    log_not_acked: 'Обмін не завершено: вони не підтвердили наш рапорт.',
+    log_not_rogered: 'Обмін не завершено: ми не підтвердили їхній рапорт.',
     general: 'Загальні', station_details: 'Дані станції', my_call: 'Мій позивний:', my_grid: 'Мій локатор:',
     display: 'Відображення', blank_line: 'Порожній рядок між періодами декодування',
     blank_line_tip: 'Додавати рядок-роздільник між періодами у вікні активності діапазону.',
@@ -1788,6 +1824,122 @@ function saveSettings() {
   if ($('settings-lang').value !== lang) setLang($('settings-lang').value);
 }
 
+// ---------------------------------------------------------------- WSJT-X's "Log QSO"
+
+const two = (n) => String(n).padStart(2, '0');
+
+// A moment as the "Log QSO" window writes it, UTC: dd/MM/yyyy HH:mm:ss.
+function logTime(ms) {
+  const d = new Date(ms);
+  return `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)}/${d.getUTCFullYear()} `
+    + `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}`;
+}
+
+// What logTime writes, read back: milliseconds, or null for a moment there is no such.
+function parseLogTime(text) {
+  const m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2}):(\d{1,2})\s*$/.exec(text);
+  if (!m) return null;
+  const [day, month, year, h, min, s] = m.slice(1).map(Number);
+  const ms = Date.UTC(year, month - 1, day, h, min, s);
+  // The 31st of April or 25 o'clock turns into another moment.
+  return logTime(ms) === `${two(day)}/${two(month)}/${year} ${two(h)}:${two(min)}:${two(s)}` ? ms : null;
+}
+
+// The QSOs of the session the window was opened with: the engine's offer, the first filled in.
+let logOffered = [];
+
+function offeredText(p) {
+  const r = (x) => x ?? '—';
+  let text = `${p.call}  ${r(p.rst_sent)} / ${r(p.rst_rcvd)}`;
+  if (p.started_ms != null) text += '  ' + logTime(p.started_ms).slice(11);
+  if (p.logged) text += '  ✓';
+  return text;
+}
+
+// The QSO with p, as WSJT-X's initLogQSO takes DX Call, DX Grid, the reports and the start.
+function takeQso(p) {
+  $('log-call').value = p.call;
+  $('log-grid').value = p.grid || '';
+  $('log-sent').value = p.rst_sent || '';
+  $('log-rcvd').value = p.rst_rcvd || '';
+  if (p.started_ms != null) $('log-start').value = logTime(p.started_ms);
+}
+
+// WSJT-X's on_logQSOButton_clicked: the window, filled with the QSO the engine offers first, "Tx
+// power" and "Comments" as "Retain" kept them. It leaves Tx alone, where WSJT-X halts it with "Auto
+// Seq" on: a QSO left before is logged while the next one goes on.
+function openLog() {
+  const s = view.settings;
+  const now = Date.now();
+  const period = s.mode === 'FT4' ? 7500 : 15000;
+  logOffered = (view.qso && view.qso.log) || [];
+  for (const id of ['log-call', 'log-grid', 'log-sent', 'log-rcvd', 'log-name']) $(id).value = '';
+  // With no QSO to take it from, the start of the period now.
+  $('log-start').value = logTime(now - (now % period));
+  $('log-end').value = logTime(now);
+  $('log-mode').value = s.mode;
+  $('log-freq').value = ((s.dial_hz + s.tx_hz) / 1e6).toFixed(6);
+  const kept = s.log_window || {};
+  $('log-keep-power').checked = !!kept.keep_tx_power;
+  $('log-power').value = kept.keep_tx_power ? kept.tx_power : '';
+  $('log-keep-comment').checked = !!kept.keep_comment;
+  $('log-comment').value = kept.keep_comment ? kept.comment : '';
+  const pick = $('log-pick');
+  pick.replaceChildren(new Option(t('log_pick'), ''), ...logOffered.map((p, i) => new Option(offeredText(p), String(i))));
+  pick.hidden = logOffered.length === 0;
+  if (logOffered.length) takeQso(logOffered[0]);
+  checkLog();
+  $('log-dialog').showModal();
+}
+
+// What OK sends, or what is wrong with the fields. The engine checks the callsign itself.
+function logEntry() {
+  const call = $('log-call').value.trim().toUpperCase();
+  if (!call) return { wrong: t('log_no_call') };
+  const start = parseLogTime($('log-start').value);
+  if (start == null) return { wrong: t('log_bad_time', t('log_start')) };
+  const end = parseLogTime($('log-end').value);
+  if (end == null) return { wrong: t('log_bad_time', t('log_end')) };
+  const hz = dialFromText($('log-freq').value);
+  if (hz == null) return { wrong: t('log_bad_freq') };
+  const grid = $('log-grid').value.trim();
+  if (grid && !/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(grid)) return { wrong: t('log_bad_grid') };
+  const text = (id) => $(id).value.trim();
+  return {
+    entry: {
+      call, grid: grid || null, mode: $('log-mode').value, start_ms: start, end_ms: end, freq_hz: hz,
+      rst_sent: text('log-sent'), rst_rcvd: text('log-rcvd'),
+      tx_power: text('log-power'), comment: text('log-comment'), name: text('log-name'),
+      keep_tx_power: $('log-keep-power').checked, keep_comment: $('log-keep-comment').checked,
+    },
+  };
+}
+
+// How far the exchange with p went: the first thing missing for the program to log it by itself
+// (rule 6), or that it is in the log already.
+function exchangeSaid(p) {
+  if (p.logged) return [t('log_logged', p.call), true];
+  if (p.rst_rcvd == null) return [t('log_no_report'), true];
+  if (p.rst_sent == null) return [t('log_not_sent'), true];
+  if (!p.acked) return [t('log_not_acked'), true];
+  if (!p.rogered) return [t('log_not_rogered'), true];
+  return [t('log_complete'), false];
+}
+
+// The band by the frequency, the line under the fields, and "OK" while they make a QSO.
+function checkLog() {
+  const hz = dialFromText($('log-freq').value);
+  const band = hz && view.frequencies.find((f) => Math.abs(f.hz - hz) < 500000);
+  $('log-band').textContent = band ? band.band : '';
+  const { entry, wrong } = logEntry();
+  let [text, warn] = [wrong || '', !!wrong];
+  const p = entry && logOffered.find((o) => o.call.toUpperCase() === entry.call);
+  if (p) [text, warn] = exchangeSaid(p);
+  $('log-said').textContent = text;
+  $('log-said').classList.toggle('warning', warn);
+  $('log-ok').disabled = !entry;
+}
+
 // ---------------------------------------------------------------- wiring
 
 function dialFromText(text) {
@@ -1994,6 +2146,21 @@ function wire() {
     e.preventDefault();
     saveSettings();
     $('settings-dialog').close();
+  });
+  $('log-qso').addEventListener('click', () => { if (view) openLog(); });
+  $('log-pick').addEventListener('change', (e) => {
+    const p = logOffered[Number(e.target.value)];
+    if (e.target.value !== '' && p) takeQso(p);
+    e.target.value = '';
+    checkLog();
+  });
+  $('log-form').addEventListener('input', checkLog);
+  $('log-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { entry } = logEntry();
+    if (!entry) return;
+    send({ log_qso: entry });
+    $('log-dialog').close();
   });
   $('open-button').addEventListener('click', () => {
     $('open-path').value = localStorage.getItem('recordings') || '';

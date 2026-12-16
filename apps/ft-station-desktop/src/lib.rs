@@ -23,7 +23,8 @@ use eframe::egui::{
 };
 use fts_engine::api::{
     AudioLevel, Automation, CatPort, Country, DecodeEvent, Device, Doubt, Grid, Highlight, Level,
-    Listening, Mode, Notice, QrzAnswer, RigModel, RigStatus, Rigs, Transmission, Tx, Wave,
+    Listening, Mode, Notice, Partner, QrzAnswer, QsoEntry, RigModel, RigStatus, Rigs, Transmission,
+    Tx, UtcTime, Wave, band_of, is_callsign,
 };
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
@@ -184,6 +185,77 @@ struct Draft {
     testing: Option<settings::Rig>,
 }
 
+/// WSJT-X's "Log QSO" window while it is open: its fields as typed.
+struct LogDraft {
+    call: String,
+    start: String,
+    end: String,
+    mode: Mode,
+    /// The frequency transmitted on, MHz: the band is of it.
+    freq: String,
+    rst_sent: String,
+    rst_rcvd: String,
+    grid: String,
+    name: String,
+    tx_power: String,
+    keep_tx_power: bool,
+    comment: String,
+    keep_comment: bool,
+}
+
+impl LogDraft {
+    /// The QSO with `p`, as `initLogQSO` takes DX Call, DX Grid, the reports and the start.
+    fn take(&mut self, p: &Partner) {
+        self.call.clone_from(&p.call);
+        self.grid = p.grid.map(|g| g.to_string()).unwrap_or_default();
+        self.rst_sent = p.rst_sent.clone().unwrap_or_default();
+        self.rst_rcvd = p.rst_rcvd.clone().unwrap_or_default();
+        if let Some(ms) = p.started_ms {
+            self.start = time_text(ms);
+        }
+    }
+
+    /// What "OK" sends, or what is wrong with the fields.
+    fn entry(&self, t: &Text) -> Result<QsoEntry, String> {
+        let call = self.call.trim().to_ascii_uppercase();
+        if call.is_empty() {
+            return Err(t.log_no_call.into());
+        }
+        if !is_callsign(&call) {
+            return Err(fill(t.log_not_call, &[&call]));
+        }
+        let time = |text: &str, name: &str| {
+            UtcTime::parse_text(text)
+                .map(|u| u.to_unix() * 1000)
+                .ok_or_else(|| fill(t.log_bad_time, &[&name]))
+        };
+        let start_ms = time(&self.start, t.log_start)?;
+        let end_ms = time(&self.end, t.log_end)?;
+        let freq_hz = dial_from_text(&self.freq)
+            .filter(|hz| band_of(*hz).is_some())
+            .ok_or_else(|| t.log_bad_freq.to_string())?;
+        let grid = match self.grid.trim() {
+            "" => None,
+            g => Some(Grid::parse(g).ok_or_else(|| t.log_bad_grid.to_string())?),
+        };
+        Ok(QsoEntry {
+            call,
+            grid,
+            mode: self.mode,
+            start_ms,
+            end_ms,
+            freq_hz,
+            rst_sent: self.rst_sent.trim().into(),
+            rst_rcvd: self.rst_rcvd.trim().into(),
+            tx_power: self.tx_power.trim().into(),
+            comment: self.comment.trim().into(),
+            name: self.name.trim().into(),
+            keep_tx_power: self.keep_tx_power,
+            keep_comment: self.keep_comment,
+        })
+    }
+}
+
 /// The station's window.
 pub struct Station {
     commands: Box<dyn FnMut(EngineCommand)>,
@@ -231,6 +303,7 @@ pub struct Station {
     settings_tab: SettingsTab,
     /// The path in the "Open recordings" window while it is open.
     open: Option<String>,
+    log: Option<LogDraft>,
 }
 
 impl Station {
@@ -283,6 +356,7 @@ impl Station {
             draft: None,
             settings_tab: SettingsTab::General,
             open: None,
+            log: None,
         }
     }
 
@@ -380,6 +454,7 @@ impl Station {
         egui::CentralPanel::default().show(ui, |ui| self.windows(ui, t));
         self.settings_window(&ctx, t);
         self.open_window(&ctx, t);
+        self.log_window(&ctx, t);
 
         for c in std::mem::take(&mut self.outbox) {
             (self.commands)(c);
@@ -432,7 +507,7 @@ impl Station {
             )
         });
         // A window on top takes Esc for itself, as WSJT-X's dialogs do.
-        if self.draft.is_some() || self.open.is_some() {
+        if self.draft.is_some() || self.open.is_some() || self.log.is_some() {
             return;
         }
         if esc {
@@ -610,6 +685,10 @@ impl Station {
                 }
             }
             let size = vec2(118.0, 24.0);
+            let log = ui.add(egui::Button::new(t.log_qso).min_size(size));
+            if log.on_hover_text(t.log_qso_tip).clicked() {
+                self.open_log();
+            }
             let stop = ui.add(egui::Button::new(t.stop).min_size(size));
             if stop.on_hover_text(t.stop_tip).clicked() {
                 self.outbox.push(EngineCommand::Monitor(false));
@@ -1335,6 +1414,45 @@ impl Station {
         self.open = Some(self.prefs.recordings.clone());
     }
 
+    /// WSJT-X's "Log QSO" (`on_logQSOButton_clicked`, `LogQSO::initLogQSO`): the window, filled
+    /// with the QSO the engine offers first, "Tx power" and "Comments" as "Retain" kept them. The
+    /// button leaves Tx alone, where WSJT-X's halts it with "Auto Seq" on
+    /// (`cease_auto_Tx_after_QSO`): a QSO left before is logged while the next one goes on.
+    fn open_log(&mut self) {
+        let s = &self.view.settings;
+        let now = now_ms() as i64;
+        let period = if s.mode == Mode::Ft4 { 7_500 } else { 15_000 };
+        let kept = &s.log_window;
+        let mut d = LogDraft {
+            call: String::new(),
+            // With no QSO to take it from, the start of the period now.
+            start: time_text(now - now % period),
+            end: time_text(now),
+            mode: s.mode,
+            freq: format!("{:.6}", (s.dial_hz + s.tx_hz as u64) as f64 / 1e6),
+            rst_sent: String::new(),
+            rst_rcvd: String::new(),
+            grid: String::new(),
+            name: String::new(),
+            tx_power: if kept.keep_tx_power {
+                kept.tx_power.clone()
+            } else {
+                String::new()
+            },
+            keep_tx_power: kept.keep_tx_power,
+            comment: if kept.keep_comment {
+                kept.comment.clone()
+            } else {
+                String::new()
+            },
+            keep_comment: kept.keep_comment,
+        };
+        if let Some(p) = self.view.qso.as_ref().and_then(|q| q.log.first()) {
+            d.take(p);
+        }
+        self.log = Some(d);
+    }
+
     /// WSJT-X's settings dialog: its tabs, the fork's and WSJT-Z's, each with the groups WSJT-X
     /// has on it; the web page's, field for field.
     fn settings_window(&mut self, ctx: &egui::Context, t: &Text) {
@@ -1525,6 +1643,155 @@ impl Station {
             Some(false) => {}
             None if modal.should_close() => {}
             None => self.open = Some(path),
+        }
+    }
+}
+
+impl Station {
+    /// WSJT-X's "Log QSO" window: its fields in its order, the QSOs of the session to pick from,
+    /// and a line on how far the exchange went; "OK" while the fields make a QSO.
+    fn log_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let Some(mut d) = self.log.take() else {
+            return;
+        };
+        let offered = self
+            .view
+            .qso
+            .as_ref()
+            .map(|q| q.log.clone())
+            .unwrap_or_default();
+        let mut done = None;
+        let modal = egui::Modal::new(egui::Id::unique("log-qso")).show(ctx, |ui| {
+            // Wide enough from the first frame for the fields to be as wide as they ask.
+            ui.set_min_width(460.0);
+            let title = |ui: &mut egui::Ui| ui.heading(t.log_qso);
+            let (_, closed) =
+                egui::Sides::new().show(ui, title, |ui| close_button(ui, t.close).clicked());
+            if closed {
+                done = Some(false);
+            }
+            ui.label(t.log_confirm);
+            ui.add_space(4.0);
+            let mut enter = false;
+            // A field the name before it names, as wide as asked: a grid's column is as wide as
+            // its cells were the frame before, and would hold a field to it.
+            let mut field = |ui: &mut egui::Ui, label: egui::Id, value: &mut String, width: f32| {
+                let size = vec2(width, ui.spacing().interact_size.y);
+                let response = ui
+                    .add_sized(size, TextEdit::singleline(value))
+                    .labelled_by(label);
+                enter |= response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                response
+            };
+            egui::Grid::new("log-qso-fields")
+                .num_columns(2)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    let label = ui.label(t.log_call).id;
+                    ui.horizontal(|ui| {
+                        field(ui, label, &mut d.call, 110.0);
+                        if !offered.is_empty() {
+                            egui::ComboBox::from_label(t.log_pick)
+                                .selected_text("")
+                                .width(24.0)
+                                .show_ui(ui, |ui| {
+                                    for p in &offered {
+                                        if ui.selectable_label(false, offered_text(p)).clicked() {
+                                            d.take(p);
+                                        }
+                                    }
+                                });
+                        }
+                    });
+                    ui.end_row();
+                    for (name, value) in [(t.log_start, &mut d.start), (t.log_end, &mut d.end)] {
+                        let label = ui.label(name).id;
+                        field(ui, label, value, 150.0).on_hover_text(t.log_time_tip);
+                        ui.end_row();
+                    }
+                    let label = ui.label(t.mode);
+                    egui::ComboBox::from_id_salt("log-mode")
+                        .selected_text(d.mode.name())
+                        .show_ui(ui, |ui| {
+                            for mode in [Mode::Ft8, Mode::Ft4] {
+                                ui.selectable_value(&mut d.mode, mode, mode.name());
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id);
+                    ui.end_row();
+                    let label = ui.label(t.band).id;
+                    ui.horizontal(|ui| {
+                        field(ui, label, &mut d.freq, 110.0).on_hover_text(t.log_freq_tip);
+                        let band = dial_from_text(&d.freq).and_then(band_of).unwrap_or("");
+                        ui.label(format!("{} {band}", t.mhz));
+                    });
+                    ui.end_row();
+                    for (name, value, width) in [
+                        (t.rpt_sent, &mut d.rst_sent, 50.0),
+                        (t.rpt_rcvd, &mut d.rst_rcvd, 50.0),
+                        (t.log_grid, &mut d.grid, 70.0),
+                        (t.log_name, &mut d.name, 150.0),
+                    ] {
+                        let label = ui.label(name).id;
+                        field(ui, label, value, width);
+                        ui.end_row();
+                    }
+                    for (name, value, width, keep) in [
+                        (t.tx_power, &mut d.tx_power, 70.0, &mut d.keep_tx_power),
+                        (t.comments, &mut d.comment, 260.0, &mut d.keep_comment),
+                    ] {
+                        let label = ui.label(name).id;
+                        ui.horizontal(|ui| {
+                            field(ui, label, value, width);
+                            ui.checkbox(keep, t.retain);
+                        });
+                        ui.end_row();
+                    }
+                });
+            let entry = d.entry(t);
+            let (said, colour) = match &entry {
+                Err(wrong) => (wrong.clone(), WARNING),
+                Ok(e) => offered
+                    .iter()
+                    .find(|p| p.call.eq_ignore_ascii_case(&e.call))
+                    .map_or((String::new(), DIM), |p| exchange_said(p, t)),
+            };
+            ui.add_space(4.0);
+            ui.label(RichText::new(said).color(colour));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button(t.cancel).clicked() {
+                    done = Some(false);
+                }
+                if ui
+                    .add_enabled(entry.is_ok(), egui::Button::new(t.ok))
+                    .clicked()
+                {
+                    done = Some(true);
+                }
+            });
+            // WSJT-X's "OK" is the button Enter presses.
+            if enter && entry.is_ok() {
+                done = Some(true);
+            }
+        });
+        // Esc is "Cancel", as in WSJT-X's dialogs, and a click beside the window does nothing:
+        // it would lose what was typed.
+        let escaped = || {
+            modal.is_top_modal
+                && !modal.any_popup_open
+                && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        };
+        match done {
+            Some(true) => {
+                if let Ok(e) = d.entry(t) {
+                    self.outbox.push(EngineCommand::LogQso(Box::new(e)));
+                }
+            }
+            Some(false) => {}
+            None if escaped() => {}
+            None => self.log = Some(d),
         }
     }
 }
@@ -2068,6 +2335,49 @@ fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A moment as the "Log QSO" window writes it, UTC.
+fn time_text(ms: i64) -> String {
+    UtcTime::from_unix(ms.div_euclid(1000)).text()
+}
+
+/// A QSO of the session in the "Log QSO" window's list: the station, the reports, the start.
+fn offered_text(p: &Partner) -> String {
+    let report = |r: &Option<String>| r.clone().unwrap_or_else(|| "—".into());
+    let mut text = format!(
+        "{}  {} / {}",
+        p.call,
+        report(&p.rst_sent),
+        report(&p.rst_rcvd)
+    );
+    if let Some(ms) = p.started_ms {
+        let t = UtcTime::from_unix(ms.div_euclid(1000));
+        text += &format!("  {:02}:{:02}:{:02}", t.hour, t.minute, t.second);
+    }
+    if p.logged {
+        text += "  ✓";
+    }
+    text
+}
+
+/// How far the exchange with `p` went, as the "Log QSO" window says it: the first thing missing
+/// for the program to log it by itself (rule 6), or that it is in the log already.
+fn exchange_said(p: &Partner, t: &Text) -> (String, Color32) {
+    let missing = if p.logged {
+        return (fill(t.log_logged, &[&p.call]), WARNING);
+    } else if p.rst_rcvd.is_none() {
+        t.log_no_report
+    } else if p.rst_sent.is_none() {
+        t.log_not_sent
+    } else if !p.acked {
+        t.log_not_acked
+    } else if !p.rogered {
+        t.log_not_rogered
+    } else {
+        return (t.log_complete.into(), DIM);
+    };
+    (missing.into(), WARNING)
 }
 
 /// The time, UTC, as WSJT-X's clock shows it.

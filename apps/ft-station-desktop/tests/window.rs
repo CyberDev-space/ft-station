@@ -64,6 +64,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::DecodeAgain => "decode_again",
         EngineCommand::ResetCounters => "reset_counters",
         EngineCommand::Lookup(_) => "lookup",
+        EngineCommand::LogQso(_) => "log_qso",
         EngineCommand::Activity => "activity",
         EngineCommand::Shutdown => "shutdown",
         EngineCommand::Notice(_) => "notice",
@@ -73,7 +74,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 39] = [
+const FROM_THE_WINDOW: [&str; 40] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -113,6 +114,7 @@ const FROM_THE_WINDOW: [&str; 39] = [
     "decode_again",
     "reset_counters",
     "lookup",
+    "log_qso",
 ];
 
 fn settings() -> Settings {
@@ -163,17 +165,28 @@ fn qso() -> QsoStatus {
             "CQ UR3PKI KN29",
         ]
         .map(String::from),
-        partner: Some(Partner {
-            call: "K1ABC".into(),
-            grid: Grid::parse("FN42"),
-            rst_sent: Some("-10".into()),
-            rst_rcvd: None,
-        }),
+        partner: Some(k1abc()),
+        log: vec![k1abc()],
         report: -10,
         pounce: false,
         watchdog_minutes: Some(6),
         watchdog_tripped: false,
         hound_minutes: None,
+    }
+}
+
+/// The partner of [`qso`]: our report went out, theirs has not come.
+fn k1abc() -> Partner {
+    Partner {
+        call: "K1ABC".into(),
+        grid: Grid::parse("FN42"),
+        rst_sent: Some("-10".into()),
+        rst_rcvd: None,
+        // 2026-12-16 20:22:30 UTC.
+        started_ms: Some(1_797_452_550_000),
+        acked: false,
+        rogered: false,
+        logged: false,
     }
 }
 
@@ -271,6 +284,36 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
             EngineCommand::Pounce(true),
         ]
     );
+
+    // WSJT-X's "Log QSO", before "Stop": the window with the partner's QSO, and "OK".
+    h.get_by_label("Log QSO").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let logged = taken(&sent);
+    let [EngineCommand::LogQso(e)] = &logged[..] else {
+        panic!("{logged:?}");
+    };
+    assert!(e.end_ms >= e.start_ms, "{e:?}");
+    assert_eq!(
+        **e,
+        QsoEntry {
+            call: "K1ABC".into(),
+            grid: Grid::parse("FN42"),
+            mode: Mode::Ft8,
+            start_ms: 1_797_452_550_000,
+            end_ms: e.end_ms,
+            freq_hz: 14_075_500,
+            rst_sent: "-10".into(),
+            rst_rcvd: String::new(),
+            tx_power: String::new(),
+            comment: String::new(),
+            name: String::new(),
+            keep_tx_power: false,
+            keep_comment: false,
+        }
+    );
+    all.extend(logged);
 
     // "Erase": a click the right window, a double click both.
     h.get_by_label("Erase").click();
@@ -2066,6 +2109,7 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     h.run();
     for name in [
         "Прослуховування",
+        "Записати QSO",
         "Стоп",
         "Очистити",
         "Дозволити передачу",
@@ -2123,6 +2167,101 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     ] {
         h.get_by_label(name);
     }
+}
+
+/// WSJT-X's "Log QSO" window: filled with the QSO the engine offers first, another of the
+/// session's picked from the list, "Retain" as the settings keep it, a line on how far the
+/// exchange went, and no "OK" without a callsign.
+#[test]
+fn the_log_qso_window_is_wsjtxs() {
+    let left = Partner {
+        call: "9A5ZD".into(),
+        grid: Grid::parse("JN75"),
+        rst_sent: Some("-21".into()),
+        rst_rcvd: Some("-18".into()),
+        // 2026-12-16 20:23:30 UTC.
+        started_ms: Some(1_797_452_610_000),
+        acked: true,
+        rogered: false,
+        logged: false,
+    };
+    let mut kept = settings();
+    kept.log_window.keep_tx_power = true;
+    kept.log_window.tx_power = "50".into();
+    let status = QsoStatus {
+        log: vec![k1abc(), left],
+        ..qso()
+    };
+    let (mut h, sent) = window(
+        Lang::En,
+        &[EngineEvent::Settings(kept), EngineEvent::Qso(status)],
+    );
+    h.run();
+    h.get_by_label("Log QSO").click();
+    h.run();
+    h.get_by_label("Click OK to confirm the following QSO:");
+    let value = |h: &Harness<'static, Station>, name: &str| h.get_by_label(name).value();
+    assert_eq!(value(&h, "Call").as_deref(), Some("K1ABC"));
+    assert_eq!(value(&h, "Rpt Sent").as_deref(), Some("-10"));
+    assert_eq!(value(&h, "Rpt Rcvd").as_deref(), Some(""));
+    assert_eq!(value(&h, "Grid").as_deref(), Some("FN42"));
+    assert_eq!(value(&h, "Tx power").as_deref(), Some("50"));
+    h.get_by_label("The exchange is not complete: their report has not come.");
+
+    // The QSO left before: its reports, its square and its start.
+    h.get_by_label("QSOs").click();
+    h.run();
+    h.get_by_label("9A5ZD  -21 / -18  20:23:30").click();
+    h.run();
+    assert_eq!(value(&h, "Call").as_deref(), Some("9A5ZD"));
+    assert_eq!(value(&h, "Rpt Sent").as_deref(), Some("-21"));
+    assert_eq!(value(&h, "Rpt Rcvd").as_deref(), Some("-18"));
+    assert_eq!(value(&h, "Grid").as_deref(), Some("JN75"));
+    h.get_by_label("The exchange is not complete: we have not confirmed their report.");
+    h.get_by_label("Name").click();
+    h.run();
+    h.get_by_label("Name").type_text("Zdravko");
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let logged = taken(&sent);
+    let [EngineCommand::LogQso(e)] = &logged[..] else {
+        panic!("{logged:?}");
+    };
+    assert_eq!(
+        (
+            e.call.as_str(),
+            e.start_ms,
+            e.rst_rcvd.as_str(),
+            e.name.as_str(),
+            e.tx_power.as_str(),
+            e.keep_tx_power
+        ),
+        ("9A5ZD", 1_797_452_610_000, "-18", "Zdravko", "50", true)
+    );
+    assert!(
+        h.query_by_label("Click OK to confirm the following QSO:")
+            .is_none()
+    );
+
+    // No callsign, no "OK": WSJT-X's warning says why. Esc closes the window, and nothing is
+    // logged.
+    h.get_by_label("Log QSO").click();
+    h.run();
+    h.get_by_label("Call").focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    h.run();
+    h.get_by_label("Warning: DX Call field is empty.");
+    assert!(h.get_by_label("OK").accesskit_node().is_disabled());
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label("Click OK to confirm the following QSO:")
+            .is_none()
+    );
+    assert_eq!(taken(&sent), []);
 }
 
 /// A recording through the engine itself, as the operator plays it with File → Open.
@@ -2312,7 +2451,8 @@ fn pictures_of_the_window() {
     h.get_by_label("UaHam").click();
     h.run();
     picture(&mut h, "uaham.png");
-    h.get_by_label("1").click();
+    // The tab, not the number of the first line of "Band Activity".
+    h.get(by().label("1").role(Role::Button)).click();
     h.run();
     h.get_by_label("Palette").click();
     h.run();
@@ -2336,6 +2476,22 @@ fn pictures_of_the_window() {
         ("WSJT-Z", "settings-wsjtz.png"),
     ] {
         h.get_by_label(tab).click();
+        h.run();
+        h.run_steps(5);
+        picture(&mut h, name);
+    }
+    h.key_press(Key::Escape);
+    h.run();
+    // WSJT-X's "Log QSO", in both languages.
+    for (lang, name) in [(Lang::En, "log-qso.png"), (Lang::Uk, "log-qso-uk.png")] {
+        let (mut h, _) = window(lang, &[EngineEvent::Qso(qso())]);
+        h.run();
+        let button = if lang == Lang::En {
+            "Log QSO"
+        } else {
+            "Записати QSO"
+        };
+        h.get_by_label(button).click();
         h.run();
         h.run_steps(5);
         picture(&mut h, name);
