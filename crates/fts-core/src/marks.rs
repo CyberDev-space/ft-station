@@ -12,6 +12,7 @@ use crate::Mode;
 use crate::adif::{On, Worked};
 use crate::cty::{Continent, Cty, Place};
 use crate::filter::CountryFilter;
+use crate::flags;
 use crate::grid::{Grid, path};
 use crate::highlight::{Colours, Highlighting, Kind};
 use crate::ignore::IgnoreList;
@@ -46,6 +47,9 @@ pub struct Marks {
     /// instead of country name" its primary prefix; with "Include extra WAE entities" the WAE
     /// entity's own (Sicily, `IT9`).
     pub country: Option<String>,
+    /// The flag of the entity `country` names, by the name Unicode gives its emoji: `ua`,
+    /// `gb-sct` ([`crate::flags`]). Shown with `note` in place of the country as well.
+    pub flag: Option<String>,
     /// No QSO with the entity on this band in this mode.
     pub new_entity: bool,
     /// The message carries a square with no QSO on this band in this mode.
@@ -110,18 +114,24 @@ impl Marker<'_> {
         };
         let place = self.cty.lookup(call);
         let entity = place.as_ref().map(|p| p.entity.primary_prefix.clone());
-        let country = place.as_ref().map(|p| {
-            let e = if self.highlighting.wae {
+        // With "Include extra WAE entities" the WAE entity's own: Sicily, the UN's Vienna centre.
+        let shown = place.as_ref().map(|p| {
+            if self.highlighting.wae {
                 p.listed
             } else {
                 p.entity
-            };
+            }
+        });
+        let country = shown.map(|e| {
             if self.principal_prefix {
                 e.primary_prefix.clone()
             } else {
                 country_name(&e.name)
             }
         });
+        let flag = shown
+            .and_then(|e| flags::flag(&e.primary_prefix))
+            .map(str::to_string);
         let here = On::band_mode(self.band, self.mode.name());
         let station = place.map(|p| (p.entity.primary_prefix.as_str(), p.continent));
         // By where the station works or by its home callsign: `DL/RA3XYZ` with Russia excluded.
@@ -143,6 +153,7 @@ impl Marker<'_> {
             cq_elsewhere: cq_to.is_some_and(|to| self.elsewhere(to, place.map(|p| p.continent))),
             entity,
             country,
+            flag,
             colours,
             note,
             doubt,
@@ -597,6 +608,52 @@ mod tests {
         assert_eq!(country(&h, true, "CQ IT9ABC JM78").as_deref(), Some("IT9"));
         // A callsign `cty.dat` does not place.
         assert_eq!(country(&h, false, "CQ ZS6ABC KG33"), None);
+    }
+
+    /// The flag of the country the line names: with "Include extra WAE entities" the WAE
+    /// entity's, without it the DXCC entity's, whichever way the country is written.
+    #[test]
+    fn a_decode_has_the_flag_of_the_country_it_names() {
+        const VIENNA: &str = "\
+Austria:                  15:  28:  EU:   47.33:   -13.33:    -1.0:  OE:
+    OE;
+Vienna Intl Ctr:          15:  28:  EU:   48.20:   -16.30:    -1.0:  *4U1V:
+    =4U1VIC;
+";
+        let cty = Cty::parse(&format!("{EXCERPT}{VIENNA}")).unwrap();
+        let (worked, filter) = (Worked::default(), CountryFilter::default());
+        let ignored = IgnoreList::default();
+        let flag = |h: &Highlighting, principal_prefix: bool, text: &str| {
+            Marker {
+                cty: &cty,
+                worked: &worked,
+                filter: &filter,
+                ignored: &ignored,
+                my_call: "UR3PKI",
+                my_grid: None,
+                band: "40m",
+                mode: Mode::Ft8,
+                highlighting: h,
+                principal_prefix,
+            }
+            .marks(&over_the_air(text).unwrap())
+            .flag
+        };
+        let mut h = Highlighting::default();
+        let of = |h: &Highlighting, text: &str| flag(h, false, text);
+        assert_eq!(of(&h, "CQ UR5ABC KN29").as_deref(), Some("ua"));
+        assert_eq!(of(&h, "UR3PKI EA1ABC -10").as_deref(), Some("es"));
+        // Hawaii, which has no flag of its own, has its country's; so has Sicily.
+        assert_eq!(of(&h, "CQ KH6ABC BL11").as_deref(), Some("us"));
+        assert_eq!(of(&h, "CQ IT9ABC JM78").as_deref(), Some("it"));
+        // No country, no flag.
+        assert_eq!(of(&h, "CQ ZS6ABC KG33"), None);
+        // The UN's centre in Vienna is Austria for DXCC, and the UN's own for WAE.
+        assert_eq!(of(&h, "CQ 4U1VIC JN88").as_deref(), Some("at"));
+        assert_eq!(flag(&h, true, "CQ 4U1VIC JN88").as_deref(), Some("at"));
+        h.wae = true;
+        assert_eq!(of(&h, "CQ 4U1VIC JN88").as_deref(), Some("un"));
+        assert_eq!(flag(&h, true, "CQ 4U1VIC JN88").as_deref(), Some("un"));
     }
 
     /// WSJT-X's list as it is, "Fr." with no space included.

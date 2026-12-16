@@ -1620,6 +1620,65 @@ fn the_settings_are_in_wsjtxs_tabs() {
     h.get_by_label("Мова інтерфейсу:");
 }
 
+/// The flag, the country, a new square's mark and the distance stand in columns of their own
+/// on every line, whatever is before them: WSJT-X's marks after the message, a new square or
+/// none (the owner, 2026-12-16: the country stood in the distance's place). A name longer than
+/// its column ends in "…", and the whole of it is where the pointer is on the line.
+#[test]
+fn a_line_keeps_its_columns() {
+    let line = |id, text: &str, apriori, country: &str, square, km| {
+        let mut d = decode(id, text);
+        d.apriori = apriori;
+        d.marks.country = Some(country.into());
+        d.marks.flag = Some("de".into());
+        d.marks.new_square = square;
+        d.marks.km = km;
+        EngineEvent::Decode(d)
+    };
+    let events = [
+        line(1, "CQ DL1ABC JO62", None, "Germany", true, Some(1532.0)),
+        line(
+            2,
+            "W9XYZ OH3NIV 73",
+            Some(7),
+            "Finland",
+            false,
+            Some(1890.0),
+        ),
+        line(3, "CQ A45XC JN61", None, "Oman", false, None),
+        line(
+            4,
+            "CQ 3B6RF LG89",
+            None,
+            "Agalega & St. Brandon",
+            false,
+            None,
+        ),
+    ];
+    let (mut h, _) = window(Lang::En, &events);
+    h.run();
+    let label = |text| {
+        let line = h.get_by_label_contains(text);
+        line.accesskit_node().label().unwrap_or_default()
+    };
+    // In characters: "■" is three bytes.
+    let column = |line: &str, part| line[..line.find(part).unwrap()].chars().count();
+    let (germany, finland, oman) = (label("DL1ABC"), label("OH3NIV"), label("A45XC"));
+    assert_eq!(column(&germany, "Germany"), column(&finland, "Finland"));
+    assert_eq!(column(&germany, "Germany"), column(&oman, "Oman"));
+    assert_eq!(column(&germany, "1532 km"), column(&finland, "1890 km"));
+    assert!(
+        oman.ends_with("Oman"),
+        "nothing after the country: {oman:?}"
+    );
+    let agalega = label("3B6RF");
+    assert!(agalega.ends_with('…'), "{agalega:?}");
+    // Steps, not a run: the tip shows when the pointer has stood still a while.
+    h.get_by_label_contains("3B6RF").hover();
+    h.run_steps(60);
+    h.get_by_label("Agalega & St. Brandon");
+}
+
 /// The settings window stands still, as WSJT-X's dialog does: its tabs in one row, and its size
 /// and place the same on every tab, so that "OK" and "Cancel" are where they were. Its title
 /// has a cross, which closes it as "Cancel" and Esc do; a click beside it does nothing, as it
@@ -2052,6 +2111,7 @@ fn pictures_of_the_window() {
     let mut cq = decode(1, "CQ JA1XYZ PM95");
     cq.marks.entity = Some("JA".into());
     cq.marks.country = Some("Japan".into());
+    cq.marks.flag = Some("jp".into());
     cq.marks.new_entity = true;
     cq.marks.new_square = true;
     cq.marks.km = Some(8123.0);
@@ -2066,12 +2126,15 @@ fn pictures_of_the_window() {
     worked.marks.worked = true;
     worked.marks.entity = Some("DL".into());
     worked.marks.country = Some("Germany".into());
+    worked.marks.flag = Some("de".into());
+    worked.marks.km = Some(1532.0);
     worked.marks.colours = lit([0x66, 0xff, 0x66]);
     let mut late = decode(4, "W9XYZ OH3NIV 73");
     late.wave = Wave::Background;
     late.apriori = Some(7);
     late.marks.entity = Some("OH".into());
     late.marks.country = Some("Finland".into());
+    late.marks.flag = Some("fi".into());
     late.marks.colours = lit([0x66, 0xff, 0x66]);
     let mut elsewhere = decode(5, "CQ NA W1AW FN31");
     elsewhere.marks.cq_elsewhere = true;
@@ -2079,13 +2142,21 @@ fn pictures_of_the_window() {
     let mut dxcc = decode(6, "CQ EA1ABC IN53");
     dxcc.marks.entity = Some("EA".into());
     dxcc.marks.country = Some("Spain".into());
+    dxcc.marks.flag = Some("es".into());
     dxcc.marks.new_entity = true;
+    dxcc.marks.new_square = true;
+    dxcc.marks.km = Some(2861.0);
     dxcc.marks.colours = lit([0xff, 0x00, 0xff]);
-    let plain = decode(7, "DL2XYZ EA1ABC -08");
+    let mut plain = decode(7, "DL2XYZ EA1ABC -08");
+    // A name longer than its column, and a flag of a part of a country.
+    plain.marks.country = Some("Agalega & St. Brandon".into());
+    plain.marks.flag = Some("mu".into());
+    plain.apriori = Some(3);
     // Most likely a message nobody sent: an Omani callsign in an Italian square.
     let mut nobody = decode(8, "CQ A45XC JN61");
     nobody.marks.entity = Some("A4".into());
     nobody.marks.country = Some("Oman".into());
+    nobody.marks.flag = Some("om".into());
     nobody.marks.doubt = Some(Doubt::Square);
     nobody.marks.held = true;
     let mut filtering = settings();

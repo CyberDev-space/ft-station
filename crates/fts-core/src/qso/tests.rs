@@ -228,7 +228,7 @@ fn a_manual_qso_ends_with_the_permission_gone() {
         marks: Marks::default(),
     };
     air.stations[1].operator(Command::Call {
-        heard: cq,
+        heard: cq.into(),
         period: 0,
     });
     air.stations[1].operator(Command::EnableTx);
@@ -289,7 +289,7 @@ fn a_qso_starts_with_the_call_that_was_answered() {
     operator(
         &mut m,
         Command::Call {
-            heard: heard("CQ K1ABC FN42", -15),
+            heard: heard("CQ K1ABC FN42", -15).into(),
             period: 0,
         },
     );
@@ -442,7 +442,7 @@ fn a_station_calling_the_cq_gets_no_answer(filter: CountryFilter) {
         marks: Marks::default(),
     };
     air.stations[1].operator(Command::Call {
-        heard: cq,
+        heard: cq.into(),
         period: 10,
     });
     air.stations[1].operator(Command::Select(Tx::Tx2));
@@ -484,7 +484,7 @@ fn the_rr73_goes_again(filter: CountryFilter) -> bool {
         marks: Marks::default(),
     };
     air.stations[1].operator(Command::Call {
-        heard: cq.clone(),
+        heard: cq.clone().into(),
         period: 6,
     });
     air.stations[1].operator(Command::Select(Tx::Tx3));
@@ -493,7 +493,7 @@ fn the_rr73_goes_again(filter: CountryFilter) -> bool {
     air.stations[1].operator(Command::Stop);
     air.run(8..10, no_loss);
     air.stations[1].operator(Command::Call {
-        heard: cq,
+        heard: cq.into(),
         period: 10,
     });
     air.stations[1].operator(Command::Select(Tx::Tx2));
@@ -1028,7 +1028,7 @@ fn a_station_in_doubt_is_called_by_the_operator_alone() {
     operator(
         &mut m,
         Command::Call {
-            heard: caller(&held),
+            heard: caller(&held).into(),
             period: 1,
         },
     );
@@ -1132,7 +1132,7 @@ fn a_caller_that_skips_tx1_gets_the_roger_at_once() {
         marks: Marks::default(),
     };
     air.stations[1].operator(Command::Call {
-        heard: cq,
+        heard: cq.into(),
         period: 0,
     });
     air.stations[1].operator(Command::Select(Tx::Tx2));
@@ -1271,7 +1271,7 @@ fn a_station_left_at_the_limit_is_not_answered_again_by_itself() {
         marks: Marks::default(),
     };
     air.stations[0].operator(Command::Call {
-        heard: call,
+        heard: call.into(),
         period: 17,
     });
     air.run(18..19, no_loss);
@@ -1494,7 +1494,7 @@ fn only_a_roger_that_went_out_lets_the_qso_into_the_log() {
     operator(
         &mut m,
         Command::Call {
-            heard: heard("CQ K1ABC FN42", -10),
+            heard: heard("CQ K1ABC FN42", -10).into(),
             period: 0,
         },
     );
@@ -1555,7 +1555,7 @@ fn a_late_reply_changes_the_message_under_way() {
         operator(
             &mut m,
             Command::Call {
-                heard: heard("CQ K1ABC FN42", -10),
+                heard: heard("CQ K1ABC FN42", -10).into(),
                 period: 0,
             },
         );
@@ -1747,7 +1747,7 @@ fn pounce_waits_for_the_partner_to_call_cq() {
     operator(
         &mut m,
         Command::Call {
-            heard: rr73,
+            heard: rr73.into(),
             period: 10,
         },
     );
@@ -1796,7 +1796,7 @@ fn the_report_box_sets_the_report_for_the_qso() {
     operator(
         &mut m,
         Command::Call {
-            heard: heard("CQ K1ABC FN42", -7),
+            heard: heard("CQ K1ABC FN42", -7).into(),
             period: 0,
         },
     );
@@ -1862,7 +1862,7 @@ fn a_hound_works_the_fox_as_wsjtx_does() {
     operator(
         &mut m,
         Command::Call {
-            heard: heard("CQ KH7Z BL01", -12),
+            heard: heard("CQ KH7Z BL01", -12).into(),
             period: 0,
         },
     );
@@ -2023,7 +2023,7 @@ fn a_hound_pounces_on_whatever_the_fox_sends() {
     operator(
         &mut m,
         Command::Call {
-            heard: unknown,
+            heard: unknown.into(),
             period: 2,
         },
     );

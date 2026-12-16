@@ -18,6 +18,9 @@ eframe = { version = "0.38", default-features = false, features = ["accesskit", 
 ctrlc = { version = "3.5", features = ["termination"] }
 sys-locale = "0.3"
 serde = { workspace = true }
+# Reads the picture of the flags (`fts_engine::flags::PICTURE`) into a texture: the version
+# egui_kittest's image takes, already in the build.
+png = "0.18.1"
 
 [dev-dependencies]
 # "wgpu" draws the window off screen for a look at it (`tests/window.rs`, ignored unless asked for).

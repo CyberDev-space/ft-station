@@ -19,7 +19,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use fts_engine::api::Level;
-use fts_engine::{EngineCommand, EngineEvent, View, highlight, palette};
+use fts_engine::{EngineCommand, EngineEvent, View, flags, highlight, palette};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::watch;
@@ -57,6 +57,21 @@ static PALETTES_JSON: LazyLock<String> = LazyLock::new(|| {
 static HIGHLIGHTING_JSON: LazyLock<String> = LazyLock::new(|| {
     let lists = [highlight::default_1(), highlight::default_2()];
     serde_json::to_string(&lists).unwrap_or_else(|_| "[]".into())
+});
+
+/// Where each flag is in `flags.png` ([`flags::cell`]): a rule for each flag an entity has, in
+/// steps of the size the page's style shows a flag at.
+static FLAGS_CSS: LazyLock<String> = LazyLock::new(|| {
+    flags::names()
+        .iter()
+        .filter_map(|name| {
+            let (column, row) = flags::cell(name)?;
+            Some(format!(
+                ".flag-{name} {{ background-position: calc(-{column} * var(--flag-width)) \
+                 calc(-{row} * var(--flag-height)); }}\n"
+            ))
+        })
+        .collect()
 });
 
 /// What the page may load and connect to: itself, nothing else, and it is never put in a frame,
@@ -218,8 +233,8 @@ struct App {
     access: Arc<Access>,
 }
 
-/// The page, its script and style, the waterfall's palettes, the default colours of decodes, and
-/// the WebSocket at `/ws`. It asks who connects ([`Reach`]), so it is served with the addresses
+/// The page, its script and style, the waterfall's palettes, the default colours of decodes, the
+/// flags of the countries and where each of them is, and the WebSocket at `/ws`. It asks who connects ([`Reach`]), so it is served with the addresses
 /// of the connections, as [`serve`] does.
 pub fn router(hub: Arc<Hub>, access: Access) -> Router {
     let app = App {
@@ -246,6 +261,14 @@ pub fn router(hub: Arc<Hub>, access: Access) -> Router {
         .route(
             "/highlighting.json",
             get(|| async { page("application/json", HIGHLIGHTING_JSON.as_str()) }),
+        )
+        .route(
+            "/flags.png",
+            get(|| async { page("image/png", flags::PICTURE) }),
+        )
+        .route(
+            "/flags.css",
+            get(|| async { page("text/css; charset=utf-8", FLAGS_CSS.as_str()) }),
         )
         .route("/ws", get(websocket))
         .fallback(|| async { StatusCode::NOT_FOUND })
@@ -365,7 +388,7 @@ pub fn lan_address() -> Option<Ipv4Addr> {
     }
 }
 
-fn page(kind: &'static str, body: &'static str) -> Response {
+fn page(kind: &'static str, body: impl IntoResponse) -> Response {
     let mut r = body.into_response();
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));

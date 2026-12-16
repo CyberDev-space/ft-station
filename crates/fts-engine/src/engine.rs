@@ -2326,7 +2326,7 @@ impl State {
             }
         });
         self.operator(Command::Call {
-            heard,
+            heard: Box::new(heard),
             period: period as u64,
         });
     }

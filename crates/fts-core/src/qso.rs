@@ -242,9 +242,10 @@ pub enum Command {
     /// to be taken up again with [`Command::EnableTx`].
     Stop,
     /// A double-click on a decode heard in `period`: work its sender, from where the message
-    /// leaves the exchange. It does not allow transmitting. It ends [`Command::Pounce`].
+    /// leaves the exchange. It does not allow transmitting. It ends [`Command::Pounce`]. The
+    /// decode is boxed: with its marks it is many times the size of any other command.
     Call {
-        heard: Heard,
+        heard: Box<Heard>,
         period: u64,
     },
     /// Send this message next: a click on Tx1–Tx6 under "Next". Tx6 leaves the partner to call

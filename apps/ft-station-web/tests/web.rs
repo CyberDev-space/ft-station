@@ -519,27 +519,39 @@ async fn a_page_that_cannot_be_opened_to_the_network_stays_on_this_machine() {
 async fn the_page_is_served_with_its_policy() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let addr = serve(Hub::new(|_| {}), Access::default()).await;
+    let mut bodies = std::collections::HashMap::new();
     for (path, kind) in [
         ("/", "text/html"),
         ("/app.js", "text/javascript"),
         ("/style.css", "text/css"),
         ("/palettes.json", "application/json"),
         ("/highlighting.json", "application/json"),
+        ("/flags.png", "image/png"),
+        ("/flags.css", "text/css"),
     ] {
         let mut s = TcpStream::connect(addr).await.unwrap();
         let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
         s.write_all(request.as_bytes()).await.unwrap();
-        let mut answer = String::new();
-        s.read_to_string(&mut answer).await.unwrap();
-        let head = answer
-            .split("\r\n\r\n")
-            .next()
-            .unwrap()
-            .to_ascii_lowercase();
+        let mut answer = Vec::new();
+        s.read_to_end(&mut answer).await.unwrap();
+        let end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&answer[..end]).to_ascii_lowercase();
         assert!(head.starts_with("http/1.1 200"), "{path}: {head}");
         assert!(head.contains(&format!("content-type: {kind}")), "{head}");
         assert!(head.contains("frame-ancestors 'none'"), "{head}");
+        bodies.insert(path, answer[end + 4..].to_vec());
     }
+    // The flags, and where each of them is: Ukraine's in the row of `u`, the column of `a`.
+    assert_eq!(bodies["/flags.png"], fts_engine::flags::PICTURE);
+    let css = String::from_utf8(bodies["/flags.css"].clone()).unwrap();
+    assert!(
+        css.contains(
+            ".flag-ua { background-position: calc(-0 * var(--flag-width)) \
+             calc(-20 * var(--flag-height)); }"
+        ),
+        "{css}"
+    );
+    assert_eq!(css.lines().count(), fts_engine::flags::names().len());
 }
 
 /// Recordings played by the real engine reach the page, both waves of decodes, and a page that

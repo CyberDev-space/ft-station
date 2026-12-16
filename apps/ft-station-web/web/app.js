@@ -612,15 +612,18 @@ function decodeLine(d) {
   const guess = d.low_confidence || d.marks.held ? '?' : '';
   const ap = [guess, d.apriori != null ? `a${d.apriori}` : ''].filter(Boolean).join(' ');
   if (ap) msg.append(cell(`  ${ap}`, 'ap'));
-  const info = cell('', 'info');
-  // WSJT-X's continent or zone in place of the country when one of them coloured the line.
-  const country = d.marks.note || d.marks.country;
-  if (country) info.append(cell(country, d.marks.new_entity ? 'badge entity' : ''));
-  if (d.marks.new_square) info.append(cell('■', 'badge square'));
-  if (d.marks.km != null) info.append(` ${Math.round(d.marks.km)} km`);
+  // The flag, the country, JTDX's mark of a new square and the distance, each in its column
+  // whether the line has it or not: WSJT-X's "Align DXCC/distance/azimuth". WSJT-X's continent
+  // or zone stands in place of the country when one of them coloured the line.
+  const flag = cell('', d.marks.flag ? `flag flag-${d.marks.flag}` : '');
+  const name = d.marks.note || d.marks.country || '';
+  const country = cell(name, d.marks.new_entity ? 'info country badge entity' : 'info country');
+  if (name) country.title = name;
+  const square = cell(d.marks.new_square ? '■' : '', d.marks.new_square ? 'badge square' : '');
+  const km = cell(d.marks.km != null ? `${Math.round(d.marks.km)} km` : '', 'info km');
   el.append(
     cell(d.time), cell(String(d.snr)), cell(d.dt.toFixed(1)), cell(String(d.freq)),
-    cell(MODE_MARK[d.mode] || ''), msg, info,
+    cell(MODE_MARK[d.mode] || ''), msg, flag, country, square, km,
   );
 
   const notes = [];
@@ -667,7 +670,7 @@ function txLine(tx) {
   el.append(
     cell(tx.time), cell('Tx'), cell(''), cell(String(tx.freq)),
     cell(MODE_MARK[view.settings.mode] || ''), cell(tx.text, 'msg'),
-    cell(tx.simulated ? t('simulated') : '', 'info'),
+    cell(tx.simulated ? t('simulated') : '', 'info rest'),
   );
   colour(el);
   return el;

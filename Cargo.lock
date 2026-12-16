@@ -1463,6 +1463,7 @@ dependencies = [
  "egui_kittest",
  "fts-engine",
  "image",
+ "png",
  "serde",
  "sys-locale",
 ]
@@ -1484,6 +1485,7 @@ name = "fts-core"
 version = "0.1.0"
 dependencies = [
  "mfsk-core",
+ "png",
  "serde",
  "serde_json",
 ]

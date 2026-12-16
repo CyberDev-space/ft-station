@@ -17,12 +17,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
     self, Color32, FontId, Key, KeyboardShortcut, Modifiers, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextEdit, TextFormat, pos2, text::LayoutJob, vec2,
+    StrokeKind, TextEdit, TextFormat, pos2,
+    text::{CCursor, LayoutJob},
+    vec2,
 };
 use fts_engine::api::{
     AudioLevel, Automation, CatPort, Country, DecodeEvent, Device, Doubt, Grid, Highlight, Level,
     Listening, Mode, Notice, QrzAnswer, RigModel, RigStatus, Rigs, Transmission, Tx, Wave,
 };
+use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
     self as settings, AudioSource, Channel, Continent, ControlLine, DataBits, Depth, Handshake,
@@ -67,6 +70,18 @@ const METER_BG: Color32 = Color32::from_rgb(0x0a, 0x0e, 0x14);
 const HEADING: &str = "UTC     dB   DT Freq    ";
 /// From the edge of a decode window to the text of its lines.
 const INDENT: f32 = 8.0;
+/// The columns of a line after the message, in characters, as on the web page: the message
+/// and WSJT-X's marks after it, the flag's place, and the country, which takes what the window
+/// has left between its least and its most. A message longer than its column moves those after
+/// it on its line alone.
+const MESSAGE_CHARS: usize = 27;
+const FLAG_CHARS: usize = 3;
+const COUNTRY_CHARS: std::ops::RangeInclusive<usize> = 8..=20;
+/// The characters of a line but the country's: `HEADING`, the message's column and the gap
+/// after it, the flag's place, a new square's mark, and the distance, ` 1234 km`.
+const LINE_CHARS: usize = HEADING.len() + MESSAGE_CHARS + 2 + FLAG_CHARS + 2 + 9;
+/// A flag as a line shows it: half the size `flags::PICTURE` has it.
+const FLAG_SIZE: egui::Vec2 = vec2(16.0, 12.0);
 /// The column of the "Pwr" slider.
 const PWR_WIDTH: f32 = 40.0;
 /// WSJT-X's boxes of Tx1–Tx6: the longest standard message fits.
@@ -177,6 +192,8 @@ pub struct Station {
     prefs: Prefs,
     system_lang: Lang,
     styled: bool,
+    /// The picture of the flags, made a texture with the window's style.
+    flags: Option<egui::TextureHandle>,
     waterfall: Waterfall,
     tab: Tab,
     /// The tallest the tabs have been: a shorter tab keeps the room, and the windows above stay
@@ -240,6 +257,7 @@ impl Station {
             prefs,
             system_lang: Lang::of_system(),
             styled: false,
+            flags: None,
             waterfall: Waterfall::default(),
             tab: Tab::Tx,
             tabs_height: 0.0,
@@ -314,6 +332,7 @@ impl Station {
         let ctx = ui.ctx().clone();
         if !self.styled {
             style(&ctx);
+            self.flags = Some(flags_texture(&ctx));
             self.styled = true;
         }
         self.pump();
@@ -534,7 +553,17 @@ impl Station {
                 })
                 .collect();
             let rx = &v.rx_frequency;
-            let left = decode_window(&mut cols[0], t.band_activity, band.len(), |i| band[i], v, t);
+            let flags = self.flags.as_ref().map(|f| f.id());
+            let band_row = |i| band[i];
+            let left = decode_window(
+                &mut cols[0],
+                t.band_activity,
+                band.len(),
+                band_row,
+                flags,
+                v,
+                t,
+            );
             let right = decode_window(
                 &mut cols[1],
                 t.rx_frequency,
@@ -543,6 +572,7 @@ impl Station {
                     Line::Decode(d) => Row::Decode(d),
                     Line::Transmit(x) => Row::Transmit(x),
                 },
+                flags,
                 v,
                 t,
             );
@@ -1562,6 +1592,7 @@ fn decode_window<'a>(
     title: &str,
     n: usize,
     row: impl Fn(usize) -> Row<'a>,
+    flags: Option<egui::TextureId>,
     v: &View,
     t: &Text,
 ) -> Option<Pick> {
@@ -1574,6 +1605,16 @@ fn decode_window<'a>(
         ui.label(RichText::new(heading).font(font.clone()).color(DIM));
     });
     let height = ui.ctx().fonts_mut(|f| f.row_height(&font)) + 3.0;
+    // Within the frame's line.
+    let digit = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
+    let room = ((ui.available_width() - INDENT - 2.0) / digit) as usize;
+    let (least, most) = COUNTRY_CHARS.into_inner();
+    let look = Look {
+        font,
+        height,
+        country: room.saturating_sub(LINE_CHARS).clamp(least, most),
+        flags,
+    };
     let mut called = None;
     egui::Frame::NONE
         .fill(BG)
@@ -1587,7 +1628,7 @@ fn decode_window<'a>(
                 .show_rows(ui, height, n, |ui, range| {
                     for i in range {
                         let starts = i > 0 && row(i - 1).period() != row(i).period();
-                        if let Some(pick) = line(ui, row(i), starts, height, &font, v, t) {
+                        if let Some(pick) = line(ui, row(i), starts, &look, v, t) {
                             called = Some(pick);
                         }
                     }
@@ -1596,20 +1637,36 @@ fn decode_window<'a>(
     called
 }
 
+/// What the lines of a decode window are drawn with.
+struct Look {
+    font: FontId,
+    height: f32,
+    /// The characters of the country's column.
+    country: usize,
+    /// The picture of the flags, once it is a texture.
+    flags: Option<egui::TextureId>,
+}
+
 /// A line as WSJT-X prints it, in the colours of WSJT-X's "Colors" tab that the engine gave it,
-/// or those a program on UDP asked for; then JTDX's marks of a new country and a new square, and
-/// the distance. A decode's menu has WSJT-Z's "Ignore station".
+/// or those a program on UDP asked for; then the country's flag and name with JTDX's mark of a
+/// new country, its mark of a new square, and the distance, in columns of their own. A decode's
+/// menu has WSJT-Z's "Ignore station".
 fn line(
     ui: &mut egui::Ui,
     row: Row<'_>,
     starts: bool,
-    height: f32,
-    font: &FontId,
+    look: &Look,
     v: &View,
     t: &Text,
 ) -> Option<Pick> {
+    let Look {
+        font,
+        height,
+        country: country_chars,
+        flags,
+    } = look;
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), *height), Sense::click());
     let faded = matches!(row, Row::Decode(d) if d.marks.cq_elsewhere);
     let fade = |c: Color32| if faded { c.gamma_multiply(0.55) } else { c };
     let format = |c: Color32| TextFormat::simple(font.clone(), fade(c));
@@ -1619,6 +1676,8 @@ fn line(
     let fg;
     let mut background_wave = false;
     let mut id = None;
+    // Where the flag goes in the text, and where it is in the picture.
+    let mut flag_at = None;
     match row {
         Row::Decode(d) => {
             id = Some(d.id);
@@ -1642,6 +1701,7 @@ fn line(
                 mode_mark(d.mode)
             );
             job.append(&head, 0.0, format(fg));
+            let message_at = job.text.chars().count();
             let message = if d.marks.worked { dim } else { fg };
             job.append(&format!("{:<22}", d.text), 0.0, format(message));
             // WSJT-X's `?` for a message that fits the signal poorly, and for one that most
@@ -1655,7 +1715,22 @@ fn line(
                 None => {}
             }
             // WSJT-X's continent or zone in place of the country when one of them coloured it.
-            if let Some(country) = d.marks.note.as_ref().or(d.marks.country.as_ref()) {
+            let country = d.marks.note.as_ref().or(d.marks.country.as_ref());
+            let km = d.marks.km.map(|km| format!(" {:>5} km", km.round()));
+            let square = d.marks.new_square;
+            if country.is_some() || d.marks.flag.is_some() || square || km.is_some() {
+                let used = job.text.chars().count() - message_at;
+                let gap = MESSAGE_CHARS.saturating_sub(used) + 2;
+                job.append(&" ".repeat(gap), 0.0, format(dim));
+                let cell = d.marks.flag.as_deref().and_then(flags::cell);
+                flag_at = cell.map(|cell| (job.text.chars().count(), cell));
+                job.append(&" ".repeat(FLAG_CHARS), 0.0, format(dim));
+                let mut name = country.map_or("", String::as_str).to_string();
+                if name.chars().count() > *country_chars {
+                    // The whole of it where the pointer is on the line.
+                    notes.push(country.map_or("", String::as_str));
+                    name = name.chars().take(country_chars - 1).collect::<String>() + "…";
+                }
                 let new = d.marks.new_entity;
                 let mut f = format(match (new, lit) {
                     (true, false) => NEW_ENTITY,
@@ -1665,14 +1740,16 @@ fn line(
                 if new && !lit {
                     f.background = fade(NEW_ENTITY.gamma_multiply(0.18));
                 }
-                job.append("  ", 0.0, format(dim));
-                job.append(country, 0.0, f);
-            }
-            if d.marks.new_square {
-                job.append(" ■", 0.0, format(if lit { fg } else { NEW_SQUARE }));
-            }
-            if let Some(km) = d.marks.km {
-                job.append(&format!(" {} km", km.round()), 0.0, format(dim));
+                job.append(&name, 0.0, f);
+                if square || km.is_some() {
+                    let pad = country_chars - name.chars().count();
+                    let mark = if square { " ■" } else { "  " };
+                    job.append(&" ".repeat(pad), 0.0, format(dim));
+                    job.append(mark, 0.0, format(if lit { fg } else { NEW_SQUARE }));
+                }
+                if let Some(km) = &km {
+                    job.append(km, 0.0, format(dim));
+                }
             }
             for (on, note) in [
                 (d.marks.new_entity, t.new_entity),
@@ -1729,8 +1806,21 @@ fn line(
             painter.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
         }
         let galley = painter.layout_job(job);
-        let y = rect.center().y - galley.size().y / 2.0;
-        painter.galley(pos2(rect.left() + INDENT, y), galley, fade(fg));
+        let at = pos2(
+            rect.left() + INDENT,
+            rect.center().y - galley.size().y / 2.0,
+        );
+        // The flag in the middle of its place, over the spaces kept for it.
+        if let (Some((index, (column, row))), Some(flags)) = (flag_at, flags) {
+            let x = |index| at.x + galley.pos_from_cursor(CCursor::new(index)).min.x;
+            let middle = (x(index) + x(index + FLAG_CHARS)) / 2.0;
+            let place = Rect::from_center_size(pos2(middle, rect.center().y), FLAG_SIZE);
+            let (columns, rows) = (flags::COLUMNS as f32, flags::ROWS as f32);
+            let cell = pos2(column as f32 / columns, row as f32 / rows);
+            let uv = Rect::from_min_size(cell, vec2(1.0 / columns, 1.0 / rows));
+            painter.image(*flags, place, uv, fade(Color32::WHITE));
+        }
+        painter.galley(at, galley, fade(fg));
     }
     let response = if notes.is_empty() {
         response
@@ -1748,6 +1838,19 @@ fn line(
         });
     }
     pick
+}
+
+/// The picture of the flags as a texture: it is part of the program, and `fts_core`'s tests
+/// read it, so a fault in it is a fault of the build.
+fn flags_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(flags::PICTURE));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().expect("the picture of the flags");
+    let mut pixels = vec![0; reader.output_buffer_size().expect("its size")];
+    let frame = reader.next_frame(&mut pixels).expect("its pixels");
+    let size = [frame.width as usize, frame.height as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels[..frame.buffer_size()]);
+    ctx.load_texture("flags", image, egui::TextureOptions::LINEAR)
 }
 
 fn rgb([r, g, b]: Rgb) -> Color32 {
