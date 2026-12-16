@@ -10,7 +10,7 @@ use crate::Mode;
 use crate::adif::Worked;
 use crate::cty::Cty;
 use crate::cty::tests::EXCERPT;
-use crate::filter::{CountryFilter, FilterMode};
+use crate::filter::CountryFilter;
 use crate::highlight::Highlighting;
 use crate::ignore::IgnoreList;
 use crate::marks::{Doubt, Marker};
@@ -418,10 +418,22 @@ fn a_station_that_never_hears_us_is_called_four_times() {
     assert!(b.tx_enabled() && b.partner().is_none());
 }
 
+/// K1ABC's country excluded, and a hunt for another that hides it.
+fn filters_hiding_k1abc() -> [CountryFilter; 2] {
+    let filter = CountryFilter::default;
+    [filter().excluding(["K"]), filter().hunting(["JA"])]
+}
+
 #[test]
 fn a_hidden_station_calling_the_cq_gets_no_answer() {
+    for filter in filters_hiding_k1abc() {
+        a_station_calling_the_cq_gets_no_answer(filter);
+    }
+}
+
+fn a_station_calling_the_cq_gets_no_answer(filter: CountryFilter) {
     let mut air = cq_and_caller();
-    air.stations[0].filter = CountryFilter::new(FilterMode::Hide, ["K"]);
+    air.stations[0].filter = filter;
     air.run(0..10, no_loss);
     // A call with a square, then, after a double-click on the CQ, a bare report.
     let cq = Heard {
@@ -446,19 +458,31 @@ fn a_hidden_station_calling_the_cq_gets_no_answer() {
     assert!(air.stations.iter().all(|s| s.log.is_empty()));
 }
 
+/// The station just worked asks for the RR73 again, which a station not hidden gets
+/// (`the_rr73_goes_again_after_the_cq_has_resumed`), and then starts over with a bare report.
+/// Since its QSO the country filter hides it. A hunt for another country lets that QSO be
+/// finished and starts no new one; a station of a country excluded since is answered neither
+/// time.
 #[test]
-fn a_hidden_station_just_worked_gets_its_qso_finished_and_no_new_one() {
+fn a_station_hidden_since_its_qso_starts_no_new_one() {
+    let [excluding, hunting] = filters_hiding_k1abc();
+    assert!(the_rr73_goes_again(hunting));
+    assert!(!the_rr73_goes_again(excluding));
+}
+
+/// Whether the station just worked gets its RR73 again with `filter` set since that QSO, which
+/// took the first seven periods. Nothing else goes out to it either way.
+fn the_rr73_goes_again(filter: CountryFilter) -> bool {
     // wsjt-z/.uaham/CHANGELOG.md: the partner shortcut answered a filtered station that came
     // back with a bare report while the CQ went on.
     let mut air = cq_and_caller();
     air.run(0..7, no_loss);
-    air.stations[0].filter = CountryFilter::new(FilterMode::Hide, ["K"]);
+    air.stations[0].filter = filter;
     let cq = Heard {
         message: over_the_air("CQ UR3PKI KN29").unwrap(),
         snr: -15,
         marks: Marks::default(),
     };
-    // K1ABC asks for the RR73 again: that QSO is finished.
     air.stations[1].operator(Command::Call {
         heard: cq.clone(),
         period: 6,
@@ -468,7 +492,6 @@ fn a_hidden_station_just_worked_gets_its_qso_finished_and_no_new_one() {
     air.run(7..8, no_loss);
     air.stations[1].operator(Command::Stop);
     air.run(8..10, no_loss);
-    // Then it starts over with a bare report: a new QSO, and the filter hides it.
     air.stations[1].operator(Command::Call {
         heard: cq,
         period: 10,
@@ -477,20 +500,173 @@ fn a_hidden_station_just_worked_gets_its_qso_finished_and_no_new_one() {
     air.stations[1].operator(Command::EnableTx);
     air.run(10..16, no_loss);
     let said = air.said_from(7);
-    assert_eq!(
-        said[..2],
-        [
-            (7, "K1ABC", "UR3PKI K1ABC R-15"),
-            (8, "UR3PKI", "K1ABC UR3PKI RR73")
-        ]
-    );
-    for (period, from, text) in &said[2..] {
-        if *from == "UR3PKI" {
+    assert!(said.contains(&(7, "K1ABC", "UR3PKI K1ABC R-15")));
+    assert!(said.contains(&(11, "K1ABC", "UR3PKI K1ABC -15")));
+    for (period, from, text) in &said {
+        if *from == "UR3PKI" && *period != 8 {
             assert_eq!(*text, "CQ UR3PKI KN29", "{period}");
         }
     }
-    assert!(said.contains(&(11, "K1ABC", "UR3PKI K1ABC -15")));
-    assert_eq!(air.stations[0].log.len(), 1);
+    assert_eq!(air.stations[0].log.len(), 1, "the QSO made before");
+    assert!(air.stations[0].machine.partner().is_none());
+    said.contains(&(8, "UR3PKI", "K1ABC UR3PKI RR73"))
+}
+
+/// A decode a hunt or the continents hide, as the engine marks it.
+fn hidden(text: &str) -> Heard {
+    Heard {
+        marks: Marks {
+            hidden: true,
+            ..Marks::default()
+        },
+        ..heard(text, -12)
+    }
+}
+
+/// A decode of a station of an excluded country, as the engine marks it.
+fn excluded(text: &str) -> Heard {
+    Heard {
+        marks: Marks {
+            hidden: true,
+            excluded: true,
+            ..Marks::default()
+        },
+        ..heard(text, -12)
+    }
+}
+
+/// What the station sends and logs in the six periods after `heard` came in three of them,
+/// transmitting allowed and "Treat 73's as CQ" on; and the machine as that left it.
+fn answers(automation: Automation, heard: &Heard) -> (Vec<String>, QsoStateMachine) {
+    let mut s = Settings::new("UR3PKI", Grid::parse("KN29"));
+    s.automation = automation;
+    s.treat_73 = true;
+    let mut m = QsoStateMachine::new(s);
+    operator(&mut m, Command::EnableTx);
+    let mut out = Vec::new();
+    for period in 1..7 {
+        let heard = match period % 2 {
+            1 => vec![heard.clone()],
+            _ => Vec::new(),
+        };
+        let mut actions = m.handle(Event::Decodes {
+            period,
+            heard,
+            under_way: None,
+        });
+        actions.extend(m.handle(Event::Slot { period: period + 1 }));
+        for action in actions {
+            match action {
+                Action::Transmit { text, .. } => out.push(text),
+                Action::Log(contact) => out.push(format!("logged {}", contact.call)),
+                Action::Halt | Action::Ignore(_) => {}
+            }
+        }
+    }
+    (out, m)
+}
+
+/// A station the country filter hides sends what it likes, wherever in an exchange it belongs: a
+/// call, a report with no call before it, a roger, an RR73 or a 73 out of nowhere, a sign-off to
+/// another, a Fox's message. In no mode does anything go out to it, and no QSO starts.
+#[test]
+fn whatever_a_hidden_station_sends_nothing_goes_to_it() {
+    let modes = [Automation::Manual, Automation::AutoCq, Automation::AutoCall];
+    for automation in modes {
+        for text in [
+            "CQ RA3XYZ KO85",
+            "UR3PKI RA3XYZ KO85",
+            "UR3PKI RA3XYZ -12",
+            "UR3PKI RA3XYZ R-12",
+            "UR3PKI RA3XYZ RRR",
+            "UR3PKI RA3XYZ RR73",
+            "UR3PKI RA3XYZ 73",
+            "K1ABC RA3XYZ RR73",
+            "K1ABC RA3XYZ 73",
+            "UR3PKI RR73; K1ABC <RA3XYZ> -08",
+            "K1ABC RR73; UR3PKI <RA3XYZ> -08",
+        ] {
+            for heard in [hidden(text), excluded(text)] {
+                let (out, m) = answers(automation, &heard);
+                assert!(
+                    out.iter().all(|sent| sent == "CQ UR3PKI KN29"),
+                    "{automation:?}, {text}: {out:?}"
+                );
+                assert!(m.partner().is_none(), "{automation:?}, {text}");
+            }
+        }
+        // The same from a station the filter lets through: its call and its report are answered.
+        for (text, answer) in [
+            ("UR3PKI RA3XYZ KO85", "RA3XYZ UR3PKI -12"),
+            ("UR3PKI RA3XYZ -12", "RA3XYZ UR3PKI R-12"),
+        ] {
+            let (out, _) = answers(automation, &heard(text, -12));
+            assert!(out.iter().any(|sent| sent == answer), "{text}: {out:?}");
+        }
+    }
+    // And auto-call calls who calls CQ or signs off with another.
+    for text in ["CQ RA3XYZ KO85", "K1ABC RA3XYZ RR73", "K1ABC RA3XYZ 73"] {
+        let (out, _) = answers(Automation::AutoCall, &heard(text, -12));
+        let called = out.iter().any(|sent| sent == "RA3XYZ UR3PKI KN29");
+        assert!(called, "{text}: {out:?}");
+    }
+}
+
+/// No QSO moves on by a decode of an excluded station. The engine leaves no such station for the
+/// partner; were one there, as the Fox a Hound calls or the station of a QSO the exclusion came
+/// into, its report, roger and sign-off change nothing, and nothing is logged. A partner that
+/// only a hunt or the continents hide is worked to the end.
+#[test]
+fn an_excluded_message_moves_no_qso_on() {
+    let coming = |m: &mut QsoStateMachine, period: u64, heard: Heard| {
+        m.handle(Event::Decodes {
+            period,
+            heard: vec![heard],
+            under_way: None,
+        })
+    };
+    for text in [
+        "UR3PKI RA3XYZ KO85",
+        "UR3PKI RA3XYZ -12",
+        "UR3PKI RA3XYZ R-12",
+        "UR3PKI RA3XYZ RR73",
+        "UR3PKI RA3XYZ 73",
+        "K1ABC RR73; UR3PKI <RA3XYZ> -08",
+    ] {
+        for mut m in [ur3pki(), hound()] {
+            operator(&mut m, Command::DxCall("RA3XYZ".into()));
+            operator(&mut m, Command::EnableTx);
+            m.handle(Event::Slot { period: 1 });
+            let before = (m.next(), m.partner().cloned());
+            assert_eq!(coming(&mut m, 2, excluded(text)), [], "{text}");
+            assert_eq!((m.next(), m.partner().cloned()), before, "{text}");
+        }
+    }
+    // Where a roger completes the QSO: our report went out, theirs comes with the roger.
+    let log = |roger: Heard| {
+        let mut m = ur3pki();
+        operator(&mut m, Command::DxCall("RA3XYZ".into()));
+        operator(&mut m, Command::Select(Tx::Tx2));
+        operator(&mut m, Command::EnableTx);
+        m.handle(Event::Slot { period: 0 });
+        let mut actions = coming(&mut m, 1, roger);
+        actions.extend(m.handle(Event::Slot { period: 2 }));
+        (actions, m.next())
+    };
+    for roger in [
+        heard("UR3PKI RA3XYZ R-12", -9),
+        hidden("UR3PKI RA3XYZ R-12"),
+    ] {
+        let (actions, next) = log(roger);
+        assert!(matches!(
+            actions[..],
+            [Action::Transmit { .. }, Action::Log(_)]
+        ));
+        assert_eq!(next, Tx::Tx4);
+    }
+    let (actions, next) = log(excluded("UR3PKI RA3XYZ R-12"));
+    assert_eq!(actions, [transmit(2, "RA3XYZ UR3PKI -15")]);
+    assert_eq!(next, Tx::Tx2);
 }
 
 #[test]

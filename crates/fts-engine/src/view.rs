@@ -55,6 +55,8 @@ pub struct View {
     pub tuning: Option<Tuning>,
     /// Decodes the country filter has hidden.
     pub hidden: u64,
+    /// The countries of `cty.dat`, by name: what the country filter's list offers.
+    pub countries: Vec<Country>,
     /// WSJT-Z's ignore list.
     pub ignored: Vec<String>,
     pub site: SiteStatus,
@@ -91,6 +93,7 @@ impl Default for View {
             transmitting: None,
             tuning: None,
             hidden: 0,
+            countries: Vec::new(),
             ignored: Vec::new(),
             site: SiteStatus::default(),
             qrz: None,
@@ -175,6 +178,7 @@ impl View {
             EngineEvent::Tuning(t) => self.tuning = t.clone(),
             EngineEvent::Logged(l) => push(&mut self.logged, l.clone(), LOGGED),
             EngineEvent::Hidden(n) => self.hidden = *n,
+            EngineEvent::Countries(c) => self.countries = c.clone(),
             EngineEvent::Ignored(calls) => self.ignored = calls.clone(),
             EngineEvent::Site(s) => self.site = s.clone(),
             EngineEvent::Qrz(a) => self.qrz = Some(a.clone()),

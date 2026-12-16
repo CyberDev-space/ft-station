@@ -39,7 +39,11 @@
 //!   most [`Limits::repeats`] times in a row; a station left at a limit is not started with again
 //!   until the operator picks it or changes the mode. WSJT-X has only its watchdog, by time;
 //! * a station the country filter hides is never answered when it starts a QSO, whatever it sends
-//!   (the case `wsjt-z/.uaham/CHANGELOG.md` describes); only a QSO under way is carried on;
+//!   (the case `wsjt-z/.uaham/CHANGELOG.md` describes); a QSO under way with it is carried on, as
+//!   a hunt and the continents only hide. A station of an excluded country is not answered at
+//!   all, wherever in an exchange its message belongs: it starts no QSO, takes up again none that
+//!   is over and moves none on. The engine sees to the rest: it takes no such station for the
+//!   partner, whoever names it, and sends no message to one;
 //! * what a message gives the partner for the log, a report or a roger, is read from its text as
 //!   it went out, whichever box it was written in: free text in Tx3 acknowledges nothing. WSJT-X
 //!   goes by the box;
@@ -874,7 +878,9 @@ impl QsoStateMachine {
     ) {
         // The partner answered in this period's decodes.
         let mut answered = false;
-        for h in &heard {
+        // A station of an excluded country moves nothing, whatever it sends: a report or a
+        // roger out of turn no more than a call.
+        for h in heard.iter().filter(|h| !h.marks.excluded) {
             for (to, from, exchange) in h.message.exchanges() {
                 if self.is_me(from) {
                     continue;

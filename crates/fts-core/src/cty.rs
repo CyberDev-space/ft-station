@@ -8,19 +8,39 @@
 use std::collections::HashMap;
 use std::fmt;
 
-/// A continent, as `cty.dat` names it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// A continent, as `cty.dat` names it. Settings keep it by its two letters ([`Continent::code`]).
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Continent {
+    #[serde(rename = "AF")]
     Africa,
+    #[serde(rename = "AN")]
     Antarctica,
+    #[serde(rename = "AS")]
     Asia,
+    #[serde(rename = "EU")]
     Europe,
+    #[serde(rename = "NA")]
     NorthAmerica,
+    #[serde(rename = "OC")]
     Oceania,
+    #[serde(rename = "SA")]
     SouthAmerica,
 }
 
 impl Continent {
+    /// Every continent, by its two letters.
+    pub const ALL: [Continent; 7] = [
+        Continent::Africa,
+        Continent::Antarctica,
+        Continent::Asia,
+        Continent::Europe,
+        Continent::NorthAmerica,
+        Continent::Oceania,
+        Continent::SouthAmerica,
+    ];
+
     /// The two letters `cty.dat` and the `CQ` of a message use: `AF`, `EU`, `NA`...
     pub fn code(self) -> &'static str {
         match self {

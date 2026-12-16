@@ -15,7 +15,7 @@ use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Prefs, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
-    Depth, FilterMode, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
+    Continent, Depth, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
@@ -681,8 +681,8 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     h.get_by_label("WD:6m");
 
     let mut filtering = settings();
-    filtering.filter.mode = FilterMode::Hide;
-    filtering.filter.entities = vec!["UA".into(), "R".into()];
+    filtering.filter.exclude = true;
+    filtering.filter.excluded = vec!["UA".into(), "UA9".into()];
     let mut new_country = decode(1, "CQ JA1XYZ PM95");
     new_country.marks.entity = Some("JA".into());
     new_country.marks.country = Some("Japan".into());
@@ -731,7 +731,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
         h.state_mut().apply(&e);
     }
     h.run();
-    h.get_by_label("Filter: blocking 2 (5 hidden)");
+    h.get_by_label("Filter: excluding 2 (5 hidden)");
     h.get_by_label("UaHam: connected, 3 sent");
     h.get_by_label("Tx: K1ABC UR3PKI R-12 (a recording: nothing goes out)");
     h.get_by_label("Last Tx: K1ABC UR3PKI R-12");
@@ -771,7 +771,8 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
 
     h.get_by_label("UaHam").click();
     h.run();
-    h.get_by_label("blocking — 2 countries");
+    h.get_by_label("Exclude (2)");
+    h.get_by_label("Hunt (0)");
     h.get_by_label("connected on port 8080");
 
     // WSJT-Z's ignore list in its tab, and its "MS n/N" while mode switching runs.
@@ -1521,7 +1522,7 @@ fn the_settings_are_in_wsjtxs_tabs() {
         ("Reporting", "Звітування", "UDP Server port number:"),
         ("Colors", "Кольори", "Highlight by Mode"),
         ("Advanced", "Додатково", "Fast phase:"),
-        ("UaHam Filter", "Фільтр країн", "Countries (prefixes):"),
+        ("UaHam Filter", "Фільтр країн", "Untick the shown"),
         ("UaHam Site", "Сайт UaHam", "WebSocket port:"),
         ("Language", "Мова", "Interface language:"),
         ("QRZ", "QRZ", "QRZ.com user:"),
@@ -1557,7 +1558,7 @@ fn the_settings_are_in_wsjtxs_tabs() {
     h.run();
     h.get_by_label("UaHam Filter").click();
     h.run();
-    h.get_by_label("Show only the countries listed below")
+    h.get_by_label("Hunt: show only the wanted countries")
         .click();
     h.run();
     h.get_by_label("Reporting").click();
@@ -1595,7 +1596,7 @@ fn the_settings_are_in_wsjtxs_tabs() {
     });
     let saved = saved.expect("OK sends the settings");
     assert_eq!(saved.my_call, "UR3PKI", "the call typed before Cancel");
-    assert_eq!(saved.filter.mode, FilterMode::Off);
+    assert!(!saved.filter.hunt, "switched on before Cancel");
     assert_eq!(saved.rig.mode, fts_engine::settings::RigMode::Usb);
     let display = &saved.display;
     assert!(display.blank_line && !display.blank_line_time && !display.principal_prefix);
@@ -1619,11 +1620,203 @@ fn the_settings_are_in_wsjtxs_tabs() {
     h.get_by_label("Мова інтерфейсу:");
 }
 
+/// The settings the window sent last.
+fn settings_sent(sent: &Sent) -> Settings {
+    let settings = taken(sent).into_iter().rev().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(*s),
+        _ => None,
+    });
+    settings.expect("the settings are sent")
+}
+
+/// "UaHam Filter", the fork's `FilterSettingsWidget` made of two lists: a country of `cty.dat`
+/// has a tick to exclude it and a tick to hunt it, and one of the two at most; the list is found
+/// in by typing a part of a name or a prefix, and narrowed to the countries of one list; a prefix
+/// kept from another `cty.dat` is there to untick.
+#[test]
+fn the_countries_of_the_filter_are_ticked_on_two_lists() {
+    let country = |name: &str, prefix: &str| Country {
+        name: name.into(),
+        prefix: prefix.into(),
+    };
+    let mut kept = settings();
+    kept.filter.excluded = vec!["XX".into()];
+    let countries = vec![
+        country("Asiatic Russia", "UA9"),
+        country("European Russia", "UA"),
+        country("Japan", "JA"),
+        country("Kaliningrad", "UA2"),
+    ];
+    let (mut h, sent) = window(
+        Lang::En,
+        &[
+            EngineEvent::Settings(kept),
+            EngineEvent::Countries(countries.clone()),
+        ],
+    );
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("UaHam Filter").click();
+    h.run();
+    for head in ["Exclude", "Hunt", "Country"] {
+        h.get_by_label(head);
+    }
+    h.get_by_label("Excluded: 1");
+    h.get_by_label("Wanted: 0");
+    h.get_by_label("Exclude: XX — not in cty.dat");
+    h.get_by_label("Untick the shown").click();
+    h.run();
+    h.get_by_label("Excluded: 0");
+    assert!(h.query_by_label("XX — not in cty.dat").is_none());
+
+    // Found by a part of the name, in any case, or by the prefix.
+    let typed = |h: &mut Harness<'_, Station>, was: &str, text: &str| {
+        let was = was.to_string();
+        h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some(was.as_str()))
+            .set_text_value_accesskit(text);
+        h.run();
+    };
+    h.get_by(|n| n.placeholder() == Some("Type to find a country…"))
+        .set_text_value_accesskit("RUSSIA");
+    h.run();
+    assert!(h.query_by_label("Japan  (JA)").is_none());
+    assert!(h.query_by_label("Kaliningrad  (UA2)").is_none());
+    h.get_by_label("Exclude: European Russia  (UA)").click();
+    h.run();
+    h.get_by_label("Exclude: Asiatic Russia  (UA9)").click();
+    h.run();
+    typed(&mut h, "RUSSIA", "ua2");
+    assert!(h.query_by_label("European Russia  (UA)").is_none());
+    h.get_by_label("Exclude: Kaliningrad  (UA2)").click();
+    h.run();
+    h.get_by_label("Excluded: 3");
+
+    // A country is on one list: wanted, it is excluded no more.
+    h.get_by_label("Hunt: Kaliningrad  (UA2)").click();
+    h.run();
+    h.get_by_label("Excluded: 2");
+    h.get_by_label("Wanted: 1");
+    typed(&mut h, "ua2", "");
+    h.get_by_label("Hunt: Japan  (JA)").click();
+    h.run();
+    // The list narrowed to the wanted; a country excluded there leaves it.
+    h.get_by_label("Wanted: 2").click();
+    h.run();
+    assert!(h.query_by_label("European Russia  (UA)").is_none());
+    h.get_by_label("Japan  (JA)");
+    h.get_by_label("Exclude: Kaliningrad  (UA2)").click();
+    h.run();
+    assert!(h.query_by_label("Kaliningrad  (UA2)").is_none());
+    h.get_by_label("Excluded: 3").click();
+    h.run();
+    assert!(h.query_by_label("Japan  (JA)").is_none());
+    h.get_by_label("Kaliningrad  (UA2)");
+    h.get_by_label("Wanted: 1");
+
+    // The switches of the two lists, and a continent.
+    h.get_by_label("Exclude: hide the excluded countries and never work them")
+        .click();
+    h.run();
+    h.get_by_label("Europe").click();
+    h.run();
+    h.get_by_label("Asia").click();
+    h.run();
+    h.get_by_label("Europe").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let saved = settings_sent(&sent);
+    assert!(saved.filter.exclude && !saved.filter.hunt);
+    assert_eq!(saved.filter.excluded, ["UA", "UA9", "UA2"]);
+    assert_eq!(saved.filter.wanted, ["JA"]);
+    assert_eq!(saved.filter.continents, [Continent::Asia]);
+
+    // Opened again: the ticks are there, and one clicked again goes.
+    h.state_mut().apply(&EngineEvent::Settings(saved));
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Excluded: 3");
+    h.get_by_label("Exclude: Kaliningrad  (UA2)").click();
+    h.run();
+    h.get_by_label("Excluded: 2");
+
+    // With no `cty.dat` there is nothing to tick, and the tab says so; and a hunt for no country
+    // yet does nothing, which it says too.
+    let (mut h, _) = window(Lang::Uk, &[]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Фільтр країн").click();
+    h.run();
+    h.get_by_label_contains("Файлу cty.dat немає");
+    h.get_by_label("Зняти позначки з показаних");
+    h.get_by_label("Виключені: 0");
+    assert!(h.query_by_label_contains("нічого не робить").is_none());
+    h.get_by_label("Лише потрібні: показувати тільки потрібні країни")
+        .click();
+    h.run();
+    h.get_by_label_contains("нічого не робить");
+    h.state_mut().apply(&EngineEvent::Countries(countries));
+    h.run();
+    assert!(h.query_by_label_contains("Файлу cty.dat немає").is_none());
+    h.get_by_label("Потрібна: Japan  (JA)").click();
+    h.run();
+    h.get_by_label("Потрібні: 1");
+    assert!(h.query_by_label_contains("нічого не робить").is_none());
+    h.get_by_label("Європа");
+}
+
+/// The country filter is switched on the "UaHam" tab too, a click each: the exclusions, the
+/// hunt, a continent. The status bar says what it does.
+#[test]
+fn the_filter_is_switched_on_the_uaham_tab() {
+    let mut filtering = settings();
+    filtering.filter.exclude = true;
+    filtering.filter.excluded = vec!["UA".into(), "UA9".into()];
+    filtering.filter.wanted = vec!["JA".into()];
+    let (mut h, sent) = window(
+        Lang::En,
+        &[EngineEvent::Settings(filtering), EngineEvent::Hidden(5)],
+    );
+    h.run();
+    h.get_by_label("Filter: excluding 2 (5 hidden)");
+    h.get_by_label("UaHam").click();
+    h.run();
+    let _ = taken(&sent);
+    // What the engine answers a click with is the settings as they are now.
+    let click = |h: &mut Harness<'_, Station>, label: &str| {
+        h.get_by_label(label).click();
+        h.run();
+        let saved = settings_sent(&sent);
+        h.state_mut().apply(&EngineEvent::Settings(saved.clone()));
+        h.run();
+        saved.filter
+    };
+    let filter = click(&mut h, "Hunt (1)");
+    assert!(filter.hunt && filter.exclude);
+    h.get_by_label("Filter: hunt 1, excluding 2 (5 hidden)");
+    let filter = click(&mut h, "EU");
+    assert_eq!(filter.continents, [Continent::Europe]);
+    let filter = click(&mut h, "AS");
+    assert_eq!(filter.continents, [Continent::Europe, Continent::Asia]);
+    h.get_by_label("Filter: hunt 1, excluding 2, EU AS (5 hidden)");
+    let filter = click(&mut h, "EU");
+    assert_eq!(filter.continents, [Continent::Asia]);
+    let filter = click(&mut h, "Exclude (2)");
+    assert!(filter.hunt && !filter.exclude);
+    h.get_by_label("Filter: hunt 1, AS (5 hidden)");
+    let filter = click(&mut h, "Hunt (1)");
+    let filter = (filter.hunt, filter.exclude, click(&mut h, "AS").continents);
+    assert_eq!(filter, (false, false, Vec::new()));
+    assert!(h.query_by_label_contains("Filter:").is_none());
+}
+
 #[test]
 fn the_window_speaks_ukrainian_as_wsjtx_does() {
     let mut filtering = settings();
-    filtering.filter.mode = FilterMode::Only;
-    filtering.filter.entities = vec![
+    filtering.filter.hunt = true;
+    filtering.filter.wanted = vec![
         "UR".into(),
         "UT".into(),
         "UX".into(),
@@ -1660,7 +1853,7 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
         "Наступне Tx1",
         "Активність на діапазоні",
         "Частота прийому",
-        "Фільтр: лише обрані 5 (приховано 12)",
+        "Фільтр: лише потрібні 5 (приховано 12)",
     ] {
         h.get_by_label(name);
     }
@@ -1669,7 +1862,9 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     h.get_by_label("UaHam").click();
     h.run();
     h.get_by_label("Фільтр країн:");
-    h.get_by_label("лише обрані — 5 країн");
+    h.get_by_label("Виключення (0)");
+    h.get_by_label("Лише потрібні (5)");
+    h.get_by_label("Континенти:");
     h.state_mut().apply(&EngineEvent::Qso(runaway()));
     h.run();
     h.get_by_label("Сторож передачі спрацював");
@@ -1796,10 +1991,34 @@ fn pictures_of_the_window() {
     nobody.marks.doubt = Some(Doubt::Square);
     nobody.marks.held = true;
     let mut filtering = settings();
-    filtering.filter.mode = FilterMode::Hide;
-    filtering.filter.entities = vec!["UA".into()];
+    filtering.filter.exclude = true;
+    filtering.filter.excluded = vec!["UA".into(), "UA9".into(), "UA2".into()];
+    filtering.filter.wanted = vec!["KL".into(), "KH8".into()];
+    filtering.filter.continents = vec![Continent::NorthAmerica, Continent::Oceania];
+    // The head of `cty.dat`'s list by name, and the countries ticked.
+    let countries = [
+        ("Afghanistan", "YA"),
+        ("Agalega & St. Brandon", "3B6"),
+        ("Aland Islands", "OH0"),
+        ("Alaska", "KL"),
+        ("Albania", "ZA"),
+        ("Algeria", "7X"),
+        ("American Samoa", "KH8"),
+        ("Amsterdam & St. Paul Is.", "FT5Z"),
+        ("Andaman & Nicobar Is.", "VU4"),
+        ("Andorra", "C3"),
+        ("Angola", "D2"),
+        ("Asiatic Russia", "UA9"),
+        ("European Russia", "UA"),
+        ("Kaliningrad", "UA2"),
+    ]
+    .map(|(name, prefix)| Country {
+        name: name.into(),
+        prefix: prefix.into(),
+    });
     let mut events = vec![
         EngineEvent::Settings(filtering),
+        EngineEvent::Countries(countries.into()),
         EngineEvent::Hidden(4),
         EngineEvent::Site(site(true, 1)),
         EngineEvent::Listening(Listening::SoundCard),
@@ -1845,6 +2064,11 @@ fn pictures_of_the_window() {
     let (mut h, _) = window(Lang::En, &events);
     h.run();
     picture(&mut h, "window.png");
+    h.get_by_label("UaHam").click();
+    h.run();
+    picture(&mut h, "uaham.png");
+    h.get_by_label("1").click();
+    h.run();
     h.get_by_label("Palette").click();
     h.run();
     picture(&mut h, "palette.png");

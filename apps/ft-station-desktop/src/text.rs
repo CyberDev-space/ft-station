@@ -358,17 +358,41 @@ pub struct Text {
     pub antenna: &'static str,
     pub filter_tab: &'static str,
     pub country_filter_group: &'static str,
-    pub filter_off: &'static str,
-    pub filter_hide: &'static str,
-    pub filter_only: &'static str,
+    pub filter_exclude: &'static str,
+    pub filter_hunt: &'static str,
+    pub filter_continents: &'static str,
+    /// The continents by name, in the order of `Continent::ALL`.
+    pub continents: [&'static str; 7],
+    pub filter_explained: &'static str,
+    pub find_country: &'static str,
+    /// The countries the list shows: all of them, or those of one list, `%1` of them.
+    pub show_all: &'static str,
+    pub show_excluded: &'static str,
+    pub show_wanted: &'static str,
+    pub untick_shown: &'static str,
+    /// The heads of the list's columns, and what a tick of each is to a screen reader: `%1` is
+    /// the country.
+    pub col_exclude: &'static str,
+    pub col_hunt: &'static str,
+    pub col_country: &'static str,
+    pub exclude_country: &'static str,
+    pub hunt_country: &'static str,
+    /// A prefix the settings keep that `cty.dat` has no country for: `%1` is the prefix.
+    pub not_in_cty: &'static str,
+    pub no_cty: &'static str,
+    pub hunt_empty: &'static str,
+    /// The switches of the "UaHam" tab: `%1` countries on the list.
+    pub quick_exclude: &'static str,
+    pub quick_exclude_tip: &'static str,
+    pub quick_hunt: &'static str,
+    pub quick_hunt_tip: &'static str,
+    pub quick_continents: &'static str,
+    pub quick_continents_tip: &'static str,
     pub site_tab: &'static str,
     pub site_enabled: &'static str,
     pub websocket_port: &'static str,
     pub language_tab: &'static str,
     pub off: &'static str,
-    pub blocking: &'static str,
-    pub showing_only: &'static str,
-    pub entities: &'static str,
     pub qrz_user: &'static str,
     pub password: &'static str,
     pub language: &'static str,
@@ -383,7 +407,11 @@ pub struct Text {
     pub rig_connected: &'static str,
     pub rig_off: &'static str,
     pub clipping: &'static str,
+    /// What the country filter does now (`%1`: "hunt 12, excluding 4, EU") and how many decodes
+    /// it has hidden.
     pub filter_status: &'static str,
+    pub status_hunting: &'static str,
+    pub status_excluding: &'static str,
     pub site_connected: &'static str,
     pub site_waiting: &'static str,
     pub connected_on_port: &'static str,
@@ -401,8 +429,6 @@ pub struct Text {
     pub low_confidence: &'static str,
     pub doubt_square: &'static str,
     pub doubt_no_country: &'static str,
-    /// "country" after a number.
-    pub countries: fn(usize) -> &'static str,
 }
 
 pub static EN: Text = Text {
@@ -747,17 +773,56 @@ pub static EN: Text = Text {
     antenna: "Antenna:",
     filter_tab: "UaHam Filter",
     country_filter_group: "Country filter",
-    filter_off: "Off — show everything",
-    filter_hide: "Hide the countries listed below",
-    filter_only: "Show only the countries listed below",
+    filter_exclude: "Exclude: hide the excluded countries and never work them",
+    filter_hunt: "Hunt: show only the wanted countries",
+    filter_continents: "Only the continents:",
+    continents: [
+        "Africa",
+        "Antarctica",
+        "Asia",
+        "Europe",
+        "N. America",
+        "Oceania",
+        "S. America",
+    ],
+    filter_explained: "Decides by DXCC entity, not by matching text. A country is on one list \
+        at most. An excluded country is hidden from Band Activity and from Rx Frequency, is not \
+        passed to other programs over UDP, and is not worked: auto-sequencing will not answer \
+        it whatever it sends, it is not taken into DX Call, and no message goes out to it. Its \
+        stations are excluded wherever they work from, by their home callsign: with the United \
+        States excluded, so are DL/K1ABC in Germany and K1ABC/MM at sea. A hunt shows only the \
+        wanted countries and comes first: switch it off, and the exclusions hide what they hid \
+        before. A hunt and the continents only hide, and go by where a station works: \
+        auto-sequencing starts nothing with a station they hide, a QSO under way goes on, and \
+        such a station can still be called by hand. They hide as well a decode whose country \
+        cannot be established — free text, an unresolved <...> callsign.",
+    find_country: "Type to find a country…",
+    show_all: "All",
+    show_excluded: "Excluded: %1",
+    show_wanted: "Wanted: %1",
+    untick_shown: "Untick the shown",
+    col_exclude: "Exclude",
+    col_hunt: "Hunt",
+    col_country: "Country",
+    exclude_country: "Exclude: %1",
+    hunt_country: "Hunt: %1",
+    not_in_cty: "%1 — not in cty.dat",
+    no_cty: "There is no cty.dat, so there are no countries to tick, and the filter cannot \
+        tell one from another.",
+    hunt_empty: "The hunt does nothing until a country is wanted.",
+    quick_exclude: "Exclude (%1)",
+    quick_exclude_tip: "Hide the excluded countries and never work them. The lists are in \
+        Settings, UaHam Filter.",
+    quick_hunt: "Hunt (%1)",
+    quick_hunt_tip: "Show only the wanted countries. Switched off, it leaves the exclusions \
+        as they are.",
+    quick_continents: "Continents:",
+    quick_continents_tip: "Show only the continents pressed; with none pressed, all of them.",
     site_tab: "UaHam Site",
     site_enabled: "Send logged QSOs to uahamaward.com",
     websocket_port: "WebSocket port:",
     language_tab: "Language",
     off: "off",
-    blocking: "blocking",
-    showing_only: "showing only",
-    entities: "Countries (prefixes):",
     qrz_user: "QRZ.com user:",
     password: "Password:",
     language: "Interface language:",
@@ -772,7 +837,9 @@ pub static EN: Text = Text {
     rig_connected: "Rig: %1 MHz",
     rig_off: "Rig: no connection",
     clipping: "clipping %1 %",
-    filter_status: "Filter: %1 %2 (%3 hidden)",
+    filter_status: "Filter: %1 (%2 hidden)",
+    status_hunting: "hunt %1",
+    status_excluding: "excluding %1",
     site_connected: "UaHam: connected, %1 sent",
     site_waiting: "UaHam: waiting on %1",
     connected_on_port: "connected on port %1",
@@ -790,7 +857,6 @@ pub static EN: Text = Text {
     low_confidence: "found with part of it taken as known, and fits the signal poorly",
     doubt_square: "the square is not in the country of the callsign: most likely nobody sent this",
     doubt_no_country: "no country has this callsign: most likely nobody sent this",
-    countries: |n| if n == 1 { "country" } else { "countries" },
 };
 
 pub static UK: Text = Text {
@@ -1130,17 +1196,58 @@ pub static UK: Text = Text {
     antenna: "Антена:",
     filter_tab: "Фільтр країн",
     country_filter_group: "Фільтр країн",
-    filter_off: "Вимкнено — показувати все",
-    filter_hide: "Ховати перелічені нижче країни",
-    filter_only: "Показувати лише перелічені нижче країни",
+    filter_exclude: "Виключення: ховати виключені країни й не працювати з ними",
+    filter_hunt: "Лише потрібні: показувати тільки потрібні країни",
+    filter_continents: "Лише континенти:",
+    continents: [
+        "Африка",
+        "Антарктида",
+        "Азія",
+        "Європа",
+        "Пн. Америка",
+        "Океанія",
+        "Пд. Америка",
+    ],
+    filter_explained: "Вирішує за країною DXCC, а не за збігом тексту. Країна може бути лише в \
+        одному списку. Виключена країна не з'являється ні в активності на діапазоні, ні у вікні \
+        частоти прийому, не передається іншим програмам по UDP, і зв'язок із нею неможливий: \
+        автопослідовність не відповість їй, хай що вона передає, її позивний не приймається в \
+        «Позивний DX», і жодне повідомлення до неї не йде в ефір. Її станції виключено, хоч би \
+        звідки вони працювали, за домашнім позивним: якщо виключено США, то й DL/K1ABC у \
+        Німеччині та K1ABC/MM на морі. «Лише потрібні» показує тільки потрібні країни й має \
+        пріоритет: якщо його вимкнути, виключення ховають те саме, що й раніше. «Лише потрібні» \
+        й континенти тільки ховають і дивляться, звідки станція працює: автопослідовність не \
+        починає зв'язок зі станцією, яку вони ховають, розпочатий зв'язок триває, а викликати \
+        таку станцію вручну можна. Вони ховають і декод, країну якого визначити не вдалося — \
+        довільний текст, нерозгаданий позивний <...>.",
+    find_country: "Почніть вводити назву країни…",
+    show_all: "Усі",
+    show_excluded: "Виключені: %1",
+    show_wanted: "Потрібні: %1",
+    untick_shown: "Зняти позначки з показаних",
+    col_exclude: "Виключити",
+    col_hunt: "Потрібна",
+    col_country: "Країна",
+    exclude_country: "Виключити: %1",
+    hunt_country: "Потрібна: %1",
+    not_in_cty: "%1 — немає в cty.dat",
+    no_cty: "Файлу cty.dat немає, тож позначати нічого, і фільтр не відрізнить одну країну від \
+        іншої.",
+    hunt_empty: "«Лише потрібні» нічого не робить, доки не позначено жодної потрібної країни.",
+    quick_exclude: "Виключення (%1)",
+    quick_exclude_tip: "Ховати виключені країни й не працювати з ними. Списки — у \
+        налаштуваннях, вкладка «Фільтр країн».",
+    quick_hunt: "Лише потрібні (%1)",
+    quick_hunt_tip: "Показувати тільки потрібні країни. Якщо вимкнути, виключення лишаються \
+        як були.",
+    quick_continents: "Континенти:",
+    quick_continents_tip: "Показувати лише натиснуті континенти; якщо не натиснуто жодного — \
+        усі.",
     site_tab: "Сайт UaHam",
     site_enabled: "Надсилати записані QSO на uahamaward.com",
     websocket_port: "Порт WebSocket:",
     language_tab: "Мова",
     off: "вимкнено",
-    blocking: "блокування",
-    showing_only: "лише обрані",
-    entities: "Країни (префікси):",
     qrz_user: "Користувач QRZ.com:",
     password: "Пароль:",
     language: "Мова інтерфейсу:",
@@ -1155,7 +1262,9 @@ pub static UK: Text = Text {
     rig_connected: "Трансивер: %1 МГц",
     rig_off: "Трансивер: немає зв’язку",
     clipping: "зрізання %1 %",
-    filter_status: "Фільтр: %1 %2 (приховано %3)",
+    filter_status: "Фільтр: %1 (приховано %2)",
+    status_hunting: "лише потрібні %1",
+    status_excluding: "виключено %1",
     site_connected: "UaHam: підключено, надіслано %1",
     site_waiting: "UaHam: очікує на порту %1",
     connected_on_port: "підключено на порту %1",
@@ -1173,16 +1282,6 @@ pub static UK: Text = Text {
     low_confidence: "знайдено з частиною, узятою як відома, і з сигналом збігається слабо",
     doubt_square: "квадрат не в країні позивного: найімовірніше, цього ніхто не передавав",
     doubt_no_country: "жодна країна не має такого позивного: найімовірніше, цього ніхто не передавав",
-    countries: |n| {
-        let (d, h) = (n % 10, n % 100);
-        if d == 1 && h != 11 {
-            "країна"
-        } else if (2..=4).contains(&d) && !(12..=14).contains(&h) {
-            "країни"
-        } else {
-            "країн"
-        }
-    },
 };
 
 #[cfg(test)]
@@ -1196,22 +1295,5 @@ mod tests {
             "Filter: blocking 2 (9 hidden)"
         );
         assert_eq!(fill("%2 then %1", &[&"a", &"b"]), "b then a");
-    }
-
-    #[test]
-    fn ukrainian_counts_its_countries() {
-        let c = UK.countries;
-        assert_eq!(
-            [c(1), c(2), c(5), c(11), c(21), c(22), c(25)],
-            [
-                "країна",
-                "країни",
-                "країн",
-                "країн",
-                "країна",
-                "країни",
-                "країн"
-            ]
-        );
     }
 }

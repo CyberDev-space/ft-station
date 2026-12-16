@@ -20,13 +20,13 @@ use eframe::egui::{
     StrokeKind, TextEdit, TextFormat, pos2, text::LayoutJob, vec2,
 };
 use fts_engine::api::{
-    AudioLevel, Automation, CatPort, DecodeEvent, Device, Doubt, Grid, Highlight, Level, Listening,
-    Mode, Notice, QrzAnswer, RigModel, RigStatus, Rigs, Transmission, Tx, Wave,
+    AudioLevel, Automation, CatPort, Country, DecodeEvent, Device, Doubt, Grid, Highlight, Level,
+    Listening, Mode, Notice, QrzAnswer, RigModel, RigStatus, Rigs, Transmission, Tx, Wave,
 };
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
-    self as settings, AudioSource, Channel, ControlLine, DataBits, Depth, FilterMode, Handshake,
-    IgnoreList, Preset, Priority, PttMethod, RigKind, RigMode, SAVE_DIR, SavePeriods, Split,
+    self as settings, AudioSource, Channel, Continent, ControlLine, DataBits, Depth, Handshake,
+    IgnoreList, List, Preset, Priority, PttMethod, RigKind, RigMode, SAVE_DIR, SavePeriods, Split,
     StopBits, Waterfall as WideGraph,
 };
 use fts_engine::view::Line;
@@ -80,6 +80,9 @@ const SETTINGS_WIDTH: f32 = 760.0;
 const SETTINGS_HEIGHT: f32 = 330.0;
 /// A field of the settings window.
 const FIELD_WIDTH: f32 = 220.0;
+/// The list of countries on "UaHam Filter", and a column of ticks in it.
+const COUNTRIES_HEIGHT: f32 = 300.0;
+const TICK_WIDTH: f32 = 76.0;
 
 /// What the window keeps between runs, beside the engine's settings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -141,7 +144,10 @@ enum Said {
 /// The settings window while it is open: the changes, kept apart until "Save".
 struct Draft {
     settings: Settings,
-    entities: String,
+    /// What is typed to find a country on "UaHam Filter", and the list shown there: every
+    /// country when none.
+    find: String,
+    listed: Option<List>,
     /// "Save Directory"; empty is the folder in the configuration folder.
     save_dir: String,
     /// WSJT-Z's permanent ignore list, one callsign a line.
@@ -926,15 +932,28 @@ impl Station {
             });
     }
 
-    /// The fork's "UaHam" tab (`wsjtx/UaHam/StatusWidget.cpp`).
+    /// The fork's "UaHam" tab (`wsjtx/UaHam/StatusWidget.cpp`). The fork says there what the
+    /// country filter does; here it is switched there too, so that a hunt is one click away.
     fn tab_uaham(&mut self, ui: &mut egui::Ui, t: &Text) {
         let v = &self.view;
+        let mut filter = v.settings.filter.clone();
         egui::Grid::new("uaham")
             .num_columns(2)
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
                 ui.label(t.country_filter);
-                ui.label(filter_summary(&v.settings, t));
+                ui.horizontal(|ui| {
+                    let text = fill(t.quick_exclude, &[&filter.excluded.len()]);
+                    let exclude = ui.checkbox(&mut filter.exclude, text);
+                    exclude.on_hover_text(t.quick_exclude_tip);
+                    let text = fill(t.quick_hunt, &[&filter.wanted.len()]);
+                    let hunt = ui.checkbox(&mut filter.hunt, text);
+                    hunt.on_hover_text(t.quick_hunt_tip);
+                });
+                ui.end_row();
+                ui.label(t.quick_continents)
+                    .on_hover_text(t.quick_continents_tip);
+                ui.horizontal(|ui| continent_buttons(ui, &mut filter.continents, t, false));
                 ui.end_row();
                 ui.label(t.decodes_hidden);
                 ui.label(v.hidden.to_string());
@@ -948,6 +967,11 @@ impl Station {
             });
         if ui.button(t.reset_counters).clicked() {
             self.outbox.push(EngineCommand::ResetCounters);
+        }
+        if filter != v.settings.filter {
+            let mut s = v.settings.clone();
+            s.filter = filter;
+            self.outbox.push(EngineCommand::Settings(Box::new(s)));
         }
     }
 
@@ -1168,11 +1192,8 @@ impl Station {
             }
             let (rig, colour) = rig_summary(v, t);
             indicator(ui, rig, None, colour);
-            let filter = &v.settings.filter;
-            if filter.mode != FilterMode::Off {
-                let mode = filter_mode(filter.mode, t);
-                let text = fill(t.filter_status, &[&mode, &filter.entities.len(), &v.hidden]);
-                indicator(ui, text, None, TEXT);
+            if let Some(does) = filter_does(&v.settings.filter, t) {
+                indicator(ui, fill(t.filter_status, &[&does, &v.hidden]), None, TEXT);
             }
             if v.site.enabled {
                 let text = if v.site.clients > 0 {
@@ -1259,7 +1280,8 @@ impl Station {
         let settings = self.view.settings.clone();
         let save_dir = settings.save.dir.as_ref().map(|d| d.display().to_string());
         self.draft = Some(Draft {
-            entities: settings.filter.entities.join(" "),
+            find: String::new(),
+            listed: None,
             save_dir: save_dir.unwrap_or_default(),
             permanent: settings.ignore.permanent.calls().join("\n"),
             settings,
@@ -1280,6 +1302,7 @@ impl Station {
             return;
         };
         let devices = self.view.devices.clone().unwrap_or_default();
+        let countries = self.view.countries.clone();
         let rigs = self.view.rigs.clone();
         let rig_status = self.view.rig.clone();
         let mut radio = Vec::new();
@@ -1329,7 +1352,9 @@ impl Station {
                     SettingsTab::Reporting => reporting_tab(ui, s, t),
                     SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
                     SettingsTab::Advanced => advanced_tab(ui, s, t),
-                    SettingsTab::Filter => filter_tab(ui, s, &mut d.entities, t),
+                    SettingsTab::Filter => {
+                        filter_tab(ui, s, &countries, (&mut d.find, &mut d.listed), t)
+                    }
                     SettingsTab::Site => site_tab(ui, s, t),
                     SettingsTab::Language => loose(ui, |ui| {
                         form(ui, "language", |ui| {
@@ -1386,12 +1411,6 @@ impl Station {
         ] {
             *text = text.trim().to_string();
         }
-        s.filter.entities = d
-            .entities
-            .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-            .filter(|w| !w.is_empty())
-            .map(str::to_ascii_uppercase)
-            .collect();
         let dir = d.save_dir.trim();
         s.save.dir = (!dir.is_empty()).then(|| PathBuf::from(dir));
         s.ignore.permanent = IgnoreList::new(d.permanent.split_whitespace());
@@ -1953,21 +1972,38 @@ fn rig_summary(v: &View, t: &Text) -> (String, Color32) {
     }
 }
 
-fn filter_mode(mode: FilterMode, t: &Text) -> &'static str {
-    match mode {
-        FilterMode::Off => t.off,
-        FilterMode::Hide => t.blocking,
-        FilterMode::Only => t.showing_only,
-    }
+/// What the country filter does now, for the status bar: "hunt 12, excluding 4, EU". Nothing
+/// when it hides nothing.
+fn filter_does(filter: &settings::Filter, t: &Text) -> Option<String> {
+    let (hunting, excluding) = (filter.hunting().len(), filter.excluding().len());
+    let continents: Vec<&str> = filter.continents.iter().map(|c| c.code()).collect();
+    let parts = [
+        (hunting > 0).then(|| fill(t.status_hunting, &[&hunting])),
+        (excluding > 0).then(|| fill(t.status_excluding, &[&excluding])),
+        (!continents.is_empty()).then(|| continents.join(" ")),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
-fn filter_summary(s: &Settings, t: &Text) -> String {
-    let n = s.filter.entities.len();
-    let mode = filter_mode(s.filter.mode, t);
-    if n > 0 && s.filter.mode != FilterMode::Off {
-        format!("{mode} — {n} {}", (t.countries)(n))
-    } else {
-        mode.to_string()
+/// The continents of the country filter, a button each: with one pressed only its stations are
+/// shown. By name, or by the two letters with the name for a tooltip.
+fn continent_buttons(ui: &mut egui::Ui, chosen: &mut Vec<Continent>, t: &Text, by_name: bool) {
+    for (continent, name) in Continent::ALL.into_iter().zip(t.continents) {
+        let on = chosen.contains(&continent);
+        let button = match by_name {
+            true => ui.add(egui::Button::new(name).selected(on)),
+            false => {
+                let button = ui.add(egui::Button::new(continent.code()).selected(on));
+                button.on_hover_text(name)
+            }
+        };
+        if button.clicked() {
+            chosen.retain(|c| *c != continent);
+            if !on {
+                chosen.push(continent);
+            }
+        }
     }
 }
 
@@ -2838,16 +2874,121 @@ fn advanced_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
-/// The fork's "UaHam Filter" (`UaHam/SettingsTabs.cpp`): the group "Country filter", and in it
-/// the countries, typed as prefixes where the fork ticks them in a list.
-fn filter_tab(ui: &mut egui::Ui, s: &mut Settings, entities: &mut String, t: &Text) {
+/// The fork's "UaHam Filter" (`UaHam/SettingsTabs.cpp`, `FilterSettingsWidget`), made of two
+/// lists: the group "Country filter" with a switch for each and the continents, what the filter
+/// does, and the countries of `cty.dat`, each with a tick to exclude it and a tick to hunt it,
+/// of which it has one at most. The list is found in by typing, and narrowed to the excluded or
+/// to the wanted (`listed`).
+fn filter_tab(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    countries: &[Country],
+    (find, listed): (&mut String, &mut Option<List>),
+    t: &Text,
+) {
+    let filter = &mut s.filter;
     group(ui, RichText::new(t.country_filter_group).strong(), |ui| {
-        ui.radio_value(&mut s.filter.mode, FilterMode::Off, t.filter_off);
-        ui.radio_value(&mut s.filter.mode, FilterMode::Hide, t.filter_hide);
-        ui.radio_value(&mut s.filter.mode, FilterMode::Only, t.filter_only);
-        ui.add_space(4.0);
-        form(ui, "countries", |ui| text_row(ui, t.entities, entities));
+        ui.checkbox(&mut filter.exclude, t.filter_exclude);
+        ui.checkbox(&mut filter.hunt, t.filter_hunt);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t.filter_continents);
+            continent_buttons(ui, &mut filter.continents, t, true);
+        });
     });
+    loose(ui, |ui| {
+        ui.label(RichText::new(t.filter_explained).color(DIM).small());
+        ui.add_space(4.0);
+        // A prefix kept from another `cty.dat` has no country to stand beside: it is shown
+        // first, so that it can be unticked.
+        let known = |prefix: &String| countries.iter().any(|c| c.prefix == *prefix);
+        let strays = filter.excluded.iter().chain(&filter.wanted);
+        let strays = strays.filter(|p| !known(p));
+        let strays = strays.map(|p| (fill(t.not_in_cty, &[p]), p.clone()));
+        let named = countries
+            .iter()
+            .map(|c| (format!("{}  ({})", c.name, c.prefix), c.prefix.clone()));
+        let typed = find.trim().to_lowercase();
+        let rows: Vec<(String, String)> = strays
+            .chain(named)
+            .filter(|(label, _)| label.to_lowercase().contains(&typed))
+            .filter(|(_, prefix)| listed.is_none() || filter.list_of(prefix) == *listed)
+            .collect();
+        ui.horizontal_wrapped(|ui| {
+            let edit = TextEdit::singleline(find)
+                .hint_text(t.find_country)
+                .desired_width(1.5 * FIELD_WIDTH);
+            ui.add(edit);
+            ui.selectable_value(listed, None, t.show_all);
+            let excluded = fill(t.show_excluded, &[&filter.excluded.len()]);
+            ui.selectable_value(listed, Some(List::Excluded), excluded);
+            let wanted = fill(t.show_wanted, &[&filter.wanted.len()]);
+            ui.selectable_value(listed, Some(List::Wanted), wanted);
+            if ui.button(t.untick_shown).clicked() {
+                for (_, prefix) in &rows {
+                    filter.put(prefix, None);
+                }
+            }
+        });
+        if countries.is_empty() {
+            ui.label(RichText::new(t.no_cty).color(WARNING));
+        }
+        ui.horizontal(|ui| {
+            for head in [t.col_exclude, t.col_hunt] {
+                let size = vec2(TICK_WIDTH, ui.text_style_height(&egui::TextStyle::Small));
+                let (cell, _) = ui.allocate_exact_size(size, Sense::hover());
+                let head = RichText::new(head).color(DIM).small();
+                ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(
+                    egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                ))
+                .label(head);
+            }
+            ui.label(RichText::new(t.col_country).color(DIM).small());
+        });
+        let height = ui.spacing().interact_size.y;
+        egui::ScrollArea::vertical()
+            .id_salt("countries")
+            .max_height(COUNTRIES_HEIGHT)
+            .auto_shrink([false, true])
+            .show_rows(ui, height, rows.len(), |ui, shown| {
+                for (label, prefix) in &rows[shown] {
+                    ui.horizontal(|ui| {
+                        let on = filter.list_of(prefix);
+                        let ticks = [
+                            (List::Excluded, t.exclude_country),
+                            (List::Wanted, t.hunt_country),
+                        ];
+                        for (list, name) in ticks {
+                            let mut ticked = on == Some(list);
+                            if tick(ui, &mut ticked, fill(name, &[label])).changed() {
+                                filter.put(prefix, ticked.then_some(list));
+                            }
+                        }
+                        ui.label(label);
+                    });
+                }
+            });
+        if filter.hunt && filter.wanted.is_empty() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(t.hunt_empty).color(WARNING));
+        }
+    });
+}
+
+/// A tick in the middle of a column of the countries' list: a checkbox with no text beside it,
+/// and `name` for what it is.
+fn tick(ui: &mut egui::Ui, ticked: &mut bool, name: String) -> egui::Response {
+    let size = vec2(TICK_WIDTH, ui.spacing().interact_size.y);
+    let (cell, _) = ui.allocate_exact_size(size, Sense::hover());
+    // A child that is nowhere in the row's layout: `Ui::put` would move the row on from the
+    // checkbox, and not from the cell.
+    let icon = vec2(ui.spacing().icon_width, size.y);
+    let place = egui::UiBuilder::new().max_rect(Rect::from_center_size(cell.center(), icon));
+    let response = ui
+        .new_child(place)
+        .add(egui::Checkbox::without_text(ticked));
+    let (enabled, on) = (ui.is_enabled(), *ticked);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, &name));
+    response
 }
 
 /// The fork's "UaHam Site".

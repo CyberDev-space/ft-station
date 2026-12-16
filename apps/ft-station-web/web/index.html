@@ -118,7 +118,14 @@
       </div>
       <div class="tab-page" id="tab-uaham" hidden>
         <dl class="form">
-          <dt data-i18n="country_filter">Country filter:</dt><dd id="uaham-filter"></dd>
+          <!-- The fork says here what the filter does; here it is switched too, a hunt one click away. -->
+          <dt data-i18n="country_filter">Country filter:</dt>
+          <dd class="row">
+            <label data-i18n-title="quick_exclude_tip"><input type="checkbox" id="filter-exclude"> <span id="filter-exclude-text"></span></label>
+            <label data-i18n-title="quick_hunt_tip"><input type="checkbox" id="filter-hunt"> <span id="filter-hunt-text"></span></label>
+          </dd>
+          <dt data-i18n="quick_continents" data-i18n-title="quick_continents_tip">Continents:</dt>
+          <dd class="continents" id="filter-continents"></dd>
           <dt data-i18n="decodes_hidden">Decodes hidden:</dt><dd id="uaham-hidden"></dd>
           <dt>uahamaward.com:</dt><dd id="uaham-site"></dd>
           <dt data-i18n="qsos_sent">QSOs sent:</dt><dd id="uaham-sent"></dd>
@@ -429,15 +436,30 @@
         </div>
       </div>
       <div class="settings-page" id="set-filter" role="tabpanel" hidden>
-        <!-- The fork's "UaHam Filter": the countries are typed as prefixes where the fork ticks them in a list. -->
+        <!-- The fork's "UaHam Filter", made of two lists: a country of cty.dat has a tick to exclude it and a tick to hunt it, and one of the two at most. -->
         <div class="group" role="group" aria-labelledby="g-country_filter_group">
           <span class="legend" id="g-country_filter_group" data-i18n="country_filter_group">Country filter</span>
-          <div class="radios column">
-            <label><input type="radio" data-path="filter.mode" name="filter.mode" value="off"> <span data-i18n="filter_off">Off — show everything</span></label>
-            <label><input type="radio" data-path="filter.mode" name="filter.mode" value="hide"> <span data-i18n="filter_hide">Hide the countries listed below</span></label>
-            <label><input type="radio" data-path="filter.mode" name="filter.mode" value="only"> <span data-i18n="filter_only">Show only the countries listed below</span></label>
+          <label class="wide"><input type="checkbox" id="set-exclude" data-path="filter.exclude" name="filter.exclude"> <span data-i18n="filter_exclude">Exclude: hide the excluded countries and never work them</span></label>
+          <label class="wide"><input type="checkbox" id="set-hunt" data-path="filter.hunt" name="filter.hunt"> <span data-i18n="filter_hunt">Hunt: show only the wanted countries</span></label>
+          <div class="row"><span data-i18n="filter_continents">Only the continents:</span> <div class="continents" id="set-continents"></div></div>
+        </div>
+        <div class="loose">
+          <p class="hint countries-wide" data-i18n="filter_explained"></p>
+          <div class="buttons">
+            <input type="search" id="find-country" size="26" autocomplete="off" spellcheck="false">
+            <div class="radios">
+              <label><input type="radio" name="countries-shown" value="all" checked> <span data-i18n="show_all">All</span></label>
+              <label><input type="radio" name="countries-shown" value="excluded"> <span id="show-excluded"></span></label>
+              <label><input type="radio" name="countries-shown" value="wanted"> <span id="show-wanted"></span></label>
+            </div>
+            <button type="button" id="untick-shown" data-i18n="untick_shown">Untick the shown</button>
           </div>
-          <label><span data-i18n="entities">Countries (prefixes):</span> <input data-path="filter.entities" name="filter.entities" data-kind="list" size="30" spellcheck="false"></label>
+          <p class="hint warning countries-wide" id="no-cty" data-i18n="no_cty" hidden></p>
+          <div class="countries-wide">
+            <div class="countries-head" aria-hidden="true"><span data-i18n="col_exclude">Exclude</span><span data-i18n="col_hunt">Hunt</span><span data-i18n="col_country">Country</span></div>
+            <ul class="countries" id="countries"></ul>
+          </div>
+          <p class="hint warning countries-wide" id="hunt-empty" data-i18n="hunt_empty" hidden></p>
         </div>
       </div>
       <div class="settings-page" id="set-site" role="tabpanel" hidden>

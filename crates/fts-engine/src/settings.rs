@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use fts_core::Mode;
-/// The country filter's mode, for an interface that sets it.
-pub use fts_core::filter::FilterMode;
+/// A continent, for an interface that sets the country filter's.
+pub use fts_core::cty::Continent;
 use fts_core::grid::Grid;
 pub use fts_core::highlight::Highlighting;
 pub use fts_core::ignore::IgnoreList;
@@ -715,13 +715,86 @@ impl Default for Site {
     }
 }
 
-/// The country filter of `wsjtx/UaHam/CountryFilter.hpp`.
+/// The country filter (`fts_core::filter`): two lists of DXCC entities, by primary prefix (`UR`,
+/// `JA`, `K`), each with its switch, so that one is set once and the other turned on and off
+/// beside it; and the continents. A country is on one list at most ([`Filter::tidy`]). The fork
+/// has one list and what to do with it, "Block" or "Only" (`wsjtx/UaHam/CountryFilter.hpp`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Filter {
-    pub mode: FilterMode,
-    /// The DXCC entities, by primary prefix: `UR`, `JA`, `K`.
-    pub entities: Vec<String>,
+    /// The excluded countries are hidden, and their stations are not worked.
+    pub exclude: bool,
+    pub excluded: Vec<String>,
+    /// A hunt: only the wanted countries are shown. While it is on the wanted list alone says
+    /// what is shown; turned off, it leaves the exclusions as they were.
+    pub hunt: bool,
+    pub wanted: Vec<String>,
+    /// Only the stations of these continents are shown, whatever the lists do; with none of
+    /// them, of every continent.
+    pub continents: Vec<Continent>,
+}
+
+/// One of the country filter's two lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    Excluded,
+    Wanted,
+}
+
+impl Filter {
+    /// The list the country is on.
+    pub fn list_of(&self, prefix: &str) -> Option<List> {
+        let has = |list: &[String]| list.iter().any(|p| p == prefix);
+        match (has(&self.excluded), has(&self.wanted)) {
+            (true, _) => Some(List::Excluded),
+            (false, true) => Some(List::Wanted),
+            (false, false) => None,
+        }
+    }
+
+    /// Put the country on `list`, which takes it off the other; with no list, off both.
+    pub fn put(&mut self, prefix: &str, list: Option<List>) {
+        self.excluded.retain(|p| p != prefix);
+        self.wanted.retain(|p| p != prefix);
+        match list {
+            Some(List::Excluded) => self.excluded.push(prefix.into()),
+            Some(List::Wanted) => self.wanted.push(prefix.into()),
+            None => {}
+        }
+    }
+
+    /// The countries excluded now: none with the exclusions switched off.
+    pub fn excluding(&self) -> &[String] {
+        match self.exclude {
+            true => &self.excluded,
+            false => &[],
+        }
+    }
+
+    /// The countries hunted now: none with the hunt switched off.
+    pub fn hunting(&self) -> &[String] {
+        match self.hunt {
+            true => &self.wanted,
+            false => &[],
+        }
+    }
+
+    /// No country twice on a list, and none on both: one found on both stays excluded. No
+    /// continent twice.
+    pub fn tidy(&mut self) {
+        self.continents.sort();
+        self.continents.dedup();
+        let mut seen = Vec::new();
+        for list in [&mut self.excluded, &mut self.wanted] {
+            list.retain(|prefix| {
+                let new = !prefix.is_empty() && !seen.contains(prefix);
+                if new {
+                    seen.push(prefix.clone());
+                }
+                new
+            });
+        }
+    }
 }
 
 /// What the file holds: the settings and, beside them, the QRZ password.
@@ -764,13 +837,25 @@ pub fn load(dir: &Path) -> Loaded {
     };
     match serde_json::from_str::<Stored>(&text) {
         Ok(mut stored) => {
+            let file = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
             // `rigctld` keyed PTT by CAT before the PTT method was a setting.
             let rig = &mut stored.settings.rig;
-            let ptt_given = serde_json::from_str::<serde_json::Value>(&text)
-                .is_ok_and(|v| v.pointer("/rig/ptt").is_some());
-            if rig.kind == RigKind::Rigctld && !ptt_given {
+            if rig.kind == RigKind::Rigctld && file.pointer("/rig/ptt").is_none() {
                 rig.ptt = PttMethod::Cat;
             }
+            // The country filter was one list, hidden ("hide") or the only one shown ("only").
+            let filter = &mut stored.settings.filter;
+            if let Some(mode) = file.pointer("/filter/mode").and_then(|m| m.as_str()) {
+                let listed = file.pointer("/filter/entities").cloned();
+                let listed: Vec<String> = listed
+                    .and_then(|l| serde_json::from_value(l).ok())
+                    .unwrap_or_default();
+                match mode {
+                    "only" => (filter.hunt, filter.wanted) = (true, listed),
+                    mode => (filter.exclude, filter.excluded) = (mode == "hide", listed),
+                }
+            }
+            filter.tidy();
             Loaded {
                 settings: stored.settings,
                 qrz_password: stored.qrz_password,
@@ -859,8 +944,9 @@ mod tests {
             mode: Mode::Ft4,
             ..Settings::default()
         };
-        s.filter.mode = FilterMode::Hide;
-        s.filter.entities = vec!["JA".into()];
+        s.filter.exclude = true;
+        s.filter.excluded = vec!["JA".into()];
+        s.filter.wanted = vec!["ZL".into(), "VK".into()];
         s.save = Save {
             periods: SavePeriods::Decoded,
             dir: Some(PathBuf::from("/data/save")),
@@ -932,6 +1018,78 @@ mod tests {
             PttMethod::Vox
         );
         assert_eq!(ptt(r#"{"rig":{"kind":"none"}}"#), PttMethod::Vox);
+    }
+
+    /// The country filter was one list and what to do with it: an older file keeps its list,
+    /// as the excluded countries or as the wanted ones.
+    #[test]
+    fn the_filter_of_an_older_version_keeps_its_list() {
+        let filter = |json: &str| {
+            let dir = temp_dir("settings-filter");
+            fs::write(dir.join(SETTINGS_FILE), json).unwrap();
+            let loaded = load(&dir);
+            assert!(loaded.problem.is_none(), "{json}");
+            loaded.settings.filter
+        };
+        let list = || vec!["UA".to_string(), "UA9".to_string()];
+        let old =
+            |mode: &str| format!(r#"{{"filter":{{"mode":"{mode}","entities":["UA","UA9"]}}}}"#);
+        let hidden = Filter {
+            exclude: true,
+            excluded: list(),
+            ..Filter::default()
+        };
+        assert_eq!(filter(&old("hide")), hidden);
+        let off = Filter {
+            exclude: false,
+            ..hidden.clone()
+        };
+        assert_eq!(filter(&old("off")), off);
+        let only = Filter {
+            hunt: true,
+            wanted: list(),
+            ..Filter::default()
+        };
+        assert_eq!(filter(&old("only")), only);
+        // A file of this version is read as it is.
+        let new = r#"{"filter":{"exclude":true,"excluded":["UA"],"wanted":["JA"],"continents":["AS","EU"]}}"#;
+        let read = filter(new);
+        assert_eq!(read.excluding(), ["UA"]);
+        assert!(read.hunting().is_empty(), "the hunt is off");
+        assert_eq!(read.continents, [Continent::Asia, Continent::Europe]);
+    }
+
+    /// A country is on one list at most: one that came on both, from a file written by hand or
+    /// an interface gone wrong, stays excluded.
+    #[test]
+    fn a_country_is_on_one_list_of_the_filter() {
+        let list = |countries: &[&str]| countries.iter().map(|c| c.to_string()).collect();
+        let mut filter = Filter {
+            excluded: list(&["UA", "UA9", "UA", ""]),
+            wanted: list(&["JA", "UA9", "JA", "VK"]),
+            continents: vec![Continent::Europe, Continent::Asia, Continent::Europe],
+            ..Filter::default()
+        };
+        filter.tidy();
+        assert_eq!(filter.excluded, ["UA", "UA9"]);
+        assert_eq!(filter.wanted, ["JA", "VK"]);
+        assert_eq!(filter.continents, [Continent::Asia, Continent::Europe]);
+        // And a list with its switch off is nobody's.
+        assert!(filter.excluding().is_empty() && filter.hunting().is_empty());
+        filter.hunt = true;
+        assert_eq!(filter.hunting(), ["JA", "VK"]);
+        // A country put on a list leaves the other.
+        assert_eq!(filter.list_of("UA9"), Some(List::Excluded));
+        filter.put("UA9", Some(List::Wanted));
+        filter.put("JA", Some(List::Excluded));
+        filter.put("VK", None);
+        assert_eq!(filter.excluded, ["UA", "JA"]);
+        assert_eq!(filter.wanted, ["UA9"]);
+        assert_eq!(filter.list_of("UA9"), Some(List::Wanted));
+        assert_eq!(filter.list_of("VK"), None);
+        let tidy = filter.clone();
+        filter.tidy();
+        assert_eq!(filter, tidy);
     }
 
     #[test]

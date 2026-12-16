@@ -145,6 +145,10 @@ output { font-family: var(--mono); font-size: 15px; }
 dl.form { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0 0 8px; }
 dl.form dt { color: var(--dim); text-align: right; }
 dl.form dd { margin: 0; }
+/* The continents of the country filter: a button each, lit while only its stations are shown. */
+.continents { display: flex; flex-wrap: wrap; gap: 4px; }
+.continents button { padding: 0 6px; }
+.continents button[aria-pressed=true] { background: #1d5a33; border-color: var(--rx); }
 .lookup { display: flex; gap: 6px; margin-bottom: 6px; }
 /* WSJT-Z's tabs "Ignore" and "Others". */
 #tab-ignore .row + .row, #tab-ignore textarea { margin-top: 6px; }
@@ -250,6 +254,16 @@ dialog#settings-dialog { width: min(860px, 95vw); }
 .highlighting label { display: flex; align-items: center; gap: 6px; }
 .highlighting .name { flex: 1; padding: 1px 6px; }
 .buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+/* The countries of the country filter: a tick to exclude, a tick to hunt, the name. */
+.countries-wide { grid-column: 1 / -1; }
+p.countries-wide { margin: 0; white-space: normal; }
+.hint.warning { color: #ffcf66; }
+.buttons .radios { grid-column: auto; align-items: center; }
+.countries { list-style: none; margin: 0; padding: 0; height: 17em; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
+.countries li, .countries-head { display: grid; grid-template-columns: 6em 6em 1fr; align-items: center; padding: 1px; }
+.countries-head span { color: var(--dim); font-size: 12px; }
+.countries-head span:not(:last-child), .countries input { justify-self: center; }
+.countries li:hover { background: var(--panel2); }
 .picker { position: fixed; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
 @media (max-width: 800px) {

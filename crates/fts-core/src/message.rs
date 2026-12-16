@@ -136,6 +136,36 @@ impl Message {
         Message::from_fields(&unpack77_fields(&packed.bits, &table)?)
     }
 
+    /// The stations a text is to once it is on the air, as a receiver reads it: the first callsign
+    /// of a message from one station to another, of a standard QSO or of a contest, and both
+    /// Hounds of a DXpedition message. None for a CQ, free text or telemetry.
+    pub fn addressees(text: &str) -> Vec<String> {
+        let Ok(packed) = pack77_message(text, &Pack77Options::new()) else {
+            return Vec::new();
+        };
+        let mut table = CallsignHashTable::new();
+        table.learn(text);
+        let to = match unpack77_fields(&packed.bits, &table) {
+            Some(Wsjt77Fields::DxPedition { call1, call2, .. }) => vec![call1, call2],
+            Some(
+                Wsjt77Fields::Standard { call1, .. }
+                | Wsjt77Fields::FieldDay { call1, .. }
+                | Wsjt77Fields::RttyRoundup { call1, .. }
+                | Wsjt77Fields::EuVhfContest { call1, .. }
+                | Wsjt77Fields::Nonstandard {
+                    call1,
+                    call2: Some(_),
+                    ..
+                },
+            ) => vec![call1],
+            _ => Vec::new(),
+        };
+        to.iter()
+            .filter_map(|field| callsign(field))
+            .filter(|call| is_callsign(call))
+            .collect()
+    }
+
     /// The station that sent the message.
     pub fn from(&self) -> &str {
         match self {
@@ -610,6 +640,37 @@ pub(crate) mod tests {
                 pack77_message(text, &Pack77Options::new()).is_ok(),
                 "{text}"
             );
+        }
+    }
+
+    /// Whom a text is to, whatever kind of message it packs as: the country filter keeps the
+    /// station from sending to a station of an excluded country, and a contest's exchange is to
+    /// one as much as a report is.
+    #[test]
+    fn a_text_is_to_the_stations_it_names_first() {
+        for (text, to) in [
+            ("RA3XYZ UR3PKI KN29", vec!["RA3XYZ"]),
+            ("RA3XYZ UR3PKI R-10", vec!["RA3XYZ"]),
+            ("RA3XYZ UR3PKI 73", vec!["RA3XYZ"]),
+            // A compound callsign, in full or as a hash.
+            ("<UA3/K1ABC> UR3PKI KN29", vec!["UA3/K1ABC"]),
+            ("UA3/K1ABC <UR3PKI> RR73", vec!["UA3/K1ABC"]),
+            ("<UA3/K1ABC> UR3PKI -07", vec!["UA3/K1ABC"]),
+            // The DXpedition message is to two.
+            ("K1ABC RR73; RA3XYZ <UR3PKI> -08", vec!["K1ABC", "RA3XYZ"]),
+            // A contest's: ARRL Field Day, RTTY Roundup.
+            ("RA3XYZ UR3PKI 1D EMA", vec!["RA3XYZ"]),
+            ("RA3XYZ UR3PKI R 579 0013", vec!["RA3XYZ"]),
+            ("TU; RA3XYZ UR3PKI 579 0013", vec!["RA3XYZ"]),
+            // To nobody.
+            ("CQ UR3PKI KN29", vec![]),
+            ("CQ DX UR3PKI KN29", vec![]),
+            ("CQ PJ4/K1ABC", vec![]),
+            ("QRZ UR3PKI", vec![]),
+            ("TNX RA3XYZ 73", vec![]),
+            ("", vec![]),
+        ] {
+            assert_eq!(Message::addressees(text), to, "{text}");
         }
     }
 

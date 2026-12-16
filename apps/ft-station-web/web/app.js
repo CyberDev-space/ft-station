@@ -165,19 +165,37 @@ const STRINGS = {
     secondary_udp: 'Secondary UDP Server', n1mm_enabled: 'Enable logged contact ADIF broadcast',
     server_name: 'Server name or IP address:', server_port: 'Server port number:',
     filter_tab: 'UaHam Filter', country_filter_group: 'Country filter',
-    filter_off: 'Off — show everything', filter_hide: 'Hide the countries listed below',
-    filter_only: 'Show only the countries listed below',
+    filter_exclude: 'Exclude: hide the excluded countries and never work them',
+    filter_hunt: 'Hunt: show only the wanted countries',
+    filter_continents: 'Only the continents:',
+    continents: ['Africa', 'Antarctica', 'Asia', 'Europe', 'N. America', 'Oceania', 'S. America'],
+    filter_explained: 'Decides by DXCC entity, not by matching text. A country is on one list at most. An excluded country is hidden from Band Activity and from Rx Frequency, is not passed to other programs over UDP, and is not worked: auto-sequencing will not answer it whatever it sends, it is not taken into DX Call, and no message goes out to it. Its stations are excluded wherever they work from, by their home callsign: with the United States excluded, so are DL/K1ABC in Germany and K1ABC/MM at sea. A hunt shows only the wanted countries and comes first: switch it off, and the exclusions hide what they hid before. A hunt and the continents only hide, and go by where a station works: auto-sequencing starts nothing with a station they hide, a QSO under way goes on, and such a station can still be called by hand. They hide as well a decode whose country cannot be established — free text, an unresolved <...> callsign.',
+    find_country: 'Type to find a country…',
+    show_all: 'All', show_excluded: 'Excluded: %1', show_wanted: 'Wanted: %1',
+    untick_shown: 'Untick the shown',
+    col_exclude: 'Exclude', col_hunt: 'Hunt', col_country: 'Country',
+    exclude_country: 'Exclude: %1', hunt_country: 'Hunt: %1',
+    not_in_cty: '%1 — not in cty.dat',
+    no_cty: 'There is no cty.dat, so there are no countries to tick, and the filter cannot tell one from another.',
+    hunt_empty: 'The hunt does nothing until a country is wanted.',
+    quick_exclude: 'Exclude (%1)',
+    quick_exclude_tip: 'Hide the excluded countries and never work them. The lists are in Settings, UaHam Filter.',
+    quick_hunt: 'Hunt (%1)',
+    quick_hunt_tip: 'Show only the wanted countries. Switched off, it leaves the exclusions as they are.',
+    quick_continents: 'Continents:',
+    quick_continents_tip: 'Show only the continents pressed; with none pressed, all of them.',
     site_tab: 'UaHam Site', site_enabled: 'Send logged QSOs to uahamaward.com',
     websocket_port: 'WebSocket port:',
     language_tab: 'Language', language: 'Interface language:',
-    off: 'off', blocking: 'blocking', showing_only: 'showing only',
-    entities: 'Countries (prefixes):', qrz_user: 'QRZ.com user:', password: 'Password:',
+    off: 'off',
+    qrz_user: 'QRZ.com user:', password: 'Password:',
     config_dir: 'Settings, the log and cty.dat are in %1',
     receiving: 'Receiving', playback: 'Playing recordings', monitor_off: 'Not listening',
     tx_status: 'Tx: %1', simulated: '(a recording: nothing goes out)',
     rig_none_status: 'Rig: none', rig_connected: 'Rig: %1 MHz', rig_off: 'Rig: no connection',
     clipping: 'clipping %1 %',
-    filter_status: 'Filter: %1 %2 (%3 hidden)',
+    filter_status: 'Filter: %1 (%2 hidden)',
+    status_hunting: 'hunt %1', status_excluding: 'excluding %1',
     site_connected: 'UaHam: connected, %1 sent', site_waiting: 'UaHam: waiting on %1',
     connected_on_port: 'connected on port %1', waiting_on_port: 'waiting for a browser on port %1',
     site_error: 'error: %1',
@@ -191,7 +209,6 @@ const STRINGS = {
     doubt_square: 'the square is not in the country of the callsign: most likely nobody sent this',
     doubt_no_country: 'no country has this callsign: most likely nobody sent this',
     set_call: 'Set My Call and My Grid in Settings.',
-    countries: (n) => (n === 1 ? 'country' : 'countries'),
   },
   uk: {
     offline: 'Немає зв’язку з програмою. Пробую ще…',
@@ -353,20 +370,38 @@ const STRINGS = {
     secondary_udp: 'Другий сервер UDP', n1mm_enabled: 'Розсилати ADIF записаних зв\'язків',
     server_name: 'Ім\'я або IP-адреса сервера:', server_port: 'Номер порту сервера:',
     filter_tab: 'Фільтр країн', country_filter_group: 'Фільтр країн',
-    filter_off: 'Вимкнено — показувати все', filter_hide: 'Ховати перелічені нижче країни',
-    filter_only: 'Показувати лише перелічені нижче країни',
+    filter_exclude: 'Виключення: ховати виключені країни й не працювати з ними',
+    filter_hunt: 'Лише потрібні: показувати тільки потрібні країни',
+    filter_continents: 'Лише континенти:',
+    continents: ['Африка', 'Антарктида', 'Азія', 'Європа', 'Пн. Америка', 'Океанія', 'Пд. Америка'],
+    filter_explained: 'Вирішує за країною DXCC, а не за збігом тексту. Країна може бути лише в одному списку. Виключена країна не з\'являється ні в активності на діапазоні, ні у вікні частоти прийому, не передається іншим програмам по UDP, і зв\'язок із нею неможливий: автопослідовність не відповість їй, хай що вона передає, її позивний не приймається в «Позивний DX», і жодне повідомлення до неї не йде в ефір. Її станції виключено, хоч би звідки вони працювали, за домашнім позивним: якщо виключено США, то й DL/K1ABC у Німеччині та K1ABC/MM на морі. «Лише потрібні» показує тільки потрібні країни й має пріоритет: якщо його вимкнути, виключення ховають те саме, що й раніше. «Лише потрібні» й континенти тільки ховають і дивляться, звідки станція працює: автопослідовність не починає зв\'язок зі станцією, яку вони ховають, розпочатий зв\'язок триває, а викликати таку станцію вручну можна. Вони ховають і декод, країну якого визначити не вдалося — довільний текст, нерозгаданий позивний <...>.',
+    find_country: 'Почніть вводити назву країни…',
+    show_all: 'Усі', show_excluded: 'Виключені: %1', show_wanted: 'Потрібні: %1',
+    untick_shown: 'Зняти позначки з показаних',
+    col_exclude: 'Виключити', col_hunt: 'Потрібна', col_country: 'Країна',
+    exclude_country: 'Виключити: %1', hunt_country: 'Потрібна: %1',
+    not_in_cty: '%1 — немає в cty.dat',
+    no_cty: 'Файлу cty.dat немає, тож позначати нічого, і фільтр не відрізнить одну країну від іншої.',
+    hunt_empty: '«Лише потрібні» нічого не робить, доки не позначено жодної потрібної країни.',
+    quick_exclude: 'Виключення (%1)',
+    quick_exclude_tip: 'Ховати виключені країни й не працювати з ними. Списки — у налаштуваннях, вкладка «Фільтр країн».',
+    quick_hunt: 'Лише потрібні (%1)',
+    quick_hunt_tip: 'Показувати тільки потрібні країни. Якщо вимкнути, виключення лишаються як були.',
+    quick_continents: 'Континенти:',
+    quick_continents_tip: 'Показувати лише натиснуті континенти; якщо не натиснуто жодного — усі.',
     site_tab: 'Сайт UaHam', site_enabled: 'Надсилати записані QSO на uahamaward.com',
     websocket_port: 'Порт WebSocket:',
     language_tab: 'Мова', language: 'Мова інтерфейсу:',
-    off: 'вимкнено', blocking: 'блокування', showing_only: 'лише обрані',
-    entities: 'Країни (префікси):', qrz_user: 'Користувач QRZ.com:', password: 'Пароль:',
+    off: 'вимкнено',
+    qrz_user: 'Користувач QRZ.com:', password: 'Пароль:',
     config_dir: 'Налаштування, журнал і cty.dat — у %1',
     receiving: 'Прийом', playback: 'Відтворення записів', monitor_off: 'Не слухає',
     tx_status: 'Передача: %1', simulated: '(запис: в ефір нічого не йде)',
     rig_none_status: 'Трансивер: немає', rig_connected: 'Трансивер: %1 МГц',
     rig_off: 'Трансивер: немає зв’язку',
     clipping: 'зрізання %1 %',
-    filter_status: 'Фільтр: %1 %2 (приховано %3)',
+    filter_status: 'Фільтр: %1 (приховано %2)',
+    status_hunting: 'лише потрібні %1', status_excluding: 'виключено %1',
     site_connected: 'UaHam: підключено, надіслано %1', site_waiting: 'UaHam: очікує на порту %1',
     connected_on_port: 'підключено на порту %1', waiting_on_port: 'очікує на браузер на порту %1',
     site_error: 'помилка: %1',
@@ -380,12 +415,6 @@ const STRINGS = {
     doubt_square: 'квадрат не в країні позивного: найімовірніше, цього ніхто не передавав',
     doubt_no_country: 'жодна країна не має такого позивного: найімовірніше, цього ніхто не передавав',
     set_call: 'Вкажіть свій позивний і локатор у Налаштуваннях.',
-    countries: (n) => {
-      const d = n % 10, h = n % 100;
-      if (d === 1 && h !== 11) return 'країна';
-      if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return 'країни';
-      return 'країн';
-    },
   },
 };
 
@@ -411,6 +440,7 @@ function translate() {
   for (const row of txRows) row.radio.setAttribute('aria-label', t('next_tx', row.radio.value));
   $('lang').value = lang;
   if (items) renderHighlighting();
+  if (lists) renderCountries();
   if (view) renderAll();
 }
 
@@ -509,6 +539,7 @@ function event(msg) {
       say(t(data.simulated ? 'logged_simulated' : 'logged', data.call), 'info');
       break;
     case 'hidden': view.hidden = data; renderUaham(); break;
+    case 'countries': view.countries = data; renderCountries(); break;
     case 'ignored': view.ignored = data; renderIgnored(); break;
     case 'site': view.site = data; renderUaham(); break;
     case 'qrz': view.qrz = data; renderQrz(); break;
@@ -1232,11 +1263,57 @@ function sendOthers() {
   send({ settings: { ...s, mode_switch, treat_73: $('treat-73').checked, priority: $('priority').value } });
 }
 
+// The continents of the country filter, by the two letters the settings keep them by.
+const CONTINENTS = ['AF', 'AN', 'AS', 'EU', 'NA', 'OC', 'SA'];
+
+// A button a continent in `box`; `toggle` is told the continent of the one pressed.
+function continentButtons(box, toggle) {
+  for (const code of CONTINENTS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.addEventListener('click', () => toggle(code));
+    box.append(b);
+  }
+}
+
+// The buttons as the filter has them: by name, or by the two letters with the name for a tooltip.
+function renderContinents(box, chosen, byName) {
+  [...box.children].forEach((b, i) => {
+    const name = t('continents')[i];
+    b.textContent = byName ? name : CONTINENTS[i];
+    b.title = byName ? '' : name;
+    b.setAttribute('aria-pressed', chosen.includes(CONTINENTS[i]));
+  });
+}
+
+const toggled = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+
+// One click on the "UaHam" tab changes the country filter at once.
+function setFilter(change) {
+  const filter = structuredClone(view.settings.filter);
+  change(filter);
+  send({ settings: { ...view.settings, filter } });
+}
+
+// What the country filter does now, for the status bar: "hunt 12, excluding 4, EU".
+function filterDoes(f) {
+  const hunting = f.hunt ? f.wanted.length : 0;
+  const excluding = f.exclude ? f.excluded.length : 0;
+  const parts = [
+    hunting && t('status_hunting', hunting),
+    excluding && t('status_excluding', excluding),
+    f.continents.join(' '),
+  ];
+  return parts.filter(Boolean).join(', ');
+}
+
 function renderUaham() {
   const s = view.settings;
-  const n = s.filter.entities.length;
-  const mode = { off: t('off'), hide: t('blocking'), only: t('showing_only') }[s.filter.mode];
-  $('uaham-filter').textContent = n && s.filter.mode !== 'off' ? `${mode} — ${n} ${t('countries', n)}` : mode;
+  $('filter-exclude').checked = s.filter.exclude;
+  $('filter-exclude-text').textContent = t('quick_exclude', s.filter.excluded.length);
+  $('filter-hunt').checked = s.filter.hunt;
+  $('filter-hunt-text').textContent = t('quick_hunt', s.filter.wanted.length);
+  renderContinents($('filter-continents'), s.filter.continents, false);
   $('uaham-hidden').textContent = String(view.hidden);
   const site = view.site;
   let state;
@@ -1248,8 +1325,9 @@ function renderUaham() {
   $('uaham-sent').textContent = String(site.sent);
 
   const filter = $('st-filter');
-  filter.hidden = s.filter.mode === 'off';
-  filter.textContent = t('filter_status', mode, n, view.hidden);
+  const does = filterDoes(s.filter);
+  filter.hidden = !does;
+  filter.textContent = t('filter_status', does, view.hidden);
   const st = $('st-site');
   st.hidden = !site.enabled;
   st.textContent = site.clients > 0 ? t('site_connected', site.sent) : t('site_waiting', site.port ?? '—');
@@ -1579,6 +1657,60 @@ function wireHighlighting() {
   $('rescan-log').addEventListener('click', () => send('rescan_log'));
 }
 
+// The country filter's two lists and its continents as the dialog has them (the fork's
+// `FilterSettingsWidget`, made of two lists): a country is on one of them at most.
+let lists = null;
+
+const listOf = (prefix) => ['excluded', 'wanted'].find((list) => lists[list].includes(prefix)) ?? null;
+
+// Put the country on `list`, which takes it off the other; with no list, off both.
+function putCountry(prefix, list) {
+  for (const other of ['excluded', 'wanted']) lists[other] = lists[other].filter((p) => p !== prefix);
+  if (list) lists[list].push(prefix);
+}
+
+// The rows the list shows: found by what is typed, of the list picked. A prefix kept from
+// another cty.dat has no country to stand beside: it is shown first, so that it can be unticked.
+function countryRows() {
+  const known = new Set(view.countries.map((c) => c.prefix));
+  const strays = [...lists.excluded, ...lists.wanted].filter((p) => !known.has(p));
+  const rows = [
+    ...strays.map((prefix) => ({ label: t('not_in_cty', prefix), prefix })),
+    ...view.countries.map((c) => ({ label: `${c.name}  (${c.prefix})`, prefix: c.prefix })),
+  ];
+  const typed = $('find-country').value.trim().toLowerCase();
+  const shown = document.querySelector('input[name=countries-shown]:checked').value;
+  return rows.filter((r) => r.label.toLowerCase().includes(typed) && (shown === 'all' || listOf(r.prefix) === shown));
+}
+
+function renderCountries() {
+  if (!lists) return;
+  $('find-country').placeholder = t('find_country');
+  $('show-excluded').textContent = t('show_excluded', lists.excluded.length);
+  $('show-wanted').textContent = t('show_wanted', lists.wanted.length);
+  $('no-cty').hidden = view.countries.length > 0;
+  $('hunt-empty').hidden = !$('set-hunt').checked || lists.wanted.length > 0;
+  renderContinents($('set-continents'), lists.continents, true);
+  const rows = countryRows().map(({ label, prefix }) => {
+    const li = document.createElement('li');
+    const on = listOf(prefix);
+    for (const [list, name] of [['excluded', 'exclude_country'], ['wanted', 'hunt_country']]) {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = on === list;
+      box.dataset.list = list;
+      box.dataset.prefix = prefix;
+      box.setAttribute('aria-label', t(name, label));
+      li.append(box);
+    }
+    const name = document.createElement('span');
+    name.textContent = label;
+    li.append(name);
+    return li;
+  });
+  $('countries').replaceChildren(...rows);
+}
+
 function openSettings() {
   send('list_devices');
   send('list_rigs');
@@ -1598,6 +1730,11 @@ function openSettings() {
   items = structuredClone(s.highlighting.items);
   renderHighlighting();
   closeItemMenu();
+  const { excluded, wanted, continents } = structuredClone(s.filter);
+  lists = { excluded, wanted, continents };
+  $('find-country').value = '';
+  document.querySelector('input[name=countries-shown][value=all]').checked = true;
+  renderCountries();
   $('settings-lang').value = lang;
   $('qrz-password').value = '';
   $('config-dir').textContent = t('config_dir', view.config_dir);
@@ -1625,6 +1762,7 @@ function formSettings() {
   }
   readRig(s.rig);
   s.highlighting.items = items;
+  Object.assign(s.filter, lists);
   return s;
 }
 
@@ -1733,6 +1871,9 @@ function wire() {
     if (Number.isFinite(db)) send({ report: Math.max(-50, Math.min(49, db)) });
   });
   $('reset-counters').addEventListener('click', () => send('reset_counters'));
+  $('filter-exclude').addEventListener('change', (e) => setFilter((f) => { f.exclude = e.target.checked; }));
+  $('filter-hunt').addEventListener('change', (e) => setFilter((f) => { f.hunt = e.target.checked; }));
+  continentButtons($('filter-continents'), (c) => setFilter((f) => { f.continents = toggled(f.continents, c); }));
   // WSJT-Z's tab "Ignore".
   $('auto-ignore').addEventListener('change', (e) => {
     const ignore = { ...view.settings.ignore, auto: e.target.checked };
@@ -1817,6 +1958,25 @@ function wire() {
       }
     });
   }
+  // "UaHam Filter": the two lists of countries.
+  continentButtons($('set-continents'), (c) => { lists.continents = toggled(lists.continents, c); renderCountries(); });
+  $('find-country').addEventListener('input', renderCountries);
+  // Enter in a box of the dialog is its "OK": not in the one a country is looked for with.
+  $('find-country').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  for (const shown of document.querySelectorAll('input[name=countries-shown]')) shown.addEventListener('change', renderCountries);
+  $('set-hunt').addEventListener('change', renderCountries);
+  $('untick-shown').addEventListener('click', () => {
+    for (const row of countryRows()) putCountry(row.prefix, null);
+    renderCountries();
+  });
+  $('countries').addEventListener('change', (e) => {
+    const { list, prefix } = e.target.dataset;
+    putCountry(prefix, e.target.checked ? list : null);
+    renderCountries();
+    // The list is drawn anew: the tick just made keeps the keyboard.
+    const ticks = [...$('countries').querySelectorAll('input')];
+    ticks.find((b) => b.dataset.list === list && b.dataset.prefix === prefix)?.focus();
+  });
   $('settings-button').addEventListener('click', () => { if (view) openSettings(); });
   $('settings-form').addEventListener('submit', (e) => {
     e.preventDefault();

@@ -461,6 +461,14 @@ fn decoder_config(s: &Settings) -> decoder::Config {
     }
 }
 
+/// The country filter the settings ask for now.
+fn country_filter(filter: &settings::Filter) -> CountryFilter {
+    CountryFilter::default()
+        .excluding(filter.excluding().iter().cloned())
+        .hunting(filter.hunting().iter().cloned())
+        .on_continents(filter.continents.iter().copied())
+}
+
 /// WSJT-X's Hound is FT8's: "H" goes to FT8 (`on_houndButton_clicked`), and FT4 turns it off
 /// (`on_actionFT4_triggered`), as it does when WSJT-X starts in FT4. Auto CQ and auto-call are
 /// not a Hound's.
@@ -602,7 +610,7 @@ impl State {
             notices,
             cty: Cty::default(),
             worked: Worked::default(),
-            filter: CountryFilter::new(settings.filter.mode, settings.filter.entities.clone()),
+            filter: country_filter(&settings.filter),
             qso: QsoStateMachine::new(qso_settings(&settings)),
             timing,
             decoder,
@@ -687,6 +695,8 @@ impl State {
         for n in std::mem::take(&mut self.notices) {
             self.events.send(EngineEvent::Notice(n));
         }
+        self.countries();
+        self.warn_filter();
         self.ignored_changed();
         self.warn_split();
         self.start_rig();
@@ -1024,10 +1034,16 @@ impl State {
             EngineCommand::GenerateMessages => self.operator(Command::Generate),
             EngineCommand::DxCall(call) => {
                 let call = call.trim().to_ascii_uppercase();
-                if call.is_empty() || is_callsign(&call) {
-                    self.operator(Command::DxCall(call));
-                } else {
+                if !call.is_empty() && !is_callsign(&call) {
                     self.notice(Level::Warning, format!("{call}: not a callsign"));
+                } else if self.excludes(&call) {
+                    self.refuse(&call);
+                    // The partner is who it was: the box shows it again, not what was typed.
+                    if let Some(status) = &self.last_qso {
+                        self.events.send(EngineEvent::Qso(status.clone()));
+                    }
+                } else {
+                    self.operator(Command::DxCall(call));
                 }
             }
             EngineCommand::DxGrid(grid) => self.operator(Command::DxGrid(grid)),
@@ -1118,6 +1134,7 @@ impl State {
 
     fn apply_settings(&mut self, mut new: Settings) {
         hound_rules(&mut new, self.settings.hound);
+        new.filter.tidy();
         // WSJT-Z's `on_cbCQonlyIncl73_toggled`: calling who has just signed off, not on the
         // frequency of the QSO that ends.
         if new.treat_73 && !self.settings.treat_73 {
@@ -1239,13 +1256,18 @@ impl State {
             self.qrz.credentials(&s.qrz_user, &self.qrz_password);
         }
         if old.filter != s.filter {
-            self.filter = CountryFilter::new(s.filter.mode, s.filter.entities.clone());
+            self.filter = country_filter(&s.filter);
         }
         if old.cty_file != s.cty_file {
             self.load_cty();
             for n in std::mem::take(&mut self.notices) {
                 self.events.send(EngineEvent::Notice(n));
             }
+            self.countries();
+        }
+        if old.filter != s.filter || old.cty_file != s.cty_file {
+            self.warn_filter();
+            self.leave_excluded();
         }
         if old.cty_file != s.cty_file || old.log_file != s.log_file {
             self.load_worked();
@@ -1811,6 +1833,7 @@ impl State {
     fn take(&mut self, period: i64, decodes: Vec<fts_decode::Decode>, wave: Wave) -> Vec<Heard> {
         let s = &self.settings;
         let my_call = s.call();
+        let partner = self.qso.partner().map(|p| p.call.clone());
         let band = adif::band_of(s.dial_hz).unwrap_or("");
         let marker = Marker {
             cty: &self.cty,
@@ -1865,7 +1888,15 @@ impl State {
                 snr,
                 marks: marks.clone(),
             });
-            if marks.hidden {
+            // What a hunt or the continents hide is shown all the same when the partner sends
+            // it: the operator took that station, and has to see its QSO. An excluded station
+            // is nobody's partner.
+            let partners = !marks.excluded
+                && partner.as_deref().is_some_and(|partner| {
+                    let from = message.as_ref().map(Message::from);
+                    from.is_some_and(|from| same_station(from, partner))
+                });
+            if marks.hidden && !partners {
                 self.hidden += 1;
             } else {
                 // WSJT-X's `?`: kept from PSK Reporter (`MainWindow::pskPost`) and told to
@@ -2034,6 +2065,85 @@ impl State {
         self.apply(actions);
     }
 
+    /// Whether `call` is of a country the filter excludes, by where it works or by its home
+    /// callsign (`CountryFilter::excluded_entity`). That is the operator's word on whom the
+    /// station works, and not only on whom it shows: an excluded station is not the partner,
+    /// whoever names it (a callsign typed into DX Call, a decode picked, a server's Reply,
+    /// Pounce), and no message goes out to one. The automaton, for its part, lets no decode of
+    /// such a station move anything (`fts_core::qso`). What a hunt or the continents hide is not
+    /// forbidden so: the automaton starts nothing with it, and the operator may.
+    fn excludes(&self, call: &str) -> bool {
+        self.filter.excluded_entity(&self.cty, call).is_some()
+    }
+
+    /// The first excluded station `text` is to.
+    fn excluded_addressee(&self, text: &str) -> Option<String> {
+        if !self.filter.active() {
+            return None;
+        }
+        let to = Message::addressees(text);
+        to.into_iter().find(|call| self.excludes(call))
+    }
+
+    /// The operator is told why `call`, an excluded station, is not worked.
+    fn refuse(&self, call: &str) {
+        let excluded = self.filter.excluded_entity(&self.cty, call);
+        let country = excluded.map(|e| e.name.as_str()).unwrap_or_default();
+        self.notice(
+            Level::Warning,
+            format!(
+                "{call}: the country filter excludes {country}, and its stations are not worked"
+            ),
+        );
+    }
+
+    /// The country filter changed, or the `cty.dat` it goes by: a partner now excluded is the
+    /// partner no more, and the permission to transmit goes with the QSO. A QSO with a station
+    /// that a hunt or the continents have come to hide goes on.
+    fn leave_excluded(&mut self) {
+        let Some(call) = self.qso.partner().map(|p| p.call.clone()) else {
+            return;
+        };
+        if self.excludes(&call) {
+            self.refuse(&call);
+            self.stop();
+            self.operator(Command::DxCall(String::new()));
+        }
+    }
+
+    /// A country filter that is on with no `cty.dat` to go by tells no country from another:
+    /// nothing is excluded then, a hunt and the continents hide everything, and the operator has
+    /// to know it.
+    fn warn_filter(&self) {
+        if self.filter.active() && self.cty.entities().next().is_none() {
+            let does = match self.filter.hides(None) {
+                true => "every station is hidden, and none is excluded",
+                false => "no station is excluded",
+            };
+            self.notice(
+                Level::Warning,
+                format!(
+                    "the country filter is on, but there is no cty.dat to tell the countries by: \
+                     {does}"
+                ),
+            );
+        }
+    }
+
+    /// The countries of `cty.dat`, by name, for the country filter's list.
+    fn countries(&self) {
+        let mut countries: Vec<Country> = self
+            .cty
+            .entities()
+            .map(|e| Country {
+                name: e.name.clone(),
+                prefix: e.primary_prefix.clone(),
+            })
+            .collect();
+        countries.sort_by_cached_key(|c| (c.name.to_lowercase(), c.prefix.clone()));
+        self.events.send(EngineEvent::Countries(countries));
+    }
+
     /// Whether the dial and the Tx frequency put a transmission in the WSPR part of 30 m:
     /// between 10 139 900 and 10 140 320 Hz on the air (`guiUpdate`, `onAirFreq`).
     fn wspr_band(&self) -> Option<u64> {
@@ -2194,6 +2304,11 @@ impl State {
         let (Some(heard), period) = (r.heard.clone(), r.event.period) else {
             return;
         };
+        // A decode shown before its sender's country was excluded.
+        if self.excludes(heard.message.from()) {
+            self.refuse(heard.message.from());
+            return;
+        }
         // A Hound picks nothing the other Hounds send (`MainWindow::doubleClickOnCall`: "ignore
         // stations calling in the wrong time slot").
         if self.settings.hound && period.rem_euclid(2) == 1 {
@@ -2307,6 +2422,15 @@ impl State {
     }
 
     fn transmit(&mut self, period: i64, text: String) {
+        // The automaton has no partner of an excluded country; a text of the operator's own can
+        // still name one, and it does not go out. "Enable Tx" goes off, as at the WSPR guard
+        // band.
+        if let Some(to) = self.excluded_addressee(&text) {
+            self.refuse(&to);
+            self.stop();
+            self.qso_status();
+            return;
+        }
         // WSJT-X sets a Hound's Tx frequency when a transmission starts, not when one under way
         // takes another message or frequency (`m_restart`).
         if self.tx.as_ref().is_none_or(|r| r.period != period) {
@@ -4067,6 +4191,478 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         );
         let partner = state.qso.partner().map(|p| p.call.clone());
         assert_eq!(partner.as_deref(), Some("DL1ABC"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A `cty.dat` of three countries.
+    const THREE_COUNTRIES: &str = "\
+Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:
+    DA,DB,DC,DD,DE,DF,DG,DH,DI,DJ,DK,DL,DM,DN,DO,DP,DQ,DR,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9;
+European Russia:          16:  29:  EU:   53.65:   -41.37:    -4.0:  UA:
+    R,UA,UB,UC,UD,UE,UF,UG,UH,UI;
+United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
+    AA,AB,AC,AD,AE,AF,AG,AI,AJ,AK,K,N,W;
+";
+
+    fn prefixes(countries: &[&str]) -> Vec<String> {
+        countries.iter().map(|c| c.to_string()).collect()
+    }
+
+    /// The settings of a filter with these countries excluded, the exclusions switched so.
+    fn excluding(on: bool, countries: &[&str]) -> settings::Filter {
+        settings::Filter {
+            exclude: on,
+            excluded: prefixes(countries),
+            ..settings::Filter::default()
+        }
+    }
+
+    /// The settings of a hunt for these countries.
+    fn hunting(countries: &[&str]) -> settings::Filter {
+        settings::Filter {
+            hunt: true,
+            wanted: prefixes(countries),
+            ..settings::Filter::default()
+        }
+    }
+
+    /// UR3PKI with that `cty.dat` and the country filter set so.
+    fn filtering(
+        name: &str,
+        filter: settings::Filter,
+        s: Settings,
+    ) -> (State, mpsc::Receiver<EngineEvent>, PathBuf) {
+        let (mut state, ev_rx, dir) = ur3pki(name, Settings { filter, ..s });
+        fs::write(dir.join(settings::CTY_FILE), THREE_COUNTRIES).unwrap();
+        state.load_cty();
+        (state, ev_rx, dir)
+    }
+
+    fn warnings(rx: &mpsc::Receiver<EngineEvent>) -> Vec<String> {
+        let told = rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Notice(n) if n.level == Level::Warning => Some(n.text),
+            _ => None,
+        });
+        told.collect()
+    }
+
+    /// The ids of the decodes shown since the events were last read.
+    fn shown(rx: &mpsc::Receiver<EngineEvent>) -> Vec<(u64, String)> {
+        let decodes = rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Decode(d) => Some((d.id, d.text)),
+            _ => None,
+        });
+        decodes.collect()
+    }
+
+    const RUSSIA_EXCLUDED: &str =
+        "the country filter excludes European Russia, and its stations are not worked";
+
+    /// An exclusion is the operator's word on whom the station works as well as on whom it
+    /// shows: a callsign of an excluded country is not taken into DX Call, typed or picked, and
+    /// the operator is told why.
+    #[test]
+    fn an_excluded_station_is_not_made_the_partner() {
+        let partner = |state: &State| state.qso.partner().map(|p| p.call.clone());
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-filter-typed",
+            excluding(true, &["UA"]),
+            Settings::default(),
+        );
+        state.command(EngineCommand::DxCall(" ra3xyz ".into()));
+        assert_eq!(partner(&state), None);
+        assert_eq!(warnings(&ev_rx), [format!("RA3XYZ: {RUSSIA_EXCLUDED}")]);
+        // Another country's is taken. The excluded one typed over it leaves it there, and the
+        // box is told who the partner still is.
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        let _ = ev_rx.try_iter().count();
+        state.command(EngineCommand::DxCall("UA3/K1ABC".into()));
+        assert_eq!(partner(&state).as_deref(), Some("K1ABC"));
+        let told: Vec<_> = ev_rx.try_iter().collect();
+        let still = |e: &EngineEvent| matches!(e, EngineEvent::Qso(q) if q.partner.as_ref().is_some_and(|p| p.call == "K1ABC"));
+        assert!(told.iter().any(still), "{told:?}");
+        // Nor is a station of the excluded country that works away from it: by its home
+        // callsign it is that country's, in Germany and at sea.
+        for call in ["DL/RA3XYZ", "RA3XYZ/MM"] {
+            state.command(EngineCommand::DxCall(call.into()));
+            assert_eq!(partner(&state).as_deref(), Some("K1ABC"), "{call}");
+            assert_eq!(warnings(&ev_rx), [format!("{call}: {RUSSIA_EXCLUDED}")]);
+        }
+        // An American in Germany is neither.
+        state.command(EngineCommand::DxCall("DL/K1ABC".into()));
+        assert_eq!(partner(&state).as_deref(), Some("DL/K1ABC"));
+        assert!(warnings(&ev_rx).is_empty());
+        // A station `cty.dat` cannot place is of no excluded country, and an empty box ends the
+        // QSO as ever.
+        state.command(EngineCommand::DxCall("ZS6ABC".into()));
+        assert_eq!(partner(&state).as_deref(), Some("ZS6ABC"));
+        state.command(EngineCommand::DxCall(String::new()));
+        assert_eq!(partner(&state), None);
+        assert!(warnings(&ev_rx).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+
+        // A decode shown while the exclusions were off is not picked once they are on: by a
+        // double-click, or by a server's Reply, which comes the same way.
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-filter-picked",
+            excluding(false, &["UA"]),
+            Settings::default(),
+        );
+        let period = state.timing.period_at(now_ms() as i64);
+        let decodes = ["CQ RA3XYZ KO85", "CQ K1ABC FN42"].map(|t| decode(t, 1200.0, -5.0));
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: decodes.into(),
+        });
+        let shown = shown(&ev_rx);
+        assert_eq!(shown.len(), 2);
+        let mut s = state.settings.clone();
+        s.filter.exclude = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        state.command(EngineCommand::Call(shown[0].0));
+        assert_eq!(partner(&state), None);
+        assert_eq!(warnings(&ev_rx), [format!("RA3XYZ: {RUSSIA_EXCLUDED}")]);
+        state.command(EngineCommand::Call(shown[1].0));
+        assert_eq!(partner(&state).as_deref(), Some("K1ABC"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The exclusions switched on while a QSO with a station of an excluded country is under
+    /// way end that QSO: the transmission stops, the partner goes, and so does the permission to
+    /// transmit.
+    #[test]
+    fn an_exclusion_set_in_the_middle_of_a_qso_ends_it() {
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-filter-qso",
+            excluding(false, &["UA"]),
+            Settings::default(),
+        );
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.command(EngineCommand::DxCall("RA3XYZ".into()));
+        state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+        state.command(EngineCommand::EnableTx);
+        state.slot(period);
+        assert_eq!(state.tx.as_ref().unwrap().text, "RA3XYZ UR3PKI KN29");
+        let _ = ev_rx.try_iter().count();
+        let mut s = state.settings.clone();
+        s.filter.exclude = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert!(state.tx.is_none(), "the transmission is off");
+        assert!(state.qso.partner().is_none() && !state.qso.tx_enabled());
+        assert_eq!(warnings(&ev_rx), [format!("RA3XYZ: {RUSSIA_EXCLUDED}")]);
+        // With the permission given again it is the CQ that goes.
+        state.command(EngineCommand::EnableTx);
+        state.slot(period + 2);
+        assert_eq!(state.tx.as_ref().unwrap().text, "CQ UR3PKI KN29");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A hunt and the continents only hide. Switched on in the middle of a QSO with a station
+    /// they hide, they leave it: the transmission goes on, what the partner sends is shown and
+    /// moves the QSO on, and the operator may take such a station by hand. Every other station
+    /// they hide is not shown.
+    #[test]
+    fn a_hunt_and_the_continents_end_no_qso_and_forbid_no_station() {
+        let asia = settings::Filter {
+            continents: vec![settings::Continent::Asia],
+            ..settings::Filter::default()
+        };
+        for (name, filter) in [("hunt", hunting(&["UA"])), ("continents", asia)] {
+            let name = format!("engine-filter-soft-{name}");
+            let off = settings::Filter::default();
+            let (mut state, ev_rx, dir) = filtering(&name, off, Settings::default());
+            let period = state.timing.period_at(now_ms() as i64) + 1;
+            state.command(EngineCommand::DxCall("K1ABC".into()));
+            state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+            state.command(EngineCommand::EnableTx);
+            state.slot(period);
+            let mut s = state.settings.clone();
+            s.filter = filter;
+            state.command(EngineCommand::Settings(Box::new(s)));
+            assert_eq!(state.tx.as_ref().unwrap().text, "K1ABC UR3PKI KN29");
+            assert!(state.qso.tx_enabled(), "{name}");
+            let _ = ev_rx.try_iter().count();
+            // The partner's report, and a CQ of its countryman.
+            let texts = ["UR3PKI K1ABC -12", "CQ W1AW FN31"];
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period: period + 1,
+                decodes: texts.map(|t| decode(t, 1200.0, -10.0)).into(),
+            });
+            let texts: Vec<String> = shown(&ev_rx).into_iter().map(|(_, text)| text).collect();
+            assert_eq!(texts, ["UR3PKI K1ABC -12"], "{name}");
+            assert_eq!(state.hidden, 1, "{name}");
+            state.slot(period + 2);
+            assert_eq!(state.tx.as_ref().unwrap().text, "K1ABC UR3PKI R-10");
+            // Another station they hide, by the operator's hand.
+            state.command(EngineCommand::DxCall("DL1ABC".into()));
+            let partner = state.qso.partner().map(|p| p.call.as_str());
+            assert_eq!(partner, Some("DL1ABC"), "{name}");
+            assert!(warnings(&ev_rx).is_empty(), "{name}");
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// WSJT-Z's "Pounce" waits for the station the operator named. One that a hunt hides is
+    /// called once it calls CQ, as any station the operator takes by hand. One of an excluded
+    /// country cannot be named, so nothing waits for it and its CQ calls nobody.
+    #[test]
+    fn pounce_calls_a_station_a_hunt_hides_and_none_that_is_excluded() {
+        for (name, filter, called) in [
+            ("hunt", hunting(&["UA"]), true),
+            ("excluded", excluding(true, &["K"]), false),
+        ] {
+            let name = format!("engine-filter-pounce-{name}");
+            let (mut state, ev_rx, dir) = filtering(&name, filter, Settings::default());
+            state.command(EngineCommand::DxCall("K1ABC".into()));
+            state.command(EngineCommand::Pounce(true));
+            state.command(EngineCommand::EnableTx);
+            let _ = ev_rx.try_iter().count();
+            let period = state.timing.period_at(now_ms() as i64);
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes: vec![decode("CQ K1ABC FN42", 1234.0, -7.0)],
+            });
+            let texts: Vec<String> = shown(&ev_rx).into_iter().map(|(_, text)| text).collect();
+            let sent = state.tx.as_ref().map(|run| run.text.as_str());
+            if called {
+                assert_eq!(texts, ["CQ K1ABC FN42"], "{name}");
+                assert_eq!(sent, Some("K1ABC UR3PKI KN29"), "{name}");
+            } else {
+                assert!(state.qso.partner().is_none(), "{name}");
+                assert!(texts.is_empty(), "{name}");
+                assert_eq!(sent, None, "{name}");
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// No message goes out to a station of an excluded country, whoever wrote it: a text of the
+    /// operator's own, in whichever form it names the station, is stopped where it would become
+    /// sound, and "Enable Tx" goes off.
+    #[test]
+    fn no_message_goes_out_to_an_excluded_station() {
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-filter-gate",
+            excluding(true, &["UA"]),
+            Settings::default(),
+        );
+        let mut period = state.timing.period_at(now_ms() as i64) + 1;
+        state.command(EngineCommand::TxFirst(period.rem_euclid(2) == 0));
+        for (text, goes) in [
+            ("RA3XYZ UR3PKI KN29", false),
+            ("RA3XYZ UR3PKI R-10", false),
+            ("RA3XYZ UR3PKI RR73", false),
+            ("<UA3/K1ABC> UR3PKI KN29", false),
+            // By its home callsign: a station of the excluded country in Germany, and at sea.
+            ("<DL/RA3XYZ> UR3PKI KN29", false),
+            ("DL/RA3XYZ <UR3PKI> RR73", false),
+            ("RA3XYZ/MM <UR3PKI> 73", false),
+            ("<DL/K1ABC> UR3PKI KN29", true),
+            ("K1ABC RR73; RA3XYZ <UR3PKI> -08", false),
+            ("RA3XYZ UR3PKI 1D EMA", false),
+            ("K1ABC UR3PKI KN29", true),
+            // Free text is to nobody, whatever it says.
+            ("TNX RA3XYZ 73", true),
+        ] {
+            state.command(EngineCommand::Message {
+                tx: Tx::Tx5,
+                text: text.into(),
+            });
+            state.command(EngineCommand::Select(Tx::Tx5));
+            state.command(EngineCommand::EnableTx);
+            let _ = ev_rx.try_iter().count();
+            state.slot(period);
+            let sent = state.tx.as_ref().map(|r| r.text.as_str());
+            assert_eq!(sent, goes.then_some(text), "{text}");
+            assert_eq!(state.qso.tx_enabled(), goes, "{text}");
+            assert_eq!(warnings(&ev_rx).len(), usize::from(!goes), "{text}");
+            state.command(EngineCommand::HaltTx);
+            period += 2;
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The whole way from the decoder to the transmitter. A station the filter hides sends what
+    /// it likes, wherever in an exchange it belongs: a call, a report with no call before it, a
+    /// roger, an RR73 or a 73 out of nowhere, a sign-off to another, a Fox's message. It is not
+    /// shown, and in no mode does anything go out to it: whether its country is excluded, or a
+    /// hunt or the continents hide it.
+    #[test]
+    fn whatever_a_hidden_station_sends_nothing_goes_out_to_it() {
+        let america = settings::Filter {
+            continents: vec![settings::Continent::NorthAmerica],
+            ..settings::Filter::default()
+        };
+        let filters = [excluding(true, &["UA"]), hunting(&["K"]), america];
+        let modes = [Automation::Manual, Automation::AutoCq, Automation::AutoCall];
+        for (filter, automation) in filters.iter().flat_map(|f| modes.map(|m| (f, m))) {
+            let s = Settings {
+                automation,
+                treat_73: true,
+                ..Settings::default()
+            };
+            let case = format!("{automation:?}, {filter:?}");
+            let name = format!("engine-filter-turn-{automation:?}-{}", filter.hunt);
+            let name = format!("{name}-{}", filter.continents.len());
+            let (mut state, ev_rx, dir) = filtering(&name, filter.clone(), s);
+            let mut period = state.timing.period_at(now_ms() as i64);
+            let mut hear = |state: &mut State, text: &str| {
+                state.command(EngineCommand::HaltTx);
+                period += 2;
+                state.command(EngineCommand::TxFirst((period + 1).rem_euclid(2) == 0));
+                state.command(EngineCommand::EnableTx);
+                let _ = ev_rx.try_iter().count();
+                state.decoded(decoder::Output::Fast {
+                    generation: state.generation,
+                    period,
+                    decodes: vec![decode(text, 1200.0, -10.0)],
+                });
+                let shown = !shown(&ev_rx).is_empty();
+                (shown, state.tx.as_ref().map(|r| r.text.clone()))
+            };
+            for text in [
+                "CQ RA3XYZ KO85",
+                "UR3PKI RA3XYZ KO85",
+                "UR3PKI RA3XYZ -12",
+                "UR3PKI RA3XYZ R-12",
+                "UR3PKI RA3XYZ RRR",
+                "UR3PKI RA3XYZ RR73",
+                "UR3PKI RA3XYZ 73",
+                "K1ABC RA3XYZ RR73",
+                "K1ABC RA3XYZ 73",
+                "UR3PKI RR73; K1ABC <RA3XYZ> -08",
+                "K1ABC RR73; UR3PKI <RA3XYZ> -08",
+            ] {
+                let (shown, sent) = hear(&mut state, text);
+                assert!(!shown, "{case}, {text}");
+                assert!(
+                    sent.as_deref().is_none_or(|t| t == "CQ UR3PKI KN29"),
+                    "{case}, {text}: {sent:?}"
+                );
+                assert!(state.qso.partner().is_none(), "{case}, {text}");
+            }
+            // The same from a station it lets through is shown and answered.
+            let (shown, sent) = hear(&mut state, "UR3PKI K1ABC -12");
+            assert!(shown, "{case}");
+            assert_eq!(sent.as_deref(), Some("K1ABC UR3PKI R-10"), "{case}");
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// An excluded country takes its stations with it wherever they work from. `DL/RA3XYZ`, a
+    /// station of European Russia in Germany, and `RA3XYZ/MM`, one at sea, are not shown and
+    /// call in vain, whatever they send; a German station, and an American in Germany, are
+    /// worked as ever.
+    #[test]
+    fn an_excluded_country_takes_its_stations_away_from_home() {
+        for automation in [Automation::Manual, Automation::AutoCq, Automation::AutoCall] {
+            let s = Settings {
+                automation,
+                treat_73: true,
+                ..Settings::default()
+            };
+            let name = format!("engine-filter-home-{automation:?}");
+            let (mut state, ev_rx, dir) = filtering(&name, excluding(true, &["UA"]), s);
+            let mut period = state.timing.period_at(now_ms() as i64);
+            let mut hear = |state: &mut State, text: &str| {
+                state.command(EngineCommand::HaltTx);
+                period += 2;
+                state.command(EngineCommand::TxFirst((period + 1).rem_euclid(2) == 0));
+                state.command(EngineCommand::EnableTx);
+                let _ = ev_rx.try_iter().count();
+                state.decoded(decoder::Output::Fast {
+                    generation: state.generation,
+                    period,
+                    decodes: vec![decode(text, 1200.0, -10.0)],
+                });
+                let shown = !shown(&ev_rx).is_empty();
+                (shown, state.tx.as_ref().map(|r| r.text.clone()))
+            };
+            for text in [
+                "CQ DL/RA3XYZ",
+                "<UR3PKI> DL/RA3XYZ",
+                "UR3PKI <DL/RA3XYZ> -12",
+                "UR3PKI <DL/RA3XYZ> R-12",
+                "<UR3PKI> DL/RA3XYZ RR73",
+                "<UR3PKI> DL/RA3XYZ 73",
+                "<K1ABC> DL/RA3XYZ RR73",
+                "CQ RA3XYZ/MM",
+                "<UR3PKI> RA3XYZ/MM",
+            ] {
+                let (shown, sent) = hear(&mut state, text);
+                assert!(!shown, "{automation:?}, {text}");
+                assert!(
+                    sent.as_deref().is_none_or(|t| t == "CQ UR3PKI KN29"),
+                    "{automation:?}, {text}: {sent:?}"
+                );
+                assert!(state.qso.partner().is_none(), "{automation:?}, {text}");
+            }
+            // An American in Germany that calls is shown and answered.
+            let (shown, sent) = hear(&mut state, "<UR3PKI> DL/K1ABC");
+            assert!(shown, "{automation:?}");
+            let partner = state.qso.partner().map(|p| p.call.as_str());
+            assert_eq!(partner, Some("DL/K1ABC"), "{automation:?}: {sent:?}");
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The interfaces are told the countries of `cty.dat`, by name, for the filter's lists; and
+    /// a filter that is on with no `cty.dat` to go by is a warning, as it then excludes nothing.
+    /// A country the settings bring on both lists is left on one.
+    #[test]
+    fn the_countries_of_cty_dat_are_told_for_the_filters_lists() {
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-countries",
+            excluding(true, &["UA"]),
+            Settings::default(),
+        );
+        let _ = ev_rx.try_iter().count();
+        state.countries();
+        state.warn_filter();
+        let told: Vec<_> = ev_rx.try_iter().collect();
+        let country = |name: &str, prefix: &str| Country {
+            name: name.into(),
+            prefix: prefix.into(),
+        };
+        assert_eq!(
+            told,
+            [EngineEvent::Countries(vec![
+                country("European Russia", "UA"),
+                country("Fed. Rep. of Germany", "DL"),
+                country("United States", "K"),
+            ])],
+            "by name, and nothing to warn of"
+        );
+        let mut s = state.settings.clone();
+        s.filter.wanted = prefixes(&["K", "UA"]);
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert_eq!(state.settings.filter.excluded, ["UA"]);
+        assert_eq!(state.settings.filter.wanted, ["K"]);
+        let _ = ev_rx.try_iter().count();
+        // A `cty.dat` the settings name, which is not there: no countries, and the exclusions
+        // that are on exclude nothing. A hunt hides everything then.
+        let mut s = state.settings.clone();
+        s.cty_file = Some(dir.join("none.dat"));
+        state.command(EngineCommand::Settings(Box::new(s)));
+        let told: Vec<_> = ev_rx.try_iter().collect();
+        assert!(
+            told.contains(&EngineEvent::Countries(Vec::new())),
+            "{told:?}"
+        );
+        let warned = |told: &[EngineEvent], end: &str| {
+            let ends = |e: &EngineEvent| matches!(e, EngineEvent::Notice(n) if n.level == Level::Warning && n.text.ends_with(end));
+            told.iter().any(ends)
+        };
+        assert!(warned(&told, ": no station is excluded"), "{told:?}");
+        let mut s = state.settings.clone();
+        s.filter.hunt = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        let told: Vec<_> = ev_rx.try_iter().collect();
+        let all = ": every station is hidden, and none is excluded";
+        assert!(warned(&told, all), "{told:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

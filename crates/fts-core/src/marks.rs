@@ -54,8 +54,13 @@ pub struct Marks {
     pub worked: bool,
     /// Kilometres to the square the message carries, when both squares are known.
     pub km: Option<f64>,
-    /// The country filter hides the sender.
+    /// The country filter hides the sender: the decode is not shown, and the automaton starts
+    /// nothing with the station.
     pub hidden: bool,
+    /// The sender is of a country the filter excludes, by where it works or by its home
+    /// callsign, which is hidden too: the station is not worked, and the automaton does nothing
+    /// with what it sends.
+    pub excluded: bool,
     /// The sender is on the ignore list (WSJT-Z's "Ignored stations"): Band Activity shows it only
     /// when it calls me, and the automaton starts nothing with it.
     pub ignored: bool,
@@ -118,6 +123,9 @@ impl Marker<'_> {
             }
         });
         let here = On::band_mode(self.band, self.mode.name());
+        let station = place.map(|p| (p.entity.primary_prefix.as_str(), p.continent));
+        // By where the station works or by its home callsign: `DL/RA3XYZ` with Russia excluded.
+        let excluded = self.filter.excluded_entity(self.cty, call).is_some();
         let (colours, note) = self.colours(message, call, grid, place);
         let doubt = self.doubt(call, grid, place);
         Marks {
@@ -129,7 +137,8 @@ impl Marker<'_> {
             km: grid
                 .zip(self.my_grid)
                 .map(|(theirs, mine)| path(mine, theirs).km),
-            hidden: self.filter.hides(entity.as_deref()),
+            hidden: excluded || self.filter.hides(station),
+            excluded,
             ignored: self.ignored.contains(call),
             cq_elsewhere: cq_to.is_some_and(|to| self.elsewhere(to, place.map(|p| p.continent))),
             entity,
@@ -358,7 +367,6 @@ fn country_name(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::cty::tests::EXCERPT;
-    use crate::filter::FilterMode;
     use crate::highlight::Rgb;
     use crate::message::tests::over_the_air;
 
@@ -367,7 +375,7 @@ mod tests {
         let cty = Cty::parse(EXCERPT).unwrap();
         let log = "<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <band:3>20m <eor>";
         let worked = Worked::from_log(log, &cty);
-        let filter = CountryFilter::new(FilterMode::Hide, ["JA"]);
+        let filter = CountryFilter::default().excluding(["JA"]);
         let ignored = IgnoreList::new(["W1AW"]);
         let highlighting = Highlighting::default();
         let marker = Marker {
@@ -395,7 +403,19 @@ mod tests {
         assert!(marker.marks(&over_the_air("CQ VE3/W1AW").unwrap()).ignored);
         // Japan: new, and hidden.
         let m = marker.marks(&over_the_air("UR3PKI JA1XYZ PM95").unwrap());
-        assert!(m.new_entity && m.new_square && m.hidden);
+        assert!(m.new_entity && m.new_square && m.hidden && m.excluded);
+        // A station of Japan away from it is excluded by its home callsign: one in Hawaii, whose
+        // country it is marked with, and one at sea, in no country.
+        let m = marker.marks(&over_the_air("CQ KH6/JA1XYZ").unwrap());
+        assert_eq!(m.entity.as_deref(), Some("KH6"));
+        assert!(m.hidden && m.excluded);
+        let m = marker.marks(&over_the_air("CQ JA1XYZ/MM").unwrap());
+        assert!(m.entity.is_none() && m.hidden && m.excluded);
+        // An American in Japan works from it; one at home is neither.
+        let m = marker.marks(&over_the_air("CQ JA1/K1ABC").unwrap());
+        assert!(m.hidden && m.excluded);
+        let m = marker.marks(&over_the_air("CQ K1ABC/MM").unwrap());
+        assert!(!m.hidden && !m.excluded);
         // No square, no distance.
         let m = marker.marks(&over_the_air("UR3PKI JA1XYZ -10").unwrap());
         assert!(m.km.is_none() && !m.new_square);

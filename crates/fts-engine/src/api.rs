@@ -181,6 +181,10 @@ pub enum EngineEvent {
     Logged(Logged),
     /// How many decodes the country filter has hidden since the start.
     Hidden(u64),
+    /// The countries the country filter can be told of: the DXCC entities of `cty.dat`, by name.
+    /// It comes when the engine starts and whenever `cty.dat` is read again; without a `cty.dat`
+    /// there are none.
+    Countries(Vec<Country>),
     /// WSJT-Z's ignore list: the stations Band Activity shows only when they call me, and the
     /// automaton neither answers nor calls. It starts as the permanent list of the settings.
     Ignored(Vec<String>),
@@ -198,6 +202,16 @@ pub enum EngineEvent {
     Notice(Notice),
     /// The engine has ended.
     Stopped,
+}
+
+/// A DXCC entity of `cty.dat`, as the list of the country filter shows it (the fork's
+/// `AD1CCty::entities`, `UaHam/SettingsTabs.cpp`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Country {
+    /// As `cty.dat` names it: `European Russia`.
+    pub name: String,
+    /// `cty.dat`'s key for it, which is what the settings keep: `UA`.
+    pub prefix: String,
 }
 
 /// The sound devices, inputs and outputs.

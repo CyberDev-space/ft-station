@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use ft_station_web::{Access, Hub, router};
 use fts_engine::api::{
-    CatPort, DecodeEvent, Grid, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
+    CatPort, Country, DecodeEvent, Grid, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
 };
 use fts_engine::settings::{
-    Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind, Save, SavePeriods,
-    SerialParams,
+    Continent, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind, Save,
+    SavePeriods, SerialParams,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
@@ -98,9 +98,24 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
     assert_eq!(first["view"]["band_activity"][0]["text"], "CQ K1ABC FN42");
     assert_eq!(first["view"]["rx_frequency"][0]["decode"]["id"], 1);
     assert_eq!(first["view"]["decoding"], false);
+    // The country filter as the page reads it: two lists, a switch for each, the continents.
+    assert_eq!(
+        first["view"]["settings"]["filter"],
+        json!({ "exclude": false, "excluded": [], "hunt": false, "wanted": [], "continents": [] })
+    );
+    assert_eq!(first["view"]["countries"], json!([]));
 
     hub.publish(EngineEvent::Hidden(3));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 3 }));
+    // The countries of `cty.dat`, for the filter's lists.
+    hub.publish(EngineEvent::Countries(vec![Country {
+        name: "Ukraine".into(),
+        prefix: "UR".into(),
+    }]));
+    assert_eq!(
+        next_json(&mut page).await,
+        json!({ "countries": [{ "name": "Ukraine", "prefix": "UR" }] })
+    );
     // WSJT-X's "Decode" lit.
     hub.publish(EngineEvent::Decoding(true));
     assert_eq!(next_json(&mut page).await, json!({ "decoding": true }));
@@ -180,6 +195,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""clear_ignored""#,
         r#""keep_ignored""#,
         r#"{"settings":{"priority":"farthest","mode_switch":{"enabled":true,"auto_call":3},"ignore":{"permanent":["W1AW"],"auto":false,"reset_minutes":30}}}"#,
+        // What the "UaHam" tab's switches and the settings' "UaHam Filter" send.
+        r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
         r#""shutdown""#,
     ] {
         page.send(Message::text(text)).await.unwrap();
@@ -246,6 +263,16 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                     permanent: IgnoreList::new(["W1AW"]),
                     auto: false,
                     reset_minutes: 30,
+                },
+                ..Settings::default()
+            })),
+            EngineCommand::Settings(Box::new(Settings {
+                filter: Filter {
+                    exclude: true,
+                    excluded: vec!["UA".into(), "UA9".into()],
+                    hunt: false,
+                    wanted: vec!["JA".into()],
+                    continents: vec![Continent::Asia, Continent::Europe],
                 },
                 ..Settings::default()
             })),
