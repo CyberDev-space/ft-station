@@ -40,7 +40,9 @@
 //! six times by this project's decoder alone, each time with every second period of either
 //! sequence replaced by one of its versions without a signal, so that the session comes to
 //! such a period having heard real stations one and three cycles earlier, and only those
-//! periods are counted.
+//! periods are counted. One decode of such a period is not a false one and is not counted: a
+//! message the recording itself holds, read from the image mirroring puts beside the place of
+//! a station that stands at the mirror's axis (`read_from_its_image`).
 //!
 //! `--csv` writes one line per decoder, file and message (`low` is WSJT-X's `?`, the mark of a
 //! message found with something assumed that fits the signal poorly); `--times` one line per
@@ -286,6 +288,9 @@ fn reversed(audio: &[i16]) -> Vec<i16> {
     audio.iter().rev().copied().collect()
 }
 
+/// The frequency [`mirrored`] turns the band around, Hz.
+const MIRROR_HZ: f32 = 1600.0;
+
 /// The recording with its band mirrored around 1600 Hz: what was at `f` is at `3200 - f`, for
 /// 100 to 3100 Hz. A signal keeps its timing, but its tones come out in the opposite order.
 fn mirrored(audio: &[i16]) -> Vec<i16> {
@@ -298,7 +303,7 @@ fn mirrored(audio: &[i16]) -> Vec<i16> {
     planner.plan_fft_forward(n).process(&mut x);
     let bin = |hz: f32| (hz * n as f32 / SAMPLE_RATE as f32).round() as usize;
     let mut y = vec![Complex::new(0.0, 0.0); n];
-    let (low, high, top) = (bin(100.0), bin(3100.0), bin(3200.0));
+    let (low, high, top) = (bin(100.0), bin(3100.0), bin(2.0 * MIRROR_HZ));
     for (k, &v) in x.iter().enumerate().take(high).skip(low) {
         // Mixing with 3200 Hz puts the conjugate of bin `k` at `3200 - k`; the bin at the
         // negative frequency keeps the signal real.
@@ -325,6 +330,34 @@ const NO_SIGNAL: [(&str, Transform); 3] = [
     ("mirrored", mirrored),
     ("mirrored, reversed", mirrored_and_reversed),
 ];
+
+/// Whether `message`, decoded in the mirrored version of a recording, is a message the
+/// recording itself holds, read from its image. `held` is what the recording has in that
+/// period, as the key of each text and its frequency.
+///
+/// Mirroring moves a signal that lies from `f` to `f + width` to between `3200 - f - width`
+/// and `3200 - f`, its timing kept and its tones in the opposite order. For a station within
+/// a signal's width of 1600 Hz the image lies on the station's own place or beside it; where
+/// it lies just below, the tone of the image is the nearer to the place the lower the tone
+/// that was sent, so what leaks into the place rises and falls with the message. A decoder
+/// that looks there for what the station sent a cycle earlier, laying that message against
+/// the signal, finds it when the station sends it again. The message is in the recording, so
+/// this is no false decode: 15 m of 2026-12-03 has one, of a station at 1602 Hz, 7 dB strong,
+/// read at 1600 Hz and -8 dB, which is gone with the axis at 1595, 1590 or 1650 Hz.
+fn read_from_its_image(mode: Mode, message: &Message, held: &[(String, f32)]) -> bool {
+    let (width, tone) = match mode {
+        Mode::Ft8 => (50.0, 6.25),
+        Mode::Ft4 => (83.3, 20.8),
+    };
+    let text = key(&message.text);
+    held.iter().any(|(held, hz)| {
+        *held == text
+            // The decoder looked where the station is,
+            && (hz - message.freq_hz).abs() <= 2.0 * tone
+            // and the image lies on that place or within two tones of it.
+            && (2.0 * hz + width - 2.0 * MIRROR_HZ).abs() <= width + 2.0 * tone
+    })
+}
 
 /// What two decoders must agree on to have decoded the same message: the text, with a hashed
 /// callsign reduced to `<>`. Whether `<...>` is shown as `<9A9A>` depends on which calls the
@@ -696,6 +729,10 @@ fn in_series(args: &Args, wavs: &[PathBuf], engines: &[String], scratch: &Path) 
 /// that hold no signal: the session comes to such a period remembering what the stations sent
 /// one cycle earlier, and none of them is there.
 ///
+/// One thing is not made up and is not counted: a message the recording itself holds, read in
+/// its mirrored version from the image of the station that sent it ([`read_from_its_image`]).
+/// Each such decode is named on the standard error.
+///
 /// The six passes run side by side, so the times are not those of a free machine.
 fn no_signal_in_series(args: &Args, wavs: &[PathBuf]) -> Found {
     let series = series_of(args, wavs);
@@ -703,39 +740,60 @@ fn no_signal_in_series(args: &Args, wavs: &[PathBuf]) -> Found {
         .flat_map(|phase| (0..NO_SIGNAL.len()).map(move |version| (phase, version)))
         .collect();
     let (series, passes) = (&series, &passes);
-    // found[pass]: the periods without a signal in that pass, as (place in the series, result).
-    let found: Vec<Vec<(usize, FileResult)>> = std::thread::scope(|scope| {
+    // found[pass]: the periods without a signal in that pass and the ones decoded as they were
+    // recorded, each as (place in the series, result).
+    type Periods = Vec<(usize, FileResult)>;
+    let found: Vec<(Periods, Periods)> = std::thread::scope(|scope| {
         let workers: Vec<_> = passes
             .iter()
             .map(|&(phase, version)| {
                 scope.spawn(move || {
                     let mut fts = Fts::new(args);
-                    let mut out = Vec::new();
+                    let (mut out, mut held) = (Vec::new(), Vec::new());
                     for (place, (_, period, recorded)) in series.iter().enumerate() {
                         if (period / 2) % 2 == phase {
                             let audio = NO_SIGNAL[version].1(recorded);
                             out.push((place, fts.run(*period, args.cut, &audio)));
                         } else {
-                            fts.run(*period, args.cut, recorded);
+                            held.push((place, fts.run(*period, args.cut, recorded)));
                         }
                     }
-                    out
+                    (out, held)
                 })
             })
             .collect();
         workers.into_iter().map(|w| w.join().unwrap()).collect()
     });
+    // What each recording itself holds: the passes that did not replace it decoded it.
+    let mut held: Vec<Vec<(String, f32)>> = vec![Vec::new(); series.len()];
     let mut all: Vec<(usize, usize, FileResult)> = Vec::new();
-    for (&(_, version), periods) in passes.iter().zip(found) {
+    for (&(_, version), (periods, recorded)) in passes.iter().zip(found) {
         for (place, result) in periods {
             all.push((place, version, result));
+        }
+        for (place, result) in recorded {
+            held[place].extend(result.messages.iter().map(|m| (key(&m.text), m.freq_hz)));
         }
     }
     all.sort_by_key(|&(place, version, _)| (place, version));
     let (mut names, mut own) = (Vec::new(), Vec::new());
-    for (place, version, result) in all {
+    for (place, version, mut result) in all {
         let what = NO_SIGNAL[version].0;
-        names.push(format!("{} [{what}]", series[place].0.display()));
+        let name = format!("{} [{what}]", series[place].0.display());
+        // The time-reversed versions have the symbols of an image in the opposite order.
+        if what == "mirrored" {
+            result.messages.retain(|m| {
+                let image = read_from_its_image(args.mode, m, &held[place]);
+                if image {
+                    eprintln!(
+                        "not counted, in the recording and read from its image: {name}\t{:.0} Hz\t{:.0} dB\t{}",
+                        m.freq_hz, m.snr_db, m.text
+                    );
+                }
+                !image
+            });
+        }
+        names.push(name);
         own.push(result);
     }
     Found {
@@ -1097,6 +1155,48 @@ mod tests {
             power_at(&out, 2200.0)
         );
         assert!(power_at(&out, 1000.0) < 50.0, "{}", power_at(&out, 1000.0));
+    }
+
+    #[test]
+    fn a_message_of_the_recording_read_from_its_image_is_told_apart() {
+        let decode = |text: &str, freq_hz: f32| Message {
+            freq_hz,
+            dt_sec: 0.1,
+            snr_db: -8.0,
+            text: text.into(),
+            wave: None,
+            apriori: Some(7),
+            low_confidence: false,
+        };
+        let held = [
+            ("K1ABC W9XYZ EN37".to_string(), 1602.1),
+            ("CQ <> FN42".to_string(), 1560.0),
+            ("K1ABC JA1ABC PM95".to_string(), 1700.0),
+        ];
+        let image = |text: &str, hz: f32| read_from_its_image(Mode::Ft8, &decode(text, hz), &held);
+        // The station is at 1602 Hz, its image from 1548 to 1598 Hz: just below its place.
+        assert!(image("K1ABC W9XYZ EN37", 1600.0));
+        // On its own place, and with a hashed callsign shown in full.
+        assert!(image("CQ <PJ4/K1ABC> FN42", 1561.0));
+        // Another message at that place is a false decode like any other,
+        assert!(!image("K1ABC W9XYZ -10", 1600.0));
+        // and so is the same message away from where the recording has it,
+        assert!(!image("K1ABC W9XYZ EN37", 1640.0));
+        // or where the image lies far from the station: here from 1450 to 1500 Hz.
+        assert!(!image("K1ABC JA1ABC PM95", 1700.0));
+        // FT4's signal is wider: one at 1530 Hz has its image from 1587 to 1670 Hz, over its
+        // upper third, where FT8's, from 1620 to 1670 Hz, is far from the signal.
+        let held = [("K1ABC W9XYZ EN37".to_string(), 1530.0)];
+        assert!(read_from_its_image(
+            Mode::Ft4,
+            &decode("K1ABC W9XYZ EN37", 1530.0),
+            &held
+        ));
+        assert!(!read_from_its_image(
+            Mode::Ft8,
+            &decode("K1ABC W9XYZ EN37", 1530.0),
+            &held
+        ));
     }
 
     #[test]
