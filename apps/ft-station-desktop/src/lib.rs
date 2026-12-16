@@ -74,14 +74,21 @@ const MESSAGE_WIDTH: f32 = 210.0;
 const TXS: [Tx; 6] = [Tx::Tx1, Tx::Tx2, Tx::Tx3, Tx::Tx4, Tx::Tx5, Tx::Tx6];
 /// Events taken in one frame: a window long hidden catches up over a few frames.
 const EVENTS_PER_FRAME: usize = 2000;
-/// The settings window's page: the tabs fit across it, and its tallest tab, "Reporting", in it,
-/// so the window keeps its size from tab to tab, as WSJT-X's does.
-const SETTINGS_WIDTH: f32 = 760.0;
-const SETTINGS_HEIGHT: f32 = 330.0;
+/// The settings window's page: its tabs fit across it in one row in either language, and its
+/// tallest tab, "Radio" with Hamlib on a serial port, in it. The window keeps its size from tab
+/// to tab, as WSJT-X's does, the screen allowing.
+const SETTINGS_WIDTH: f32 = 860.0;
+const SETTINGS_HEIGHT: f32 = 640.0;
+/// The least the page is given on a low screen, where the window would not fit: it scrolls.
+const SETTINGS_MIN_HEIGHT: f32 = 200.0;
+/// What the settings window takes besides its page: the title, the tabs, the folder and the
+/// buttons, the lines between them, its margins, and some of the screen around it.
+const SETTINGS_CHROME: f32 = 170.0;
 /// A field of the settings window.
 const FIELD_WIDTH: f32 = 220.0;
-/// The list of countries on "UaHam Filter", and a column of ticks in it.
-const COUNTRIES_HEIGHT: f32 = 300.0;
+/// The least of the list of countries on "UaHam Filter", which takes what the page has left,
+/// and a column of ticks in it.
+const COUNTRIES_HEIGHT: f32 = 120.0;
 const TICK_WIDTH: f32 = 76.0;
 
 /// What the window keeps between runs, beside the engine's settings.
@@ -1309,10 +1316,20 @@ impl Station {
         let default_save = self.view.config_dir.join(SAVE_DIR).display().to_string();
         let mut done = None;
         let mut rescan = false;
+        // The same size on every tab, so that nothing moves when another is shown: the buttons
+        // stay where they were.
+        let height = (ctx.content_rect().height() - SETTINGS_CHROME)
+            .clamp(SETTINGS_MIN_HEIGHT, SETTINGS_HEIGHT);
         let modal = egui::Modal::new(egui::Id::unique("settings")).show(ctx, |ui| {
             ui.set_width(SETTINGS_WIDTH);
-            ui.heading(t.settings);
-            ui.add_space(4.0);
+            // A window's title, and its cross, which closes it as "Cancel" does.
+            let title = |ui: &mut egui::Ui| ui.heading(t.settings);
+            let (_, closed) =
+                egui::Sides::new().show(ui, title, |ui| close_button(ui, t.close).clicked());
+            if closed {
+                done = Some(false);
+            }
+            ui.separator();
             ui.horizontal_wrapped(|ui| {
                 for (tab, name) in [
                     (SettingsTab::General, t.general),
@@ -1331,15 +1348,15 @@ impl Station {
                 }
             });
             ui.separator();
-            let max = (ctx.content_rect().height() - 180.0).max(200.0);
-            // A modal is as big as it was the frame before, and the list is given what is left
-            // in it: without a height of its own a long tab grew the window over several frames.
+            // A modal gives what is in it the room it had the frame before. The page takes the
+            // height it is given and no other, or it would take all that room, the buttons
+            // would go past it, and the window would grow by their row a frame.
             let scroll = egui::ScrollArea::vertical()
-                .max_height(max)
-                .min_scrolled_height(max);
+                .auto_shrink(false)
+                .max_height(height)
+                .min_scrolled_height(height);
             scroll.show(ui, |ui| {
                 ui.set_width(SETTINGS_WIDTH);
-                ui.set_min_height(SETTINGS_HEIGHT.min(max));
                 let s = &mut d.settings;
                 match self.settings_tab {
                     SettingsTab::General => general_tab(ui, s, t),
@@ -1353,7 +1370,8 @@ impl Station {
                     SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
                     SettingsTab::Advanced => advanced_tab(ui, s, t),
                     SettingsTab::Filter => {
-                        filter_tab(ui, s, &countries, (&mut d.find, &mut d.listed), t)
+                        let shown = (&mut d.find, &mut d.listed);
+                        filter_tab(ui, s, &countries, shown, height, t)
                     }
                     SettingsTab::Site => site_tab(ui, s, t),
                     SettingsTab::Language => loose(ui, |ui| {
@@ -1367,17 +1385,21 @@ impl Station {
                 }
             });
             ui.separator();
+            // The folder on the left, and WSJT-X's buttons on the right in the order Windows
+            // gives them, in one row under the page.
             let dir = fill(t.config_dir, &[&self.view.config_dir.display()]);
-            ui.label(RichText::new(dir).color(DIM).small());
-            // WSJT-X's buttons, in the order Windows gives them.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(t.cancel).clicked() {
-                    done = Some(false);
-                }
-                if ui.button(t.ok).clicked() {
-                    done = Some(true);
-                }
-            });
+            let folder = |ui: &mut egui::Ui| ui.label(RichText::new(dir).color(DIM).small());
+            let (_, pressed) = egui::Sides::new()
+                .shrink_left()
+                .truncate()
+                .show(ui, folder, |ui| {
+                    let cancel = ui.button(t.cancel).clicked();
+                    let ok = ui.button(t.ok).clicked();
+                    (ok || cancel).then_some(ok)
+                });
+            if pressed.is_some() {
+                done = pressed;
+            }
         });
         if rescan {
             self.outbox.push(EngineCommand::RescanLog);
@@ -1385,10 +1407,17 @@ impl Station {
         self.outbox.append(&mut radio);
         // The settings saved end "Test CAT" in the engine; closed without, it ends here.
         let tested = d.testing.is_some();
+        // Esc is "Cancel", as in WSJT-X's dialogs. A click beside the window does nothing, as
+        // there: it would lose what was changed.
+        let escaped = || {
+            modal.is_top_modal
+                && !modal.any_popup_open
+                && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        };
         match done {
             Some(true) => self.save_settings(d),
             Some(false) => {}
-            None if modal.should_close() => {}
+            None if escaped() => {}
             None => {
                 self.draft = Some(d);
                 return;
@@ -2884,8 +2913,10 @@ fn filter_tab(
     s: &mut Settings,
     countries: &[Country],
     (find, listed): (&mut String, &mut Option<List>),
+    page: f32,
     t: &Text,
 ) {
+    let top = ui.cursor().top();
     let filter = &mut s.filter;
     group(ui, RichText::new(t.country_filter_group).strong(), |ui| {
         ui.checkbox(&mut filter.exclude, t.filter_exclude);
@@ -2945,9 +2976,15 @@ fn filter_tab(
             ui.label(RichText::new(t.col_country).color(DIM).small());
         });
         let height = ui.spacing().interact_size.y;
+        // The list takes what the page has left under what stands over it, less the frame's
+        // margin and the warning under it, so that it is there to see without scrolling the
+        // page; a little at least, on a low screen, where the page scrolls.
+        let warning = filter.hunt && filter.wanted.is_empty();
+        let under = 7.0 + if warning { 4.0 + 2.0 * height } else { 0.0 };
+        let left = page - (ui.cursor().top() - top) - under;
         egui::ScrollArea::vertical()
             .id_salt("countries")
-            .max_height(COUNTRIES_HEIGHT)
+            .max_height(left.max(COUNTRIES_HEIGHT))
             .auto_shrink([false, true])
             .show_rows(ui, height, rows.len(), |ui, shown| {
                 for (label, prefix) in &rows[shown] {
@@ -2967,7 +3004,7 @@ fn filter_tab(
                     });
                 }
             });
-        if filter.hunt && filter.wanted.is_empty() {
+        if warning {
             ui.add_space(4.0);
             ui.label(RichText::new(t.hunt_empty).color(WARNING));
         }
@@ -2989,6 +3026,22 @@ fn tick(ui: &mut egui::Ui, ticked: &mut bool, name: String) -> egui::Response {
     let (enabled, on) = (ui.is_enabled(), *ticked);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, &name));
     response
+}
+
+/// The cross in a window's title, as egui draws its windows': `name` says what it does to a
+/// screen reader, and when the pointer is on it.
+fn close_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
+    let side = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    let enabled = ui.is_enabled();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    let look = ui.style().interact(&response);
+    let cross =
+        Rect::from_center_size(rect.center(), vec2(side, side) * 0.5).expand(look.expansion);
+    let painter = ui.painter();
+    painter.line_segment([cross.left_top(), cross.right_bottom()], look.fg_stroke);
+    painter.line_segment([cross.right_top(), cross.left_bottom()], look.fg_stroke);
+    response.on_hover_text(name)
 }
 
 /// The fork's "UaHam Site".

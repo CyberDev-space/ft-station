@@ -1620,6 +1620,104 @@ fn the_settings_are_in_wsjtxs_tabs() {
     h.get_by_label("Мова інтерфейсу:");
 }
 
+/// The settings window stands still, as WSJT-X's dialog does: its tabs in one row, and its size
+/// and place the same on every tab, so that "OK" and "Cancel" are where they were. Its title
+/// has a cross, which closes it as "Cancel" and Esc do; a click beside it does nothing, as it
+/// would lose what was changed.
+#[test]
+fn the_settings_window_stands_still() {
+    let english = [
+        "General",
+        "Radio",
+        "Audio",
+        "Reporting",
+        "Colors",
+        "Advanced",
+        "UaHam Filter",
+        "UaHam Site",
+        "Language",
+        "QRZ",
+        "WSJT-Z",
+    ];
+    let ukrainian = [
+        "Загальні",
+        "Трансивер",
+        "Звук",
+        "Звітування",
+        "Кольори",
+        "Додатково",
+        "Фільтр країн",
+        "Сайт UaHam",
+        "Мова",
+        "QRZ",
+        "WSJT-Z",
+    ];
+    let countries = (0..340).map(|i| Country {
+        name: format!("Country {i}"),
+        prefix: format!("P{i}"),
+    });
+    let events = [EngineEvent::Countries(countries.collect())];
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
+    for (lang, tabs, [ok, cancel, close]) in [
+        (Lang::En, english, ["OK", "Cancel", "Close"]),
+        (Lang::Uk, ukrainian, ["Гаразд", "Скасувати", "Закрити"]),
+    ] {
+        let (mut h, sent) = window(lang, &events);
+        h.run();
+        h.key_press(Key::F2);
+        h.run();
+        // Buttons all: "Трансивер" is a tab and, on it, a choice of "Split Operation" too.
+        let places = |h: &Harness<'_, Station>, labels: &[&str]| -> Vec<egui::Rect> {
+            let button = |l| h.get(by().label(l).role(Role::Button));
+            labels.iter().map(|l| button(l).rect()).collect()
+        };
+        let buttons = places(&h, &[ok, cancel, close]);
+        for (button, name) in buttons.iter().zip([ok, cancel, close]) {
+            assert!(screen.contains_rect(*button), "{name}: {button:?}");
+        }
+        for tab in tabs {
+            h.get_by_label(tab).click();
+            h.run();
+            assert_eq!(places(&h, &[ok, cancel, close]), buttons, "{tab}");
+            let row = places(&h, &tabs);
+            let tops = row.iter().map(|r| r.top());
+            assert!(tops.clone().all(|t| t == row[0].top()), "{tab}: {row:?}");
+        }
+
+        // A click beside the window leaves it as it is.
+        let beside = egui::pos2(5.0, 450.0);
+        h.hover_at(beside);
+        h.drag_at(beside);
+        h.run();
+        h.drop_at(beside);
+        h.run();
+        h.get_by_label(ok);
+
+        // The cross is "Cancel", and so is Esc.
+        h.get_by_label(close).click();
+        h.run();
+        assert!(
+            h.query_by_label(ok).is_none(),
+            "the cross closes the window"
+        );
+        h.key_press(Key::F2);
+        h.run();
+        h.get_by_label(ok);
+        h.key_press(Key::Escape);
+        h.run();
+        assert!(h.query_by_label(ok).is_none(), "Esc closes the window");
+        // Opened, the window asks for the sound cards and the transceivers; nothing else.
+        let sent = taken(&sent);
+        let other =
+            |c: &&EngineCommand| !matches!(c, EngineCommand::ListDevices | EngineCommand::ListRigs);
+        assert_eq!(
+            sent.iter().find(other),
+            None,
+            "not saved, and Tx not halted"
+        );
+    }
+}
+
 /// The settings the window sent last.
 fn settings_sent(sent: &Sent) -> Settings {
     let settings = taken(sent).into_iter().rev().find_map(|c| match c {

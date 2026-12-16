@@ -209,6 +209,8 @@ pub struct Text {
     pub recordings: &'static str,
     pub realtime: &'static str,
     pub cancel: &'static str,
+    /// The cross that closes a window: WSJT-X has the system's, which says nothing.
+    pub close: &'static str,
     pub play: &'static str,
     /// The settings window: WSJT-X's tabs and groups, then the fork's and WSJT-Z's.
     pub ok: &'static str,
@@ -584,6 +586,7 @@ pub static EN: Text = Text {
     recordings: "Folder or file:",
     realtime: "At the pace of the air, waterfall and all",
     cancel: "Cancel",
+    close: "Close",
     play: "Play",
     ok: "OK",
     settings: "Settings",
@@ -1011,6 +1014,7 @@ pub static UK: Text = Text {
     recordings: "Тека або файл:",
     realtime: "У темпі ефіру, з водоспадом",
     cancel: "Скасувати",
+    close: "Закрити",
     play: "Відтворити",
     ok: "Гаразд",
     settings: "Налаштування",
