@@ -1537,6 +1537,126 @@ fn only_a_roger_that_went_out_lets_the_qso_into_the_log() {
     );
 }
 
+/// The operator's double-click on a decode heard in `period`.
+fn double_click(m: &mut QsoStateMachine, text: &str, snr: i32, period: u64) -> Vec<Action> {
+    operator(
+        m,
+        Command::Call {
+            heard: heard(text, snr).into(),
+            period,
+        },
+    )
+}
+
+/// The operator double-clicks the partner's R-report too, where the automaton would have moved
+/// on by itself: the QSO goes on, and is logged with the report that went out. The lab's QSO
+/// with F4BYA, 2026-12-16, went to no log for it.
+#[test]
+fn a_double_click_on_the_partners_roger_goes_on_with_the_qso() {
+    let mut m = ur3pki();
+    double_click(&mut m, "UR3PKI F4BYA JN19", 3, 1);
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(
+        m.handle(Event::Slot { period: 2 }),
+        [transmit(2, "F4BYA UR3PKI +03")]
+    );
+    decodes(&mut m, 3, &[("UR3PKI F4BYA R+00", 2)]);
+    double_click(&mut m, "UR3PKI F4BYA R+00", 2, 3);
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [
+            transmit(4, "F4BYA UR3PKI RR73"),
+            Action::Log(contact("F4BYA", "JN19", "+03", "+00", 1, 4))
+        ]
+    );
+}
+
+/// The lab's other two QSOs of 2026-12-16 that went to no log: the operator leaves 9A5ZD after
+/// its report for IZ1HJU, and goes back to each with a double-click on its R-report. Each QSO
+/// goes on where it was, and is logged with the report that went to that station, its square
+/// and its start. A QSO logged is not taken up again.
+#[test]
+fn a_qso_left_for_another_station_goes_on_where_it_was() {
+    let mut m = ur3pki();
+    double_click(&mut m, "UR3PKI 9A5ZD JN75", -21, 1);
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(
+        m.handle(Event::Slot { period: 2 }),
+        [transmit(2, "9A5ZD UR3PKI -21")]
+    );
+    double_click(&mut m, "UR3PKI IZ1HJU JN44", -11, 3);
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [transmit(4, "IZ1HJU UR3PKI -11")]
+    );
+    decodes(
+        &mut m,
+        5,
+        &[("UR3PKI 9A5ZD R-18", -24), ("UR3PKI IZ1HJU R-06", 1)],
+    );
+    double_click(&mut m, "UR3PKI 9A5ZD R-18", -24, 5);
+    assert_eq!(
+        m.handle(Event::Slot { period: 6 }),
+        [
+            transmit(6, "9A5ZD UR3PKI RR73"),
+            Action::Log(contact("9A5ZD", "JN75", "-21", "-18", 1, 6))
+        ]
+    );
+    decodes(&mut m, 7, &[("UR3PKI IZ1HJU R-06", 0)]);
+    double_click(&mut m, "UR3PKI IZ1HJU R-06", 0, 7);
+    assert_eq!(
+        m.handle(Event::Slot { period: 8 }),
+        [
+            transmit(8, "IZ1HJU UR3PKI RR73"),
+            Action::Log(contact("IZ1HJU", "JN44", "-11", "-06", 3, 8))
+        ]
+    );
+    // IZ1HJU has not had the RR73 and sends its R-report again: the RR73 goes again, and the QSO
+    // is in the log once.
+    decodes(&mut m, 9, &[("UR3PKI IZ1HJU R-06", 0)]);
+    double_click(&mut m, "UR3PKI IZ1HJU R-06", 0, 9);
+    assert_eq!(
+        m.handle(Event::Slot { period: 10 }),
+        [transmit(10, "IZ1HJU UR3PKI RR73")]
+    );
+}
+
+/// What a QSO left behind does not come back with the station's call or CQ picked: the QSO starts
+/// afresh, its report the signal heard now. And a roger of a report that never went out to the
+/// station logs nothing (rule 6).
+#[test]
+fn a_station_called_again_starts_a_qso_afresh() {
+    let mut m = ur3pki();
+    double_click(&mut m, "UR3PKI SP5BB KO02", -15, 1);
+    operator(&mut m, Command::EnableTx);
+    assert_eq!(
+        m.handle(Event::Slot { period: 2 }),
+        [transmit(2, "SP5BB UR3PKI -15")]
+    );
+    // The operator turns to the CQ, and then picks SP5BB's.
+    operator(&mut m, Command::Select(Tx::Tx6));
+    double_click(&mut m, "CQ SP5BB KO02", -5, 3);
+    assert_eq!(
+        m.handle(Event::Slot { period: 4 }),
+        [transmit(4, "SP5BB UR3PKI KN29")]
+    );
+    decodes(&mut m, 5, &[("UR3PKI SP5BB -07", -5)]);
+    assert_eq!(
+        m.handle(Event::Slot { period: 6 }),
+        [transmit(6, "SP5BB UR3PKI R-05")]
+    );
+    assert_eq!(
+        decodes(&mut m, 7, &[("UR3PKI SP5BB RR73", -5)]),
+        [Action::Log(contact("SP5BB", "KO02", "-05", "-07", 4, 7))]
+    );
+
+    double_click(&mut m, "UR3PKI UT1AA R-12", -9, 9);
+    assert_eq!(
+        m.handle(Event::Slot { period: 10 }),
+        [transmit(10, "UT1AA UR3PKI RR73")]
+    );
+}
+
 /// A reply that comes late, from the background wave, while the transmission of the period after
 /// is under way: the QSO moves on, and the next message goes out in place of the one under way,
 /// as WSJT-X restarts the transmission from `processMessage` (`m_restart`). Once the transmission

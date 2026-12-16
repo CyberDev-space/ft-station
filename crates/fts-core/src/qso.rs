@@ -35,6 +35,11 @@
 //!   to an RR73 that came instead of a report;
 //! * a 73 in answer to our R-report completes the QSO as an RR73 would; WSJT-X keeps sending the
 //!   R-report;
+//! * a QSO left before it was logged, for another station or for the CQ, goes on where it was when
+//!   the operator picks the station's R-report, RRR or RR73, its double-click on the partner's own
+//!   included: what went over the air in it comes back with the station, and it is logged as it
+//!   went. WSJT-X logs the report of the last message that carried one, to whichever station it
+//!   went (`m_rptSent`);
 //! * a station is called at most [`Limits::calls`] times, and one message goes to a partner at
 //!   most [`Limits::repeats`] times in a row; a station left at a limit is not started with again
 //!   until the operator picks it or changes the mode. WSJT-X has only its watchdog, by time;
@@ -224,6 +229,10 @@ impl Settings {
 /// "Enable Tx" loses the permission (`tHound`). Twenty periods of FT8, Hound's one mode.
 pub const HOUND_WATCHDOG: u64 = 20;
 
+/// How many QSOs left before they were logged are remembered, the latest first, to be taken up
+/// again ([`Partner::take_up`]).
+const LEFT: usize = 8;
+
 /// One decode as the machine sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
@@ -396,6 +405,18 @@ impl Partner {
         let back = u64::from(tx == Tx::Tx3);
         self.started.get_or_insert(now.saturating_sub(back));
     }
+
+    /// A QSO left before it was logged, taken up again: the reports that went over the air in
+    /// it both ways, our roger, the report our messages give, the square and the period it
+    /// started in come back. What the message picked now gives comes on top.
+    fn take_up(&mut self, earlier: Partner) {
+        self.grid = self.grid.or(earlier.grid);
+        self.rst_sent = earlier.rst_sent;
+        self.rst_rcvd = earlier.rst_rcvd;
+        self.report = earlier.report;
+        self.rogered = earlier.rogered;
+        self.started = earlier.started;
+    }
 }
 
 /// The QSO automaton. Transmitting is off until the operator allows it.
@@ -408,6 +429,9 @@ pub struct QsoStateMachine {
     partner: Option<Partner>,
     /// The partner of the QSO just over, while it may still miss our RR73.
     last: Option<Partner>,
+    /// The partners of the QSOs left before they were logged, the latest first, at most
+    /// [`LEFT`]: none of them the partner now.
+    left: Vec<Partner>,
     /// The decodes of the latest period heard: the stations a new QSO can start with.
     heard: Vec<Heard>,
     heard_period: Option<u64>,
@@ -456,6 +480,7 @@ impl QsoStateMachine {
             next: Tx::Tx6,
             partner: None,
             last: None,
+            left: Vec::new(),
             heard: Vec::new(),
             heard_period: None,
             given_up: BTreeSet::new(),
@@ -788,7 +813,7 @@ impl QsoStateMachine {
         self.given_up.remove(base_call(&call));
         // Not heard yet: the report is "Report"'s.
         let report = i32::from(self.report());
-        self.set_partner(Partner::new(&call, None, report));
+        self.set_partner(Partner::new(&call, None, report), false);
         self.next = Tx::Tx1;
     }
 
@@ -798,13 +823,31 @@ impl QsoStateMachine {
         let p = self.partner.take();
         if let Some(p) = &p {
             self.report = report_of(p);
+            if !p.logged {
+                self.left.retain(|e| !same_station(&e.call, &p.call));
+                self.left.insert(0, p.clone());
+                self.left.truncate(LEFT);
+            }
         }
         p
     }
 
-    /// A new partner. The text in Tx5 goes too if the callsign is another (`genStdMsgs`).
-    fn set_partner(&mut self, p: Partner) {
+    /// A new partner. The text in Tx5 goes too if the callsign is another (`genStdMsgs`). With
+    /// `goes_on` its message continues a QSO: the one left with the station before it was
+    /// logged, if there is one, is taken up again ([`Partner::take_up`]), the partner's own just
+    /// dropped included.
+    fn set_partner(&mut self, mut p: Partner, goes_on: bool) {
         self.drop_partner();
+        if let Some(i) = self
+            .left
+            .iter()
+            .position(|e| same_station(&e.call, &p.call))
+        {
+            let earlier = self.left.remove(i);
+            if goes_on {
+                p.take_up(earlier);
+            }
+        }
         let call = base_call(&p.call).to_ascii_uppercase();
         if self.last_call.as_ref() != Some(&call) {
             self.texts[4] = None;
@@ -851,11 +894,16 @@ impl QsoStateMachine {
         self.tx_first = (period + 1).is_multiple_of(2) && !self.settings.hound;
         match to_me {
             Some(exchange) => {
-                self.set_partner(Partner::new(&from, grid, heard.snr));
+                // An acknowledgment of our report or of our roger goes on with a QSO.
+                let goes_on = matches!(
+                    exchange,
+                    Exchange::RogerReport(_) | Exchange::Rrr | Exchange::Rr73
+                );
+                self.set_partner(Partner::new(&from, grid, heard.snr), goes_on);
                 self.answer(exchange, heard.snr, period, out);
             }
             None => {
-                self.set_partner(Partner::new(&from, grid, heard.snr));
+                self.set_partner(Partner::new(&from, grid, heard.snr), false);
                 self.next = Tx::Tx1;
             }
         }
@@ -905,10 +953,13 @@ impl QsoStateMachine {
                         .last
                         .take_if(|l| same_station(&l.call, from) && l.sent == Some(Tx::Tx4))
                 {
-                    self.set_partner(Partner {
-                        done: false,
-                        ..last
-                    });
+                    self.set_partner(
+                        Partner {
+                            done: false,
+                            ..last
+                        },
+                        false,
+                    );
                 }
                 if self
                     .partner
@@ -1246,11 +1297,12 @@ impl QsoStateMachine {
                 Message::Cq { grid, .. } => *grid,
                 _ => None,
             };
-            self.set_partner(Partner::new(from, grid, h.snr));
+            self.set_partner(Partner::new(from, grid, h.snr), false);
             self.next = Tx::Tx1;
             return;
         };
-        self.set_partner(Partner::new(from, None, h.snr));
+        // The automaton starts only with a call or a report ([`Self::pick`]).
+        self.set_partner(Partner::new(from, None, h.snr), false);
         self.answer(exchange, h.snr, period, out);
     }
 
