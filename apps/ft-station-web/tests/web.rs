@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ft_station_web::{Access, Hub, router};
+use ft_station_web::{Access, Hub, Reach, lan_address, router, serve_by_setting};
 use fts_engine::api::{
-    CatPort, Country, DecodeEvent, Grid, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
+    CatPort, Country, DecodeEvent, Grid, Level, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
 };
 use fts_engine::settings::{
     Continent, Depth, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind,
-    Save, SavePeriods, SerialParams,
+    Save, SavePeriods, SerialParams, Web,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
@@ -28,8 +28,37 @@ type Page = WebSocketStream<MaybeTlsStream<TcpStream>>;
 async fn serve(hub: Arc<Hub>, access: Access) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, router(hub, access)).await });
+    tokio::spawn(ft_station_web::serve(listener, hub, access));
     addr
+}
+
+/// A server that takes every page for one open from `peer`, wherever it is open from.
+async fn serve_as_from(hub: Arc<Hub>, peer: &str) -> SocketAddr {
+    use axum::extract::{ConnectInfo, Request};
+    use axum::middleware::{Next, from_fn};
+    let peer: SocketAddr = peer.parse().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router(hub, Access::default()).layer(from_fn(
+        move |mut request: Request, next: Next| async move {
+            request.extensions_mut().insert(ConnectInfo(peer));
+            next.run(request).await
+        },
+    ));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    addr
+}
+
+/// The status of the answer to `GET /` at `addr`, asked by that address.
+async fn status(addr: SocketAddr) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let request = format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    s.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).await.unwrap();
+    let code = answer.split(' ').nth(1).unwrap_or_default();
+    code.parse().unwrap_or_else(|_| panic!("{answer}"))
 }
 
 async fn open(addr: SocketAddr) -> Page {
@@ -197,6 +226,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"settings":{"priority":"farthest","mode_switch":{"enabled":true,"auto_call":3},"ignore":{"permanent":["W1AW"],"auto":false,"reset_minutes":30}}}"#,
         // What the "UaHam" tab's switches and the settings' "UaHam Filter" send.
         r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
+        // What the settings' "Web Interface" sends.
+        r#"{"settings":{"web":{"lan":true}}}"#,
         r#""shutdown""#,
     ] {
         page.send(Message::text(text)).await.unwrap();
@@ -276,6 +307,10 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 },
                 ..Settings::default()
             })),
+            EngineCommand::Settings(Box::new(Settings {
+                web: Web { lan: true },
+                ..Settings::default()
+            })),
         ]
     );
 }
@@ -315,6 +350,167 @@ async fn only_the_programs_own_page_connects() {
         let (mut page, _) = connect_async(request(header, value)).await.unwrap();
         assert!(next_json(&mut page).await.get("view").is_some());
     }
+}
+
+/// The page is served as far as it is open: to this machine alone until it is opened to the
+/// local network, never to an address beyond that network, and a page open from the network is
+/// closed when the network is closed to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_is_served_as_far_as_it_is_open() {
+    let hub = Hub::new(|_| {});
+    let near = serve_as_from(hub.clone(), "192.168.2.40:50000").await;
+    let far = serve_as_from(hub.clone(), "203.0.113.5:50000").await;
+    let own = serve(hub.clone(), Access::default()).await;
+    let refused = |addr: SocketAddr| async move {
+        match connect_async(format!("ws://{addr}/ws")).await {
+            Err(tungstenite::Error::Http(r)) => assert_eq!(r.status(), 403),
+            other => panic!("{addr}: {:?}", other.map(|_| ())),
+        }
+    };
+
+    assert_eq!(
+        [status(own).await, status(near).await, status(far).await],
+        [200, 403, 403]
+    );
+    refused(near).await;
+
+    hub.set_reach(Reach::LocalNetwork);
+    assert_eq!(
+        [status(own).await, status(near).await, status(far).await],
+        [200, 200, 403]
+    );
+    refused(far).await;
+    let mut from_network = open(near).await;
+    let mut from_here = open(own).await;
+    assert!(next_json(&mut from_network).await.get("view").is_some());
+    assert!(next_json(&mut from_here).await.get("view").is_some());
+
+    hub.set_reach(Reach::Machine);
+    let end = tokio::time::timeout(Duration::from_secs(20), from_network.next()).await;
+    match end.expect("the page closed in time") {
+        None | Some(Err(_)) | Some(Ok(Message::Close(_))) => {}
+        Some(Ok(other)) => panic!("{other:?}"),
+    }
+    assert_eq!(status(near).await, 403);
+    // The page on this machine goes on.
+    hub.publish(EngineEvent::Hidden(2));
+    assert_eq!(next_json(&mut from_here).await, json!({ "hidden": 2 }));
+
+    // The address the operator named with `--listen` is served to whoever reaches it.
+    hub.set_reach(Reach::Anywhere);
+    assert_eq!([status(near).await, status(far).await], [200, 200]);
+}
+
+/// The setting moves the page from this machine's own address to every address of the machine
+/// and back, on the same port, and says so; a page open on this machine stays open through it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_setting_opens_the_page_to_the_local_network_and_closes_it() {
+    let hub = Hub::new(|_| {});
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let own = SocketAddr::from(([127, 0, 0, 1], port));
+    // This machine as its network sees it, when it is on one.
+    let network = lan_address().map(|ip| SocketAddr::from((ip, port)));
+    let (setting, lan) = tokio::sync::watch::channel(false);
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(serve_by_setting(
+        listener,
+        hub.clone(),
+        Access::default(),
+        lan,
+        move |level, text| {
+            let _ = tell.send((level, text));
+        },
+    ));
+    let mut said = async || {
+        tokio::time::timeout(Duration::from_secs(20), told.recv())
+            .await
+            .expect("told in time")
+            .expect("the server running")
+    };
+
+    let mut page = open(own).await;
+    assert!(next_json(&mut page).await.get("view").is_some());
+    if let Some(network) = network {
+        assert!(TcpStream::connect(network).await.is_err(), "{network}");
+    }
+
+    setting.send(true).unwrap();
+    let (level, text) = said().await;
+    assert_eq!(level, Level::Info);
+    match network {
+        Some(network) => {
+            assert!(text.contains(&format!("http://{network}/")), "{text}");
+            assert_eq!(status(network).await, 200);
+        }
+        None => assert!(text.contains(&format!("on port {port}")), "{text}"),
+    }
+    assert!(text.contains("controls the station"), "{text}");
+    assert_eq!(status(own).await, 200);
+    hub.publish(EngineEvent::Hidden(1));
+    assert_eq!(next_json(&mut page).await, json!({ "hidden": 1 }));
+
+    setting.send(false).unwrap();
+    assert_eq!(
+        said().await,
+        (
+            Level::Info,
+            "The page is served to this machine only".to_string()
+        )
+    );
+    if let Some(network) = network {
+        assert!(TcpStream::connect(network).await.is_err(), "{network}");
+    }
+    assert_eq!(status(own).await, 200);
+    hub.publish(EngineEvent::Hidden(2));
+    assert_eq!(next_json(&mut page).await, json!({ "hidden": 2 }));
+}
+
+/// When the address for the network is another program's, the page stays on this machine and
+/// says why; it is opened once the address is free. Linux, where a listener on one address of
+/// a port keeps every address of that port from another; a machine on no network has nothing
+/// to try.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_cannot_be_opened_to_the_network_stays_on_this_machine() {
+    let Some(ip) = lan_address() else { return };
+    let hub = Hub::new(|_| {});
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let own = SocketAddr::from(([127, 0, 0, 1], port));
+    let taken = std::net::TcpListener::bind((ip, port)).unwrap();
+    let (setting, lan) = tokio::sync::watch::channel(true);
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(serve_by_setting(
+        listener,
+        hub,
+        Access::default(),
+        lan,
+        move |level, text| {
+            let _ = tell.send((level, text));
+        },
+    ));
+    let mut said = async || {
+        tokio::time::timeout(Duration::from_secs(20), told.recv())
+            .await
+            .expect("told in time")
+            .expect("the server running")
+    };
+
+    let (level, text) = said().await;
+    assert_eq!(level, Level::Error);
+    let start = format!("The page is not open to the local network: 0.0.0.0:{port}: ");
+    assert!(text.starts_with(&start), "{text}");
+    assert_eq!(status(own).await, 200);
+
+    drop(taken);
+    setting.send(false).unwrap();
+    setting.send(true).unwrap();
+    let (level, text) = said().await;
+    assert_eq!(level, Level::Info);
+    assert!(text.contains(&format!("http://{ip}:{port}/")), "{text}");
+    assert_eq!(status(SocketAddr::from((ip, port))).await, 200);
+    assert_eq!(status(own).await, 200);
 }
 
 /// The page, its script and its style come from the program itself, and the page says it may be

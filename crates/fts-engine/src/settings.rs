@@ -125,6 +125,8 @@ pub struct Settings {
     pub n1mm: N1mm,
     pub psk_reporter: PskReporter,
     pub site: Site,
+    /// The web build's page. The window build has none and keeps this as it finds it.
+    pub web: Web,
     /// The QRZ.com account; its password is set with `EngineCommand::QrzPassword`.
     pub qrz_user: String,
     pub filter: Filter,
@@ -168,6 +170,7 @@ impl Default for Settings {
             n1mm: N1mm::default(),
             psk_reporter: PskReporter::default(),
             site: Site::default(),
+            web: Web::default(),
             qrz_user: String::new(),
             filter: Filter::default(),
             cty_file: None,
@@ -715,6 +718,16 @@ impl Default for Site {
     }
 }
 
+/// Who the web build serves its page to (`ft-station-web`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Web {
+    /// The local network as well as this machine. Whoever opens the page controls the station,
+    /// transmitting included, so this is off until the operator turns it on. `--listen` of the
+    /// program names an address itself, and this then changes nothing.
+    pub lan: bool,
+}
+
 /// The country filter (`fts_core::filter`): two lists of DXCC entities, by primary prefix (`UR`,
 /// `JA`, `K`), each with its switch, so that one is set once and the other turned on and off
 /// beside it; and the continents. A country is on one list at most ([`Filter::tidy`]). The fork
@@ -954,6 +967,7 @@ mod tests {
         };
         s.priority = Priority::Farthest;
         s.mode_switch.enabled = true;
+        s.web.lan = true;
         s.ignore = Ignore {
             permanent: IgnoreList::new(["K1ABC", "W1AW"]),
             auto: false,
@@ -1002,6 +1016,7 @@ mod tests {
         let s = &loaded.settings;
         assert!(s.ignore.auto && !s.mode_switch.enabled, "WSJT-Z's defaults");
         assert_eq!(s.rig.ptt, PttMethod::Vox, "WSJT-X's default");
+        assert!(!s.web.lan, "the page stays on this machine");
     }
 
     /// `rigctld` keyed PTT by CAT before the PTT method was a setting: an older file keeps it.

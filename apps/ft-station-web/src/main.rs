@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! FT Station with a web interface. It serves its page on `127.0.0.1` only, unless the operator
-//! names another address, and opens it in the browser. Ctrl+C, or closing the window it runs in,
-//! ends it with the transmitter released.
+//! opens it to the local network in the settings or names another address, and opens it in the
+//! browser. Ctrl+C, or closing the window it runs in, ends it with the transmitter released.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ft_station_web::{Access, DEFAULT_PORT, Hub, router};
+use ft_station_web::{Access, DEFAULT_PORT, Hub, Reach, serve, serve_by_setting};
+use fts_engine::api::{Level, Notice};
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options};
 
 const USAGE: &str = "\
 usage: ft-station-web [--listen ADDRESS:PORT] [--allow-host NAME]... [--config DIR]
                       [--no-browser] [--no-monitor]
 
-  --listen ADDRESS:PORT  where to serve the page; 127.0.0.1:7074 unless given. Another
-                         address lets other machines in: whoever reaches it controls
-                         the station.
+  --listen ADDRESS:PORT  where to serve the page. Unless given it is 127.0.0.1:7074, and
+                         every address of the machine while the settings open the page
+                         to the local network. Another address lets other machines in:
+                         whoever reaches it controls the station.
   --allow-host NAME      a name the page may be opened by besides an IP address and
                          localhost, such as the name of a Raspberry Pi on the home network
   --config DIR           settings, log and cty.dat in DIR instead of the system's
@@ -25,7 +27,8 @@ usage: ft-station-web [--listen ADDRESS:PORT] [--allow-host NAME]... [--config D
   --no-monitor           do not listen to the sound card at start";
 
 struct Args {
-    listen: SocketAddr,
+    /// `--listen`; without it the settings say where the page is served.
+    listen: Option<SocketAddr>,
     access: Access,
     config_dir: Option<PathBuf>,
     browser: bool,
@@ -34,7 +37,7 @@ struct Args {
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args {
-        listen: SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)),
+        listen: None,
         access: Access::default(),
         config_dir: None,
         browser: true,
@@ -45,9 +48,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         match arg.as_str() {
             "--listen" => {
                 let v = value("--listen")?;
-                a.listen = v
-                    .parse()
-                    .map_err(|_| format!("--listen {v}: not an ADDRESS:PORT"))?;
+                a.listen = Some(
+                    v.parse()
+                        .map_err(|_| format!("--listen {v}: not an ADDRESS:PORT"))?,
+                );
             }
             "--allow-host" => a.access.names.push(value("--allow-host")?),
             "--config" => a.config_dir = Some(PathBuf::from(value("--config")?)),
@@ -93,14 +97,12 @@ fn main() -> ExitCode {
 async fn run(args: Args) -> Result<(), String> {
     // The address first: if it is taken, the program is most likely running already, and a
     // second engine would fight the first for the sound card.
-    let listener = tokio::net::TcpListener::bind(args.listen)
-        .await
-        .map_err(|e| {
-            format!(
-                "{}: {e}; is ft-station already running? --listen picks another address",
-                args.listen
-            )
-        })?;
+    let first = args
+        .listen
+        .unwrap_or(SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)));
+    let listener = tokio::net::TcpListener::bind(first).await.map_err(|e| {
+        format!("{first}: {e}; is ft-station already running? --listen picks another address")
+    })?;
     let (engine, events) = Engine::start(Options {
         config_dir: args.config_dir,
         cty_fallbacks: fts_engine::settings::cty_files(),
@@ -113,6 +115,8 @@ async fn run(args: Args) -> Result<(), String> {
         }
     });
     let (ended, engine_ended) = tokio::sync::oneshot::channel::<()>();
+    // The setting that opens the page to the local network, as the engine last told it.
+    let (lan, mut lan_set) = tokio::sync::watch::channel(false);
     let pump = std::thread::Builder::new()
         .name("events".into())
         .spawn({
@@ -120,6 +124,12 @@ async fn run(args: Args) -> Result<(), String> {
             move || {
                 while let Some(e) = events.recv() {
                     let stopped = e == EngineEvent::Stopped;
+                    if let EngineEvent::Started { settings, .. } | EngineEvent::Settings(settings) =
+                        &e
+                    {
+                        let on = settings.web.lan;
+                        lan.send_if_modified(|was| std::mem::replace(was, on) != on);
+                    }
                     hub.publish(e);
                     if stopped {
                         break;
@@ -150,7 +160,39 @@ async fn run(args: Args) -> Result<(), String> {
         open_browser(&url);
     }
 
-    let server = axum::serve(listener, router(hub, args.access));
+    // What the server has to tell the operator: on the console, for a machine with no screen,
+    // and on every page.
+    let say = {
+        let hub = hub.clone();
+        move |level: Level, text: String| {
+            println!("{text}");
+            hub.publish(EngineEvent::Notice(Notice { level, text }));
+        }
+    };
+    let server = async {
+        match args.listen {
+            None => serve_by_setting(listener, hub.clone(), args.access, lan_set, say).await,
+            // The operator named the address: it is served to whoever reaches it, as before,
+            // and the setting has nothing to move.
+            Some(_) => {
+                hub.set_reach(Reach::Anywhere);
+                tokio::spawn(async move {
+                    while lan_set.changed().await.is_ok() {
+                        if *lan_set.borrow_and_update() {
+                            say(
+                                Level::Warning,
+                                format!(
+                                    "The page is served on {here}, as --listen says: the \
+                                     setting that opens it to the local network changes nothing"
+                                ),
+                            );
+                        }
+                    }
+                });
+                serve(listener, hub.clone(), args.access).await
+            }
+        }
+    };
     let result = tokio::select! {
         r = server => r.map_err(|e| e.to_string()),
         _ = stop_signal() => Ok(()),
@@ -263,7 +305,7 @@ mod tests {
     #[test]
     fn the_page_stays_on_this_machine_unless_told_otherwise() {
         let a = args(&[]).unwrap();
-        assert_eq!(a.listen.to_string(), "127.0.0.1:7074");
+        assert_eq!(a.listen, None, "the settings say where");
         assert!(a.browser && a.monitor);
         let a = args(&[
             "--listen",
@@ -273,9 +315,10 @@ mod tests {
             "--no-browser",
         ])
         .unwrap();
-        assert_eq!(a.listen.port(), 8000);
+        let listen = a.listen.unwrap();
+        assert_eq!(listen.port(), 8000);
         assert_eq!(a.access.names, ["shack-pi"]);
-        assert_eq!(local_address(a.listen).to_string(), "127.0.0.1:8000");
+        assert_eq!(local_address(listen).to_string(), "127.0.0.1:8000");
         assert!(args(&["--listen", "nowhere"]).is_err());
         assert!(args(&["--listen"]).is_err());
         assert!(args(&["--transmit"]).is_err());

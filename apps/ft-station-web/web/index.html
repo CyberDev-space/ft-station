@@ -380,6 +380,12 @@
           <label><span data-i18n="server_name">Server name or IP address:</span> <input data-path="n1mm.server" name="n1mm.server" size="15" spellcheck="false"></label>
           <label><span data-i18n="server_port">Server port number:</span> <input type="number" data-path="n1mm.port" name="n1mm.port" data-kind="number" min="1" max="65535"></label>
         </div>
+        <!-- The page's own, which WSJT-X and the window build lack: who the page is served to. -->
+        <div class="group" role="group" aria-labelledby="g-web_group">
+          <span class="legend" id="g-web_group" data-i18n="web_group">Web Interface</span>
+          <label class="wide" data-i18n-title="web_lan_tip"><input type="checkbox" data-path="web.lan" name="web.lan"> <span data-i18n="web_lan">Open this page to the local network</span></label>
+          <p class="hint countries-wide" data-i18n="web_lan_hint">The status line then shows the address for the other devices. Whoever opens the page controls the station, transmitting included.</p>
+        </div>
       </div>
       <!-- WSJT-X's "Colors": its list of decode highlighting, highest in priority first, the
            buttons under it and the boxes under them. A line's box turns it on and off, its menu sets

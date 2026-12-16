@@ -6,19 +6,23 @@
 //! What the server keeps is [`View`], so that a page that opens late, or falls behind, is given
 //! the state of things before the events that change it.
 
-use std::net::IpAddr;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, Utf8Bytes, WebSocket, WebSocketUpgrade};
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use fts_engine::api::Level;
 use fts_engine::{EngineCommand, EngineEvent, View, highlight, palette};
+use tokio::net::TcpListener;
 use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::watch;
 
 /// The port the page is served on unless told otherwise.
 pub const DEFAULT_PORT: u16 = 7074;
@@ -60,12 +64,43 @@ static HIGHLIGHTING_JSON: LazyLock<String> = LazyLock::new(|| {
 const SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' data:; connect-src 'self'; \
      base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/// Where the page may be opened from, by the address the browser connects from. It goes with
+/// the address the server listens on and holds on its own: a request from further than this is
+/// refused whatever address it came to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reach {
+    /// This machine.
+    #[default]
+    Machine,
+    /// This machine and its local network: the private and the link-local addresses.
+    LocalNetwork,
+    /// Wherever the address the operator named with `--listen` is reached from.
+    Anywhere,
+}
+
+impl Reach {
+    /// Whether a browser at `peer` may have the page.
+    pub fn allows(self, peer: IpAddr) -> bool {
+        let peer = peer.to_canonical();
+        match self {
+            Reach::Anywhere => true,
+            _ if peer.is_loopback() => true,
+            Reach::Machine => false,
+            Reach::LocalNetwork => match peer {
+                IpAddr::V4(a) => a.is_private() || a.is_link_local(),
+                IpAddr::V6(a) => a.is_unique_local() || a.is_unicast_link_local(),
+            },
+        }
+    }
+}
+
 /// Between the engine and the pages.
 pub struct Hub {
     view: Mutex<View>,
     events: broadcast::Sender<Utf8Bytes>,
     spectrum: broadcast::Sender<Bytes>,
     commands: Box<dyn Fn(EngineCommand) + Send + Sync>,
+    reach: watch::Sender<Reach>,
 }
 
 impl Hub {
@@ -76,7 +111,14 @@ impl Hub {
             events: broadcast::channel(EVENTS_BUFFER).0,
             spectrum: broadcast::channel(SPECTRUM_BUFFER).0,
             commands: Box::new(commands),
+            reach: watch::Sender::new(Reach::Machine),
         })
+    }
+
+    /// From where the page may be opened from here on: this machine, until told otherwise. A
+    /// page open from further is closed.
+    pub fn set_reach(&self, reach: Reach) {
+        self.reach.send_replace(reach);
     }
 
     /// An event of the engine, to every page.
@@ -177,7 +219,8 @@ struct App {
 }
 
 /// The page, its script and style, the waterfall's palettes, the default colours of decodes, and
-/// the WebSocket at `/ws`.
+/// the WebSocket at `/ws`. It asks who connects ([`Reach`]), so it is served with the addresses
+/// of the connections, as [`serve`] does.
 pub fn router(hub: Arc<Hub>, access: Access) -> Router {
     let app = App {
         hub,
@@ -210,6 +253,118 @@ pub fn router(hub: Arc<Hub>, access: Access) -> Router {
         .with_state(app)
 }
 
+/// Serve the page on `listener` until the listener fails.
+pub async fn serve(listener: TcpListener, hub: Arc<Hub>, access: Access) -> io::Result<()> {
+    let app = router(hub, access).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app).await
+}
+
+/// Serve the page where the setting says ([`fts_engine::settings::Web::lan`], in `lan`): on
+/// this machine's own address, which `listener` is on, and on every address of the machine
+/// instead while the setting is on, the same port. The listener is closed and another opened
+/// when the setting changes; the pages that are open stay, but for those from the network when
+/// it is closed to them ([`Hub::set_reach`]). `say` is told each change, for the operator.
+///
+/// On every address the page is still served to the local network alone
+/// ([`Reach::LocalNetwork`]): a machine that the internet reaches does not give the station to
+/// it at a tick in the settings.
+pub async fn serve_by_setting(
+    listener: TcpListener,
+    hub: Arc<Hub>,
+    access: Access,
+    mut lan: watch::Receiver<bool>,
+    say: impl Fn(Level, String),
+) -> io::Result<()> {
+    let port = listener.local_addr()?.port();
+    let address = |open: bool| {
+        let ip = if open {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
+        SocketAddr::from((ip, port))
+    };
+    let mut listener = Some(listener);
+    // Whether the listener is on every address, and how far the operator was last told the
+    // page is open.
+    let mut open = false;
+    let mut told = Reach::Machine;
+    loop {
+        let wanted = *lan.borrow_and_update();
+        // Closed to the network before its address is, and opened to it after: at no moment
+        // is a page served further than the setting says.
+        if !wanted {
+            hub.set_reach(Reach::Machine);
+        }
+        let serving = match listener.take() {
+            Some(l) if wanted == open => l,
+            held => {
+                drop(held);
+                match TcpListener::bind(address(wanted)).await {
+                    Ok(l) => {
+                        open = wanted;
+                        l
+                    }
+                    // The address the page was on, then. Closed to the network it stays
+                    // closed: the reach keeps the network out of an address it still has.
+                    Err(e) => {
+                        if wanted {
+                            let at = address(wanted);
+                            say(
+                                Level::Error,
+                                format!("The page is not open to the local network: {at}: {e}"),
+                            );
+                        }
+                        TcpListener::bind(address(open)).await?
+                    }
+                }
+            }
+        };
+        let reach = if wanted && open {
+            Reach::LocalNetwork
+        } else {
+            Reach::Machine
+        };
+        hub.set_reach(reach);
+        if reach != told {
+            told = reach;
+            let warning = "Whoever opens it controls the station";
+            say(
+                Level::Info,
+                match (reach, lan_address()) {
+                    (Reach::LocalNetwork, Some(a)) => format!(
+                        "The page is open to the local network: http://{a}:{port}/. {warning}"
+                    ),
+                    (Reach::LocalNetwork, None) => {
+                        format!("The page is open to the local network on port {port}. {warning}")
+                    }
+                    _ => "The page is served to this machine only".into(),
+                },
+            );
+        }
+        tokio::select! {
+            r = serve(serving, hub.clone(), access.clone()) => return r,
+            // The setting changed: the server and its listener end here, and the pages that
+            // are open go on, each a task of its own.
+            Ok(()) = lan.changed() => {}
+        }
+    }
+}
+
+/// This machine's address on its local network: the one it would send from to the outside. It
+/// is asked of the system's routes and nothing is sent. `None` when there is no such route or
+/// the address is not a local network's.
+pub fn lan_address() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    // An address of nobody's (TEST-NET-1, RFC 5737). Connecting a UDP socket picks the route
+    // and the address to send from, and sends no packet.
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(a) if a.is_private() || a.is_link_local() => Some(a),
+        _ => None,
+    }
+}
+
 fn page(kind: &'static str, body: &'static str) -> Response {
     let mut r = body.into_response();
     let h = r.headers_mut();
@@ -226,26 +381,50 @@ fn page(kind: &'static str, body: &'static str) -> Response {
     r
 }
 
-async fn guard(State(app): State<App>, request: Request, next: Next) -> Response {
+async fn guard(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !app.hub.reach.borrow().allows(peer.ip()) {
+        let why = "ft-station: the page is not served to this address";
+        return (StatusCode::FORBIDDEN, why).into_response();
+    }
     match app.access.refuse(request.headers()) {
         None => next.run(request).await,
         Some(why) => (StatusCode::FORBIDDEN, why).into_response(),
     }
 }
 
-async fn websocket(ws: WebSocketUpgrade, State(app): State<App>) -> Response {
-    ws.on_upgrade(move |socket| session(socket, app.hub))
+async fn websocket(
+    ws: WebSocketUpgrade,
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+) -> Response {
+    ws.on_upgrade(move |socket| session(socket, app.hub, peer.ip()))
 }
 
-/// One page: the view first, then every event; its commands to the engine.
-async fn session(mut socket: WebSocket, hub: Arc<Hub>) {
+/// One page, open from `peer`: the view first, then every event; its commands to the engine.
+async fn session(mut socket: WebSocket, hub: Arc<Hub>, peer: IpAddr) {
     let mut spectrum = hub.spectrum.subscribe();
+    let mut reach = hub.reach.subscribe();
+    if !reach.borrow_and_update().allows(peer) {
+        return;
+    }
     let (view, mut events) = hub.join();
     if socket.send(Message::Text(view)).await.is_err() {
         return;
     }
     loop {
         tokio::select! {
+            // The page may no longer be open from where this one is: closed, and what it could
+            // do to the station with it.
+            Ok(()) = reach.changed() => {
+                if !reach.borrow_and_update().allows(peer) {
+                    return;
+                }
+            }
             event = events.recv() => match event {
                 Ok(text) => {
                     if socket.send(Message::Text(text)).await.is_err() {
@@ -318,6 +497,46 @@ mod tests {
     fn the_default_colours_go_to_the_page_as_the_window_has_them() {
         let lists: Vec<Vec<highlight::Item>> = serde_json::from_str(&HIGHLIGHTING_JSON).unwrap();
         assert_eq!(lists, [highlight::default_1(), highlight::default_2()]);
+    }
+
+    #[test]
+    fn the_page_is_open_as_far_as_the_reach_says() {
+        let from = |reach: Reach, peer: &str| reach.allows(peer.parse().unwrap());
+        for peer in ["127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"] {
+            assert!(from(Reach::Machine, peer), "{peer}");
+        }
+        let local = [
+            "10.0.0.7",
+            "172.16.0.1",
+            "172.31.255.254",
+            "192.168.2.40",
+            "169.254.10.20",
+            "::ffff:192.168.2.40",
+            "fd12:3456::1",
+            "fe80::1",
+        ];
+        // A carrier's shared addresses (100.64/10) are not a local network: the neighbours
+        // there are strangers.
+        let far = [
+            "8.8.8.8",
+            "172.32.0.1",
+            "192.169.0.1",
+            "100.64.0.1",
+            "203.0.113.5",
+            "2001:db8::1",
+            "::ffff:8.8.8.8",
+        ];
+        for peer in local {
+            assert!(!from(Reach::Machine, peer), "{peer}");
+            assert!(from(Reach::LocalNetwork, peer), "{peer}");
+        }
+        for peer in far {
+            assert!(!from(Reach::Machine, peer), "{peer}");
+            assert!(!from(Reach::LocalNetwork, peer), "{peer}");
+            assert!(from(Reach::Anywhere, peer), "{peer}");
+        }
+        assert!(from(Reach::LocalNetwork, "127.0.0.1"));
+        assert_eq!(Reach::default(), Reach::Machine);
     }
 
     #[test]
