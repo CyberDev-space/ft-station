@@ -46,7 +46,8 @@ const PANEL: Color32 = Color32::from_rgb(0x15, 0x1c, 0x27);
 const PANEL2: Color32 = Color32::from_rgb(0x1b, 0x24, 0x31);
 const LINE: Color32 = Color32::from_rgb(0x2a, 0x35, 0x46);
 const TEXT: Color32 = Color32::from_rgb(0xd8, 0xe0, 0xea);
-const DIM: Color32 = Color32::from_rgb(0x86, 0x95, 0xa8);
+/// The quieter text: 9 to 1 against `BG`, where the owner found 6 to 1 hard to read.
+const DIM: Color32 = Color32::from_rgb(0xa9, 0xb6, 0xc6);
 const ACCENT: Color32 = Color32::from_rgb(0x46, 0xd3, 0x9a);
 const RX: Color32 = Color32::from_rgb(0x3f, 0xd4, 0x6b);
 const TX: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
@@ -1543,6 +1544,14 @@ impl eframe::App for Station {
     }
 }
 
+/// How far a quieter part of a coloured line goes from its text colour to its background, and how
+/// opaque a line of a CQ to others is: as far and as faint as still reads (the owner, 2026-12-16:
+/// "grey text on the dark background is not readable").
+const QUIETER: f32 = 0.3;
+const FADED: f32 = 0.7;
+/// What is turned off, as faint as still reads: egui's own is half.
+const DISABLED: f32 = 0.6;
+
 /// The web page's dark look.
 fn style(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
@@ -1553,6 +1562,7 @@ fn style(ctx: &egui::Context) {
         v.extreme_bg_color = BG;
         v.faint_bg_color = PANEL2;
         v.override_text_color = Some(TEXT);
+        v.disabled_alpha = DISABLED;
         v.hyperlink_color = ACCENT;
         v.window_stroke = Stroke::new(1.0, LINE);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
@@ -1681,7 +1691,7 @@ fn line(
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), *height), Sense::click());
     let faded = matches!(row, Row::Decode(d) if d.marks.cq_elsewhere);
-    let fade = |c: Color32| if faded { c.gamma_multiply(0.55) } else { c };
+    let fade = |c: Color32| if faded { c.gamma_multiply(FADED) } else { c };
     let format = |c: Color32| TextFormat::simple(font.clone(), fade(c));
     let mut job = LayoutJob::default();
     let mut notes = Vec::new();
@@ -1887,7 +1897,7 @@ fn ink(foreground: Option<Rgb>, background: Option<Color32>) -> Color32 {
 
 /// What is said less loudly on a line: between its text and its background.
 fn dim_on(fg: Color32, bg: Option<Color32>) -> Color32 {
-    bg.map_or(DIM, |bg| fg.lerp_to_gamma(bg, 0.45))
+    bg.map_or(DIM, |bg| fg.lerp_to_gamma(bg, QUIETER))
 }
 
 /// The colours a program on UDP asked for a callsign in `text`.
@@ -3230,7 +3240,48 @@ mod tests {
         assert_eq!(ink(Some([0xaa, 0, 0]), None), rgb([0xaa, 0, 0]));
         assert_eq!(dim_on(TEXT, None), DIM);
         let dim = dim_on(Color32::BLACK, Some(Color32::WHITE));
-        assert!(dim.r() > 0x60 && dim.r() < 0x90, "{dim:?}");
+        assert_ne!(dim, Color32::BLACK, "quieter than the text");
+    }
+
+    /// WCAG's contrast of two colours, from 1 to 21.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |c: Color32| {
+            let linear = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+        };
+        let (a, b) = (light(a), light(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// The quieter text reads (the owner, 2026-12-16: "grey text on the dark background is not
+    /// readable"): 4.5 to 1 at least against what it is on, WCAG's least for text, and so does
+    /// it on a line of a CQ to others, and what is turned off. The quieter colour itself is 7 to
+    /// 1 at least, as it is small.
+    #[test]
+    fn the_quieter_text_reads() {
+        // Drawn `alpha` opaque over `bg`, in gamma space as egui blends.
+        let over = |c: Color32, alpha, bg: Color32| bg.lerp_to_gamma(c, alpha);
+        for bg in [BG, PANEL, PANEL2] {
+            assert!(contrast(DIM, bg) >= 7.0, "{bg:?}");
+            assert!(contrast(over(TEXT, DISABLED, bg), bg) >= 4.5, "{bg:?}");
+        }
+        assert!(contrast(over(DIM, FADED, BG), BG) >= 4.5);
+        assert!(contrast(over(TEXT, FADED, BG), BG) >= 4.5);
+        for (fg, bg) in [
+            (Color32::BLACK, rgb([0x66, 0xff, 0x66])),
+            (Color32::BLACK, Color32::WHITE),
+            (TEXT, rgb([0x20, 0x20, 0x60])),
+        ] {
+            let dim = dim_on(fg, Some(bg));
+            assert!(contrast(dim, bg) >= 4.5, "{dim:?} on {bg:?}");
+        }
     }
 
     #[test]

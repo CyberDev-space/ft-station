@@ -745,7 +745,8 @@ function colour(el) {
   el.style.backgroundColor = background ? rgb(background) : '';
   el.style.color = fg ? rgb(fg) : '';
   el.style.setProperty('--ink', background ? rgb(fg || TEXT) : '');
-  el.style.setProperty('--faint', background ? rgb(mix(fg || TEXT, background, 0.45)) : '');
+  // As far from the text colour towards the background as still reads, as in the window.
+  el.style.setProperty('--faint', background ? rgb(mix(fg || TEXT, background, 0.3)) : '');
 }
 
 function recolour() {
