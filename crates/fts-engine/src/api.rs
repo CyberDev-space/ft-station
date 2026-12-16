@@ -138,6 +138,11 @@ pub enum EngineCommand {
     Activity,
     /// Stop everything, PTT released, and end the engine.
     Shutdown,
+    /// What a part of the program outside the engine has to tell the operator, to every
+    /// interface as the engine's own [`EngineEvent::Notice`]: the window's build says so where
+    /// it serves its web page. Not taken from a page.
+    #[serde(skip)]
+    Notice(Notice),
 }
 
 /// What the engine tells the interfaces.

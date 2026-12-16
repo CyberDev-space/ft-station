@@ -2836,6 +2836,12 @@ fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
         text_row(ui, t.server_name, &mut s.n1mm.server);
         number_row(ui, t.server_port, &mut s.n1mm.port, 1..=65535);
     });
+    // The program's own, as on the web page: who the web page is served to.
+    group(ui, RichText::new(t.web_group).strong(), |ui| {
+        let tip = fill(t.web_lan_tip, &[&ft_station_web::DEFAULT_PORT]);
+        ui.checkbox(&mut s.web.lan, t.web_lan).on_hover_text(tip);
+        ui.label(RichText::new(t.web_lan_hint).color(DIM));
+    });
 }
 
 /// WSJT-X's "Colors" (`Configuration.ui`): its list of decode highlighting, the buttons under it

@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! FT Station in a desktop window laid out like WSJT-X's main window. Closing the window, Ctrl+C
-//! or the system ending the program stops transmitting and releases PTT first.
+//! or the system ending the program stops transmitting and releases PTT first. While the settings
+//! open it to the local network, the web build's page is served beside the window, as a second
+//! interface of the same engine.
 
 // No console window behind the program's own on Windows, as WSJT-X has none.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use eframe::egui;
 use ft_station_desktop::{PREFS_KEY, Prefs, Station};
-use fts_engine::{Engine, EngineCommand, Options};
+use ft_station_web::{Access, DEFAULT_PORT, Hub, serve_to_network_by_setting};
+use fts_engine::api::{Level, Notice};
+use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Options};
 
 const USAGE: &str = "\
 usage: ft-station-desktop [--config DIR] [--no-monitor]
@@ -64,6 +69,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Kept until the window closes: the server of the page runs on it.
+    let (events, _web) = match web_page(&engine, events) {
+        Ok(started) => started,
+        Err(e) => {
+            eprintln!("ft-station-desktop: the web page: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if args.monitor {
         engine.send(EngineCommand::Monitor(true));
     }
@@ -105,6 +118,53 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The web build's page beside the window (`ft_station_web`), served to the local network while
+/// the settings open it to it ([`fts_engine::settings::Web::lan`]) and to no one otherwise. Every
+/// event goes to the page's server first, then to the window it returns; what the server has to
+/// tell the operator goes through the engine, to the window and the pages alike. The runtime it
+/// returns runs the server.
+fn web_page(
+    engine: &Engine,
+    events: EngineEvents,
+) -> io::Result<(EngineEvents, tokio::runtime::Runtime)> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("web")
+        .enable_all()
+        .build()?;
+    let hub = Hub::new({
+        let sender = engine.sender();
+        move |c| {
+            sender.send(c);
+        }
+    });
+    let (lan, lan_set) = tokio::sync::watch::channel(false);
+    let events = events.tee({
+        let hub = hub.clone();
+        move |e| {
+            if let EngineEvent::Started { settings, .. } | EngineEvent::Settings(settings) = e {
+                let on = settings.web.lan;
+                lan.send_if_modified(|was| std::mem::replace(was, on) != on);
+            }
+            hub.publish(e.clone());
+        }
+    })?;
+    let say = {
+        let sender = engine.sender();
+        move |level: Level, text: String| {
+            sender.send(EngineCommand::Notice(Notice { level, text }));
+        }
+    };
+    runtime.spawn(async move {
+        let served =
+            serve_to_network_by_setting(DEFAULT_PORT, hub, Access::default(), lan_set, say);
+        if let Err(e) = served.await {
+            eprintln!("ft-station-desktop: the web page: {e}");
+        }
+    });
+    Ok((events, runtime))
 }
 
 /// Windows: the window drawn with Direct3D 12, and OpenGL behind it, rather than with wgpu's

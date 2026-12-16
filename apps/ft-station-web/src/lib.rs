@@ -84,6 +84,9 @@ const SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' data:; connect
 /// refused whatever address it came to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reach {
+    /// No one, this machine neither: the window's build while its page is not open to the
+    /// network ([`serve_to_network_by_setting`]).
+    Nobody,
     /// This machine.
     #[default]
     Machine,
@@ -98,6 +101,7 @@ impl Reach {
     pub fn allows(self, peer: IpAddr) -> bool {
         let peer = peer.to_canonical();
         match self {
+            Reach::Nobody => false,
             Reach::Anywhere => true,
             _ if peer.is_loopback() => true,
             Reach::Machine => false,
@@ -351,16 +355,10 @@ pub async fn serve_by_setting(
         hub.set_reach(reach);
         if reach != told {
             told = reach;
-            let warning = "Whoever opens it controls the station";
             say(
                 Level::Info,
-                match (reach, lan_address()) {
-                    (Reach::LocalNetwork, Some(a)) => format!(
-                        "The page is open to the local network: http://{a}:{port}/. {warning}"
-                    ),
-                    (Reach::LocalNetwork, None) => {
-                        format!("The page is open to the local network on port {port}. {warning}")
-                    }
+                match reach {
+                    Reach::LocalNetwork => opened(port),
                     _ => "The page is served to this machine only".into(),
                 },
             );
@@ -371,6 +369,66 @@ pub async fn serve_by_setting(
             // are open go on, each a task of its own.
             Ok(()) = lan.changed() => {}
         }
+    }
+}
+
+/// Serve the page to the local network while the setting is on ([`fts_engine::settings::Web::lan`],
+/// in `lan`), on every address of the machine at `port`, and to no one while it is off, this
+/// machine neither: the window's build, whose own interface is the window. Turned off, the
+/// listener is closed, and so are the pages that are open. `say` is told each change, for the
+/// operator.
+///
+/// The local network alone, as with [`serve_by_setting`] ([`Reach::LocalNetwork`]).
+pub async fn serve_to_network_by_setting(
+    port: u16,
+    hub: Arc<Hub>,
+    access: Access,
+    mut lan: watch::Receiver<bool>,
+    say: impl Fn(Level, String),
+) -> io::Result<()> {
+    hub.set_reach(Reach::Nobody);
+    // Whether the operator was last told the page is open.
+    let mut told = false;
+    loop {
+        if *lan.borrow_and_update() {
+            let at = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+            match TcpListener::bind(at).await {
+                Ok(listener) => {
+                    hub.set_reach(Reach::LocalNetwork);
+                    told = true;
+                    say(Level::Info, opened(port));
+                    tokio::select! {
+                        r = serve(listener, hub.clone(), access.clone()) => return r,
+                        // The setting changed: the server and its listener end here.
+                        Ok(()) = lan.changed() => {}
+                    }
+                    continue;
+                }
+                Err(e) => say(
+                    Level::Error,
+                    format!("The page is not open to the local network: {at}: {e}"),
+                ),
+            }
+        } else {
+            // Closed before anything else, the pages that are open with it.
+            hub.set_reach(Reach::Nobody);
+            if std::mem::take(&mut told) {
+                say(Level::Info, "The page is served to no one".into());
+            }
+        }
+        if lan.changed().await.is_err() {
+            return Ok(());
+        }
+    }
+}
+
+/// What the operator is told when the page is open to the local network: where, and what that
+/// gives whoever opens it.
+fn opened(port: u16) -> String {
+    let warning = "Whoever opens it controls the station";
+    match lan_address() {
+        Some(a) => format!("The page is open to the local network: http://{a}:{port}/. {warning}"),
+        None => format!("The page is open to the local network on port {port}. {warning}"),
     }
 }
 
@@ -559,6 +617,9 @@ mod tests {
             assert!(from(Reach::Anywhere, peer), "{peer}");
         }
         assert!(from(Reach::LocalNetwork, "127.0.0.1"));
+        for peer in ["127.0.0.1", "::1"].into_iter().chain(local).chain(far) {
+            assert!(!from(Reach::Nobody, peer), "{peer}");
+        }
         assert_eq!(Reach::default(), Reach::Machine);
     }
 

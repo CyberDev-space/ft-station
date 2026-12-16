@@ -1461,11 +1461,13 @@ dependencies = [
  "ctrlc",
  "eframe",
  "egui_kittest",
+ "ft-station-web",
  "fts-engine",
  "image",
  "png",
  "serde",
  "sys-locale",
+ "tokio",
 ]
 
 [[package]]

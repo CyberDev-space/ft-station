@@ -105,6 +105,27 @@ impl EngineEvents {
         self.rx.recv_timeout(timeout).ok().map(|e| self.took(e))
     }
 
+    /// The events for a second interface on the same engine as well: each is shown to `also`
+    /// first, on a thread of its own, then comes out of what this returns, in the same order. The
+    /// window's build serves its web page with it. A waterfall line still counts as waiting
+    /// until it comes out of what this returns, so that a window that stops taking them (one
+    /// that is minimised) has the engine leave them out rather than heap them up.
+    pub fn tee(self, mut also: impl FnMut(&EngineEvent) + Send + 'static) -> io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        let spectrum = self.spectrum.clone();
+        std::thread::Builder::new()
+            .name("events-tee".into())
+            .spawn(move || {
+                while let Ok(e) = self.rx.recv() {
+                    also(&e);
+                    if tx.send(e).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(EngineEvents { rx, spectrum })
+    }
+
     fn took(&self, e: EngineEvent) -> EngineEvent {
         if matches!(e, EngineEvent::Spectrum(_)) {
             self.spectrum.fetch_sub(1, Ordering::Relaxed);
@@ -1124,6 +1145,7 @@ impl State {
             // Not as the operator's other words: it starts no transmission late in the period.
             EngineCommand::Activity => self.qso_event(Event::Operator(Command::Activity)),
             EngineCommand::Shutdown => {}
+            EngineCommand::Notice(n) => self.notice(n.level, n.text),
         }
         // "Monitor" and playback start and stop the sound card, and split with it.
         self.update_split();
@@ -4762,6 +4784,71 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = lines(&ev_rx);
         heard(&mut state, period + 2, &["CQ K1ABC FN42"]);
         assert_eq!(lines(&ev_rx), [None]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A second interface on the same engine, the window's web page: it has every event first,
+    /// in order, and the window has them after it. A waterfall line counts as waiting until the
+    /// window takes it, so that the engine still leaves lines out for a window that takes none.
+    #[test]
+    fn a_second_interface_has_the_events_too() {
+        let (tx, rx) = mpsc::channel();
+        let spectrum = Arc::new(AtomicUsize::new(0));
+        let events = Events {
+            tx,
+            spectrum: spectrum.clone(),
+        };
+        let (seen_tx, seen) = mpsc::channel();
+        let window = EngineEvents {
+            rx,
+            spectrum: spectrum.clone(),
+        }
+        .tee(move |e| {
+            let _ = seen_tx.send(e.clone());
+        })
+        .unwrap();
+        events.send(EngineEvent::Hidden(1));
+        events.spectrum(SpectrumRow {
+            hz_per_bin: 1.0,
+            bins: vec![1, 2],
+        });
+        events.send(EngineEvent::Hidden(2));
+        let wait = Duration::from_secs(10);
+        let first: Vec<_> = (0..3).map(|_| seen.recv_timeout(wait).unwrap()).collect();
+        assert_eq!(first[0], EngineEvent::Hidden(1));
+        assert!(matches!(first[1], EngineEvent::Spectrum(_)));
+        assert_eq!(first[2], EngineEvent::Hidden(2));
+        assert_eq!(
+            spectrum.load(Ordering::Relaxed),
+            1,
+            "until the window takes it"
+        );
+        assert_eq!(window.recv_timeout(wait), Some(EngineEvent::Hidden(1)));
+        assert!(matches!(
+            window.recv_timeout(wait),
+            Some(EngineEvent::Spectrum(_))
+        ));
+        assert_eq!(spectrum.load(Ordering::Relaxed), 0);
+        assert_eq!(window.recv_timeout(wait), Some(EngineEvent::Hidden(2)));
+        drop(events);
+        assert_eq!(window.recv_timeout(wait), None, "the engine ended");
+    }
+
+    /// What the program outside the engine tells the operator goes to every interface as the
+    /// engine's own notice; a page cannot send it.
+    #[test]
+    fn a_notice_from_outside_the_engine_goes_to_every_interface() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-notice", Settings::default());
+        let _ = ev_rx.try_iter().count();
+        let notice = Notice {
+            level: Level::Info,
+            text: "The page is open to the local network".into(),
+        };
+        state.command(EngineCommand::Notice(notice.clone()));
+        let said: Vec<_> = ev_rx.try_iter().collect();
+        assert_eq!(said, [EngineEvent::Notice(notice)]);
+        let from_a_page = r#"{"notice":{"level":"info","text":"x"}}"#;
+        assert!(serde_json::from_str::<EngineCommand>(from_a_page).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

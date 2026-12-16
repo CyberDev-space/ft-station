@@ -381,7 +381,8 @@
           <label><span data-i18n="server_name">Server name or IP address:</span> <input data-path="n1mm.server" name="n1mm.server" size="15" spellcheck="false"></label>
           <label><span data-i18n="server_port">Server port number:</span> <input type="number" data-path="n1mm.port" name="n1mm.port" data-kind="number" min="1" max="65535"></label>
         </div>
-        <!-- The page's own, which WSJT-X and the window build lack: who the page is served to. -->
+        <!-- The program's own, which WSJT-X lacks: who the page is served to. The window build
+             has it too, and serves the page only while it is on. -->
         <div class="group" role="group" aria-labelledby="g-web_group">
           <span class="legend" id="g-web_group" data-i18n="web_group">Web Interface</span>
           <label class="wide" data-i18n-title="web_lan_tip"><input type="checkbox" data-path="web.lan" name="web.lan"> <span data-i18n="web_lan">Open this page to the local network</span></label>

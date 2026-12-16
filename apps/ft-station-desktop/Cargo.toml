@@ -11,6 +11,10 @@ publish.workspace = true
 
 [dependencies]
 fts-engine = { path = "../../crates/fts-engine" }
+# The web build's page and its server, which the window serves to the local network while the
+# settings say so: one engine, two interfaces at once.
+ft-station-web = { path = "../ft-station-web" }
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time"] }
 # wgpu draws with what each system has (Vulkan, Metal, Direct3D 12) and is loaded at run time:
 # nothing to install to build it (rule 9).
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "links", "persistence", "wayland", "wgpu", "x11"] }

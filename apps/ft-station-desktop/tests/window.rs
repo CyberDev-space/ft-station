@@ -66,11 +66,13 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Lookup(_) => "lookup",
         EngineCommand::Activity => "activity",
         EngineCommand::Shutdown => "shutdown",
+        EngineCommand::Notice(_) => "notice",
     }
 }
 
-/// All but `shutdown`, the window closing, which the engine ends with; and `activity`, which
-/// every key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]).
+/// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
+/// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
+/// `notice`, which the server of the web page sends beside the window (`main.rs`).
 const FROM_THE_WINDOW: [&str; 39] = [
     "settings",
     "qrz_password",
@@ -589,6 +591,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         .collect();
     assert!(missing.is_empty(), "not given from the window: {missing:?}");
     assert!(!given.contains("shutdown"));
+    assert!(!given.contains("notice"));
 }
 
 #[test]
@@ -1708,6 +1711,46 @@ fn band_activity_numbers_its_lines() {
         let font = egui::FontId::monospace(13.0);
         let width = |c| h.ctx.fonts_mut(|f| f.glyph_width(&font, c));
         assert_eq!(width(sign), width('0'), "{sign}");
+    }
+}
+
+/// The window has the setting that serves the web page to the local network, in "Reporting" as
+/// the page has it, with what it gives whoever opens the page: the window's program serves the
+/// page beside it while it is on.
+#[test]
+fn the_web_page_is_opened_to_the_network_in_the_settings() {
+    for (lang, tab, name, hint, ok) in [
+        (
+            Lang::En,
+            "Reporting",
+            "Open the web page to the local network",
+            "Whoever opens the page controls the station",
+            "OK",
+        ),
+        (
+            Lang::Uk,
+            "Звітування",
+            "Відкрити веб-сторінку для локальної мережі",
+            "Хто відкрив сторінку, той керує станцією",
+            "Гаразд",
+        ),
+    ] {
+        let (mut h, sent) = window(lang, &[]);
+        h.run();
+        h.key_press(Key::F2);
+        h.run();
+        h.get_by_label(tab).click();
+        h.run();
+        h.get_by_label_contains(hint);
+        h.get_by_label(name).click();
+        h.run();
+        h.get_by_label(ok).click();
+        h.run();
+        let saved = taken(&sent).into_iter().find_map(|c| match c {
+            EngineCommand::Settings(s) => Some(s),
+            _ => None,
+        });
+        assert!(saved.expect("OK sends the settings").web.lan, "{name}");
     }
 }
 

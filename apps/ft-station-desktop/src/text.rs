@@ -359,6 +359,12 @@ pub struct Text {
     pub n1mm_enabled: &'static str,
     pub server_name: &'static str,
     pub server_port: &'static str,
+    /// The program's own group of "Reporting", as on the web page: who the web page is served
+    /// to. The tip's `%1` is the port.
+    pub web_group: &'static str,
+    pub web_lan: &'static str,
+    pub web_lan_tip: &'static str,
+    pub web_lan_hint: &'static str,
     pub psk: &'static str,
     pub antenna: &'static str,
     pub filter_tab: &'static str,
@@ -776,6 +782,13 @@ pub static EN: Text = Text {
     n1mm_enabled: "Enable logged contact ADIF broadcast",
     server_name: "Server name or IP address:",
     server_port: "Server port number:",
+    web_group: "Web Interface",
+    web_lan: "Open the web page to the local network",
+    web_lan_tip: "Off: the program serves no web page. On: beside this window it serves the \
+        page of the web build to this machine and to the machines of the local network, at this \
+        machine's address and port %1.",
+    web_lan_hint: "The status line then shows the address for the other devices. Whoever opens \
+        the page controls the station, transmitting included.",
     psk: "Enable PSK Reporter Spotting",
     antenna: "Antenna:",
     filter_tab: "UaHam Filter",
@@ -1201,6 +1214,13 @@ pub static UK: Text = Text {
     n1mm_enabled: "Розсилати ADIF записаних зв'язків",
     server_name: "Ім'я або IP-адреса сервера:",
     server_port: "Номер порту сервера:",
+    web_group: "Веб-інтерфейс",
+    web_lan: "Відкрити веб-сторінку для локальної мережі",
+    web_lan_tip: "Вимкнено: програма не віддає веб-сторінки. Увімкнено: поруч із цим вікном \
+        віддає сторінку веб-збірки цій машині й машинам локальної мережі, за адресою цієї машини \
+        й портом %1.",
+    web_lan_hint: "Адресу для інших пристроїв тоді покаже рядок стану. Хто відкрив сторінку, той \
+        керує станцією, і передачею теж.",
     psk: "Надсилати споти на PSK Reporter",
     antenna: "Антена:",
     filter_tab: "Фільтр країн",

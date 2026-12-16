@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ft_station_web::{Access, Hub, Reach, lan_address, router, serve_by_setting};
+use ft_station_web::{
+    Access, Hub, Reach, lan_address, router, serve_by_setting, serve_to_network_by_setting,
+};
 use fts_engine::api::{
     CatPort, Country, DecodeEvent, Grid, Level, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
 };
@@ -465,6 +467,68 @@ async fn the_setting_opens_the_page_to_the_local_network_and_closes_it() {
     assert_eq!(status(own).await, 200);
     hub.publish(EngineEvent::Hidden(2));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 2 }));
+}
+
+/// The window's build serves its page to the local network while the setting is on, and to no
+/// one while it is off, this machine neither: its own interface is the window. A page open when
+/// the setting is turned off is closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_serves_its_page_while_the_setting_is_on() {
+    let hub = Hub::new(|_| {});
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let own = SocketAddr::from(([127, 0, 0, 1], port));
+    let network = lan_address().map(|ip| SocketAddr::from((ip, port)));
+    let (setting, lan) = tokio::sync::watch::channel(false);
+    let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(serve_to_network_by_setting(
+        port,
+        hub.clone(),
+        Access::default(),
+        lan,
+        move |level, text| {
+            let _ = tell.send((level, text));
+        },
+    ));
+    let mut said = async || {
+        tokio::time::timeout(Duration::from_secs(20), told.recv())
+            .await
+            .expect("told in time")
+            .expect("the server running")
+    };
+    assert!(TcpStream::connect(own).await.is_err(), "served while off");
+
+    setting.send(true).unwrap();
+    let (level, text) = said().await;
+    assert_eq!(level, Level::Info);
+    match network {
+        Some(network) => {
+            assert!(text.contains(&format!("http://{network}/")), "{text}");
+            assert_eq!(status(network).await, 200);
+        }
+        None => assert!(text.contains(&format!("on port {port}")), "{text}"),
+    }
+    assert!(text.contains("controls the station"), "{text}");
+    assert_eq!(status(own).await, 200);
+    let mut page = open(own).await;
+    assert!(next_json(&mut page).await.get("view").is_some());
+
+    setting.send(false).unwrap();
+    let (level, text) = said().await;
+    assert_eq!(
+        (level, text.as_str()),
+        (Level::Info, "The page is served to no one")
+    );
+    let end = tokio::time::timeout(Duration::from_secs(20), page.next()).await;
+    match end.expect("the page closed in time") {
+        None | Some(Err(_)) | Some(Ok(Message::Close(_))) => {}
+        Some(Ok(other)) => panic!("{other:?}"),
+    }
+    assert!(TcpStream::connect(own).await.is_err(), "served once off");
 }
 
 /// When the address for the network is another program's, the page stays on this machine and
