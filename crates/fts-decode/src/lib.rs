@@ -37,10 +37,12 @@ use mfsk_core::decoder::{
     Ft8Strategy, MessageFilter, QsoContext, Row, SlotInput, SlotResult, Station, Tuning,
 };
 use mfsk_core::engine::frame::{DecodeMethod, DecodeResult};
+use mfsk_core::engine::list_repeat::ListRepeat;
 use mfsk_core::engine::rx_gain;
 use mfsk_core::engine::search_cells::SearchCells;
 pub use mfsk_core::ft4::Ft4;
 pub use mfsk_core::ft8::Ft8;
+use mfsk_core::ft8::list_decode::PASS_ID_A7_REPEAT;
 pub use mfsk_core::msg::wsjt77::Wsjt77Fields;
 use mfsk_core::msg::wsjt77::{is_valid_callsign, pack28, unpack77_fields};
 use mfsk_core::msg::{ApHint, ApPassMask, CallsignHashTable};
@@ -64,6 +66,26 @@ const FT8_RESIDUAL_SYNC_MIN: f32 = 1.15;
 /// of 835 such decodes on 362 periods of 20 m, 790 disagree in no more than 55, and none that a
 /// decoder without memory confirms disagrees in more than 52.
 const FT8_LIST_MAX_ERRORS: u32 = 55;
+
+/// A station found one cycle earlier and not decoded now has most often sent its message
+/// again, and the list of what it could send now is a poor judge of that: the list's best
+/// message has to lie 1.3 times nearer the signal than the best of its other two hundred, and
+/// a message with a compound or a hashed callsign, or a directed CQ, has no list at all. So
+/// the message is first tried as it was (the library's `list_repeat`, a change of the fork; the
+/// idea is JTDX's, `lib/ft8sd1.f90`), and the list is read where the audio does not bear it
+/// out. The two bounds are for the two figures of the test: how far the signal's bit metrics
+/// agree with the 97 check bits of the message, which tell it from every other one, and with
+/// its 77 message bits. For a message that was not sent each figure is about a standard normal
+/// number, so 3.75 lets a wrong message through about once in ten thousand tries.
+///
+/// On 806 periods of the operator's recordings it adds 378 messages to 27 543, and 470 to the
+/// 26 565 of the fast wave, with no false decode more in the 2418 versions of those periods
+/// that hold no signal. Of the 334 new ones on 20 m and 15 m JTDX or WSJT-X has 144 in the same
+/// period, and no decode contradicts any of the others.
+const FT8_REPEAT: ListRepeat = ListRepeat {
+    check: 3.75,
+    message: 2.0,
+};
 
 /// In how many of the 174 bits a message found with the operator's QSO taken as known (a2 to
 /// a6) may disagree with the signal.
@@ -667,6 +689,7 @@ impl Mode for Ft8 {
         let extras = decoder.extras_mut();
         extras.tuning = tuning;
         extras.a7_list = list;
+        extras.a7_repeat = Some(FT8_REPEAT);
         extras.grid_rr73 = BOTH_RR73;
         extras.audio_end = TO_THE_END.then_some(audio_end);
         extras.search_cells = SEARCH_CELLS;
@@ -1669,6 +1692,9 @@ impl<P: Mode> Session<P> {
             }
             let method = row.detail.method;
             let limit = match (method, unit) {
+                // A message found sent again has passed the library's own test of it
+                // ([`FT8_REPEAT`]), which is not a count of errors.
+                (Some(DecodeMethod::ListA7), _) if row.native.pass == PASS_ID_A7_REPEAT => u32::MAX,
                 (Some(DecodeMethod::ListA7), _) => FT8_LIST_MAX_ERRORS,
                 (Some(DecodeMethod::ListA8), _) => RX_LIST_MAX_SYMBOLS,
                 (_, Unit::Ensemble(_)) => P::ENSEMBLE_MAX_ERRORS,

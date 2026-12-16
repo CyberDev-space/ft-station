@@ -11,8 +11,8 @@ use fts_engine::api::{
     CatPort, Country, DecodeEvent, Grid, Marks, Mode, RigModel, Rigs, SpectrumRow, Tx, Wave,
 };
 use fts_engine::settings::{
-    Continent, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind, Save,
-    SavePeriods, SerialParams,
+    Continent, Depth, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind,
+    Save, SavePeriods, SerialParams,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
@@ -356,6 +356,11 @@ async fn recordings_played_by_the_engine_reach_every_page() {
     let mut settings = Settings::default();
     settings.udp.enabled = false;
     settings.site.enabled = false;
+    // The quick fast phase leaves messages to the background wave in every recording. At full
+    // depth these three have none left for it: the one the background alone decoded,
+    // `<...> DF1XG JO53` in the last of them, is sent a second time there and is found sent
+    // again, in the fast wave.
+    settings.decoding.depth = Depth::Quick;
     fts_engine::settings::save(&dir, &settings, "").unwrap();
     let (engine, events) = Engine::start(Options {
         config_dir: Some(dir.clone()),
@@ -384,7 +389,6 @@ async fn recordings_played_by_the_engine_reach_every_page() {
     let mut page = open(addr).await;
     assert!(next_json(&mut page).await.get("view").is_some());
 
-    // The last of the three holds a message only the background wave decodes, `<...> DF1XG JO53`.
     let files: Vec<PathBuf> = [
         "191111_110630.wav",
         "191111_110645.wav",

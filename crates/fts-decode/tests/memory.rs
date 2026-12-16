@@ -100,6 +100,37 @@ fn it_is_found_saying_the_next_thing_too() {
 }
 
 #[test]
+fn a_message_sent_again_is_believed_where_the_list_is_not() {
+    // At -24 dB the list makes the message out too: it is the nearest of the two hundred, but
+    // with more wrong bits than the session takes from the list, where the nearest is always
+    // some message. Tried as the message it was, it is borne out by its check bits, which no
+    // other message shares.
+    let found = heard().decode(12, &on_air(TEXT, FAINTER, 301));
+    assert_eq!(texts(&found), [TEXT]);
+    assert_eq!((found[0].apriori, found[0].wave), (Some(7), Wave::Fast));
+}
+
+#[test]
+fn a_message_the_list_does_not_hold_is_found_sent_again() {
+    // A directed CQ and a compound callsign: WSJT-X's list is of the messages of two plain
+    // callsigns, and reads the first as the pair `CQ DX`.
+    for text in ["CQ DX UR3PKI KN29", "K1ABC/P UR3PKI KN29", "CQ PJ4/UR3PKI"] {
+        let mut session = Ft8Session::new();
+        let found = session.decode(10, &on_air(text, LOUD, 1));
+        assert_eq!(texts(&found), [text]);
+        let faint = on_air(text, FAINT, 101);
+        assert!(Ft8Session::new().decode(12, &faint).is_empty(), "{text}");
+        let found = session.decode(12, &faint);
+        assert_eq!(texts(&found), [text]);
+        assert_eq!(
+            (found[0].apriori, found[0].wave),
+            (Some(7), Wave::Fast),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn it_is_looked_for_in_its_turn_for_three_cycles() {
     let faint = on_air(TEXT, FAINT, 101);
     // The next period is the other stations' turn to send.
@@ -252,16 +283,18 @@ fn what_the_background_found_is_in_the_list_a_cycle_later() {
 
 #[test]
 fn what_the_list_gave_and_was_not_believed_is_looked_for_a_cycle_later() {
-    // In period 12 the station is further under the noise: the look in the list makes its
-    // message out with more wrong bits than the session accepts, and nothing is shown.
+    // In period 12 the station sends the next thing, further under the noise: it is not the
+    // message of the cycle before, and the look in the list makes it out with more wrong bits
+    // than the session accepts, so nothing is shown.
+    let next = "K1ABC UR3PKI R-12";
     let mut session = heard();
-    let found = session.decode(12, &on_air(TEXT, FAINTER, 301));
+    let found = session.decode(12, &on_air(next, FAINTER, 329));
     assert!(found.is_empty(), "{found:?}");
     // It is a lead all the same, as every a7 decode is in WSJT-X's table: in period 14 the
     // fast phase looks for the station in the list. Without the lead only the search for the
     // stations heard before finds it there, in the background (a9).
-    let found = session.decode(14, &on_air(TEXT, FAINT, 101));
-    assert_eq!(texts(&found), [TEXT]);
+    let found = session.decode(14, &on_air(next, FAINT, 101));
+    assert_eq!(texts(&found), [next]);
     assert_eq!(found[0].apriori, Some(7));
     assert_eq!(found[0].wave, Wave::Fast);
 }
