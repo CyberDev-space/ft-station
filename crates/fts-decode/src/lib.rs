@@ -379,6 +379,9 @@ mod unit {
         Deep,
         /// The decode of what is left when every message found so far is subtracted.
         Residual,
+        /// The look in the list of the cycle before (a7) at what is left when every message
+        /// found so far is subtracted.
+        List,
         /// The search for the stations heard in the last periods, each at its place.
         Heard,
         /// The decode of a member of the ensemble.
@@ -538,6 +541,18 @@ fn is_square(s: &str) -> bool {
         && s != "RR73"
 }
 
+/// The callsign of the station that sent `found`, when the message gives it in full or as a
+/// hash the table knows.
+fn sender(found: &DecodeResult, table: &CallsignHashTable) -> Option<String> {
+    let call = match unpack77_fields(found.message77(), table)? {
+        Wsjt77Fields::Standard { call2, .. } => call2,
+        Wsjt77Fields::Nonstandard { call2, .. } => call2?,
+        _ => return None,
+    };
+    let call = call.trim_matches(['<', '>']);
+    (call != "...").then(|| call.to_string())
+}
+
 /// Whether the message of `row` is a standard one sent by `call`.
 fn sent_by(row: &Row<DecodeResult>, call: &str, table: &CallsignHashTable) -> bool {
     matches!(
@@ -602,6 +617,20 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// such decoder finds nothing.
     #[doc(hidden)]
     fn at_rx(decoder: &mut Decoder<Self>, audio: &[i16], hint: ApHint) -> Vec<Row<DecodeResult>>;
+    /// Whether the mode's decoder looks in the list of the cycle before for what its stations
+    /// send now (a7), as WSJT-X's FT8 decoder does and its FT4 decoder does not.
+    #[doc(hidden)]
+    const LIST: bool;
+    /// Look in `list` for what its stations send in `audio`, with no candidate searched or
+    /// decoded. The decoder is set up for [`Unit::List`]. The rows, and whether the list was
+    /// read to the end, which `keep_going` may stop. A mode with no such decoder finds nothing.
+    #[doc(hidden)]
+    fn in_list(
+        decoder: &mut Decoder<Self>,
+        audio: &[i16],
+        list: Vec<DecodeResult>,
+        keep_going: KeepGoing<'_>,
+    ) -> (Vec<Row<DecodeResult>>, bool);
     /// Take the signal of `found` out of `audio`.
     #[doc(hidden)]
     fn subtract(audio: &mut [i16], found: &DecodeResult);
@@ -654,6 +683,7 @@ impl Mode for Ft8 {
     const TO_ANYONE: bool = true;
     const AP_SWITCH: bool = true;
     const AT_RX: bool = true;
+    const LIST: bool = true;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT8;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RRR, PASS_73, PASS_RR73];
     // WSJT-X's own: `ifa=nfqso-20`, `ifb=nfqso+20` when it decodes a period again
@@ -709,6 +739,23 @@ impl Mode for Ft8 {
         result
             .expect("a single pass takes the candidates it is given")
             .rows
+    }
+
+    fn in_list(
+        decoder: &mut Decoder<Self>,
+        audio: &[i16],
+        list: Vec<DecodeResult>,
+        keep_going: KeepGoing<'_>,
+    ) -> (Vec<Row<DecodeResult>>, bool) {
+        // No candidate, and a hint that names nobody: what is left of the decode is the list.
+        let extras = decoder.extras_mut();
+        extras.tuning.strategy = Some(Ft8Strategy::SinglePass);
+        extras.a7_list = Some(list);
+        let result = decoder
+            .decode_candidates(&SlotInput::i16(audio).list_budget(keep_going), &[])
+            .expect("a single pass takes the candidates it is given");
+        decoder.extras_mut().a7_list = None;
+        (result.rows, !result.budget.exhausted)
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
@@ -788,6 +835,7 @@ impl Mode for Ft4 {
     const TO_ANYONE: bool = false;
     const AP_SWITCH: bool = false;
     const AT_RX: bool = false;
+    const LIST: bool = false;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT4;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RR73];
     // WSJT-X decodes all of FT4's band again (`lib/ft4_decode.f90` has no `nagain`); here as
@@ -829,6 +877,15 @@ impl Mode for Ft4 {
 
     fn at_rx(_: &mut Decoder<Self>, _: &[i16], _: ApHint) -> Vec<Row<DecodeResult>> {
         Vec::new()
+    }
+
+    fn in_list(
+        _: &mut Decoder<Self>,
+        _: &[i16],
+        _: Vec<DecodeResult>,
+        _: KeepGoing<'_>,
+    ) -> (Vec<Row<DecodeResult>>, bool) {
+        (Vec::new(), true)
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
@@ -1300,10 +1357,18 @@ impl<P: Mode> Session<P> {
         if self.preset.residual {
             self.queue.push_back(Unit::Residual);
         }
+        // The list is read once more in what is left. The decode that read it first looked for
+        // each of its stations in the audio less what the search had found, with what the list
+        // itself gave still in it. A station of the cycle before that lies under one of those,
+        // or under a signal the residual gave, is made out now, and is then not searched for
+        // as a station heard.
+        if P::LIST && self.preset.heard && self.ap_on() {
+            self.queue.push_back(Unit::List);
+        }
         if self.preset.heard && self.ap_on() {
             self.queue.push_back(Unit::Heard);
         }
-        // What is left is decoded once more when those two have found more to subtract: the two
+        // What is left is decoded once more when those have found more to subtract: the two
         // passes are JTDX's second and third decoding cycles (`lib/ft8_decode.f90`, `npass` 6
         // and 9), whose passes 4 to 9 search what its first three left. JTDX takes the audio
         // of a cycle half a sample earlier or later, the mean of each two neighbouring
@@ -1311,6 +1376,12 @@ impl<P: Mode> Session<P> {
         // more, and 2 more false decodes in the versions of those periods that hold no signal.
         if self.preset.residual {
             self.queue.push_back(Unit::Residual);
+        }
+        // And the list once more after that decode, in what is left of it: a station of the
+        // cycle before may lie under what the search for the stations heard found, or under
+        // what the residual gave the second time.
+        if P::LIST && self.preset.heard && self.ap_on() {
+            self.queue.push_back(Unit::List);
         }
         if self.preset.ensemble {
             self.queue
@@ -1517,6 +1588,7 @@ impl<P: Mode> Session<P> {
                 }
                 result
             }
+            Unit::List => return self.look_in_list(keep_going, on_decode),
             Unit::Heard => return self.look_for_heard(keep_going, on_decode),
             Unit::Ensemble(member) => {
                 let Member { residual, view } = P::ENSEMBLE[member];
@@ -1598,6 +1670,39 @@ impl<P: Mode> Session<P> {
             }
         }
         true
+    }
+
+    /// Read the list of the cycle before once more (a7), in the residual. The library looks
+    /// for every station of the list it has not itself decoded in the period, and here it
+    /// decodes nothing itself: the stations the period has had are taken out of the list
+    /// first, with the messages it has had. `false` when `keep_going` stopped it.
+    fn look_in_list(
+        &mut self,
+        keep_going: KeepGoing<'_>,
+        on_decode: &mut dyn FnMut(Decode),
+    ) -> bool {
+        if !self.subtract_known(keep_going) {
+            return false;
+        }
+        // What the period had when the unit's turn came, and not what the unit itself found
+        // before it was stopped: started again it reads the same list.
+        let table = self.decoder.state().hash_table();
+        let had = &self.found[..self.known];
+        let senders: Vec<String> = had.iter().filter_map(|f| sender(f, table)).collect();
+        let list: Vec<DecodeResult> = self
+            .list()
+            .into_iter()
+            .filter(|entry| {
+                !had.iter().any(|f| f.message77() == entry.message77())
+                    && sender(entry, table).is_none_or(|call| !senders.contains(&call))
+            })
+            .collect();
+        if list.is_empty() {
+            return true;
+        }
+        let (rows, done) = P::in_list(&mut self.decoder, &self.residual, list, keep_going);
+        self.keep_new(rows, Unit::List, on_decode);
+        done
     }
 
     /// The stations to look for: those heard in the earlier periods of this period's turn, the

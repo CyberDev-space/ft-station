@@ -290,10 +290,12 @@ fn what_is_left_is_decoded_again_when_there_is_more_to_subtract() {
     assert_eq!(session.residual_decodes(), 1);
 
     // Three stations share 1560 Hz in these periods. In the third the fast phase decodes the
-    // strongest, RA3TPE, and the search for the stations heard before finds OK2BV, 2 s late.
-    // With that subtracted too, what is left is decoded once more and holds DF2FE's call of
-    // 7Z1AL: the one it sent two periods earlier at that place, and ft8_lib's list of the
-    // recordings has it there two periods later (`test_21.txt`).
+    // strongest, RA3TPE. The list of the cycle before, read once more in what is left, gives
+    // DF2FE's call of 7Z1AL, the one it sent two periods earlier at that place, and F4VTS's
+    // call of YO8CQM, sent then at 1369 Hz; the search for the stations heard before finds
+    // OK2BV, 2 s late. With those subtracted, what is left is decoded once more. Before the list
+    // was read again, it was that decode that found DF2FE. ft8_lib's list of the recordings has
+    // DF2FE and OK2BV there two periods later (`test_21.txt`).
     let mut session = Ft8Session::new();
     for period in [17, 18] {
         session.decode(period, &load(&format!("20m_busy/test_{period}")));
@@ -305,7 +307,10 @@ fn what_is_left_is_decoded_again_when_there_is_more_to_subtract() {
         .filter(|d| d.wave == Wave::Background)
         .map(|d| d.text)
         .collect();
-    assert_eq!(background, ["JA1FWS OK2BV R-13", "7Z1AL DF2FE JO51"]);
+    assert_eq!(
+        background,
+        ["7Z1AL DF2FE JO51", "YO8CQM F4VTS JN33", "JA1FWS OK2BV R-13"]
+    );
     assert_eq!(session.residual_decodes() - before, 2);
 }
 

@@ -300,6 +300,52 @@ fn what_the_list_gave_and_was_not_believed_is_looked_for_a_cycle_later() {
 }
 
 #[test]
+fn a_station_under_one_the_list_gave_is_found_when_the_list_is_read_again() {
+    // Two stations of the cycle before send again, both under the noise, one two tones above
+    // the other and 2.5 dB louder. The fast phase reads the list in the audio as it is: the
+    // louder one is made out, and the other, with the louder one over six of its eight tones,
+    // is not. The background takes what was found out of the audio and reads the list once
+    // more, and the other station is there.
+    let over = "CQ DL1XYZ JO62";
+    let both = |under: i16, above: i16, seed: u64| {
+        let mut audio = on_air(TEXT, under, seed);
+        let tx = encode(CoreMode::Ft8, over).unwrap();
+        let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, 1512.5), above);
+        for (a, f) in audio[tx.tx_buffer_start(SAMPLE_RATE)..]
+            .iter_mut()
+            .zip(&frame)
+        {
+            *a = a.saturating_add(*f);
+        }
+        audio
+    };
+    for seed in [400, 401, 403] {
+        let mut session = Ft8Session::new();
+        let first = session.decode(10, &both(LOUD / 2, LOUD, 1));
+        assert_eq!(texts(&first), [over, TEXT]);
+
+        let again = both(60, 80, seed);
+        let fast = session.decode_fast(12, &again, &unlimited);
+        assert_eq!(texts(&fast), [over], "seed {seed}");
+        assert_eq!(fast[0].apriori, Some(7), "seed {seed}");
+        let mut background = Vec::new();
+        assert!(session.decode_background(&unlimited, &mut |d| background.push(d)));
+        assert_eq!(texts(&background), [TEXT], "seed {seed}");
+        assert_eq!(
+            (background[0].apriori, background[0].wave),
+            (Some(7), Wave::Background),
+            "seed {seed}"
+        );
+
+        // The preset that looks for no station heard before does not read the list again.
+        let mut session = Ft8Session::new();
+        session.decode(10, &both(LOUD / 2, LOUD, 1));
+        session.set_preset(Preset::ECONOMY);
+        assert_eq!(texts(&session.decode(12, &again)), [over], "seed {seed}");
+    }
+}
+
+#[test]
 fn decoding_a_period_again_leaves_the_list_as_it_was() {
     // Were the decode again to replace the period's list, which the period's own decode made,
     // with what it found away from the station, nothing would be listed for period 12, and
