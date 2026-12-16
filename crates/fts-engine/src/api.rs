@@ -353,6 +353,10 @@ pub struct DecodeEvent {
     /// It goes to "Band Activity": WSJT-Z leaves an ignored station out unless it calls me, and
     /// "CQ only" all but CQs and what calls me.
     pub band_activity: bool,
+    /// Its line's number among those "Band Activity" shows of its period, from 1, the late
+    /// decodes going on from the fast ones: the owner's (2026-12-16), which WSJT-X has not.
+    /// `None` for a decode "Band Activity" does not show.
+    pub number: Option<u32>,
     /// WSJT-X's "Blank line between decoding periods": the line "Band Activity" shows before this
     /// decode, the first of its period it shows.
     pub separator: Option<String>,

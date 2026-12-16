@@ -140,6 +140,7 @@ fn decode(id: u64, text: &str) -> DecodeEvent {
         cq: text.starts_with("CQ "),
         rx_window: false,
         band_activity: true,
+        number: Some(id as u32),
         separator: None,
     }
 }
@@ -1679,6 +1680,37 @@ fn a_line_keeps_its_columns() {
     h.get_by_label("Agalega & St. Brandon");
 }
 
+/// "Band Activity" numbers its lines in each period, the owner's (2026-12-16): the number goes
+/// before WSJT-X's columns, under a heading of its own, and "Rx Frequency" has none. The
+/// heading's sign is as wide as a digit, so the heading stays over its columns in Ukrainian.
+#[test]
+fn band_activity_numbers_its_lines() {
+    let mut both = decode(12, "CQ K1ABC FN42");
+    both.rx_window = true;
+    let events = [EngineEvent::Decode(both)];
+    for (lang, sign) in [(Lang::En, '#'), (Lang::Uk, '№')] {
+        let (mut h, _) = window(lang, &events);
+        h.run();
+        let mut lines: Vec<String> = h
+            .get_all_by_label_contains("CQ K1ABC FN42")
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+            .collect();
+        lines.sort();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].starts_with(" 12 101500 "), "{lines:?}");
+        assert!(lines[1].starts_with("101500 "), "{lines:?}");
+        let number = format!("  {sign} ");
+        let over = number.clone() + "UTC ";
+        let heading = h.get_by_label_contains(&over);
+        let heading = heading.accesskit_node().label().unwrap_or_default();
+        let rx = heading.replacen(&number, "", 1);
+        h.get_by_label(&rx);
+        let font = egui::FontId::monospace(13.0);
+        let width = |c| h.ctx.fonts_mut(|f| f.glyph_width(&font, c));
+        assert_eq!(width(sign), width('0'), "{sign}");
+    }
+}
+
 /// The settings window stands still, as WSJT-X's dialog does: its tabs in one row, and its size
 /// and place the same on every tab, so that "OK" and "Cancel" are where they were. Its title
 /// has a cross, which closes it as "Cancel" and Esc do; a click beside it does nothing, as it
@@ -2014,8 +2046,9 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     ] {
         h.get_by_label(name);
     }
-    let heading = "UTC     dB   DT Freq    Повідомлення";
-    assert_eq!(h.get_all_by_label(heading).count(), 2, "over both windows");
+    // Over "Band Activity" with the number of a line first.
+    h.get_by_label("  № UTC     dB   DT Freq    Повідомлення");
+    h.get_by_label("UTC     dB   DT Freq    Повідомлення");
     h.get_by_label("UaHam").click();
     h.run();
     h.get_by_label("Фільтр країн:");

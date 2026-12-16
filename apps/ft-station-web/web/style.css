@@ -86,18 +86,21 @@ label { white-space: nowrap; }
 #windows { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; min-height: 0; }
 .window { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
 .window h2 { margin: 0; padding: 3px 8px; font-size: 13px; font-weight: 600; color: var(--dim); border-bottom: 1px solid var(--line); }
-.lines { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 13px; }
+.lines { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 13px;
+  --line-columns: 4.6em 2.6em 3.2em 3.4em 1.2em minmax(28ch, max-content) var(--flag-width) minmax(8ch, 20ch) 1.4em 8ch; }
 /* Every line has the same columns, so that the flag, the country, the mark of a new square and
    the distance stand one under the other whether a line has them or not. The message's column
    holds a message of 22 characters and WSJT-X's "? a7" after it; a longer one pushes the rest of
    its own line along. A country longer than its column is cut, and its name is in its tip. */
 .line {
   display: grid;
-  grid-template-columns: 4.6em 2.6em 3.2em 3.4em 1.2em minmax(28ch, max-content) var(--flag-width) minmax(8ch, 20ch) 1.4em 8ch;
+  grid-template-columns: var(--line-columns);
   gap: 0 6px; padding: 0 8px; white-space: pre; cursor: default;
   border-left: 3px solid transparent;
 }
-.line span:nth-child(2), .line span:nth-child(3), .line span:nth-child(4) { text-align: right; }
+/* Band Activity's lines have the number of the line in its period before them, the owner's. */
+#band-activity .line { grid-template-columns: 3ch var(--line-columns); }
+.line :is(.num, .snr, .dt, .freq) { text-align: right; }
 .line .info { color: var(--dim); }
 .line .country { overflow: hidden; text-overflow: ellipsis; justify-self: start; max-width: 100%; }
 .line .km { text-align: right; }

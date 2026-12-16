@@ -87,6 +87,9 @@ pub struct Text {
     pub zero_tip: &'static str,
     /// The last column of the decode windows' heading, translated as WSJT-X translates it.
     pub message: &'static str,
+    /// Over the number of a line in "Band Activity", the owner's: one character, as wide as a
+    /// digit.
+    pub number: &'static str,
     /// WSJT-X's "CQ only", and its "CQ/73" with "Highlight also messages with 73 or RR73".
     pub cq_only: &'static str,
     pub cq_only_tip: &'static str,
@@ -468,6 +471,7 @@ pub static EN: Text = Text {
     zero: "Zero",
     zero_tip: "Waterfall zero",
     message: "Message",
+    number: "#",
     cq_only: "CQ only",
     cq_only_tip: "CQ messages only.",
     cq_73: "CQ/73",
@@ -897,6 +901,7 @@ pub static UK: Text = Text {
     zero: "Нуль",
     zero_tip: "Нуль водоспаду",
     message: "Повідомлення",
+    number: "№",
     cq_only: "Лише CQ",
     cq_only_tip: "Лише повідомлення CQ.",
     cq_73: "CQ/73",

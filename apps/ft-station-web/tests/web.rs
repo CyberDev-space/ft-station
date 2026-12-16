@@ -101,6 +101,7 @@ fn decode(id: u64) -> EngineEvent {
         cq: true,
         rx_window: true,
         band_activity: true,
+        number: Some(1),
         separator: None,
     })
 }

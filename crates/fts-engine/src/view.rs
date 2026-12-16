@@ -231,6 +231,7 @@ mod tests {
             cq: true,
             rx_window,
             band_activity: true,
+            number: Some(1),
             separator: None,
         })
     }

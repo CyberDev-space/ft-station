@@ -314,6 +314,8 @@ struct State {
     cty_fallbacks: Vec<PathBuf>,
     /// The period "Band Activity" last had a separator line for (WSJT-X's `m_tBlankLine`).
     separated: Option<i64>,
+    /// The period of the last line "Band Activity" was given, and that line's number.
+    numbered: Option<(i64, u32)>,
     settings: Settings,
     qrz_password: String,
     notices: Vec<Notice>,
@@ -661,6 +663,7 @@ impl State {
             settings,
             cty_fallbacks,
             separated: None,
+            numbered: None,
         };
         state.load_cty();
         state.load_worked();
@@ -1916,6 +1919,14 @@ impl State {
                 if separator.is_some() {
                     self.separated = Some(period);
                 }
+                let number = band_activity.then(|| {
+                    let n = match self.numbered {
+                        Some((p, n)) if p == period => n + 1,
+                        _ => 1,
+                    };
+                    self.numbered = Some((period, n));
+                    n
+                });
                 let id = self.next_decode_id;
                 self.next_decode_id += 1;
                 let freq = d.freq_hz.round().max(0.0) as u32;
@@ -1937,6 +1948,7 @@ impl State {
                     // A Hound's Rx Frequency shows only what is for it (`readFromStdout`).
                     rx_window: to_me || (!hound && freq.abs_diff(rx_hz) <= 10),
                     band_activity,
+                    number,
                     separator,
                 };
                 let udp = wsjtx_udp::Decode {
@@ -4750,6 +4762,56 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = lines(&ev_rx);
         heard(&mut state, period + 2, &["CQ K1ABC FN42"]);
         assert_eq!(lines(&ev_rx), [None]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The number of a line in Band Activity, the owner's: from 1 in each period, the late
+    /// decodes of a period going on from its fast ones, and for the lines Band Activity shows
+    /// alone.
+    #[test]
+    fn band_activity_numbers_the_lines_of_each_period() {
+        let mut s = Settings {
+            dial_hz: 7_074_000,
+            ..Settings::default()
+        };
+        s.ignore.permanent = IgnoreList::new(["W1AW"]);
+        let (mut state, ev_rx, dir) = ur3pki("engine-numbers", s);
+        let numbers = |rx: &mpsc::Receiver<EngineEvent>| {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Decode(d) => Some(d.number),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let heard = |state: &mut State, period: i64, texts: &[&str]| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes: texts.iter().map(|t| decode(t, 1500.0, -5.0)).collect(),
+            });
+        };
+        let period = state.timing.period_at(now_ms() as i64);
+        let _ = numbers(&ev_rx);
+        heard(
+            &mut state,
+            period,
+            &["CQ K1ABC FN42", "CQ W1AW FN31", "CQ DL1ABC JO62"],
+        );
+        let first = numbers(&ev_rx);
+        assert_eq!(first, [Some(1), None, Some(2)], "W1AW is not shown");
+        state.decoded(decoder::Output::Background {
+            generation: state.generation,
+            period,
+            decode: decode("CQ JA1XYZ PM95", 900.0, -15.0),
+        });
+        assert_eq!(
+            numbers(&ev_rx),
+            [Some(3)],
+            "a late decode of the same period"
+        );
+        heard(&mut state, period + 1, &["CQ K1ABC FN42", "CQ DL1ABC JO62"]);
+        assert_eq!(numbers(&ev_rx), [Some(1), Some(2)], "the next period");
         let _ = fs::remove_dir_all(&dir);
     }
 

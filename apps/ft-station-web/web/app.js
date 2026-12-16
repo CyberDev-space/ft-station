@@ -596,7 +596,8 @@ function cell(text, cls) {
   return s;
 }
 
-function decodeLine(d) {
+// `numbered` for Band Activity: the line's number in its period first.
+function decodeLine(d, numbered = false) {
   const el = document.createElement('div');
   el.className = 'line';
   el.dataset.period = d.period;
@@ -621,8 +622,9 @@ function decodeLine(d) {
   if (name) country.title = name;
   const square = cell(d.marks.new_square ? '■' : '', d.marks.new_square ? 'badge square' : '');
   const km = cell(d.marks.km != null ? `${Math.round(d.marks.km)} km` : '', 'info km');
+  if (numbered) el.append(cell(d.number != null ? String(d.number) : '', 'info num'));
   el.append(
-    cell(d.time), cell(String(d.snr)), cell(d.dt.toFixed(1)), cell(String(d.freq)),
+    cell(d.time), cell(String(d.snr), 'snr'), cell(d.dt.toFixed(1), 'dt'), cell(String(d.freq), 'freq'),
     cell(MODE_MARK[d.mode] || ''), msg, flag, country, square, km,
   );
 
@@ -668,7 +670,7 @@ function txLine(tx) {
   el.dataset.period = tx.period;
   el.colours = tx.colours;
   el.append(
-    cell(tx.time), cell('Tx'), cell(''), cell(String(tx.freq)),
+    cell(tx.time), cell('Tx', 'snr'), cell('', 'dt'), cell(String(tx.freq), 'freq'),
     cell(MODE_MARK[view.settings.mode] || ''), cell(tx.text, 'msg'),
     cell(tx.simulated ? t('simulated') : '', 'info rest'),
   );
@@ -686,7 +688,7 @@ function bandActivityLines(box, d) {
     line.textContent = d.separator;
     append(box, line, BAND_ACTIVITY_LINES);
   }
-  append(box, decodeLine(d), BAND_ACTIVITY_LINES);
+  append(box, decodeLine(d, true), BAND_ACTIVITY_LINES);
 }
 
 // Add a line at the bottom, following it down if the window was at its bottom.

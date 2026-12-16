@@ -80,6 +80,8 @@ const COUNTRY_CHARS: std::ops::RangeInclusive<usize> = 8..=20;
 /// The characters of a line but the country's: `HEADING`, the message's column and the gap
 /// after it, the flag's place, a new square's mark, and the distance, ` 1234 km`.
 const LINE_CHARS: usize = HEADING.len() + MESSAGE_CHARS + 2 + FLAG_CHARS + 2 + 9;
+/// In "Band Activity", the number of a line in its period before it, the owner's: `NNN `.
+const NUMBER_CHARS: usize = 4;
 /// A flag as a line shows it: half the size `flags::PICTURE` has it.
 const FLAG_SIZE: egui::Vec2 = vec2(16.0, 12.0);
 /// The column of the "Pwr" slider.
@@ -558,8 +560,8 @@ impl Station {
             let left = decode_window(
                 &mut cols[0],
                 t.band_activity,
-                band.len(),
-                band_row,
+                (band.len(), band_row),
+                true,
                 flags,
                 v,
                 t,
@@ -567,11 +569,11 @@ impl Station {
             let right = decode_window(
                 &mut cols[1],
                 t.rx_frequency,
-                rx.len(),
-                |i| match &rx[i] {
+                (rx.len(), |i| match &rx[i] {
                     Line::Decode(d) => Row::Decode(d),
                     Line::Transmit(x) => Row::Transmit(x),
-                },
+                }),
+                false,
                 flags,
                 v,
                 t,
@@ -1586,12 +1588,13 @@ fn mode_mark(mode: Mode) -> char {
 }
 
 /// One of the two windows: its title, WSJT-X's heading and the lines, the newest at the bottom.
-/// A double click on a decode answers it, and its menu ignores its sender.
+/// A double click on a decode answers it, and its menu ignores its sender. `numbered` for "Band
+/// Activity": a decode's line has its number in its period first.
 fn decode_window<'a>(
     ui: &mut egui::Ui,
     title: &str,
-    n: usize,
-    row: impl Fn(usize) -> Row<'a>,
+    (n, row): (usize, impl Fn(usize) -> Row<'a>),
+    numbered: bool,
     flags: Option<egui::TextureId>,
     v: &View,
     t: &Text,
@@ -1601,7 +1604,12 @@ fn decode_window<'a>(
     ui.horizontal(|ui| {
         // Over the columns of the lines: their indent and the frame's edge.
         ui.add_space(INDENT + 1.0);
-        let heading = format!("{HEADING}{}", t.message);
+        let number = if numbered {
+            format!("{:>3} ", t.number)
+        } else {
+            String::new()
+        };
+        let heading = format!("{number}{HEADING}{}", t.message);
         ui.label(RichText::new(heading).font(font.clone()).color(DIM));
     });
     let height = ui.ctx().fonts_mut(|f| f.row_height(&font)) + 3.0;
@@ -1609,10 +1617,12 @@ fn decode_window<'a>(
     let digit = ui.ctx().fonts_mut(|f| f.glyph_width(&font, '0'));
     let room = ((ui.available_width() - INDENT - 2.0) / digit) as usize;
     let (least, most) = COUNTRY_CHARS.into_inner();
+    let line_chars = LINE_CHARS + if numbered { NUMBER_CHARS } else { 0 };
     let look = Look {
         font,
         height,
-        country: room.saturating_sub(LINE_CHARS).clamp(least, most),
+        numbered,
+        country: room.saturating_sub(line_chars).clamp(least, most),
         flags,
     };
     let mut called = None;
@@ -1641,6 +1651,8 @@ fn decode_window<'a>(
 struct Look {
     font: FontId,
     height: f32,
+    /// A decode's line has its number in its period first: "Band Activity".
+    numbered: bool,
     /// The characters of the country's column.
     country: usize,
     /// The picture of the flags, once it is a texture.
@@ -1662,6 +1674,7 @@ fn line(
     let Look {
         font,
         height,
+        numbered,
         country: country_chars,
         flags,
     } = look;
@@ -1692,6 +1705,10 @@ fn line(
             let dim = dim_on(fg, bg);
             let lit = bg.is_some();
             background_wave = d.wave == Wave::Background;
+            if *numbered {
+                let number = d.number.map(|n| n.to_string()).unwrap_or_default();
+                job.append(&format!("{number:>3} "), 0.0, format(dim));
+            }
             let head = format!(
                 "{} {:>3} {:>4.1} {:>4} {}  ",
                 d.time,
