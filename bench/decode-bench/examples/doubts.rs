@@ -10,7 +10,7 @@
 //! Each CSV is what `decode-bench --csv` wrote. Its messages are read as the engine reads a
 //! decode, marked by the same code, and heard in the order of the file, a recording a period:
 //! so a doubt is let go where the engine would let it go: on the second hearing of the same
-//! callsign with the same square, or once a station in no doubt calls the callsign. Of a run with
+//! callsign with the same square, or once the callsign is surely on the air. Of a run with
 //! `--false`, where every decode is a false one,
 //! this says how many the program marks; of a run on the recordings themselves, how many decodes
 //! of stations that are there it marks with them.
@@ -68,6 +68,8 @@ fn name(doubt: Doubt) -> &'static str {
         Doubt::Rover => "rover",
         Doubt::FreeText => "free text",
         Doubt::Telemetry => "telemetry",
+        Doubt::Contest => "contest",
+        Doubt::HashFox => "hash fox",
     }
 }
 
@@ -184,7 +186,10 @@ fn main() {
                     with_square += usize::from(squared);
                     doubts.holds(m, doubt, period, heard)
                 }
-                None => doubt.is_some(),
+                None => match &on_air {
+                    Some(f) => doubts.holds_unread(f, doubt, heard),
+                    None => doubt.is_some(),
+                },
             };
             all.add(doubt, held);
             if let Some(m) = &parsed {

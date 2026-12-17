@@ -1978,12 +1978,14 @@ impl State {
         let mut all_txt = Vec::new();
         let hidden_before = self.hidden;
         for (d, message, mut marks) in marked {
+            // A decode that was given its sender's callsign is no hearing of the station: a7, a9,
+            // the hypotheses of a QSO past its first call (a3 to a6, a8) and the search for DX
+            // Call (a10).
+            let found_itself = matches!(d.apriori, None | Some(1 | 2));
             if let Some(m) = &message {
-                // A decode that was given its sender's callsign is no hearing of the station: a7,
-                // a9, the hypotheses of a QSO past its first call (a3 to a6, a8) and the search
-                // for DX Call (a10).
-                let heard = matches!(d.apriori, None | Some(1 | 2));
-                marks.held = self.doubts.holds(m, marks.doubt, period, heard);
+                marks.held = self.doubts.holds(m, marks.doubt, period, found_itself);
+            } else if let Some(f) = &d.fields {
+                marks.held = self.doubts.holds_unread(f, marks.doubt, found_itself);
             }
             // A doubt that holds keeps the station from PSK Reporter and goes to the programs on
             // UDP as WSJT-X's `?` does (`Verdict::lowConfidence` of JTDX_CONTEST's

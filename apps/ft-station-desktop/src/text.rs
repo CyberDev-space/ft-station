@@ -474,6 +474,8 @@ pub struct Text {
     pub doubt_rover: &'static str,
     pub doubt_free_text: &'static str,
     pub doubt_telemetry: &'static str,
+    pub doubt_contest: &'static str,
+    pub doubt_hash_fox: &'static str,
 }
 
 pub static EN: Text = Text {
@@ -942,6 +944,8 @@ pub static EN: Text = Text {
     doubt_rover: "a rover, /R, works VHF contests, not this band: most likely nobody sent this",
     doubt_free_text: "free text of thirteen characters with no space: most likely nobody sent this",
     doubt_telemetry: "telemetry, which is hardly ever sent on the air: most likely nobody sent this",
+    doubt_contest: "a contest's exchange from a callsign not heard otherwise: outside a contest most likely nobody sent this",
+    doubt_hash_fox: "a DXpedition's message from a Fox heard only as a hash: most likely nobody sent this",
 };
 
 pub static UK: Text = Text {
@@ -1407,6 +1411,8 @@ pub static UK: Text = Text {
     doubt_rover: "ровер (/R) працює в УКХ-контестах, а не на цьому діапазоні: найімовірніше, цього ніхто не передавав",
     doubt_free_text: "вільний текст на тринадцять знаків без пропуску: найімовірніше, цього ніхто не передавав",
     doubt_telemetry: "телеметрія, яку в ефірі майже не передають: найімовірніше, цього ніхто не передавав",
+    doubt_contest: "обмін контесту від позивного, якого більше ніде не чути: поза контестом найімовірніше цього ніхто не передавав",
+    doubt_hash_fox: "повідомлення DXpedition від Fox, почутого лише хешем: найімовірніше, цього ніхто не передавав",
 };
 
 #[cfg(test)]

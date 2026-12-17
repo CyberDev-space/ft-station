@@ -56,6 +56,17 @@ pub enum Doubt {
     FreeText,
     /// Telemetry, `i3=0, n3=5`: eighteen hex digits, which hardly anyone sends on the air.
     Telemetry,
+    /// A contest's exchange, the RTTY Roundup's (`K1ABC W9XYZ 579 0013`, `i3=3`) or Field Day's
+    /// (`K1ABC W9XYZ 6A WI`, `i3=0, n3=3|4`): outside its contest nobody sends one. In the
+    /// recordings, made on days of no such contest, every one was a false decode. Within the
+    /// contest its stations call CQ, and an exchange from a callsign so on the air is let go
+    /// ([`Doubts`]).
+    Contest,
+    /// A DXpedition's message from a Fox whose callsign came as a hash the decoder could not
+    /// resolve: `K1ABC RR73; W9XYZ <...> -08`. A Fox sends its callsign in full in its CQ, and the
+    /// engine teaches the decoder the callsign of the station it calls; in the recordings every
+    /// such message of a Fox that was there had its callsign.
+    HashFox,
 }
 
 /// The marks of one decode.
@@ -101,8 +112,8 @@ pub struct Marks {
     pub doubt: Option<Doubt>,
     /// The doubt holds: the automaton starts nothing with the sender on its own, and the station
     /// is not reported as heard. A doubtful square in a message the automaton reads holds until
-    /// the callsign has sent it in two periods, a doubtful square or a callsign of no country
-    /// until a station in no doubt itself has called the callsign ([`Doubts`]); every other doubt
+    /// the callsign has sent it in two periods; a doubtful square, a callsign of no country and a
+    /// contest's exchange until the callsign is surely on the air ([`Doubts`]); every other doubt
     /// holds always.
     pub held: bool,
 }
@@ -225,6 +236,12 @@ impl Marker<'_> {
                 call2, exchange, ..
             } if call2 == UNRESOLVED && square(exchange).is_some() => {
                 return Some(Doubt::HashSquare);
+            }
+            Wsjt77Fields::RttyRoundup { .. } | Wsjt77Fields::FieldDay { .. } => {
+                return Some(Doubt::Contest);
+            }
+            Wsjt77Fields::DxPedition { call3, .. } if call3 == UNRESOLVED => {
+                return Some(Doubt::HashFox);
             }
             _ => {}
         }
@@ -364,27 +381,29 @@ impl Marker<'_> {
     }
 }
 
-/// Who has been heard with a doubtful square, and whom other stations call. A message found in
+/// Who has been heard with a doubtful square, and who is surely on the air. A message found in
 /// noise does not come twice: a callsign that sends the same doubtful square in two periods is
 /// most likely a station away from home, and its doubt holds no longer (`phantom_decodes::Judge`
-/// of JTDX_CONTEST's `phantomdecodes.h`). Nor does noise draw the callsign of a station that
-/// others call: once a station in no doubt itself has called the callsign, a doubt of its square
-/// or of its country holds no longer either. On 40 m on 2026-12-17 `P00DEX`, a prefix `cty.dat`
-/// does not know, was called by seven stations and held back for an hour.
+/// of JTDX_CONTEST's `phantomdecodes.h`). Nor does noise draw a callsign that is on the air: once
+/// a station in no doubt has called the callsign, or the callsign itself has sent a message in no
+/// doubt, a doubt of its square, of its country or of its contest's exchange holds no longer
+/// either. On 40 m on 2026-12-17 `P00DEX`, a prefix `cty.dat` does not know, was called by seven
+/// stations and held back for an hour.
 #[derive(Clone, Debug, Default)]
 pub struct Doubts {
     /// By callsign: the doubtful square, the period it was first heard in, and whether it has
     /// come in another period since.
     seen: HashMap<String, (Grid, i64, bool)>,
-    /// The callsigns a station in no doubt has called, without what a slash adds to them.
-    called: HashSet<String>,
+    /// The callsigns surely on the air, without what a slash adds to them: called by a station in
+    /// no doubt, or sending a message in no doubt.
+    on_air: HashSet<String>,
 }
 
 impl Doubts {
     /// Whether the doubt of `message`, heard in `period`, holds ([`Marks::held`]). `heard` is
     /// false for a decode that took its sender as known (a7, a9, the hypotheses of a QSO): the
-    /// decoder was given the callsign, so finding it again is no second hearing, a call in it is
-    /// no call another station made, and a call to its sender does not let it go.
+    /// decoder was given the callsign, so finding it again is no second hearing, it puts nobody on
+    /// the air, and its sender being on the air does not let it go.
     pub fn holds(
         &mut self,
         message: &Message,
@@ -392,28 +411,41 @@ impl Doubts {
         period: i64,
         heard: bool,
     ) -> bool {
-        if let Message::To { to, from, .. } = message
-            && heard
-            && doubt.is_none()
-            && to != UNRESOLVED
-            && from != UNRESOLVED
-            && !same_station(to, from)
-        {
+        let from = message.from();
+        if heard && doubt.is_none() && from != UNRESOLVED {
             // A bound that what is on the air never nears.
-            if self.called.len() >= 4096 {
-                self.called.clear();
+            if self.on_air.len() >= 4096 {
+                self.on_air.clear();
             }
-            self.called.insert(base_call(to).to_ascii_uppercase());
+            self.on_air.insert(base_call(from).to_ascii_uppercase());
+            if let Message::To { to, .. } = message
+                && to != UNRESOLVED
+            {
+                self.on_air.insert(base_call(to).to_ascii_uppercase());
+            }
         }
         // Only for a decode that found the callsign itself: one that was given it, a callsign
         // that is surely on the air, makes up the rest, and a square it carries is the
         // decoder's guess (`E06IWR HB9HXD CQ45` of a9, with `HB9HXD` called all morning).
-        let called = heard
-            && matches!(doubt, Some(Doubt::Square | Doubt::NoCountry))
-            && self
-                .called
-                .contains(&base_call(message.from()).to_ascii_uppercase());
-        self.square_holds(message, doubt, period, heard) && !called
+        let on_air = heard && self.lets_go(from, doubt);
+        self.square_holds(message, doubt, period, heard) && !on_air
+    }
+
+    /// Whether the doubt of a message the automaton does not read holds: as of one it reads, once
+    /// the sender is surely on the air a doubt of its square, of its country or of its contest's
+    /// exchange holds no longer, any other doubt always. Such a message tells nobody's being on
+    /// the air.
+    pub fn holds_unread(&self, fields: &Wsjt77Fields, doubt: Option<Doubt>, heard: bool) -> bool {
+        let on_air = heard && sender(fields).is_some_and(|(call, _)| self.lets_go(&call, doubt));
+        doubt.is_some() && !on_air
+    }
+
+    /// Whether `call` is surely on the air and `doubt` one that this lets go.
+    fn lets_go(&self, call: &str, doubt: Option<Doubt>) -> bool {
+        matches!(
+            doubt,
+            Some(Doubt::Square | Doubt::NoCountry | Doubt::Contest)
+        ) && self.on_air.contains(&base_call(call).to_ascii_uppercase())
     }
 
     /// Whether the doubt of `message` holds by what its sender sent: a doubtful square until it
@@ -707,10 +739,13 @@ mod tests {
         assert!(doubts.holds(&away, square, 12, false));
         assert!(doubts.holds(&away, square, 14, true));
         assert!(!doubts.holds(&away, square, 16, true));
-        // At home again, the callsign is remembered for nothing.
+        // Heard at home, the callsign is surely on the air, and so is what it sends from away.
+        let mut doubts = Doubts::default();
         let home = over_the_air("CQ DL1ABC JO62").unwrap();
-        assert!(!doubts.holds(&home, None, 18, true));
+        assert!(!doubts.holds(&home, None, 18, false));
         assert!(doubts.holds(&away, square, 20, true));
+        assert!(!doubts.holds(&home, None, 22, true));
+        assert!(!doubts.holds(&away, square, 22, true));
 
         // A callsign of no country holds however often it comes, and so does a form nobody sends;
         // no doubt holds nothing.
@@ -760,17 +795,41 @@ mod tests {
         assert!(doubts.holds(&away, square, 20, true));
         assert!(!doubts.holds(&over_the_air("DL1ABC K1XYZ FN42").unwrap(), None, 20, true));
         assert!(!doubts.holds(&away, square, 20, true));
-        // A form nobody sends holds whoever calls, and a station is no call of its own.
+        // A form nobody sends holds whoever calls, and a station in doubt is no call of its own.
         let rover = over_the_air("CQ DL1ABC/R JO62").unwrap();
         assert!(doubts.holds(&rover, Some(Doubt::Rover), 22, true));
         let mut doubts = Doubts::default();
-        assert!(!doubts.holds(
-            &over_the_air("P00DEX P00DEX/P -13").unwrap(),
-            None,
-            24,
-            true
-        ));
+        let own = over_the_air("P00DEX P00DEX/P -13").unwrap();
+        assert!(doubts.holds(&own, nowhere, 24, true));
         assert!(doubts.holds(&cq, nowhere, 24, true));
+    }
+
+    /// A contest's exchange holds until its sender is surely on the air, as the stations of a
+    /// contest are: they call CQ.
+    #[test]
+    fn a_contest_exchange_holds_until_its_sender_is_on_the_air() {
+        let contest = Some(Doubt::Contest);
+        let exchange = on_air("K1ABC W9XYZ 579 0013", true);
+        let mut doubts = Doubts::default();
+        assert!(doubts.holds_unread(&exchange, contest, true));
+        // Its CQ found with the callsign given puts nobody on the air.
+        let cq = over_the_air("CQ RU W9XYZ EN37").unwrap();
+        assert!(!doubts.holds(&cq, None, 10, false));
+        assert!(doubts.holds_unread(&exchange, contest, true));
+        // Heard in no doubt, the station is on the air: its exchange is let go, though not one
+        // that was given the callsign.
+        assert!(!doubts.holds(&cq, None, 12, true));
+        assert!(!doubts.holds_unread(&exchange, contest, true));
+        assert!(doubts.holds_unread(&exchange, contest, false));
+        // So is one a station in no doubt has called.
+        let field_day = on_air("W9XYZ K2DEF 6A WI", true);
+        assert!(doubts.holds_unread(&field_day, contest, true));
+        let call = over_the_air("K2DEF K1ABC RR73").unwrap();
+        assert!(!doubts.holds(&call, None, 14, true));
+        assert!(!doubts.holds_unread(&field_day, contest, true));
+        // Any other doubt of a form holds.
+        let telemetry = on_air("123456789ABCDEF012", true);
+        assert!(doubts.holds_unread(&telemetry, Some(Doubt::Telemetry), true));
     }
 
     /// `text` on the air, read by a receiver that has heard its callsigns in full, or with
@@ -819,11 +878,12 @@ mod tests {
         let m = marks("K1ABC DL1ABC R EN80");
         assert_eq!((m.doubt, m.held), (Some(Doubt::Square), true));
         // The RTTY Roundup's exchange from a country the filter excludes is hidden, as its CQ
-        // would be (rule 13); from a callsign of no country, none of South Africa in the excerpt,
-        // it is doubted.
+        // would be (rule 13). Nobody sends one outside the contest; and from a callsign of no
+        // country, none of South Africa in the excerpt, the roger with the square is doubted.
         let m = marks("K1ABC JA1XYZ 579 0013");
         assert!(m.hidden && m.excluded);
-        assert_eq!(marks("K1ABC ZS6ABC 579 0013").doubt, Some(Doubt::NoCountry));
+        assert_eq!(m.doubt, Some(Doubt::Contest));
+        assert_eq!(marks("K1ABC ZS6ABC R KG33").doubt, Some(Doubt::NoCountry));
         // Free text names nobody.
         assert_eq!(marks("TNX 73 ERNST"), Marks::default());
     }
@@ -874,6 +934,22 @@ mod tests {
             Some(Doubt::Square)
         );
         assert_eq!(doubt("20m", "K1ABC <PJ4/K1XYZ> R FK52", true), None);
+        // A contest's exchange: the RTTY Roundup's, with a serial number or a state, and Field
+        // Day's. [`Doubts`] lets it go once the sender is on the air.
+        for text in [
+            "K1ABC W9XYZ 579 0013",
+            "TU; K1ABC W9XYZ R 579 MA",
+            "K1ABC W9XYZ 6A WI",
+        ] {
+            assert_eq!(doubt("20m", text, true), Some(Doubt::Contest), "{text}");
+        }
+        // A DXpedition's message from a Fox heard only as a hash; with its callsign, the Fox is
+        // judged as any sender.
+        assert_eq!(
+            doubt("20m", "K1ABC RR73; W9XYZ <DL1ABC> -08", false),
+            Some(Doubt::HashFox)
+        );
+        assert_eq!(doubt("20m", "K1ABC RR73; W9XYZ <DL1ABC> -08", true), None);
         // A rover below 30 MHz, whoever sends to it, and over a doubtful square; on 6 m only the
         // square is judged.
         assert_eq!(doubt("20m", "CQ K1ABC/R FN42", true), Some(Doubt::Rover));

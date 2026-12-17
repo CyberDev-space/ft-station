@@ -2065,6 +2065,8 @@ fn line(
                     Doubt::Rover => t.doubt_rover,
                     Doubt::FreeText => t.doubt_free_text,
                     Doubt::Telemetry => t.doubt_telemetry,
+                    Doubt::Contest => t.doubt_contest,
+                    Doubt::HashFox => t.doubt_hash_fox,
                 });
             }
         }
