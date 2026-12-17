@@ -99,7 +99,7 @@ const FT8_REPEAT: ListRepeat = ListRepeat {
 /// together.
 ///
 /// On the 2175 periods of the operator's FT4 series it finds 1167 messages more in what is left
-/// of the audio once everything found is taken out of it, of which JTDX_CONTEST or WSJT-X has
+/// of the audio once everything found is taken out of it, of which jtdx_contest or WSJT-X has
 /// 445 in the same period. 16 other messages a period put to the test there in place of each
 /// one, the message with its last 16 bits drawn at random, pass it 6 times in 17 295, so 0.4
 /// false decodes are to be expected in that time.
@@ -108,6 +108,17 @@ const FT4_REPEAT: ListRepeat = FT8_REPEAT;
 /// How near to where a station was heard another one heard later takes its place, Hz: the 3 Hz
 /// either way FT4's repeat looks through, as jtdx_contest's hint memory (`ft4hint_find`).
 const PLACE_HZ: f32 = 3.0;
+
+/// Where the decode at the best start a candidate's search finds gives nothing, FT4 decodes at
+/// the runner-up of its coarse sweep too, a start 48 ms or more from the best one, by belief
+/// propagation alone (the library's `second_peak`, a change of the fork; jtdx_contest's second
+/// DT peak, `lib/ft4b.f90`, item 57): the weaker of two stations on one carrier.
+///
+/// On the 2175 periods of the operator's FT4 series it finds 120 messages more, of which
+/// jtdx_contest or WSJT-X has 78 in the same period, and 3 fewer, with the same 21 false decodes
+/// in the 6525 periods without a signal. jtdx_contest decodes there with the OSD and the
+/// a-priori passes too: here those made 5 false decodes more.
+const FT4_SECOND_PEAK: bool = true;
 
 /// In how many of the 174 bits a message found with the operator's QSO taken as known (a2 to
 /// a6) may disagree with the signal.
@@ -940,6 +951,7 @@ impl Mode for Ft4 {
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
         extras.repeat = list.map(|list| (list, FT4_REPEAT));
+        extras.second_peak = FT4_SECOND_PEAK;
     }
 
     fn at_rx(_: &mut Decoder<Self>, _: &[i16], _: ApHint) -> Vec<Row<DecodeResult>> {
