@@ -41,6 +41,7 @@ use mfsk_core::engine::list_repeat::ListRepeat;
 use mfsk_core::engine::rx_gain;
 use mfsk_core::engine::search_cells::SearchCells;
 pub use mfsk_core::ft4::Ft4;
+use mfsk_core::ft4::repeat::PASS_ID_REPEAT;
 pub use mfsk_core::ft8::Ft8;
 use mfsk_core::ft8::list_decode::PASS_ID_A7_REPEAT;
 pub use mfsk_core::msg::wsjt77::Wsjt77Fields;
@@ -88,6 +89,25 @@ const FT8_REPEAT: ListRepeat = ListRepeat {
     check: 3.75,
     message: 2.0,
 };
+
+/// FT4's decoder has no list, in WSJT-X or in JTDX, but a station sends its message again until
+/// it hears what it waits for there too. So a message of the last four cycles that the period
+/// has not had, nor anything else from its station, is looked for again as it was, within 3 Hz
+/// and 0.1 s of where it was last heard (the library's `repeat` for FT4, a change of the fork;
+/// the idea is jtdx_contest's hint memory, `lib/ft4_mod1.f90`), and taken by the test FT8's
+/// repeat puts to it ([`FT8_REPEAT`]), with the same bounds, on the metrics of four symbols
+/// together.
+///
+/// On the 2175 periods of the operator's FT4 series it finds 1167 messages more in what is left
+/// of the audio once everything found is taken out of it, of which JTDX_CONTEST or WSJT-X has
+/// 445 in the same period. 16 other messages a period put to the test there in place of each
+/// one, the message with its last 16 bits drawn at random, pass it 6 times in 17 295, so 0.4
+/// false decodes are to be expected in that time.
+const FT4_REPEAT: ListRepeat = FT8_REPEAT;
+
+/// How near to where a station was heard another one heard later takes its place, Hz: the 3 Hz
+/// either way FT4's repeat looks through, as jtdx_contest's hint memory (`ft4hint_find`).
+const PLACE_HZ: f32 = 3.0;
 
 /// In how many of the 174 bits a message found with the operator's QSO taken as known (a2 to
 /// a6) may disagree with the signal.
@@ -289,7 +309,8 @@ pub struct Decode {
     /// `CQ`. 2 to 6, of the QSO told with [`Session::set_qso`]: it is to the operator (2), from
     /// the partner to the operator (3), and that with RRR (4), 73 (5) or RR73 (6). 7: it is one
     /// of those a station heard one cycle earlier could send next, picked by its fit to the
-    /// signal and not decoded, so it is wrong more often than the rest. 8: it is one of those
+    /// signal and not decoded, so it is wrong more often than the rest; or what the station
+    /// sent then, or in FT4 in one of the last four cycles, found sent again. 8: it is one of those
     /// the partner could send to the operator, picked the same way at Rx. 9, a number WSJT-X
     /// does not have: it is from a station heard in one of the last three cycles, looked for
     /// where it was heard with the callsign it called, or its own, taken as known. What that
@@ -643,10 +664,15 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// such decoder finds nothing.
     #[doc(hidden)]
     fn at_rx(decoder: &mut Decoder<Self>, audio: &[i16], hint: ApHint) -> Vec<Row<DecodeResult>>;
-    /// Whether the mode's decoder looks in the list of the cycle before for what its stations
-    /// send now (a7), as WSJT-X's FT8 decoder does and its FT4 decoder does not.
+    /// Whether the mode's decoder looks in the list of earlier cycles for what their stations
+    /// send now: FT8's for what each could send next (a7) or what it sent ([`FT8_REPEAT`]), as
+    /// WSJT-X's does, FT4's for what it sent ([`FT4_REPEAT`]), which WSJT-X's does not.
     #[doc(hidden)]
     const LIST: bool;
+    /// How many cycles back the list reaches: FT8's a7 the one before, FT4's repeat four, as
+    /// jtdx_contest's hint memory (`nft4hintdepth`).
+    #[doc(hidden)]
+    const LIST_CYCLES: i64;
     /// Whether the mode's decoder can look for DX Call across the band
     /// ([`Session::set_dx_search`]), as JTDX's FT8 decoder does.
     #[doc(hidden)]
@@ -719,6 +745,7 @@ impl Mode for Ft8 {
     const AP_SWITCH: bool = true;
     const AT_RX: bool = true;
     const LIST: bool = true;
+    const LIST_CYCLES: i64 = 1;
     const DX_SEARCH: bool = true;
     const NONSTANDARD: bool = true;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT8;
@@ -872,7 +899,8 @@ impl Mode for Ft4 {
     const TO_ANYONE: bool = false;
     const AP_SWITCH: bool = false;
     const AT_RX: bool = false;
-    const LIST: bool = false;
+    const LIST: bool = true;
+    const LIST_CYCLES: i64 = 4;
     const DX_SEARCH: bool = false;
     const NONSTANDARD: bool = false;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT4;
@@ -890,11 +918,10 @@ impl Mode for Ft4 {
         }
     }
 
-    // FT4 has no list decoder, in WSJT-X or in the library: the list changes nothing.
     fn configure(
         decoder: &mut Decoder<Self>,
         unit: Unit,
-        _list: Option<Vec<DecodeResult>>,
+        list: Option<Vec<DecodeResult>>,
         hint: ApHint,
         _audio_end: usize,
     ) {
@@ -912,6 +939,7 @@ impl Mode for Ft4 {
         extras.grid_rr73 = BOTH_RR73;
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
+        extras.repeat = list.map(|list| (list, FT4_REPEAT));
     }
 
     fn at_rx(_: &mut Decoder<Self>, _: &[i16], _: ApHint) -> Vec<Row<DecodeResult>> {
@@ -919,12 +947,19 @@ impl Mode for Ft4 {
     }
 
     fn in_list(
-        _: &mut Decoder<Self>,
-        _: &[i16],
-        _: Vec<DecodeResult>,
-        _: KeepGoing<'_>,
+        decoder: &mut Decoder<Self>,
+        audio: &[i16],
+        list: Vec<DecodeResult>,
+        keep_going: KeepGoing<'_>,
     ) -> (Vec<Row<DecodeResult>>, bool) {
-        (Vec::new(), true)
+        // No candidate: what is left of the decode is the look for the messages of the list.
+        let extras = decoder.extras_mut();
+        extras.tuning.strategy = Some(Ft4Strategy::SinglePass);
+        extras.tuning.max_cand = Some(0);
+        extras.repeat = Some((list, FT4_REPEAT));
+        let result = decoder.decode(&SlotInput::i16(audio).list_budget(keep_going));
+        decoder.extras_mut().repeat = None;
+        (result.rows, !result.budget.exhausted)
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
@@ -1332,7 +1367,8 @@ impl<P: Mode> Session<P> {
 
     /// Set the decoder up for `unit`: [`Mode::configure`] with what the unit takes as known.
     /// With `listed` the stations found one cycle earlier are looked for in the list of what
-    /// each could send now (WSJT-X's a7).
+    /// each could send now (WSJT-X's a7), and in FT4 what the stations of the last four cycles
+    /// sent is looked for sent again ([`FT4_REPEAT`]).
     fn configure(&mut self, unit: Unit, listed: bool) {
         let hint = self.hint(unit);
         // WSJT-X's a7 is a-priori decoding too, and "Enable AP" off leaves it out (`lft8apon`,
@@ -1354,18 +1390,47 @@ impl<P: Mode> Session<P> {
         P::configure(&mut self.decoder, unit, list, hint, end);
     }
 
-    /// What was found one cycle earlier, in the period two before this one: all of it, the
-    /// background phase's finds too, and what the look in the list made out there without being
-    /// believed. WSJT-X keeps that list for every decode of the period (`msg0(:,jseq,0)`,
-    /// `lib/ft8_decode.f90`), so a decode that stands in for a fast phase cut short looks in it
-    /// as that phase did; and it enters every a7 decode in it (`ft8_a7_save`), so a station that
-    /// came through too poorly to be believed is still looked for where it was.
+    /// What was found one cycle earlier, in the period two before this one, and for a mode whose
+    /// list reaches further ([`Mode::LIST_CYCLES`]) in the cycles before that, the latest first:
+    /// all of it, the background phase's finds too, and what the look in the list made out
+    /// there without being believed. WSJT-X keeps that list for every decode of the period
+    /// (`msg0(:,jseq,0)`, `lib/ft8_decode.f90`), so a decode that stands in for a fast phase cut
+    /// short looks in it as that phase did; and it enters every a7 decode in it
+    /// (`ft8_a7_save`), so a station that came through too poorly to be believed is still
+    /// looked for where it was. A message heard in more than one cycle is looked for where it
+    /// was heard last: the library looks for the first of the same message only.
+    ///
+    /// What another station sent at a place a later cycle heard a station at is left out: the
+    /// place has been taken. jtdx_contest leaves out more, everything of a cycle before the
+    /// latest that had something there (`ft4hint_find`), and so what the station there sent
+    /// before as well, which it may well send again.
     fn list(&self) -> Vec<DecodeResult> {
-        self.lists
-            .iter()
-            .find(|(period, _)| *period == self.period - 2)
-            .map(|(_, list)| list.clone())
-            .unwrap_or_default()
+        let table = self.decoder.state().hash_table();
+        let mut list: Vec<DecodeResult> = Vec::new();
+        // The stations of the later cycles, and where they were heard.
+        let mut stations: Vec<(f32, String)> = Vec::new();
+        for cycles in 1..=P::LIST_CYCLES {
+            let Some((_, found)) = self
+                .lists
+                .iter()
+                .find(|(period, _)| *period == self.period - 2 * cycles)
+            else {
+                continue;
+            };
+            let mut heard = Vec::new();
+            for entry in found {
+                let call = sender(entry, table);
+                let taken = stations.iter().any(|(hz, station)| {
+                    (hz - entry.freq_hz).abs() <= PLACE_HZ && call.as_ref() != Some(station)
+                });
+                if !taken {
+                    heard.extend(call.map(|call| (entry.freq_hz, call)));
+                    list.push(entry.clone());
+                }
+            }
+            stations.extend(heard);
+        }
+        list
     }
 
     /// The fast phase of a new period: decode `samples` (12 kHz mono, the whole period) and
@@ -1415,7 +1480,8 @@ impl<P: Mode> Session<P> {
             .collect();
         found.extend(leads);
         self.lists.push_back((self.period, found));
-        self.lists.retain(|(p, _)| (period - 2..period).contains(p));
+        self.lists
+            .retain(|(p, _)| (period - 2 * P::LIST_CYCLES..period).contains(p));
         self.period = period;
         self.audio.clear();
         self.audio.extend_from_slice(samples);
@@ -1771,10 +1837,11 @@ impl<P: Mode> Session<P> {
         true
     }
 
-    /// Read the list of the cycle before once more (a7), in the residual. The library looks
-    /// for every station of the list it has not itself decoded in the period, and here it
-    /// decodes nothing itself: the stations the period has had are taken out of the list
-    /// first, with the messages it has had. `false` when `keep_going` stopped it.
+    /// Read the list of the cycle before once more (a7), or in FT4 of the last four cycles, in
+    /// the residual. The library looks for every station of the list it has not itself decoded
+    /// in the period, and here it decodes nothing itself: the stations the period has had are
+    /// taken out of the list first, with the messages it has had. `false` when `keep_going`
+    /// stopped it.
     fn look_in_list(
         &mut self,
         keep_going: KeepGoing<'_>,
@@ -1897,8 +1964,12 @@ impl<P: Mode> Session<P> {
             let method = row.detail.method;
             let limit = match (method, unit) {
                 // A message found sent again has passed the library's own test of it
-                // ([`FT8_REPEAT`]), which is not a count of errors.
-                (Some(DecodeMethod::ListA7), _) if row.native.pass == PASS_ID_A7_REPEAT => u32::MAX,
+                // ([`FT8_REPEAT`], [`FT4_REPEAT`]), which is not a count of errors.
+                (Some(DecodeMethod::ListA7), _)
+                    if [PASS_ID_A7_REPEAT, PASS_ID_REPEAT].contains(&row.native.pass) =>
+                {
+                    u32::MAX
+                }
                 (Some(DecodeMethod::ListA7), _) => FT8_LIST_MAX_ERRORS,
                 (Some(DecodeMethod::ListA8), _) => RX_LIST_MAX_SYMBOLS,
                 (_, Unit::Ensemble(_)) => P::ENSEMBLE_MAX_ERRORS,

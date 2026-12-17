@@ -179,26 +179,83 @@ fn another_station_on_its_frequency_is_not_taken_for_it() {
 
 #[test]
 fn ft4_looks_for_a_station_heard_before_too() {
-    // FT4 has no list, and the gain is smaller: about a decibel in noise like this one.
+    // The station sends something else now, so it is the look for the station that finds it,
+    // and not the look for what it sent, which must not take the signal for that: the gain is
+    // smaller than FT8's, about a decibel in noise like this one.
     const AT: i16 = 120;
+    const NOW: &str = "K1ABC UR3PKI R-10";
     let (mut alone, mut remembered) = (0, 0);
     for seed in 101..111 {
-        let weak = on_air_in(CoreMode::Ft4, TEXT, AT, seed);
+        let weak = on_air_in(CoreMode::Ft4, NOW, AT, seed);
         alone += Ft4Session::new()
             .decode(12, &weak)
             .iter()
-            .filter(|d| d.text == TEXT)
+            .filter(|d| d.text == NOW)
             .count();
 
         let mut session = Ft4Session::new();
         let found = session.decode(10, &on_air_in(CoreMode::Ft4, TEXT, 4 * LOUD, seed));
         assert_eq!(texts(&found), [TEXT], "seed {seed}");
         for d in session.decode(12, &weak) {
-            assert_eq!(d.text, TEXT, "seed {seed}");
+            assert_eq!(d.text, NOW, "seed {seed}");
             remembered += 1;
         }
     }
     assert!(alone < remembered, "{alone} alone, {remembered} remembered");
+}
+
+#[test]
+fn ft4_finds_what_a_station_sent_in_its_last_four_cycles_sent_again() {
+    // At -19.5 dB a session that heard nothing before reads none of it. One that heard the
+    // station eight periods earlier, and only noise since, finds its message in the fast wave,
+    // sent again (a7).
+    const AT: i16 = 100;
+    for seed in 101..106 {
+        let faint = on_air_in(CoreMode::Ft4, TEXT, AT, seed);
+        let alone = Ft4Session::new().decode(18, &faint);
+        assert!(alone.is_empty(), "seed {seed}: {alone:?}");
+
+        let mut session = Ft4Session::new();
+        let found = session.decode(10, &on_air_in(CoreMode::Ft4, TEXT, 4 * LOUD, seed));
+        assert_eq!(texts(&found), [TEXT], "seed {seed}");
+        for period in [12, 14, 16] {
+            let found = session.decode(period, &noise_of(90_000, seed + 100 * period as u64));
+            assert!(found.is_empty(), "seed {seed}, period {period}: {found:?}");
+        }
+        let fast = session.decode_fast(18, &faint, &unlimited);
+        assert_eq!(texts(&fast), [TEXT], "seed {seed}");
+        assert_eq!(fast[0].apriori, Some(7));
+    }
+}
+
+#[test]
+fn ft4_does_not_look_for_a_station_where_another_has_been_heard_since() {
+    // The station sends its message again in period 18, faint, where it was heard in period
+    // 10. Had another station been heard there in period 12, the repeat does not look for it:
+    // the place was taken. What the station itself sent there in period 12 takes nothing.
+    const AT: i16 = 100;
+    for seed in 101..104 {
+        let faint = on_air_in(CoreMode::Ft4, TEXT, AT, seed);
+        for (then, sought) in [("CQ DL1XYZ JO62", false), ("K1ABC UR3PKI R-10", true)] {
+            let mut session = Ft4Session::new();
+            let found = session.decode(10, &on_air_in(CoreMode::Ft4, TEXT, 4 * LOUD, seed));
+            assert_eq!(texts(&found), [TEXT], "seed {seed}");
+            let found = session.decode(12, &on_air_in(CoreMode::Ft4, then, 4 * LOUD, seed + 1));
+            assert_eq!(texts(&found), [then], "seed {seed}");
+            for period in [14, 16] {
+                let found = session.decode(period, &noise_of(90_000, seed + 100 * period as u64));
+                assert!(found.is_empty(), "seed {seed}, period {period}: {found:?}");
+            }
+            let fast = session.decode_fast(18, &faint, &unlimited);
+            let repeated: Vec<&str> = fast
+                .iter()
+                .filter(|d| d.apriori == Some(7))
+                .map(|d| d.text.as_str())
+                .collect();
+            let expected: &[&str] = if sought { &[TEXT] } else { &[] };
+            assert_eq!(repeated, expected, "seed {seed}, {then}: {fast:?}");
+        }
+    }
 }
 
 #[test]
