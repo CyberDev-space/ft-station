@@ -254,6 +254,49 @@ enum Source {
     },
 }
 
+/// Whether the sound card gives sound. A card can stop without an error: on 2026-12-17 an RDP
+/// session that connected without sound took the transceiver's input from every program at the
+/// lab, and this one listened to nothing for minutes without a word. Nothing at all, or nothing
+/// but zeros, for [`SoundWatch::QUIET_MS`] is told; and so is sound when it comes again.
+struct SoundWatch {
+    /// When the last sound that was not silence came, by the clock ([`now_ms`]).
+    since: f64,
+    told: bool,
+}
+
+impl SoundWatch {
+    /// A third of a period: what a stop costs a decode is already lost, and a pause of the card
+    /// while it starts or changes rate is over.
+    const QUIET_MS: f64 = 5000.0;
+
+    // Only a sound card is watched, and a build without one has none.
+    #[cfg_attr(not(feature = "audio"), allow(dead_code))]
+    fn new(now: f64) -> Self {
+        Self {
+            since: now,
+            told: false,
+        }
+    }
+
+    /// `samples` came at `now`: whether to tell that sound comes again.
+    fn came(&mut self, now: f64, samples: &[i16]) -> bool {
+        if samples.iter().all(|&s| s == 0) {
+            return false;
+        }
+        self.since = now;
+        std::mem::take(&mut self.told)
+    }
+
+    /// Whether to tell, at `now`, that no sound comes.
+    fn quiet(&mut self, now: f64) -> bool {
+        if self.told || now - self.since < Self::QUIET_MS {
+            return false;
+        }
+        self.told = true;
+        true
+    }
+}
+
 /// A transmission decided on.
 struct TxRun {
     id: u64,
@@ -394,8 +437,11 @@ struct State {
     recent: VecDeque<Recent>,
     next_decode_id: u64,
     hidden: u64,
-    /// Who has been heard with a square outside the country of the callsign, and how often.
+    /// Who has been heard with a square outside the country of the callsign, and how often, and
+    /// whom other stations call.
     doubts: Doubts,
+    /// Whether the sound card gives sound, while it is the source.
+    sound: Option<SoundWatch>,
     /// WSJT-Z's ignore list: the permanent one of the settings, and what the session added.
     ignored: IgnoreList,
     /// When the ignore list was last the permanent one again: WSJT-Z's "List reset interval"
@@ -674,6 +720,7 @@ impl State {
             next_decode_id: 0,
             hidden: 0,
             doubts: Doubts::default(),
+            sound: None,
             ignored: settings.ignore.permanent.clone(),
             ignored_since: now_ms(),
             went: None,
@@ -850,6 +897,17 @@ impl State {
 
     fn tick(&mut self, now: f64) {
         self.wspr_guard();
+        if let Some(sound) = &mut self.sound
+            && sound.quiet(now)
+        {
+            self.notice(
+                Level::Warning,
+                format!(
+                    "sound: nothing has come from the sound card for {:.0} s",
+                    SoundWatch::QUIET_MS / 1000.0
+                ),
+            );
+        }
         if now >= self.next_heartbeat
             && let Some(u) = &mut self.udp
         {
@@ -1371,7 +1429,10 @@ impl State {
                 let _ = e.send(Input::AudioError(err));
             },
         ) {
-            Ok(capture) => self.source = Source::Live { _capture: capture },
+            Ok(capture) => {
+                self.source = Source::Live { _capture: capture };
+                self.sound = Some(SoundWatch::new(now_ms()));
+            }
             Err(err) => {
                 self.notice(Level::Error, format!("sound input: {err}"));
                 return;
@@ -1413,6 +1474,7 @@ impl State {
     }
 
     fn stop_source(&mut self) {
+        self.sound = None;
         let source = std::mem::replace(&mut self.source, Source::None);
         if let Source::Realtime { stop, thread } = source {
             stop.store(true, Ordering::SeqCst);
@@ -1697,6 +1759,11 @@ impl State {
     }
 
     fn audio(&mut self, t0_ms: f64, samples: Vec<i16>) {
+        if let Some(sound) = &mut self.sound
+            && sound.came(now_ms(), &samples)
+        {
+            self.notice(Level::Info, "sound: coming in again");
+        }
         let mut rows = Vec::new();
         self.spectrum.push(&samples, &mut rows);
         for row in rows {
@@ -3336,6 +3403,26 @@ mod tests {
     use crate::tests::temp_dir;
     use fts_core::grid::Grid;
     use fts_core::qso::ModeSwitch;
+
+    /// A sound card that stops, or gives nothing but zeros, is told of once, five seconds on; and
+    /// sound that comes again is told of too.
+    #[test]
+    fn a_sound_card_that_gives_nothing_is_told_of() {
+        let (noise, zeros) = ([3i16, -7, 12, 0], [0i16; 4]);
+        let mut sound = SoundWatch::new(1000.0);
+        assert!(!sound.came(1500.0, &noise));
+        assert!(!sound.quiet(6400.0));
+        // Silence from 1.5 s, the card still sending: zeros are no sound.
+        assert!(!sound.came(3000.0, &zeros));
+        assert!(sound.quiet(6500.0));
+        assert!(!sound.quiet(9000.0), "told once");
+        assert!(!sound.came(9500.0, &zeros));
+        assert!(sound.came(10_000.0, &noise), "sound again");
+        assert!(!sound.came(10_100.0, &noise));
+        assert!(!sound.quiet(14_900.0));
+        // Nothing comes at all.
+        assert!(sound.quiet(15_100.0));
+    }
 
     #[test]
     fn the_tune_tone_repeats_without_a_seam() {
