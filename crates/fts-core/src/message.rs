@@ -241,7 +241,7 @@ pub fn is_callsign(text: &str) -> bool {
 }
 
 /// A callsign field: the brackets of a resolved hash taken off, `None` for an unresolved one.
-fn callsign(field: &str) -> Option<String> {
+pub(crate) fn callsign(field: &str) -> Option<String> {
     if field == UNRESOLVED || field.is_empty() {
         return None;
     }

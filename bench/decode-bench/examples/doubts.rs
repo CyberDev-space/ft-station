@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Which decodes the program doubts (`fts_core::marks::Doubt`): a square outside the country of
-//! the callsign, a callsign of no country.
+//! the callsign, a callsign of no country, a form nobody sends.
 //!
 //! ```text
 //! cargo run --release -p decode-bench --example doubts -- [-v] [--rest] [--my-call CALL]
-//!     CTY.DAT CSV...
+//!     [--band BAND] CTY.DAT CSV...
 //! ```
 //!
 //! Each CSV is what `decode-bench --csv` wrote. Its messages are read as the engine reads a
@@ -18,9 +18,14 @@
 //! that call that station, which are the ones the automaton can start a QSO with; how many of
 //! each are doubted and how many of those are held. `-v` lists the doubted, `--rest` those not
 //! doubted. A message is counted once a recording, as `decode-bench` counts it. The CSV has the
-//! text of a message and not its fields, so a callsign that came as a hash is read from the text.
+//! text of a message and not its fields, so a callsign that came as a hash is read from the text:
+//! `<...>` as one the decoder could not resolve. `--band` is the band of the recordings (`20m`),
+//! below 30 MHz of which a rover is doubted; none when it is not given.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+use mfsk_core::msg::CallsignHashTable;
+use mfsk_core::msg::wsjt77::{Pack77Options, Wsjt77Fields, pack77_message, unpack77_fields};
 
 use fts_core::Mode;
 use fts_core::adif::Worked;
@@ -45,29 +50,53 @@ fn fields(line: &str) -> Vec<String> {
     out
 }
 
+/// `text` as the decoder gives it: packed, and unpacked with the callsigns of the text known but
+/// one written `<...>`, which a hash of a callsign nobody named stands for.
+fn on_air(text: &str) -> Option<Wsjt77Fields> {
+    let packed = pack77_message(&text.replace("<...>", "<ZZ9ZZZ>"), &Pack77Options::new()).ok()?;
+    let mut table = CallsignHashTable::new();
+    table.learn(text);
+    unpack77_fields(&packed.bits, &table)
+}
+
+fn name(doubt: Doubt) -> &'static str {
+    match doubt {
+        Doubt::Square => "square",
+        Doubt::NoCountry => "no country",
+        Doubt::HashSquare => "hash square",
+        Doubt::Rover => "rover",
+        Doubt::FreeText => "free text",
+        Doubt::Telemetry => "telemetry",
+    }
+}
+
 #[derive(Default)]
 struct Count {
     all: usize,
-    square: usize,
-    no_country: usize,
+    doubted: BTreeMap<&'static str, usize>,
     held: usize,
 }
 
 impl Count {
     fn add(&mut self, doubt: Option<Doubt>, held: bool) {
         self.all += 1;
-        self.square += usize::from(doubt == Some(Doubt::Square));
-        self.no_country += usize::from(doubt == Some(Doubt::NoCountry));
+        if let Some(doubt) = doubt {
+            *self.doubted.entry(name(doubt)).or_default() += 1;
+        }
         self.held += usize::from(held);
     }
 
     fn say(&self, what: &str) {
+        let why: Vec<String> = self
+            .doubted
+            .iter()
+            .map(|(why, n)| format!("{why} {n}"))
+            .collect();
         println!(
-            "  {what:<26} {:>6}   doubted {:>3} (square {}, no country {}), held {}",
+            "  {what:<26} {:>6}   doubted {:>3} ({}), held {}",
             self.all,
-            self.square + self.no_country,
-            self.square,
-            self.no_country,
+            self.doubted.values().sum::<usize>(),
+            why.join(", "),
             self.held
         );
     }
@@ -80,15 +109,16 @@ fn main() {
         at.map(|i| args.remove(i)).is_some()
     };
     let (verbose, rest) = (flag("-v"), flag("--rest"));
-    let my_call = match args.iter().position(|a| a == "--my-call") {
+    let mut option = |name: &str| match args.iter().position(|a| a == name) {
         Some(i) => {
             args.remove(i);
             args.remove(i)
         }
         None => String::new(),
     };
+    let (my_call, band) = (option("--my-call"), option("--band"));
     if args.len() < 2 {
-        eprintln!("usage: doubts [-v] [--rest] [--my-call CALL] CTY.DAT CSV...");
+        eprintln!("usage: doubts [-v] [--rest] [--my-call CALL] [--band BAND] CTY.DAT CSV...");
         std::process::exit(2);
     }
     let cty = std::fs::read_to_string(&args[0]).unwrap_or_else(|e| panic!("{}: {e}", args[0]));
@@ -102,7 +132,7 @@ fn main() {
         ignored: &ignored,
         my_call: &my_call,
         my_grid: None,
-        band: "",
+        band: &band,
         mode: Mode::Ft8,
         highlighting: &highlighting,
         principal_prefix: false,
@@ -120,7 +150,7 @@ fn main() {
         let mut seen = HashSet::new();
         let mut doubts = Doubts::default();
         let (mut all, mut cqs, mut to_me) = (Count::default(), Count::default(), Count::default());
-        let (mut read, mut with_square) = (0, 0);
+        let (mut unpacked, mut read, mut with_square) = (0, 0, 0);
         let mut callsigns: BTreeSet<String> = BTreeSet::new();
         let mut let_go: BTreeSet<String> = BTreeSet::new();
         for line in lines {
@@ -135,8 +165,11 @@ fn main() {
             let period = *periods.entry(f[file].clone()).or_insert(next);
             let ap = ap.map_or("", |i| f[i].as_str());
             let heard = matches!(ap, "" | "a1" | "a2");
-            let parsed = Message::parse(&f[message]);
-            let (doubt, held) = match &parsed {
+            let on_air = on_air(&f[message]);
+            unpacked += usize::from(on_air.is_some());
+            let parsed = on_air.as_ref().and_then(Message::from_fields);
+            let doubt = on_air.as_ref().and_then(|f| marker.marks_of(f).doubt);
+            let held = match &parsed {
                 Some(m) => {
                     read += 1;
                     let squared = matches!(
@@ -148,10 +181,9 @@ fn main() {
                             }
                     );
                     with_square += usize::from(squared);
-                    let doubt = marker.marks(m).doubt;
-                    (doubt, doubts.holds(m, doubt, period, heard))
+                    doubts.holds(m, doubt, period, heard)
                 }
-                None => (None, false),
+                None => doubt.is_some(),
             };
             all.add(doubt, held);
             if let Some(m) = &parsed {
@@ -172,8 +204,7 @@ fn main() {
             }
             if (verbose && doubt.is_some()) || (rest && doubt.is_none()) {
                 let why = match doubt {
-                    Some(Doubt::Square) => "square",
-                    Some(Doubt::NoCountry) => "no country",
+                    Some(doubt) => name(doubt),
                     None if parsed.is_some() => "",
                     None => "not read",
                 };
@@ -183,7 +214,7 @@ fn main() {
                     _ => "",
                 };
                 println!(
-                    "    {:>4} {:<3} {:<26} {why:<10} {state:<6} {}",
+                    "    {:>4} {:<3} {:<26} {why:<11} {state:<6} {}",
                     snr.map_or("", |i| f[i].as_str()),
                     ap,
                     f[message],
@@ -192,7 +223,8 @@ fn main() {
             }
         }
         println!(
-            "{path}: {} recordings; {read} messages read as a QSO's, {with_square} of them with a square",
+            "{path}: {} recordings; {unpacked} messages that pack, {read} of them read as a QSO's, \
+             {with_square} of those with a square",
             periods.len()
         );
         all.say("messages");

@@ -229,6 +229,10 @@ const STRINGS = {
     low_confidence: 'found with part of it taken as known, and fits the signal poorly',
     doubt_square: 'the square is not in the country of the callsign: most likely nobody sent this',
     doubt_no_country: 'no country has this callsign: most likely nobody sent this',
+    doubt_hash_square: 'a square from a callsign heard only as a hash: most likely nobody sent this',
+    doubt_rover: 'a rover, /R, works VHF contests, not this band: most likely nobody sent this',
+    doubt_free_text: 'free text of thirteen characters with no space: most likely nobody sent this',
+    doubt_telemetry: 'telemetry, which is hardly ever sent on the air: most likely nobody sent this',
     set_call: 'Set My Call and My Grid in Settings.',
   },
   uk: {
@@ -456,6 +460,10 @@ const STRINGS = {
     low_confidence: 'знайдено з частиною, узятою як відома, і з сигналом збігається слабо',
     doubt_square: 'квадрат не в країні позивного: найімовірніше, цього ніхто не передавав',
     doubt_no_country: 'жодна країна не має такого позивного: найімовірніше, цього ніхто не передавав',
+    doubt_hash_square: 'квадрат від позивного, почутого лише хешем: найімовірніше, цього ніхто не передавав',
+    doubt_rover: 'ровер (/R) працює в УКХ-контестах, а не на цьому діапазоні: найімовірніше, цього ніхто не передавав',
+    doubt_free_text: 'вільний текст на тринадцять знаків без пропуску: найімовірніше, цього ніхто не передавав',
+    doubt_telemetry: 'телеметрія, яку в ефірі майже не передають: найімовірніше, цього ніхто не передавав',
     set_call: 'Вкажіть свій позивний і локатор у Налаштуваннях.',
   },
 };

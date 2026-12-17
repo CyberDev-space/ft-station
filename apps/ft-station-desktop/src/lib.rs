@@ -2052,18 +2052,20 @@ fn line(
                 (d.marks.cq_elsewhere, t.cq_elsewhere),
                 (background_wave, t.background_wave),
                 (d.low_confidence, t.low_confidence),
-                (
-                    d.marks.held && d.marks.doubt == Some(Doubt::Square),
-                    t.doubt_square,
-                ),
-                (
-                    d.marks.held && d.marks.doubt == Some(Doubt::NoCountry),
-                    t.doubt_no_country,
-                ),
             ] {
                 if on {
                     notes.push(note);
                 }
+            }
+            if let Some(doubt) = d.marks.doubt.filter(|_| d.marks.held) {
+                notes.push(match doubt {
+                    Doubt::Square => t.doubt_square,
+                    Doubt::NoCountry => t.doubt_no_country,
+                    Doubt::HashSquare => t.doubt_hash_square,
+                    Doubt::Rover => t.doubt_rover,
+                    Doubt::FreeText => t.doubt_free_text,
+                    Doubt::Telemetry => t.doubt_telemetry,
+                });
             }
         }
         Row::Transmit(x) => {

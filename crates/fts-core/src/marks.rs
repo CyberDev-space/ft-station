@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use mfsk_core::msg::wsjt77::Wsjt77Fields;
+
 use crate::Mode;
 use crate::adif::{On, Worked};
 use crate::cty::{Continent, Cty, Place};
@@ -16,18 +18,21 @@ use crate::flags;
 use crate::grid::{Grid, path};
 use crate::highlight::{Colours, Highlighting, Kind};
 use crate::ignore::IgnoreList;
-use crate::message::{Exchange, Message, UNRESOLVED, base_call, same_station};
+use crate::message::{
+    Exchange, Message, UNRESOLVED, base_call, callsign, is_callsign, same_station,
+};
 use crate::squares;
 
 /// Why a message is most likely one nobody sent: it passed every check of the decoder, and names
-/// a station that cannot be where it says it is, or one of no country. The decoder finds such a
-/// message in noise once in some tens of periods, its callsign and its square as good as drawn at
-/// random, and a square so drawn seldom lies in the country of the callsign drawn with it.
+/// a station that cannot be where it says it is, or one of no country, or comes in a form nobody
+/// sends. The decoder finds such a message in noise once in some tens of periods, its callsign
+/// and its square as good as drawn at random, and a square so drawn seldom lies in the country of
+/// the callsign drawn with it.
 ///
 /// After the "phantom decodes" of JTDX_CONTEST (`phantomdecodes.h`, CE3TSK), which are marked and
 /// never dropped: a station away from home that sends its home square is real, and so is one
 /// `cty.dat` has not heard of. JTDX drops such a decode in its decoder (`lib/chkfalse8.f90`,
-/// `lib/chkgrid.f90`).
+/// `lib/chkgrid.f90`, `lib/filtersfree.f90`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Doubt {
@@ -35,6 +40,22 @@ pub enum Doubt {
     Square,
     /// `cty.dat` has no entity for the sender's callsign.
     NoCountry,
+    /// A square from a sender whose callsign came as a hash the decoder could not resolve:
+    /// `K1ABC <...> R FN42`. WSJT-X sends a callsign that is not a standard one as a hash only in
+    /// a message to that station's partner, and with a square in it only in its contest modes
+    /// (`HISCALL <MYCALL> FN42`, `genStdMsgs`); JTDX_CONTEST takes it for a false decode
+    /// (`ft8b.f90`: `9Y4DWY <...> BF70`).
+    HashSquare,
+    /// A rover, `/R`, below 30 MHz: a station of the VHF contests. WSJT-X's FT8 decoder drops a
+    /// standard message with one outside a contest (`ft8b.f90`), and so does `mfsk-core`'s; FT4's
+    /// keeps it, as it keeps a callsign sent in full with `/R` (JTDX_CONTEST's `Rover` of
+    /// `phantomdecodes.h`).
+    Rover,
+    /// Free text that fills all thirteen characters with no space between them: no words. A text
+    /// drawn at random has no space three times in four (JTDX's `filtersfree.f90`, which drops it).
+    FreeText,
+    /// Telemetry, `i3=0, n3=5`: eighteen hex digits, which hardly anyone sends on the air.
+    Telemetry,
 }
 
 /// The marks of one decode.
@@ -79,8 +100,8 @@ pub struct Marks {
     /// Why the message is most likely one nobody sent, if it is.
     pub doubt: Option<Doubt>,
     /// The doubt holds: the automaton starts nothing with the sender on its own, and the station
-    /// is not reported as heard. A doubtful square holds until the callsign has sent it in two
-    /// periods ([`Doubts`]); a callsign of no country holds always.
+    /// is not reported as heard. A doubtful square in a message the automaton reads holds until
+    /// the callsign has sent it in two periods ([`Doubts`]); every other doubt holds always.
     pub held: bool,
 }
 
@@ -102,6 +123,25 @@ pub struct Marker<'a> {
 }
 
 impl Marker<'_> {
+    /// The marks of a decode, whatever its message. One the automaton reads is marked by
+    /// [`marks`](Self::marks); any other by the station that sent it, when the message names the
+    /// station, so the country filter hides a contest's exchange as it hides a CQ. Over either,
+    /// a form nobody sends doubts the message ([`Doubt`]).
+    pub fn marks_of(&self, fields: &Wsjt77Fields) -> Marks {
+        let mut marks = match Message::from_fields(fields) {
+            Some(message) => self.marks(&message),
+            None => sender(fields)
+                .map(|(call, grid)| self.of_sender(&call, grid, self.cty.lookup(&call)))
+                .unwrap_or_default(),
+        };
+        if let Some(doubt) = self.form(fields) {
+            marks.doubt = Some(doubt);
+            marks.held = true;
+        }
+        marks
+    }
+
+    /// The marks of a message the automaton reads, its form left out.
     pub fn marks(&self, message: &Message) -> Marks {
         let (call, grid, cq_to) = match message {
             Message::Cq { from, to, grid } => (from, *grid, to.as_deref()),
@@ -113,6 +153,19 @@ impl Marker<'_> {
             Message::To { from, .. } | Message::DxPedition { from, .. } => (from, None, None),
         };
         let place = self.cty.lookup(call);
+        let (colours, note) = self.colours(message, call, grid, place);
+        Marks {
+            cq_elsewhere: cq_to.is_some_and(|to| self.elsewhere(to, place.map(|p| p.continent))),
+            colours,
+            note,
+            ..self.of_sender(call, grid, place)
+        }
+    }
+
+    /// What the log, `cty.dat`, the filter and the ignore list say of a message from `call` that
+    /// carries `grid`, whatever the message: all of [`Marks`] but the colours and whom a CQ is
+    /// for.
+    fn of_sender(&self, call: &str, grid: Option<Grid>, place: Option<Place>) -> Marks {
         let entity = place.as_ref().map(|p| p.entity.primary_prefix.clone());
         // With "Include extra WAE entities" the WAE entity's own: Sicily, the UN's Vienna centre.
         let shown = place.as_ref().map(|p| {
@@ -136,7 +189,6 @@ impl Marker<'_> {
         let station = place.map(|p| (p.entity.primary_prefix.as_str(), p.continent));
         // By where the station works or by its home callsign: `DL/RA3XYZ` with Russia excluded.
         let excluded = self.filter.excluded_entity(self.cty, call).is_some();
-        let (colours, note) = self.colours(message, call, grid, place);
         let doubt = self.doubt(call, grid, place);
         Marks {
             new_entity: entity
@@ -150,15 +202,34 @@ impl Marker<'_> {
             hidden: excluded || self.filter.hides(station),
             excluded,
             ignored: self.ignored.contains(call),
-            cq_elsewhere: cq_to.is_some_and(|to| self.elsewhere(to, place.map(|p| p.continent))),
             entity,
             country,
             flag,
-            colours,
-            note,
             doubt,
             held: doubt.is_some(),
+            ..Marks::default()
         }
+    }
+
+    /// Why a message comes in a form nobody sends, if it does.
+    fn form(&self, fields: &Wsjt77Fields) -> Option<Doubt> {
+        match fields {
+            Wsjt77Fields::Telemetry(_) => return Some(Doubt::Telemetry),
+            Wsjt77Fields::FreeText(text) => {
+                let text = text.trim();
+                return (text.len() == 13 && !text.contains(' ')).then_some(Doubt::FreeText);
+            }
+            Wsjt77Fields::Standard {
+                call2, exchange, ..
+            } if call2 == UNRESOLVED && square(exchange).is_some() => {
+                return Some(Doubt::HashSquare);
+            }
+            _ => {}
+        }
+        let rover = fields
+            .callsigns()
+            .any(|call| call.trim_end_matches('>').ends_with("/R"));
+        (rover && below_30_mhz(self.band)).then_some(Doubt::Rover)
     }
 
     /// Why a message from `call` that carries `grid` is most likely one nobody sent.
@@ -343,6 +414,45 @@ impl Doubts {
         }
         !matches!(self.seen.get(call), Some((square, _, true)) if *square == grid)
     }
+}
+
+/// The station that sent a message the automaton does not read, and the square it sends, when
+/// the message names the station by its callsign: the second callsign of a contest's exchange
+/// (`K1ABC W9XYZ R EN37`, the RTTY Roundup's, Field Day's, the EU VHF contest's), of a standard
+/// message with a report no program sends (`K1ABC W9XYZ +184`), the callsign of WSPR's type
+/// (`W9XYZ EN37 37`).
+fn sender(fields: &Wsjt77Fields) -> Option<(String, Option<Grid>)> {
+    let (call, grid) = match fields {
+        Wsjt77Fields::Standard {
+            call2, exchange, ..
+        } => (call2, square(exchange)),
+        Wsjt77Fields::Wspr { call, tail } => (call, tail.split(' ').next().and_then(Grid::parse)),
+        Wsjt77Fields::EuVhfContest { call2, grid6, .. } => (call2, Grid::parse(grid6)),
+        Wsjt77Fields::FieldDay { call2, .. } | Wsjt77Fields::RttyRoundup { call2, .. } => {
+            (call2, None)
+        }
+        Wsjt77Fields::Nonstandard {
+            call2: Some(call2), ..
+        } => (call2, None),
+        Wsjt77Fields::DxPedition { call3, .. } => (call3, None),
+        _ => return None,
+    };
+    let call = callsign(call).filter(|call| is_callsign(call))?;
+    Some((call, grid))
+}
+
+/// The square a standard message's exchange carries: `FN42`, or a contest's `R FN42`. `RR73` is
+/// the roger.
+fn square(exchange: &str) -> Option<Grid> {
+    let square = exchange.strip_prefix("R ").unwrap_or(exchange);
+    (square != "RR73").then(|| Grid::parse(square)).flatten()
+}
+
+/// Whether an ADIF band (`20m`) lies below 30 MHz: whether it is ten metres or longer.
+fn below_30_mhz(band: &str) -> bool {
+    band.strip_suffix('m')
+        .and_then(|metres| metres.parse::<f32>().ok())
+        .is_some_and(|metres| metres >= 10.0)
 }
 
 /// A country as WSJT-X writes it after a message (`DisplayText::appendWorkedB4`): `cty.dat`'s
@@ -561,14 +671,135 @@ mod tests {
         assert!(!doubts.holds(&home, None, 18, true));
         assert!(doubts.holds(&away, square, 20, true));
 
-        // A callsign of no country holds however often it comes, and no doubt holds nothing.
+        // A callsign of no country holds however often it comes, and so does a form nobody sends;
+        // no doubt holds nothing.
         let nowhere = over_the_air("CQ ZS6ABC KG33").unwrap();
+        let rover = over_the_air("CQ DL1ABC/R JO62").unwrap();
         let mut doubts = Doubts::default();
         for period in [10, 12, 14] {
             assert!(doubts.holds(&nowhere, Some(Doubt::NoCountry), period, true));
+            assert!(doubts.holds(&rover, Some(Doubt::Rover), period, true));
         }
         let report = over_the_air("UR3PKI DL1ABC -10").unwrap();
         assert!(!doubts.holds(&report, None, 16, true));
+    }
+
+    /// `text` on the air, read by a receiver that has heard its callsigns in full, or with
+    /// `heard` false by one that has heard in full none of those it sends as a hash.
+    fn on_air(text: &str, heard: bool) -> Wsjt77Fields {
+        use mfsk_core::msg::CallsignHashTable;
+        use mfsk_core::msg::wsjt77::{Pack77Options, pack77_message, unpack77_fields};
+        let packed =
+            pack77_message(text, &Pack77Options::new()).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let mut table = CallsignHashTable::new();
+        if heard {
+            table.learn(text);
+        }
+        unpack77_fields(&packed.bits, &table).unwrap()
+    }
+
+    #[test]
+    fn a_message_the_automaton_does_not_read_is_marked_by_its_sender() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let (worked, ignored) = (Worked::default(), IgnoreList::default());
+        let filter = CountryFilter::default().excluding(["JA"]);
+        let highlighting = Highlighting::default();
+        let marker = Marker {
+            cty: &cty,
+            worked: &worked,
+            filter: &filter,
+            ignored: &ignored,
+            my_call: "UR3PKI",
+            my_grid: Grid::parse("KN29"),
+            band: "20m",
+            mode: Mode::Ft8,
+            highlighting: &highlighting,
+            principal_prefix: false,
+        };
+        let marks = |text: &str| {
+            let fields = on_air(text, true);
+            assert_eq!(Message::from_fields(&fields), None, "{text}");
+            marker.marks_of(&fields)
+        };
+        // The roger with the square of WW Digi and ARRL Digi: the sender's country and distance.
+        let m = marks("K1ABC DL1ABC R JO62");
+        assert_eq!(m.country.as_deref(), Some("Germany"));
+        assert_eq!(m.flag.as_deref(), Some("de"));
+        assert!(m.km.is_some() && m.new_entity && m.doubt.is_none() && !m.held);
+        // Its square is judged as a CQ's is.
+        let m = marks("K1ABC DL1ABC R EN80");
+        assert_eq!((m.doubt, m.held), (Some(Doubt::Square), true));
+        // The RTTY Roundup's exchange from a country the filter excludes is hidden, as its CQ
+        // would be (rule 13); from a callsign of no country, none of South Africa in the excerpt,
+        // it is doubted.
+        let m = marks("K1ABC JA1XYZ 579 0013");
+        assert!(m.hidden && m.excluded);
+        assert_eq!(marks("K1ABC ZS6ABC 579 0013").doubt, Some(Doubt::NoCountry));
+        // Free text names nobody.
+        assert_eq!(marks("TNX 73 ERNST"), Marks::default());
+    }
+
+    #[test]
+    fn a_form_nobody_sends_is_doubted() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let (worked, filter) = (Worked::default(), CountryFilter::default());
+        let (ignored, highlighting) = (IgnoreList::default(), Highlighting::default());
+        let doubt = |band: &str, text: &str, heard: bool| {
+            let marks = Marker {
+                cty: &cty,
+                worked: &worked,
+                filter: &filter,
+                ignored: &ignored,
+                my_call: "UR3PKI",
+                my_grid: None,
+                band,
+                mode: Mode::Ft4,
+                highlighting: &highlighting,
+                principal_prefix: false,
+            }
+            .marks_of(&on_air(text, heard));
+            assert_eq!(marks.held, marks.doubt.is_some(), "{text}");
+            marks.doubt
+        };
+        assert_eq!(
+            doubt("20m", "123456789ABCDEF012", true),
+            Some(Doubt::Telemetry)
+        );
+        // Thirteen characters with no space; not words, nor a callsign with what it does.
+        assert_eq!(doubt("20m", "JXSWLK1Y7V-Y9", true), Some(Doubt::FreeText));
+        assert_eq!(doubt("20m", "TNX 73 ERNST", true), None);
+        assert_eq!(doubt("20m", "PD0CIF/PHOTO", true), None);
+        // A square from a callsign heard only as a hash. A report from it is what WSJT-X sends.
+        assert_eq!(
+            doubt("20m", "K1ABC <PJ4/K1XYZ> R FN42", false),
+            Some(Doubt::HashSquare)
+        );
+        assert_eq!(
+            doubt("20m", "K1ABC <PJ4/K1XYZ> FN42", false),
+            Some(Doubt::HashSquare)
+        );
+        assert_eq!(doubt("20m", "K1ABC <PJ4/K1XYZ> -11", false), None);
+        // Heard in full, the callsign is judged as any other: Bonaire is not in New England.
+        assert_eq!(
+            doubt("20m", "K1ABC <PJ4/K1XYZ> R FN42", true),
+            Some(Doubt::Square)
+        );
+        assert_eq!(doubt("20m", "K1ABC <PJ4/K1XYZ> R FK52", true), None);
+        // A rover below 30 MHz, whoever sends to it, and over a doubtful square; on 6 m only the
+        // square is judged.
+        assert_eq!(doubt("20m", "CQ K1ABC/R FN42", true), Some(Doubt::Rover));
+        assert_eq!(
+            doubt("160m", "UR3PKI K1ABC/R -10", true),
+            Some(Doubt::Rover)
+        );
+        assert_eq!(
+            doubt("10m", "K1ABC/R UR3PKI RR73", true),
+            Some(Doubt::Rover)
+        );
+        assert_eq!(doubt("20m", "CQ DL1ABC/R EN80", true), Some(Doubt::Rover));
+        assert_eq!(doubt("6m", "CQ K1ABC/R FN42", true), None);
+        assert_eq!(doubt("6m", "CQ DL1ABC/R EN80", true), Some(Doubt::Square));
+        assert_eq!(doubt("", "CQ K1ABC/R FN42", true), None);
     }
 
     /// The country after the message, as WSJT-X writes it: the name shortened, the primary prefix

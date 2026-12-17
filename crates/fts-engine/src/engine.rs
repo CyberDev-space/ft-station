@@ -1888,9 +1888,10 @@ impl State {
             .into_iter()
             .map(|d| {
                 let message = d.fields.as_ref().and_then(Message::from_fields);
-                let marks = message
+                let marks = d
+                    .fields
                     .as_ref()
-                    .map(|m| marker.marks(m))
+                    .map(|f| marker.marks_of(f))
                     .unwrap_or_default();
                 (d, message, marks)
             })
@@ -4636,6 +4637,71 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             decodes: vec![decode("CQ DL1ABC JO62", 900.0, -3.0)],
         });
         assert_eq!(lines(&dir).len(), 3, "a recording adds nothing");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A message the automaton does not read is marked by the station that sent it, when the
+    /// message names one: a contest's exchange from an excluded country is not shown (rule 13),
+    /// one from another country is shown with it. A form nobody sends is told as a doubt, to the
+    /// programs on UDP as WSJT-X's `?` and to `ALL.TXT` with the `?`.
+    #[test]
+    fn a_message_the_automaton_does_not_read_is_marked_by_its_sender() {
+        use fts_core::marks::Doubt;
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-unread",
+            excluding(true, &["UA"]),
+            Settings::default(),
+        );
+        let period = state.timing.period_at(now_ms() as i64);
+        let start = state.timing.start_ms(period);
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![
+                decode("K1ABC RA3XYZ R KO85", 1500.0, -5.0),
+                decode("K1ABC RA3XYZ 579 0013", 1600.0, -5.0),
+                decode("K1ABC DL1ABC R JO62", 900.0, -3.0),
+                decode("123456789ABCDEF012", 1200.0, -20.0),
+            ],
+        });
+        let told: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Decode(d) => Some((d.text, d.marks.country, d.marks.doubt)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (
+                    "K1ABC DL1ABC R JO62".to_string(),
+                    Some("Germany".to_string()),
+                    None
+                ),
+                (
+                    "123456789ABCDEF012".to_string(),
+                    None,
+                    Some(Doubt::Telemetry)
+                ),
+            ]
+        );
+        let on_udp: Vec<bool> = state.recent.iter().map(|r| r.udp.low_confidence).collect();
+        assert_eq!(on_udp, [false, true]);
+        let all_txt = fs::read_to_string(dir.join(all_txt::FILE)).unwrap();
+        let telemetry = all_txt::rx(
+            start,
+            14_074_000,
+            Mode::Ft8,
+            -20,
+            0.1,
+            1200,
+            "123456789ABCDEF012",
+            true,
+            None,
+        );
+        assert_eq!(all_txt.lines().count(), 4, "{all_txt}");
+        assert_eq!(all_txt.lines().last(), Some(telemetry.as_str()));
         let _ = fs::remove_dir_all(&dir);
     }
 
