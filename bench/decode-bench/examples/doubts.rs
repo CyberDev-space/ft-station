@@ -9,8 +9,9 @@
 //!
 //! Each CSV is what `decode-bench --csv` wrote. Its messages are read as the engine reads a
 //! decode, marked by the same code, and heard in the order of the file, a recording a period:
-//! so a doubt is let go where the engine would let it go, on the second hearing of the same
-//! callsign with the same square. Of a run with `--false`, where every decode is a false one,
+//! so a doubt is let go where the engine would let it go: on the second hearing of the same
+//! callsign with the same square, or once a station in no doubt calls the callsign. Of a run with
+//! `--false`, where every decode is a false one,
 //! this says how many the program marks; of a run on the recordings themselves, how many decodes
 //! of stations that are there it marks with them.
 //!
@@ -233,7 +234,7 @@ fn main() {
             to_me.say(&format!("calls to {my_call}"));
         }
         println!(
-            "  callsigns doubted: {}; let go on a second hearing: {}{}",
+            "  callsigns doubted: {}; let go: {}{}",
             callsigns.len(),
             let_go.len(),
             if let_go.is_empty() {
