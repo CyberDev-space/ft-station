@@ -2317,7 +2317,7 @@ dependencies = [
 [[package]]
 name = "mfsk-core"
 version = "0.18.0"
-source = "git+https://github.com/CyberDev-space/mfsk-core?rev=67116b877de5303261622c885902ce1cb00786ba#67116b877de5303261622c885902ce1cb00786ba"
+source = "git+https://github.com/CyberDev-space/mfsk-core?rev=58b5ab08aef363663edf8e64b8247e6d7ef851f2#58b5ab08aef363663edf8e64b8247e6d7ef851f2"
 dependencies = [
  "crc",
  "libm",

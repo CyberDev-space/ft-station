@@ -22,7 +22,7 @@ publish = false
 # and our changes on top. Pinned: raise the revision in a commit of its own, after decode-bench has
 # been run before and after. The original changes several times a day; taking it in is such a
 # commit too.
-mfsk-core = { git = "https://github.com/CyberDev-space/mfsk-core", rev = "67116b877de5303261622c885902ce1cb00786ba", default-features = false, features = ["std", "ft8", "ft4", "parallel", "fft-rustfft"] }
+mfsk-core = { git = "https://github.com/CyberDev-space/mfsk-core", rev = "58b5ab08aef363663edf8e64b8247e6d7ef851f2", default-features = false, features = ["std", "ft8", "ft4", "parallel", "fft-rustfft"] }
 hound = "3.5"
 rustfft = "6.4"
 rayon = "1.12"
