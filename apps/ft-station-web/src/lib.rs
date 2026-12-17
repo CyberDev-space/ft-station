@@ -333,8 +333,10 @@ pub async fn serve_by_setting(
                         l
                     }
                     // The address the page was on, then. Closed to the network it stays
-                    // closed: the reach keeps the network out of an address it still has.
+                    // closed: the reach keeps the network out of an address it still has. The
+                    // operator is told once the page is back there, not while it is on none.
                     Err(e) => {
+                        let back = TcpListener::bind(address(open)).await;
                         if wanted {
                             let at = address(wanted);
                             say(
@@ -342,7 +344,7 @@ pub async fn serve_by_setting(
                                 format!("The page is not open to the local network: {at}: {e}"),
                             );
                         }
-                        TcpListener::bind(address(open)).await?
+                        back?
                     }
                 }
             }
