@@ -15,6 +15,7 @@
 //! }
 //! ```
 
+mod all_txt;
 pub mod api;
 #[cfg(feature = "audio")]
 mod audio;

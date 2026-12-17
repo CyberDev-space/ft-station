@@ -21,6 +21,7 @@ use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, sam
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
 use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
 
+use crate::all_txt;
 use crate::api::*;
 use crate::decoder::{self, Decoder, Job};
 use crate::hamlib::{self, Hamlib};
@@ -359,6 +360,8 @@ struct State {
     source_id: u64,
     /// What is heard is a recording: nothing goes out, no QSO goes into the log.
     simulating: bool,
+    /// `ALL.TXT` could not be written to: the operator was told once.
+    all_txt_failed: bool,
     #[cfg(feature = "audio")]
     output: Option<crate::audio::Output>,
     tx: Option<TxRun>,
@@ -646,6 +649,7 @@ impl State {
             source: Source::None,
             source_id: 0,
             simulating: false,
+            all_txt_failed: false,
             #[cfg(feature = "audio")]
             output: None,
             tx: None,
@@ -879,6 +883,7 @@ impl State {
                 self.ptt_tail = None;
                 rig.ptt(true);
             }
+            self.all_txt_tx(now, &text, freq);
             self.events.send(EngineEvent::Transmit(Transmission {
                 period,
                 time: hhmmss(self.timing.start_ms(period)),
@@ -1902,6 +1907,7 @@ impl State {
             && !self.simulating
             && !matches!(self.source, Source::None);
         let mut heard = Vec::new();
+        let mut all_txt = Vec::new();
         let hidden_before = self.hidden;
         for (d, message, mut marks) in marked {
             if let Some(m) = &message {
@@ -1916,6 +1922,20 @@ impl State {
             // `phantomdecodes.h`).
             let held = marks.held;
             let snr = d.snr_db.round() as i32;
+            let freq = d.freq_hz.round().max(0.0) as u32;
+            if !self.simulating {
+                all_txt.push(all_txt::rx(
+                    start,
+                    dial,
+                    mode,
+                    snr,
+                    d.dt_sec,
+                    freq,
+                    &d.text,
+                    d.low_confidence || held,
+                    d.apriori,
+                ));
+            }
             let h = message.clone().map(|message| Heard {
                 message,
                 snr,
@@ -1959,7 +1979,6 @@ impl State {
                 });
                 let id = self.next_decode_id;
                 self.next_decode_id += 1;
-                let freq = d.freq_hz.round().max(0.0) as u32;
                 let event = DecodeEvent {
                     id,
                     mode,
@@ -2021,7 +2040,32 @@ impl State {
         if self.hidden != hidden_before {
             self.events.send(EngineEvent::Hidden(self.hidden));
         }
+        self.all_txt(&all_txt);
         heard
+    }
+
+    /// Lines at the end of `ALL.TXT`. A file that cannot be written to is told of once, until it
+    /// can be again.
+    fn all_txt(&mut self, lines: &[String]) {
+        match all_txt::append(&self.dir, lines) {
+            Ok(()) => self.all_txt_failed = false,
+            Err(e) => {
+                if !self.all_txt_failed {
+                    self.all_txt_failed = true;
+                    let path = self.dir.join(all_txt::FILE);
+                    self.notice(Level::Error, format!("{}: {e}", path.display()));
+                }
+            }
+        }
+    }
+
+    /// A transmission begins, at `at_ms`: `ALL.TXT` has it, unless it is made to a recording.
+    fn all_txt_tx(&mut self, at_ms: f64, text: &str, freq: u32) {
+        if !self.simulating {
+            let s = &self.settings;
+            let line = all_txt::tx(at_ms as i64, s.dial_hz, s.mode, freq, text);
+            self.all_txt(&[line]);
+        }
     }
 
     /// A station heard, to PSK Reporter: `MainWindow::pskPost` and the fork's rule of the
@@ -2563,7 +2607,9 @@ impl State {
             simulated = false;
         }
         if on {
-            // On the air already: the interfaces see the new message go out, as WSJT-X shows it.
+            // On the air already: the interfaces see the new message go out, as WSJT-X shows it,
+            // and `ALL.TXT` has it, as WSJT-X writes a restarted message (`m_restart`).
+            self.all_txt_tx(now_ms(), &text, freq);
             self.events.send(EngineEvent::Transmit(Transmission {
                 period,
                 time: hhmmss(t.start_ms(period)),
@@ -4518,6 +4564,80 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
 
     const RUSSIA_EXCLUDED: &str =
         "the country filter excludes European Russia, and its stations are not worked";
+
+    /// `ALL.TXT` is what the decoder heard, the stations the window hides too: the country filter
+    /// is the operator's wish not to work a country, the file the record of the air, which the
+    /// recording of the period answers to line by line and is named as its lines begin (the
+    /// owner, 2026-12-17). A transmission goes in when it begins; a recording played back adds
+    /// nothing.
+    #[test]
+    fn all_txt_is_what_was_heard_and_sent() {
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-all-txt",
+            excluding(true, &["UA"]),
+            Settings::default(),
+        );
+        let lines = |dir: &Path| {
+            let text = fs::read_to_string(dir.join(all_txt::FILE)).unwrap();
+            text.lines().map(String::from).collect::<Vec<_>>()
+        };
+        let period = state.timing.period_at(now_ms() as i64);
+        let start = state.timing.start_ms(period);
+        let mut poor = decode("CQ K1ABC FN42", 1234.0, -21.0);
+        poor.apriori = Some(1);
+        poor.low_confidence = true;
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![decode("CQ RA3XYZ KO85", 1500.0, -5.0), poor],
+        });
+        let shown: Vec<_> = shown(&ev_rx).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(shown, ["CQ K1ABC FN42"], "Russia is not shown");
+        let dial = 14_074_000;
+        let heard = [
+            all_txt::rx(
+                start,
+                dial,
+                Mode::Ft8,
+                -5,
+                0.1,
+                1500,
+                "CQ RA3XYZ KO85",
+                false,
+                None,
+            ),
+            all_txt::rx(
+                start,
+                dial,
+                Mode::Ft8,
+                -21,
+                0.1,
+                1234,
+                "CQ K1ABC FN42",
+                true,
+                Some(1),
+            ),
+        ];
+        assert_eq!(lines(&dir), heard);
+        assert_eq!(save::file_name(start), format!("{}.wav", &heard[0][..13]));
+        let next = period + 1;
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::TxFirst(next.rem_euclid(2) == 0));
+        state.command(EngineCommand::EnableTx);
+        state.slot(next);
+        let at = state.timing.start_ms(next) as f64 + 100.0;
+        state.tick(at);
+        let sent = all_txt::tx(at as i64, dial, Mode::Ft8, 1500, "K1ABC UR3PKI KN29");
+        assert_eq!(lines(&dir), [&heard[..], &[sent]].concat());
+        state.simulating = true;
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![decode("CQ DL1ABC JO62", 900.0, -3.0)],
+        });
+        assert_eq!(lines(&dir).len(), 3, "a recording adds nothing");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// An exclusion is the operator's word on whom the station works as well as on whom it
     /// shows: a callsign of an excluded country is not taken into DX Call, typed or picked, and
