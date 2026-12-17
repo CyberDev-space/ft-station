@@ -20,6 +20,12 @@
 //! is out 0.2 s after the fast wave. Printed: each reply and whether the two found it, then what
 //! the told session found that the period's whole decode did not, which may be false.
 //!
+//! A reply from a station whose callsign is not a standard one, as WSJT-X sends it, with a hash
+//! for one of the two callsigns (`UR3PKI <PJ4/K1ABC> -10`, `<UR3PKI> PJ4/K1ABC RR73`), is counted
+//! apart (`ns`), once the decode resolved the hash. The told session knows `B` in full, as the
+//! station's does once it is in DX Call, and a callsign sent as a hash is the same whether a
+//! session resolves it or not.
+//!
 //! `--told FILE` writes every decode of the sessions told a QSO, a line each (file, Rx, the reply
 //! waited for, then the decode: Hz, dB, wave, what was assumed, text). A change in how a find of
 //! a hypothesis is judged shows there in the signals beside the reply as well, which the count of
@@ -33,6 +39,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fts_decode::{
     Decode, Ft4, Ft8, KeepGoing, QsoProgress, Session, Wave, Wsjt77Fields, unlimited,
 };
+use mfsk_core::msg::wsjt77::pack28;
 
 fn load(path: &str) -> Vec<i16> {
     hound::WavReader::open(path)
@@ -102,6 +109,62 @@ fn reply(d: &Decode) -> Option<(String, String, QsoProgress)> {
     Some((call1.clone(), call2.clone(), progress))
 }
 
+/// A reply with a hash in it, from or to a callsign that is not a standard one: type 1 with the
+/// sender as a hash (`UR3PKI <PJ4/K1ABC> -10`), or type 4 (`<UR3PKI> PJ4/K1ABC RR73`). Only
+/// with the hash resolved, as `reply` gives it.
+fn reply_hashed(d: &Decode) -> Option<(String, String, QsoProgress)> {
+    let resolved = |c: &str| {
+        c.strip_prefix('<')
+            .and_then(|c| c.strip_suffix('>'))
+            .filter(|c| *c != "...")
+            .map(str::to_string)
+    };
+    match &d.fields {
+        Some(Wsjt77Fields::Standard {
+            call1,
+            call2,
+            exchange,
+        }) if call2.starts_with('<') => {
+            let fields = Wsjt77Fields::Standard {
+                call1: call1.clone(),
+                call2: resolved(call2)?,
+                exchange: exchange.clone(),
+            };
+            let (a, b, progress) = reply(&Decode {
+                fields: Some(fields),
+                ..d.clone()
+            })?;
+            // A message to a station from a standard callsign sent as a hash is a compound
+            // station's own answer, not a reply from one.
+            (pack28(&b).is_none()).then_some((a, b, progress))
+        }
+        Some(Wsjt77Fields::Nonstandard {
+            call1,
+            call2: Some(call2),
+            exchange,
+        }) if call1.starts_with('<') => {
+            let progress = match *exchange {
+                "RRR" | "RR73" => QsoProgress::RogerReport,
+                "73" => QsoProgress::Rogers,
+                // `<UR3PKI> PJ4/K1ABC`: answering a CQ, the square left out.
+                _ => QsoProgress::Calling,
+            };
+            Some((resolved(call1)?, call2.clone(), progress))
+        }
+        _ => None,
+    }
+}
+
+/// Whether two texts are the same message, a callsign sent as a hash being the same whether the
+/// decoder resolved it or not.
+fn same(a: &str, b: &str) -> bool {
+    fn words(t: &str) -> impl Iterator<Item = &str> {
+        t.split(' ')
+            .map(|w| if w.starts_with('<') { "<>" } else { w })
+    }
+    words(a).eq(words(b))
+}
+
 /// The square each station sent last, as a station fills DX Grid.
 fn learn(grids: &mut HashMap<String, String>, decodes: &[Decode]) {
     for d in decodes {
@@ -121,6 +184,8 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool, mut told_out: Option<st
     let mut session = Session::<P>::new();
     let mut grids: HashMap<String, String> = HashMap::new();
     let (mut replies, mut plain_found, mut told_found, mut looked_found) = (0, 0, 0, 0);
+    // The replies with a hash in them, counted apart.
+    let mut hashed_total = (0, 0, 0, 0);
     let mut by_progress: HashMap<String, (u32, u32, u32, u32)> = HashMap::new();
     let mut extra = Vec::new();
     for (i, file) in files.iter().enumerate() {
@@ -135,9 +200,13 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool, mut told_out: Option<st
             .map(|d| d.text.as_str())
             .collect();
         for d in &background {
-            let Some((a, b, progress)) = reply(d) else {
-                continue;
+            let (hashed, (a, b, progress)) = match (reply(d), reply_hashed(d)) {
+                (Some(r), _) => (false, r),
+                (None, Some(r)) => (true, r),
+                (None, None) => continue,
             };
+            // A hash is the same resolved or not, where the reply carries one.
+            let eq = |x: &str, y: &str| if hashed { same(x, y) } else { x == y };
             let grid = grids.get(&b).cloned().unwrap_or_default();
             let fast_of = |told: bool| {
                 let mut s = Session::<P>::new();
@@ -146,6 +215,9 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool, mut told_out: Option<st
                 if told && progress == QsoProgress::Calling {
                     s.set_qso(&a, "", "", "", progress);
                 } else if told {
+                    if pack28(&b).is_none() {
+                        s.learn_callsign(&b);
+                    }
                     s.set_qso(&a, "", &b, &grid, progress);
                 }
                 let mut found = s.decode_fast(period, &audio, &unlimited);
@@ -162,7 +234,7 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool, mut told_out: Option<st
             let told = fast_of(true);
             let found = |v: &[Decode], wave: Wave| {
                 v.iter()
-                    .find(|x| x.text == d.text && x.wave == wave)
+                    .find(|x| eq(&x.text, &d.text) && x.wave == wave)
                     .map(|x| x.apriori)
             };
             let (p, t) = (found(&plain, Wave::Fast), found(&told, Wave::Fast));
@@ -194,17 +266,31 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool, mut told_out: Option<st
                 t.or(looked)
                     .map_or("-".to_string(), |a| format!("a{}", a.unwrap_or(0))),
             );
-            replies += 1;
-            plain_found += p.is_some() as u32;
-            told_found += t.is_some() as u32;
-            looked_found += looked.is_some() as u32;
-            let e = by_progress.entry(format!("{progress:?}")).or_default();
+            if hashed {
+                hashed_total.0 += 1;
+                hashed_total.1 += p.is_some() as u32;
+                hashed_total.2 += t.is_some() as u32;
+                hashed_total.3 += looked.is_some() as u32;
+            } else {
+                replies += 1;
+                plain_found += p.is_some() as u32;
+                told_found += t.is_some() as u32;
+                looked_found += looked.is_some() as u32;
+            }
+            let key = if hashed {
+                format!("ns {progress:?}")
+            } else {
+                format!("{progress:?}")
+            };
+            let e = by_progress.entry(key).or_default();
             e.0 += 1;
             e.1 += p.is_some() as u32;
             e.2 += t.is_some() as u32;
             e.3 += looked.is_some() as u32;
             for x in &told {
-                if !all.contains(&x.text.as_str()) && !plain.iter().any(|y| y.text == x.text) {
+                if !all.iter().any(|y| eq(y, &x.text))
+                    && !plain.iter().any(|y| eq(&y.text, &x.text))
+                {
                     extra.push(format!(
                         "{file}\t{:.0} Hz\t{:.0} dB\t{}\ta{}",
                         x.freq_hz,
@@ -229,6 +315,10 @@ fn run<P: fts_decode::Mode>(files: &[String], ft4: bool, mut told_out: Option<st
     println!(
         "{} periods: {replies} replies only the background found; the fast phase finds {plain_found} without the QSO, {told_found} with it, and the look at Rx that follows it {looked_found} more",
         files.len()
+    );
+    let (n, p, t, l) = hashed_total;
+    println!(
+        "with a hash: {n} replies only the background found; the fast phase finds {p} without the QSO, {t} with it, and the look at Rx that follows it {l} more"
     );
     println!(
         "found with the QSO and not by the period's whole decode: {}",

@@ -5,7 +5,7 @@
 //! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep]
 //!              [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS]
 //!              [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap]
-//!              [--agcc] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE]
+//!              [--cq-only] [--dx-search] [--agcc] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE]
 //!              [--times FILE] [--diff] DIR_OR_WAV...
 //! ```
 //!
@@ -21,8 +21,11 @@
 //! the Tx frequency and `--qso` the QSO, as the station gives them for a-priori decoding: the
 //! operator's callsign and square, the partner's (`-` for none), and where the QSO stands, one of
 //! `calling`, `replying`, `report`, `roger-report`, `rogers`, `signoff`. `--no-ap` is WSJT-X's
-//! "Enable AP" switched off, and `--agcc` JTDX's "AGCc" switched on: the receiver's gain at the
-//! start of each period is evened out before the period is decoded.
+//! "Enable AP" switched off, `--cq-only` WSJT-X's `lapcqonly` (the operator has not been
+//! transmitting for five minutes), `--dx-search` JTDX's search for DX Call (the operator has one
+//! and is not in a QSO with it: `fts_decode::Session::set_dx_search`), and `--agcc` JTDX's "AGCc"
+//! switched on: the receiver's gain at the start of each period is evened out before the period is
+//! decoded.
 //!
 //! `--band` is the audio band every decoder searches, in Hz: 200 to 3000 unless given.
 //!
@@ -77,6 +80,8 @@ struct Args {
     tx: Option<f32>,
     qso: Option<Qso>,
     no_ap: bool,
+    cq_only: bool,
+    dx_search: bool,
     agcc: bool,
     no_signal: bool,
     series: bool,
@@ -99,7 +104,7 @@ struct Qso {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap] [--agcc] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
+        "usage: decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep] [--preset economy|recommended|maximum] [--deadline SECONDS] [--cut SECONDS] [--rx HZ] [--tx HZ] [--qso MYCALL MYGRID DXCALL DXGRID PROGRESS] [--no-ap] [--cq-only] [--dx-search] [--agcc] [--series] [--false] [--jt9 PATH] [--threads N] [--csv FILE] [--times FILE] [--diff] DIR_OR_WAV..."
     );
     std::process::exit(2);
 }
@@ -116,6 +121,8 @@ fn parse_args() -> Args {
         tx: None,
         qso: None,
         no_ap: false,
+        cq_only: false,
+        dx_search: false,
         agcc: false,
         no_signal: false,
         series: false,
@@ -211,6 +218,8 @@ fn parse_args() -> Args {
                 });
             }
             "--no-ap" => args.no_ap = true,
+            "--cq-only" => args.cq_only = true,
+            "--dx-search" => args.dx_search = true,
             "--agcc" => args.agcc = true,
             "--false" => args.no_signal = true,
             "--series" => args.series = true,
@@ -436,6 +445,8 @@ impl Fts {
                 session.set_qso(&q.my_call, &q.my_grid, &q.dx_call, &q.dx_grid, q.progress);
             }
             session.set_ap(!args.no_ap);
+            session.set_cq_only(args.cq_only);
+            session.set_dx_search(args.dx_search);
             session.set_agc_compensation(args.agcc);
             session
         }

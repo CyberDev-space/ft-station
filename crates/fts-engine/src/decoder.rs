@@ -37,6 +37,8 @@ pub struct Context {
     pub progress: QsoProgress,
     pub ap: bool,
     pub cq_only: bool,
+    /// JTDX's search for the DX call: `fts_decode::Session::set_dx_search`.
+    pub dx_search: bool,
     pub agcc: bool,
 }
 
@@ -121,6 +123,7 @@ impl Session {
             s.set_qso(&c.my_call, &c.my_grid, &c.dx_call, &c.dx_grid, c.progress);
             s.set_ap(c.ap);
             s.set_cq_only(c.cq_only);
+            s.set_dx_search(c.dx_search);
             s.set_agc_compensation(c.agcc);
         });
     }

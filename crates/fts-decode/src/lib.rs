@@ -44,7 +44,9 @@ pub use mfsk_core::ft4::Ft4;
 pub use mfsk_core::ft8::Ft8;
 use mfsk_core::ft8::list_decode::PASS_ID_A7_REPEAT;
 pub use mfsk_core::msg::wsjt77::Wsjt77Fields;
-use mfsk_core::msg::wsjt77::{is_valid_callsign, pack28, unpack77_fields};
+use mfsk_core::msg::wsjt77::{
+    Pack77Options, is_valid_callsign, pack28, pack77_message, unpack77_fields,
+};
 use mfsk_core::msg::{ApHint, ApPassMask, CallsignHashTable};
 
 /// Audio sample rate every session expects, Hz.
@@ -103,6 +105,14 @@ const PASS_RRR: u8 = 9;
 const PASS_73: u8 = 11;
 const PASS_RR73: u8 = 10;
 const PASS_RR73_SQUARE: u8 = 13;
+
+/// The library's passes of the search for the DX call (its `ApHint::dx_search`, a change of the
+/// fork; JTDX's `iaptype` 31, 36 and 35): `CQ DxCall` with the square in DX Grid when there is
+/// one, and `??? DxCall RR73` (in both codes) or `??? DxCall 73`, all across the band (a10).
+const PASS_CQ_DX: u8 = 7;
+const PASS_DX_RR73: u8 = 24;
+const PASS_DX_RR73_SQUARE: u8 = 25;
+const PASS_DX_73: u8 = 26;
 
 /// RR73 is looked for in both of its codes (the library's `grid_rr73`, a change of the fork):
 /// with the QSO taken as known (a6), in the list of what a station heard a cycle earlier may
@@ -283,7 +293,9 @@ pub struct Decode {
     /// the partner could send to the operator, picked the same way at Rx. 9, a number WSJT-X
     /// does not have: it is from a station heard in one of the last three cycles, looked for
     /// where it was heard with the callsign it called, or its own, taken as known. What that
-    /// search finds with nothing taken as known has no number.
+    /// search finds with nothing taken as known has no number. 10, which WSJT-X has not either:
+    /// it is from the station in DX Call, looked for across the band ([`Session::set_dx_search`]),
+    /// a `CQ` or the end of its QSO with another station.
     pub apriori: Option<u8>,
     /// WSJT-X's `?` before that number: the message was arrived at with something assumed, and
     /// it fits the signal poorly. The figure is WSJT-X's `qual`, which the library gives with
@@ -529,6 +541,20 @@ impl Heard {
     }
 }
 
+/// Whether WSJT-X sends `call`, not a standard callsign, in full in a message of its own: its CQ
+/// packs as type 2 (a standard callsign with /P) or type 4 (any other of up to eleven
+/// characters), not as free text, and the decoder takes it from the air as a callsign. Not one
+/// with /R: WSJT-X drops a message with it outside a contest (`ft8b.f90`), and so does the
+/// library.
+fn sendable(call: &str) -> bool {
+    !call.ends_with("/R")
+        && pack77_message(&format!("CQ {call}"), &Pack77Options::new()).is_ok_and(|p| {
+            p.i3 != 0
+                && unpack77_fields(&p.bits, &CallsignHashTable::new())
+                    .is_some_and(|cq| cq.is_plausible() && cq.callsigns().any(|c| c == call))
+        })
+}
+
 /// Whether `s` is a four-character square, as a standard message carries it. `RR73` is the
 /// roger, not the square.
 fn is_square(s: &str) -> bool {
@@ -621,6 +647,15 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// send now (a7), as WSJT-X's FT8 decoder does and its FT4 decoder does not.
     #[doc(hidden)]
     const LIST: bool;
+    /// Whether the mode's decoder can look for DX Call across the band
+    /// ([`Session::set_dx_search`]), as JTDX's FT8 decoder does.
+    #[doc(hidden)]
+    const DX_SEARCH: bool;
+    /// Whether the mode's decoder takes as known a DX call that is not a standard one, as
+    /// JTDX's FT8 decoder does: one with /P or /R after it, a compound one, a special event's
+    /// of seven characters or more.
+    #[doc(hidden)]
+    const NONSTANDARD: bool;
     /// Look in `list` for what its stations send in `audio`, with no candidate searched or
     /// decoded. The decoder is set up for [`Unit::List`]. The rows, and whether the list was
     /// read to the end, which `keep_going` may stop. A mode with no such decoder finds nothing.
@@ -684,6 +719,8 @@ impl Mode for Ft8 {
     const AP_SWITCH: bool = true;
     const AT_RX: bool = true;
     const LIST: bool = true;
+    const DX_SEARCH: bool = true;
+    const NONSTANDARD: bool = true;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT8;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RRR, PASS_73, PASS_RR73];
     // WSJT-X's own: `ifa=nfqso-20`, `ifb=nfqso+20` when it decodes a period again
@@ -836,6 +873,8 @@ impl Mode for Ft4 {
     const AP_SWITCH: bool = false;
     const AT_RX: bool = false;
     const LIST: bool = false;
+    const DX_SEARCH: bool = false;
+    const NONSTANDARD: bool = false;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT4;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RR73];
     // WSJT-X decodes all of FT4's band again (`lib/ft4_decode.f90` has no `nagain`); here as
@@ -953,6 +992,8 @@ pub struct Session<P: Mode> {
     ap: bool,
     /// WSJT-X's `lapcqonly`: [`Session::set_cq_only`].
     cq_only: bool,
+    /// JTDX's search for the DX call: [`Session::set_dx_search`].
+    dx_search: bool,
     /// JTDX's "AGCc": [`Session::set_agc_compensation`].
     agc_compensation: bool,
     /// Where Rx was, and who the partner, when the period was looked at for what the partner
@@ -1006,6 +1047,7 @@ impl<P: Mode> Session<P> {
             heard: Vec::new(),
             ap: true,
             cq_only: false,
+            dx_search: false,
             agc_compensation: false,
             looked_at: None,
             partner_listed: false,
@@ -1092,6 +1134,20 @@ impl<P: Mode> Session<P> {
         self.cq_only = only;
     }
 
+    /// JTDX's search for the DX call (`lenabledxcsearch`; `iaptype` 31, 35 and 36,
+    /// `lib/ft8_mod1.f90:33-60` and `lib/ft8b.f90` of JTDX 2.2.159), for what is decoded from
+    /// now on: the operator has a station in DX Call and is not in a QSO with it, "Enable Tx"
+    /// off. FT8 then looks across the band for its CQ, with the square in DX Grid when there
+    /// is one, and for the end of its QSO with another station, RR73 or 73 (a10). Of the QSO
+    /// told with [`set_qso`](Self::set_qso) nothing else is taken as known but the operator's
+    /// own callsign (a2), which [`set_cq_only`](Self::set_cq_only) leaves out as well, and
+    /// what FT8 looks for at Rx (a8). A DX call that is not a standard callsign is looked for as
+    /// WSJT-X sends it ([`Mode::NONSTANDARD`]); one that no message carries in full
+    /// (`PJ4/K1ABC/QRP`) is not. Off unless told.
+    pub fn set_dx_search(&mut self, on: bool) {
+        self.dx_search = on;
+    }
+
     /// JTDX's "AGCc", for the periods decoded from now on; off unless switched on, as in JTDX.
     /// A receiver with its AGC on holds its gain raised from the end of one period's
     /// transmissions until the next one's come up. On the recordings of the operator's
@@ -1126,6 +1182,12 @@ impl<P: Mode> Session<P> {
         // A callsign a message carries in full, as the library's own hint asks (`apsym`,
         // `ft8b.f90`).
         let standard = |call: &str| !call.is_empty() && pack28(call).is_some();
+        // The DX call can be another, taken as WSJT-X sends it (the library's `nonstandard`, a
+        // change of the fork; JTDX's `ndxnsaptypes`, `lib/ft8_mod1.f90`): with /P or /R after
+        // it in its own field, any other in full in a message of type 4, `CQ PJ4/K1ABC` or
+        // `<UR3PKI> PJ4/K1ABC RR73`, and as a hash in a report, `UR3PKI <PJ4/K1ABC> -10`.
+        let nonstandard = !standard(dx_call) && P::NONSTANDARD && sendable(dx_call);
+        let dx_known = standard(dx_call) || nonstandard;
         let mut passes = vec![PASS_CQ];
         // The library is told how closely the signal has to agree with what a hypothesis of
         // the QSO finds (`fits_the_qso`), and looks past a find that does not, on to the LLR
@@ -1135,16 +1197,21 @@ impl<P: Mode> Session<P> {
         let mut hint = ApHint::new().with_look_past(QSO_MAX_ERRORS);
         // The QSO is for the decode WSJT-X makes too: the fast phase, and the full-depth decode
         // that stands in for one cut short.
-        if matches!(unit, Unit::Fast(_) | Unit::Deep) && standard(my_call) {
+        let fast = matches!(unit, Unit::Fast(_) | Unit::Deep);
+        // JTDX's search for the DX call, the operator not in a QSO with it: none of the
+        // QSO's messages is waited for (`stophint`, `ft8b.f90`).
+        let searching = fast && P::DX_SEARCH && self.dx_search && dx_known;
+        if fast && standard(my_call) {
             hint = hint.with_call1(my_call);
-            if standard(dx_call) {
-                hint = hint.with_call2(dx_call);
+            if dx_known {
+                hint = hint.with_call2(dx_call).with_nonstandard(nonstandard);
             }
             // The partner's square is not told here: with it the library looks at Rx for the
             // partner (a8) at the end of its decode, which the reply deadline does not stop.
             // The session makes that look once the fast wave is out (`look_at_rx`).
             if !self.cq_only {
                 let waited_for: &[u8] = match params.qso.progress {
+                    _ if searching => &[PASS_MY_CALL],
                     QsoProgress::Calling => &[PASS_MY_CALL],
                     QsoProgress::Replying | QsoProgress::Report => &[PASS_MY_CALL, PASS_PARTNER],
                     QsoProgress::Signoff => &[PASS_PARTNER, PASS_MY_CALL],
@@ -1154,18 +1221,33 @@ impl<P: Mode> Session<P> {
                 passes.extend(
                     waited_for
                         .iter()
-                        .filter(|&&pass| pass == PASS_MY_CALL || standard(dx_call)),
+                        .filter(|&&pass| pass == PASS_MY_CALL || dx_known),
                 );
             }
+        }
+        if searching {
+            // The square is that of the search's CQ alone: as the hint's own, it would make the
+            // library look at Rx (a8) at the end of the fast phase too.
+            hint = hint
+                .with_call2(dx_call)
+                .with_nonstandard(nonstandard)
+                .with_dx_search(true);
+            let grid = params.qso.his_grid.get(..4).map(str::to_ascii_uppercase);
+            if let Some(grid) = grid.filter(|g| is_square(g)) {
+                hint = hint.with_dx_grid(&grid);
+            }
+            passes.extend([PASS_CQ_DX, PASS_DX_RR73, PASS_DX_73]);
         }
         hint.with_allow(ApPassMask::only(&passes))
     }
 
     /// What the look at Rx for the partner (a8) takes as known: both callsigns and the
     /// partner's square, as WSJT-X's needs them (`lib/ft8_decode.f90`: `hiscall` of three
-    /// characters, `hisgrid` of four). `None` when no such look is made: a mode without one,
-    /// "Enable AP" off, no Rx, or a callsign or the square missing. An operator who only
-    /// listens does not change it (`lapcqonly` is for the hypotheses of `ft8b.f90`).
+    /// characters, `hisgrid` of four), the partner's a callsign that is not a standard one too
+    /// where the hypotheses take it ([`Mode::NONSTANDARD`]). `None` when no such look is made:
+    /// a mode without one, "Enable AP" off, no Rx, or a callsign or the square missing. An
+    /// operator who only listens does not change it (`lapcqonly` is for the hypotheses of
+    /// `ft8b.f90`).
     fn rx_hint(&self) -> Option<(f32, ApHint)> {
         let params = self.decoder.params();
         let (my_call, dx_call) = (&params.station.call, &params.qso.his_call);
@@ -1174,7 +1256,7 @@ impl<P: Mode> Session<P> {
         let known = P::AT_RX
             && self.ap_on()
             && standard(my_call)
-            && standard(dx_call)
+            && (standard(dx_call) || P::NONSTANDARD && sendable(dx_call))
             && dx_call.len() >= 3
             && dx_grid.len() >= 4;
         let hint = ApHint::new()
@@ -1227,6 +1309,23 @@ impl<P: Mode> Session<P> {
                     })
             }
             PASS_RRR | PASS_73 | PASS_RR73 | PASS_RR73_SQUARE => hard_errors <= QSO_MAX_ERRORS,
+            // The DX's CQ carries a square, the one in DX Grid when there is one, or nothing.
+            PASS_CQ_DX => {
+                hard_errors <= QSO_MAX_ERRORS && !roger && (square.is_some() || rest.is_empty())
+            }
+            // The end of the DX's QSO is sent to a station: the field the search leaves to the
+            // signal holds a callsign, not CQ, QRZ or DE.
+            PASS_DX_RR73 | PASS_DX_RR73_SQUARE | PASS_DX_73 => {
+                let to = match fields {
+                    Some(Wsjt77Fields::Standard { call1, .. })
+                    | Some(Wsjt77Fields::Nonstandard { call1, .. }) => call1.as_str(),
+                    _ => "",
+                };
+                hard_errors <= QSO_MAX_ERRORS
+                    && !to.is_empty()
+                    && !["CQ", "QRZ", "DE"].contains(&to)
+                    && !to.starts_with("CQ ")
+            }
             _ => true,
         }
     }
@@ -1840,6 +1939,8 @@ impl<P: Mode> Session<P> {
                     PASS_RRR => Some(4),
                     PASS_73 => Some(5),
                     PASS_RR73 | PASS_RR73_SQUARE => Some(6),
+                    // JTDX's search for the DX call; WSJT-X has no number for it.
+                    PASS_CQ_DX | PASS_DX_RR73 | PASS_DX_RR73_SQUARE | PASS_DX_73 => Some(10),
                     _ => None,
                 },
                 Some(DecodeMethod::ListA7) => Some(7),
@@ -2152,7 +2253,7 @@ mod tests {
 
     /// The passes `hint` allows, in the order of their numbers.
     fn passes(hint: &ApHint) -> Vec<u8> {
-        (0..16).filter(|&pass| hint.allow.allows(pass)).collect()
+        (0..32).filter(|&pass| hint.allow.allows(pass)).collect()
     }
 
     /// A session of an operator at 1500 Hz with DX Call and DX Grid filled in.
@@ -2195,10 +2296,11 @@ mod tests {
         assert_eq!(passes(&nobody.hint(fast)), [12]);
         nobody.set_qso("UR3PKI", "KO21", "", "", Replying);
         assert_eq!(passes(&nobody.hint(fast)), [5, 12]);
-        // A callsign that a message carries as a hash has no bits to take as known.
+        // A DX call that is not a standard one is taken as known as WSJT-X sends it; the
+        // operator's own has to be a standard one.
         let mut compound = told::<Ft8>(Replying);
         compound.set_qso("UR3PKI", "KO21", "PJ4/W9XYZ", "", Replying);
-        assert_eq!(passes(&compound.hint(fast)), [5, 12]);
+        assert_eq!(passes(&compound.hint(fast)), [5, 8, 12]);
         compound.set_qso("UR3PKI/P", "KO21", "W9XYZ", "EN52", Replying);
         let hint = compound.hint(fast);
         assert_eq!(passes(&hint), [12]);
@@ -2256,7 +2358,9 @@ mod tests {
             ("W9XYZ", "EN", false),
             ("W9XYZ", "EN52ab", true),
             ("", "EN52", false),
-            ("PJ4/W9XYZ", "EN52", false),
+            // One that is not a standard callsign too, as WSJT-X 3.3's a8 takes it.
+            ("PJ4/W9XYZ", "EN52", true),
+            ("W9XYZ/R", "EN52", false),
         ] {
             session.set_qso("UR3PKI", "KO21", dx_call, dx_grid, QsoProgress::RogerReport);
             assert_eq!(looks(&session), looked, "{dx_call} {dx_grid}");
@@ -2292,6 +2396,166 @@ mod tests {
         let mut ft4 = told::<Ft4>(QsoProgress::RogerReport);
         ft4.set_cq_only(true);
         assert_eq!(passes(&ft4.hint(fast)), [12]);
+    }
+
+    /// JTDX's search for the DX call (`iaptype` 31, 35, 36): the CQ of the station in DX Call,
+    /// with the square in DX Grid, and the end of its QSO with another station, in WSJT-X's
+    /// decode; of the QSO nothing is waited for but the operator's own callsign, which an
+    /// operator who only listens leaves out too, and the look at Rx (a8).
+    #[test]
+    fn the_dx_call_is_looked_for_while_the_operator_waits() {
+        let fast = Unit::Fast(FastDepth::Deep);
+        for (progress, cq_only, looked) in [
+            (QsoProgress::Replying, false, vec![5, 7, 12, 24, 26]),
+            (QsoProgress::RogerReport, false, vec![5, 7, 12, 24, 26]),
+            (QsoProgress::Replying, true, vec![7, 12, 24, 26]),
+        ] {
+            let mut session = told::<Ft8>(progress);
+            session.set_cq_only(cq_only);
+            session.set_dx_search(true);
+            for unit in [fast, Unit::Deep] {
+                let hint = session.hint(unit);
+                assert_eq!(passes(&hint), looked, "{progress:?} {cq_only} {unit:?}");
+                assert!(hint.dx_search);
+                assert_eq!(
+                    (hint.call2.as_deref(), hint.dx_grid.as_deref()),
+                    (Some("W9XYZ"), Some("EN52"))
+                );
+                // The library is still not told a square of the hint's own: the look at Rx
+                // stays the session's, once the fast wave is out.
+                assert_eq!(
+                    (hint.grid.as_deref(), hint.his_grid.as_deref()),
+                    (None, None)
+                );
+            }
+            for unit in [Unit::Residual, Unit::Heard, Unit::Ensemble(0)] {
+                let hint = session.hint(unit);
+                assert_eq!(passes(&hint), [12], "{unit:?}");
+                assert!(!hint.dx_search, "{unit:?}");
+            }
+            assert!(session.rx_hint().is_some());
+        }
+        let mut session = told::<Ft8>(QsoProgress::Replying);
+        session.set_dx_search(true);
+        // The square of six characters, as WSJT-X writes it; with none the CQ is looked for
+        // with any.
+        session.set_qso("UR3PKI", "KO21", "W9XYZ", "en52ab", QsoProgress::Replying);
+        assert_eq!(session.hint(fast).dx_grid.as_deref(), Some("EN52"));
+        session.set_qso("UR3PKI", "KO21", "W9XYZ", "", QsoProgress::Replying);
+        assert_eq!(session.hint(fast).dx_grid, None);
+        assert!(session.hint(fast).dx_search);
+        // A DX call that is not a standard one is looked for as WSJT-X sends it.
+        session.set_qso("UR3PKI", "KO21", "PJ4/W9XYZ", "FK52", QsoProgress::Replying);
+        let hint = session.hint(fast);
+        assert!(hint.dx_search && hint.nonstandard);
+        assert_eq!(hint.call2.as_deref(), Some("PJ4/W9XYZ"));
+        // A callsign no message carries in full is not.
+        session.set_qso("UR3PKI", "KO21", "PJ4/W9XYZ/QRP", "", QsoProgress::Replying);
+        assert!(!session.hint(fast).dx_search);
+        // Nor by FT4's decoder, which has no such search.
+        let mut ft4 = told::<Ft4>(QsoProgress::Replying);
+        ft4.set_dx_search(true);
+        assert!(!ft4.hint(fast).dx_search);
+        // Nor with "Enable AP" off.
+        let mut off = told::<Ft8>(QsoProgress::Replying);
+        off.set_dx_search(true);
+        off.set_ap(false);
+        assert!(passes(&off.hint(fast)).is_empty());
+    }
+
+    /// A DX call that is not a standard one is taken as known as WSJT-X sends it, in every
+    /// hypothesis of the QSO with it and in the look at Rx, by FT8's decoder alone; a text that
+    /// is no callsign, one no message carries in full, or one with /R, is not.
+    #[test]
+    fn a_dx_call_that_is_not_a_standard_one_is_taken_as_known_too() {
+        let fast = Unit::Fast(FastDepth::Deep);
+        for dx in ["EM35UARL", "PJ4/W9XYZ", "W9XYZ/P", "W9XYZ/QRP"] {
+            for progress in [QsoProgress::Replying, QsoProgress::RogerReport] {
+                let mut session = told::<Ft8>(progress);
+                session.set_qso("UR3PKI", "KO21", dx, "EN52", progress);
+                let hint = session.hint(fast);
+                assert_eq!(
+                    (
+                        hint.call1.as_deref(),
+                        hint.call2.as_deref(),
+                        hint.nonstandard
+                    ),
+                    (Some("UR3PKI"), Some(dx), true),
+                    "{dx} {progress:?}"
+                );
+                let mut standard = told::<Ft8>(progress);
+                standard.set_qso("UR3PKI", "KO21", "W9XYZ", "EN52", progress);
+                assert_eq!(passes(&hint), passes(&standard.hint(fast)), "{dx}");
+                assert!(!standard.hint(fast).nonstandard);
+                let (_, at_rx) = session.rx_hint().expect("the look at Rx");
+                assert_eq!(at_rx.call2.as_deref(), Some(dx));
+            }
+        }
+        for dx in [
+            "W9XYZ/R",
+            "PJ4/W9XYZ/QRP",
+            "HELLO",
+            "W9XYZ/ABCDEFGH",
+            "<...>",
+        ] {
+            let mut session = told::<Ft8>(QsoProgress::Replying);
+            session.set_qso("UR3PKI", "KO21", dx, "EN52", QsoProgress::Replying);
+            let hint = session.hint(fast);
+            assert_eq!(hint.call2, None, "{dx}");
+            assert_eq!(passes(&hint), [5, 12], "{dx}");
+            assert!(session.rx_hint().is_none(), "{dx}");
+        }
+        let mut ft4 = told::<Ft4>(QsoProgress::RogerReport);
+        ft4.set_qso("UR3PKI", "KO21", "EM35UARL", "", QsoProgress::RogerReport);
+        assert_eq!(ft4.hint(fast).call2, None);
+    }
+
+    /// What the search finds names the DX call where it was taken as known: a CQ has a square
+    /// or none, and the end of a QSO goes to a station.
+    #[test]
+    fn what_the_search_finds_has_to_be_a_cq_or_the_end_of_a_qso() {
+        let session = told::<Ft8>(QsoProgress::Replying);
+        let message = |call1: &str, exchange: &str| Wsjt77Fields::Standard {
+            call1: call1.into(),
+            call2: "W9XYZ".into(),
+            exchange: exchange.into(),
+        };
+        let fits = |pass, errors, call1: &str, exchange: &str| {
+            session.fits_the_qso(pass, errors, Some(&message(call1, exchange)))
+        };
+        for (exchange, believed) in [
+            ("EN52", true),
+            ("JO31", true),
+            ("", true),
+            ("-12", false),
+            ("R-12", false),
+            ("R EN52", false),
+            ("RR73", false),
+            ("73", false),
+        ] {
+            assert_eq!(fits(PASS_CQ_DX, 20, "CQ", exchange), believed, "{exchange}");
+        }
+        assert!(!fits(PASS_CQ_DX, QSO_MAX_ERRORS + 1, "CQ", "EN52"));
+        for pass in [PASS_DX_RR73, PASS_DX_RR73_SQUARE, PASS_DX_73] {
+            assert!(fits(pass, QSO_MAX_ERRORS, "JA1XYZ", "RR73"), "{pass}");
+            assert!(fits(pass, 20, "<...>", "RR73"), "{pass}");
+            assert!(!fits(pass, QSO_MAX_ERRORS + 1, "JA1XYZ", "RR73"), "{pass}");
+            for to in ["CQ", "QRZ", "DE", "CQ DX", "CQ 290"] {
+                assert!(!fits(pass, 20, to, "RR73"), "{pass} {to}");
+            }
+        }
+        // A message of type 4, from a DX call that is not a standard one.
+        let type4 = |call1: &str, exchange| Wsjt77Fields::Nonstandard {
+            call1: call1.into(),
+            call2: Some("PJ4/W9XYZ".into()),
+            exchange,
+        };
+        assert!(session.fits_the_qso(PASS_CQ_DX, 20, Some(&type4("CQ", ""))));
+        for pass in [PASS_DX_RR73, PASS_DX_73] {
+            assert!(session.fits_the_qso(pass, 20, Some(&type4("<...>", "RR73"))));
+            assert!(session.fits_the_qso(pass, 20, Some(&type4("<JA1XYZ>", "73"))));
+            assert!(!session.fits_the_qso(pass, 20, Some(&type4("CQ", "RR73"))));
+        }
     }
 
     #[test]

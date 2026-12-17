@@ -1573,6 +1573,12 @@ impl State {
             },
             ap: s.decoding.ap,
             cq_only: self.only_listens(),
+            // JTDX's search for the DX call (`lenabledxcsearch`, `MainWindow::decode`): DX Call
+            // holds a station not logged yet, and the operator is not in a QSO with it:
+            // "Enable Tx" is off, or WSJT-Z's Pounce waits for the station with nothing going
+            // out, for its CQ or the end of its QSO with another.
+            dx_search: partner.is_some_and(|p| !p.logged)
+                && (!self.qso.tx_enabled() || self.qso.pounce()),
             agcc: s.decoding.agcc,
         }
     }
@@ -1900,7 +1906,8 @@ impl State {
         for (d, message, mut marks) in marked {
             if let Some(m) = &message {
                 // A decode that was given its sender's callsign is no hearing of the station: a7,
-                // a9 and the hypotheses of a QSO past its first call (a3 to a6, a8).
+                // a9, the hypotheses of a QSO past its first call (a3 to a6, a8) and the search
+                // for DX Call (a10).
                 let heard = matches!(d.apriori, None | Some(1 | 2));
                 marks.held = self.doubts.holds(m, marks.doubt, period, heard);
             }
@@ -4194,6 +4201,27 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             busy: false,
         };
         assert!(!state.context().cq_only);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// JTDX's search for the DX call (`lenabledxcsearch`): the decoder looks for the station in
+    /// DX Call while "Enable Tx" is off or Pounce waits for it, and not once it is logged.
+    #[test]
+    fn the_decoder_looks_for_dx_call_while_the_operator_waits() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-dx-search", Settings::default());
+        assert!(!state.context().dx_search);
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        assert!(state.context().dx_search);
+        state.command(EngineCommand::EnableTx);
+        assert!(!state.context().dx_search);
+        state.command(EngineCommand::Pounce(true));
+        assert!(state.context().dx_search);
+        state.command(EngineCommand::Pounce(false));
+        assert!(!state.context().dx_search);
+        state.command(EngineCommand::HaltTx);
+        assert!(state.context().dx_search);
+        state.qso_event(Event::Operator(Command::Logged("K1ABC".into())));
+        assert!(!state.context().dx_search);
         let _ = fs::remove_dir_all(&dir);
     }
 

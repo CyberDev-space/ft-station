@@ -15,3 +15,5 @@ rustfft.workspace = true
 [dev-dependencies]
 # The example `doubts` marks decodes with the program's own code.
 fts-core.workspace = true
+# The example `ap_hunt` tells a standard callsign from another as the library packs it.
+mfsk-core.workspace = true

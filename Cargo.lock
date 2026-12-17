@@ -945,6 +945,7 @@ dependencies = [
  "fts-core",
  "fts-decode",
  "hound",
+ "mfsk-core",
  "rustfft",
 ]
 
