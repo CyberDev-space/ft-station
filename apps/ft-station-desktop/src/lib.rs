@@ -2311,20 +2311,74 @@ fn pwr_slider(ui: &mut egui::Ui, edit: &mut Option<f32>, current: f32, t: &Text)
     .inner
 }
 
-/// The input level: RMS as the bar, the peak as the line across it; clipping in red.
+/// The input level as JTDX's meter shows it (`meterwidget.cpp`, `signalmeter.cpp`): the highest
+/// sample of a reading in dB of the 16-bit samples (`lib/symspec.f90`), that is its dBFS + 90.3, on
+/// a scale of 0 to "90+" with a tick every 10 dB. The bar is orange, light red under 30 and over
+/// 89; a mark stands at the highest of the last ten readings, which JTDX takes one a half symbol
+/// (`m_FFTSize = m_nsps / 2`), so 0.8 s of FT8: here of the last 0.8 s. Clipping in red beside it.
 fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, t: &Text) {
+    /// 20·log10(32768): a full-scale sample in WSJT-X's dB.
+    const FULL_SCALE_DB: f32 = 90.3;
+    const HEIGHT: f32 = 90.0;
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(90.0, 8.0), Sense::hover());
+        let (area, _) = ui.allocate_exact_size(vec2(44.0, HEIGHT), Sense::hover());
+        let bar = Rect::from_min_size(pos2(area.left() + 7.0, area.top()), vec2(10.0, HEIGHT));
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 2.0, METER_BG);
-        let at = |db: f32| rect.left() + rect.width() * ((db + 80.0) / 80.0).clamp(0.0, 1.0);
+        painter.rect_filled(bar, 0.0, METER_BG);
+        let y = |db: f32| bar.bottom() - bar.height() * (db / 90.0).clamp(0.0, 1.0);
+        let x = bar.right() + 2.0;
+        painter.vline(x, bar.y_range(), Stroke::new(1.0, DIM));
+        for i in 0..=9 {
+            let db = 10.0 * i as f32;
+            painter.hline(x..=x + 4.0, y(db), Stroke::new(1.0, DIM));
+            let text = if i == 9 {
+                "90+".to_owned()
+            } else {
+                (10 * i).to_string()
+            };
+            let font = FontId::proportional(9.0);
+            painter.text(
+                pos2(x + 6.0, y(db)),
+                egui::Align2::LEFT_CENTER,
+                text,
+                font,
+                DIM,
+            );
+        }
         let Some(l) = level else {
             ui.label(RichText::new("—").color(DIM));
             return;
         };
-        let bar = Rect::from_min_max(rect.min, pos2(at(l.rms_db), rect.max.y));
-        painter.rect_filled(bar, 2.0, RX);
-        painter.vline(at(l.peak_db), rect.y_range(), Stroke::new(2.0, TEXT));
+        let db = l.peak_db + FULL_SCALE_DB;
+        let now = ui.input(|i| i.time);
+        let peak = ui.data_mut(|d| {
+            let seen = d.get_temp_mut_or_insert_with(
+                egui::Id::unique("fts-level-peak"),
+                std::collections::VecDeque::<(f64, f32)>::new,
+            );
+            seen.push_back((now, db));
+            while seen.front().is_some_and(|&(at, _)| now - at > 0.8) {
+                seen.pop_front();
+            }
+            seen.iter().map(|&(_, v)| v).fold(f32::MIN, f32::max)
+        });
+        let colour = if db > 89.0 || db < 30.0 {
+            Color32::from_rgb(255, 150, 150)
+        } else {
+            Color32::from_rgb(255, 180, 0)
+        };
+        painter.rect_filled(
+            Rect::from_min_max(pos2(bar.left(), y(db)), bar.max),
+            0.0,
+            colour,
+        );
+        let at = y(peak);
+        let mark = vec![
+            pos2(bar.left() - 6.0, at - 4.0),
+            pos2(bar.left() - 1.0, at),
+            pos2(bar.left() - 6.0, at + 4.0),
+        ];
+        painter.add(egui::Shape::convex_polygon(mark, TEXT, Stroke::NONE));
         if l.clipped > 0.0 {
             let text = fill(t.clipping, &[&format!("{:.2}", l.clipped * 100.0)]);
             ui.label(
@@ -2333,7 +2387,7 @@ fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, t: &Text) {
                     .background_color(TX_ON),
             );
         } else {
-            ui.label(format!("{} dBFS", l.rms_db.round()));
+            ui.label(format!("{} {}", db.round(), t.db));
         }
     });
 }
