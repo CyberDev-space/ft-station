@@ -1187,7 +1187,7 @@ impl QsoStateMachine {
             let waiting = self.heard_period == before
                 && self
                     .calling()
-                    .any(|h| !same_station(h.message.from(), &p.call));
+                    .any(|(h, _)| !same_station(h.message.from(), &p.call));
             let limit = match self.next {
                 // A Hound calls the Fox until the Hound watchdog stops it.
                 Tx::Tx1 if hound => None,
@@ -1246,10 +1246,10 @@ impl QsoStateMachine {
         if before.is_none() || self.heard_period != before || self.settings.hound {
             return false;
         }
-        let Some(h) = self.pick() else {
+        let Some((h, heard_in)) = self.pick() else {
             return false;
         };
-        self.start(h, period - 1, out);
+        self.start(h, heard_in, out);
         self.tx_first = period.is_multiple_of(2);
         self.transmit(period, out);
         true
@@ -1323,14 +1323,16 @@ impl QsoStateMachine {
     /// mode, failing that, the station calling CQ that its priority puts first, and with "Treat
     /// 73's as CQ" one that has just signed off with another. None the filter hides or the ignore
     /// list names, none left at the attempt limit, and none whose message is most likely one
-    /// nobody sent ([`Marks::held`]): the operator can still call such a station by hand.
-    fn pick(&self) -> Option<Heard> {
-        if let Some(h) = first_max(self.calling(), |h| self.queue_key(h)) {
-            return Some(h.clone());
+    /// nobody sent ([`Marks::held`]): the operator can still call such a station by hand. With
+    /// the period its message was heard in.
+    fn pick(&self) -> Option<(Heard, u64)> {
+        if let Some((h, heard_in)) = first_max(self.calling(), |(h, _)| self.queue_key(h)) {
+            return Some((h.clone(), heard_in));
         }
         if self.settings.automation != Automation::AutoCall {
             return None;
         }
+        let latest = self.heard_period?;
         let cqs = self.heard.iter().filter(|h| {
             let from = match &h.message {
                 Message::Cq { from, .. } => from,
@@ -1349,7 +1351,7 @@ impl QsoStateMachine {
                 && !h.marks.worked
                 && !h.marks.cq_elsewhere
         });
-        by_priority(self.settings.priority, cqs).cloned()
+        by_priority(self.settings.priority, cqs).map(|h| (h.clone(), latest))
     }
 
     fn left(&self, call: &str) -> bool {
@@ -1454,7 +1456,7 @@ fn by_priority<'a>(
         Priority::NewCountry => best(heard),
         Priority::LastDecoded => heard.last(),
         Priority::Strongest => first_max(heard, |h| h.snr),
-        Priority::Farthest => first_max(heard, km),
+        Priority::Farthest => first_max(heard, |h| km(h)),
     }
 }
 
@@ -1464,13 +1466,10 @@ fn km(h: &Heard) -> i64 {
 }
 
 /// The first of those `key` puts highest.
-fn first_max<'a, K: Ord>(
-    heard: impl Iterator<Item = &'a Heard>,
-    key: impl Fn(&Heard) -> K,
-) -> Option<&'a Heard> {
-    heard.fold(None, |top, h| match top {
-        Some(t) if key(t) >= key(h) => Some(t),
-        _ => Some(h),
+fn first_max<T, K: Ord>(items: impl Iterator<Item = T>, key: impl Fn(&T) -> K) -> Option<T> {
+    items.fold(None, |top, item| match top {
+        Some(t) if key(&t) >= key(&item) => Some(t),
+        _ => Some(item),
     })
 }
 

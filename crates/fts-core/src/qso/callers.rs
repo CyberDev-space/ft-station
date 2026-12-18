@@ -117,9 +117,29 @@ impl QsoStateMachine {
             && !h.marks.held
     }
 
-    /// The latest period's decodes the automaton answers by itself.
-    pub(super) fn calling(&self) -> impl Iterator<Item = &Heard> {
-        self.heard.iter().filter(move |h| self.answerable(h))
+    /// The calls the automaton answers by itself, each with the period it was heard in: those of
+    /// the latest period, and the latest call of one heard a round before (in the period before
+    /// that, its own) and not since. Such a station waits for an answer that has not come, as we
+    /// were finishing with another or decoded it only once our next message was on the air, and
+    /// a weak one is not always decoded again: looking at the latest period alone, the automaton
+    /// called CQ over one (2026-12-18, live). A call two rounds old is not answered.
+    pub(super) fn calling(&self) -> impl Iterator<Item = (&Heard, u64)> {
+        let latest = self.heard_period.unwrap_or_default();
+        let fresh = self
+            .heard
+            .iter()
+            .filter(move |h| self.answerable(h))
+            .map(move |h| (h, latest));
+        let waiting = self
+            .callers
+            .iter()
+            .filter(move |c| {
+                matches!(c.standing, Standing::Calling | Standing::Back)
+                    && c.last + 2 == latest
+                    && self.answerable(&c.heard)
+            })
+            .map(|c| (&c.heard, c.last));
+        fresh.chain(waiting)
     }
 
     /// The order of the queue, highest first (the owner's decision, 2026-12-18): one back with its
@@ -455,5 +475,33 @@ mod tests {
         assert_eq!(queue.len(), 2);
         m.handle(Event::Operator(Command::Automation(Automation::AutoQueue)));
         assert_eq!(m.callers(), queue);
+    }
+
+    /// A station that called while we finished with another, or that was decoded only once our
+    /// next message was on the air, waits for its answer a round later, decoded again or not:
+    /// live, a weak report found in the background wave of the period our partner sent RR73 in
+    /// was lost to CQ. A call two rounds old is not answered.
+    #[test]
+    fn a_caller_of_the_round_before_is_answered_though_not_heard_again() {
+        let mut settings = Settings::new("K1ABC", None);
+        settings.automation = Automation::AutoCq;
+        let mut m = QsoStateMachine::new(settings.clone());
+        m.handle(Event::Operator(Command::EnableTx));
+        decodes(&mut m, 1, vec![heard("K1ABC SP9XYZ -05", -5)]);
+        assert_eq!(slot(&mut m, 2).as_deref(), Some("SP9XYZ K1ABC R-05"));
+        decodes(&mut m, 3, vec![heard("K1ABC SP9XYZ RR73", -5)]);
+        assert_eq!(slot(&mut m, 4).as_deref(), Some("SP9XYZ K1ABC 73"));
+        // The weak report of period 3, found after the 73 went out, and not heard in period 5.
+        decodes(&mut m, 3, vec![heard("K1ABC JA1XYZ -15", -25)]);
+        decodes(&mut m, 5, vec![]);
+        assert_eq!(slot(&mut m, 6).as_deref(), Some("JA1XYZ K1ABC R-25"));
+
+        let mut m = QsoStateMachine::new(settings);
+        m.handle(Event::Operator(Command::TxFirst(true)));
+        decodes(&mut m, 1, vec![heard("K1ABC JA1XYZ -15", -25)]);
+        decodes(&mut m, 3, vec![]);
+        m.handle(Event::Operator(Command::EnableTx));
+        decodes(&mut m, 5, vec![]);
+        assert_eq!(slot(&mut m, 6).as_deref(), Some("CQ K1ABC"));
     }
 }
