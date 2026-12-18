@@ -1023,50 +1023,130 @@ impl Station {
             return;
         };
         let (next, messages) = (q.next, q.messages.clone());
+        let callers = q.callers.clone();
         let hound = self.view.settings.hound;
-        egui::Grid::new("tx1-6")
-            .num_columns(3)
-            .spacing([6.0, 2.0])
-            .show(ui, |ui| {
-                let generate = ui.button(t.generate).on_hover_text(t.generate_tip);
-                if generate.clicked() {
-                    self.outbox.push(EngineCommand::GenerateMessages);
-                }
-                ui.label(RichText::new(t.next).color(DIM))
-                    .on_hover_text(t.next_tip);
-                ui.label(RichText::new(t.now).color(DIM))
-                    .on_hover_text(t.now_tip);
-                ui.end_row();
-                for (n, tx) in TXS.into_iter().enumerate() {
-                    // WSJT-X's boxes and radio buttons have no words: a screen reader is given
-                    // their names.
-                    let name = format!("Tx{}", n + 1);
-                    let (field, typed) =
-                        entry(ui, &mut self.written[n], &messages[n], MESSAGE_WIDTH);
-                    ui.ctx()
-                        .accesskit_node_builder(field.id, |node| node.set_label(name.as_str()));
-                    if tx == Tx::Tx5 {
-                        field.on_hover_text(t.free_text_tip);
+        // Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up in the room
+        // on the right.
+        ui.horizontal_top(|ui| {
+            egui::Grid::new("tx1-6")
+                .num_columns(3)
+                .spacing([6.0, 2.0])
+                .show(ui, |ui| {
+                    let generate = ui.button(t.generate).on_hover_text(t.generate_tip);
+                    if generate.clicked() {
+                        self.outbox.push(EngineCommand::GenerateMessages);
                     }
-                    if let Some(text) = typed {
-                        self.outbox.push(EngineCommand::Message { tx, text });
-                    }
-                    let allowed = !hound || matches!(tx, Tx::Tx1 | Tx::Tx3);
-                    let radio = ui.add_enabled(allowed, egui::RadioButton::new(next == tx, ""));
-                    let label = fill(t.next_tx, &[&name]);
-                    ui.ctx()
-                        .accesskit_node_builder(radio.id, |node| node.set_label(label));
-                    if radio.on_hover_text(t.send_next_tip).clicked() {
-                        self.outbox.push(EngineCommand::Select(tx));
-                    }
-                    let now = egui::Button::new(format!("Tx {}", n + 1));
-                    let now = ui.add_enabled(allowed, now);
-                    if now.on_hover_text(t.now_tip).clicked() {
-                        self.outbox.push(EngineCommand::Now(tx));
-                    }
+                    ui.label(RichText::new(t.next).color(DIM))
+                        .on_hover_text(t.next_tip);
+                    ui.label(RichText::new(t.now).color(DIM))
+                        .on_hover_text(t.now_tip);
                     ui.end_row();
-                }
-            });
+                    for (n, tx) in TXS.into_iter().enumerate() {
+                        // WSJT-X's boxes and radio buttons have no words: a screen reader is given
+                        // their names.
+                        let name = format!("Tx{}", n + 1);
+                        let (field, typed) =
+                            entry(ui, &mut self.written[n], &messages[n], MESSAGE_WIDTH);
+                        ui.ctx()
+                            .accesskit_node_builder(field.id, |node| node.set_label(name.as_str()));
+                        if tx == Tx::Tx5 {
+                            field.on_hover_text(t.free_text_tip);
+                        }
+                        if let Some(text) = typed {
+                            self.outbox.push(EngineCommand::Message { tx, text });
+                        }
+                        let allowed = !hound || matches!(tx, Tx::Tx1 | Tx::Tx3);
+                        let radio = ui.add_enabled(allowed, egui::RadioButton::new(next == tx, ""));
+                        let label = fill(t.next_tx, &[&name]);
+                        ui.ctx()
+                            .accesskit_node_builder(radio.id, |node| node.set_label(label));
+                        if radio.on_hover_text(t.send_next_tip).clicked() {
+                            self.outbox.push(EngineCommand::Select(tx));
+                        }
+                        let now = egui::Button::new(format!("Tx {}", n + 1));
+                        let now = ui.add_enabled(allowed, now);
+                        if now.on_hover_text(t.now_tip).clicked() {
+                            self.outbox.push(EngineCommand::Now(tx));
+                        }
+                        ui.end_row();
+                    }
+                });
+            ui.separator();
+            self.callers(ui, t, &callers);
+        });
+    }
+
+    /// The queue of a pile-up, the right block of tab "1": the partner, those waiting in the
+    /// order the automaton takes them (numbered), then the postponed, the logged and the gone. A
+    /// double-click on a station, or "Next" for the first waiting, works it.
+    fn callers(&mut self, ui: &mut egui::Ui, t: &Text, callers: &[fts_engine::api::Caller]) {
+        use fts_engine::api::Standing;
+        let period = if self.view.settings.mode == Mode::Ft4 {
+            7.5
+        } else {
+            15.0
+        };
+        let waits = |c: &fts_engine::api::Caller| {
+            matches!(c.standing, Standing::Calling | Standing::Back) && !c.held
+        };
+        ui.vertical(|ui| {
+            ui.label(RichText::new(t.callers).color(DIM));
+            let mut pick = None;
+            let mut n = 0;
+            egui::Grid::new("callers")
+                .num_columns(4)
+                .spacing([10.0, 2.0])
+                .show(ui, |ui| {
+                    for c in callers {
+                        let mark = match c.standing {
+                            Standing::Working => "▶".to_string(),
+                            _ if waits(c) => {
+                                n += 1;
+                                n.to_string()
+                            }
+                            _ => String::new(),
+                        };
+                        ui.label(RichText::new(mark).monospace());
+                        let name = if c.held {
+                            format!("{} ?", c.call)
+                        } else {
+                            c.call.clone()
+                        };
+                        let tip = match &c.country {
+                            Some(country) => format!("{country}\n{}", t.caller_tip),
+                            None => t.caller_tip.to_string(),
+                        };
+                        let label =
+                            egui::Label::new(RichText::new(name).monospace()).sense(Sense::click());
+                        if ui.add(label).on_hover_text(tip).double_clicked() {
+                            pick = Some(c.call.clone());
+                        }
+                        ui.label(RichText::new(format!("{:+03}", c.snr)).monospace());
+                        let secs = (c.periods as f32 * period) as u64;
+                        let state = match c.standing {
+                            Standing::Calling => {
+                                format!("{} {}:{:02}", t.caller_calling, secs / 60, secs % 60)
+                            }
+                            Standing::Working => format!("{} ×{}", t.caller_working, c.repeats),
+                            Standing::Postponed => t.caller_postponed.to_string(),
+                            Standing::Back if c.roger => t.caller_back_roger.to_string(),
+                            Standing::Back => t.caller_back.to_string(),
+                            Standing::Logged => t.caller_logged.to_string(),
+                            Standing::Gone => t.caller_gone.to_string(),
+                        };
+                        ui.label(RichText::new(state).color(DIM));
+                        ui.end_row();
+                    }
+                });
+            let first = callers.iter().find(|c| waits(c));
+            let next = ui.add_enabled(first.is_some(), egui::Button::new(t.next_caller));
+            if next.on_hover_text(t.next_caller_tip).clicked() {
+                pick = first.map(|c| c.call.clone());
+            }
+            if let Some(call) = pick {
+                self.outbox.push(EngineCommand::Caller(call));
+            }
+        });
     }
 
     /// The fork's "UaHam" tab (`wsjtx/UaHam/StatusWidget.cpp`). The fork says there what the

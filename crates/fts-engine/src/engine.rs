@@ -1115,6 +1115,13 @@ impl State {
             EngineCommand::Tune(true) => self.tune(),
             EngineCommand::Tune(false) => self.end_tune(),
             EngineCommand::Call(id) => self.call(id),
+            EngineCommand::Caller(call) => {
+                if self.excludes(&call) {
+                    self.refuse(&call);
+                } else {
+                    self.operator(Command::Caller(call));
+                }
+            }
             EngineCommand::Select(tx) => self.operator(Command::Select(tx)),
             EngineCommand::Now(tx) => self.now(tx),
             EngineCommand::Message { tx, text } => self.message(tx, &text),
@@ -2855,6 +2862,21 @@ impl State {
             messages: q.messages(),
             partner: q.partner().map(partner),
             log: q.to_log().into_iter().map(partner).collect(),
+            callers: q
+                .callers()
+                .into_iter()
+                .map(|c| Caller {
+                    roger: c.roger(),
+                    flag: c.heard.marks.flag.clone(),
+                    country: c.heard.marks.country.clone(),
+                    snr: c.heard.snr,
+                    held: c.heard.marks.held,
+                    standing: c.standing,
+                    repeats: c.repeats,
+                    periods: c.waited,
+                    call: c.call,
+                })
+                .collect(),
             report: q.report(),
             pounce: q.pounce(),
             watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),

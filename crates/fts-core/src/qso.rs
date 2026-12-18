@@ -257,6 +257,9 @@ pub enum Command {
         heard: Box<Heard>,
         period: u64,
     },
+    /// "Next" or a double-click on a station in the queue ([`QsoStateMachine::callers`]): work
+    /// it from its latest message to us, as [`Command::Call`] does.
+    Caller(String),
     /// Send this message next: a click on Tx1–Tx6 under "Next". Tx6 leaves the partner to call
     /// CQ, and ends [`Command::Pounce`]. With no partner only a message the operator wrote can be
     /// picked, the others being empty. The message's attempts count afresh.
@@ -438,6 +441,8 @@ pub struct QsoStateMachine {
     /// The decodes of the latest period heard: the stations a new QSO can start with.
     heard: Vec<Heard>,
     heard_period: Option<u64>,
+    /// The stations that called us lately: the queue of a pile-up ([`Self::callers`]).
+    callers: Vec<Caller>,
     /// The stations left at the attempt limit, by base callsign: none is started with again
     /// until the operator picks it or changes the mode.
     given_up: BTreeSet<String>,
@@ -486,6 +491,7 @@ impl QsoStateMachine {
             left: Vec::new(),
             heard: Vec::new(),
             heard_period: None,
+            callers: Vec::new(),
             given_up: BTreeSet::new(),
             now: None,
             watchdog_from: None,
@@ -779,6 +785,7 @@ impl QsoStateMachine {
             Command::Automation(automation) => {
                 self.settings.automation = automation;
                 self.given_up.clear();
+                self.callers.clear();
                 // WSJT-Z's `resetAutoSwitch`: the mode the operator picked starts its turn afresh.
                 self.turn_left = self.turn();
                 // WSJT-Z: Pounce turns Auto CQ and Auto Call off, so they turn it off here.
@@ -787,7 +794,9 @@ impl QsoStateMachine {
                 }
             }
             Command::Activity => {}
+            Command::Caller(call) => self.call_caller(&call, out),
             Command::Logged(call) => {
+                self.logged_caller(&call);
                 for p in self.partner.iter_mut().chain(self.last.iter_mut()) {
                     if same_station(&p.call, &call) {
                         p.logged = true;
@@ -856,6 +865,7 @@ impl QsoStateMachine {
         if let Some(p) = &p {
             self.report = report_of(p);
             if !p.logged {
+                self.postpone(&p.call);
                 self.left.retain(|e| !same_station(&e.call, &p.call));
                 self.left.insert(0, p.clone());
                 self.left.truncate(LEFT);
@@ -1003,6 +1013,7 @@ impl QsoStateMachine {
                 }
             }
         }
+        self.note_callers(period, &heard);
         match self.heard_period {
             Some(p) if p == period => self.heard.extend(heard),
             Some(p) if p > period => {}
@@ -1111,6 +1122,9 @@ impl QsoStateMachine {
             first: first.min(period),
             last: period,
         }));
+        if let Some(call) = self.partner.as_ref().map(|p| p.call.clone()) {
+            self.logged_caller(&call);
+        }
     }
 
     fn slot(&mut self, period: u64, out: &mut Vec<Action>) {
@@ -1162,15 +1176,30 @@ impl QsoStateMachine {
             let over = p.done
                 || p.sent == Some(Tx::Tx5)
                 || (!answered && p.sent == Some(Tx::Tx4) && self.settings.rr73);
+            // While another station calls us, a partner that does not answer gets fewer repeats,
+            // and then waits its turn in the queue rather than being given up: the one waiting
+            // is not lost to it.
+            let waiting = self.heard_period == before
+                && self
+                    .calling()
+                    .any(|h| !same_station(h.message.from(), &p.call));
             let limit = match self.next {
                 // A Hound calls the Fox until the Hound watchdog stops it.
                 Tx::Tx1 if hound => None,
                 Tx::Tx1 => Some(self.settings.limits.calls),
+                _ if waiting => Some(
+                    self.settings
+                        .limits
+                        .repeats
+                        .min(callers::REPEATS_WHILE_CALLED),
+                ),
                 _ => Some(self.settings.limits.repeats),
             };
             let spent = p.sent == Some(self.next) && limit.is_some_and(|l| p.repeats >= l);
             if over {
                 self.leave(End::Done);
+            } else if spent && waiting {
+                self.leave(End::Postponed);
             } else if spent {
                 self.leave(End::Spent);
             } else if p.busy {
@@ -1271,25 +1300,19 @@ impl QsoStateMachine {
             _ => {}
         }
         self.next = self.idle();
-        if self.settings.automation == Automation::Manual {
+        // A partner postponed for another caller leaves the permission: the other is answered.
+        if self.settings.automation == Automation::Manual && end != End::Postponed {
             self.tx_enabled = false;
         }
     }
 
-    /// The station to start a QSO with: one calling us, the best of them first; in auto-call
+    /// The station to start a QSO with: one calling us, first in the queue's order; in auto-call
     /// mode, failing that, the station calling CQ that its priority puts first, and with "Treat
     /// 73's as CQ" one that has just signed off with another. None the filter hides or the ignore
     /// list names, none left at the attempt limit, and none whose message is most likely one
     /// nobody sent ([`Marks::held`]): the operator can still call such a station by hand.
     fn pick(&self) -> Option<Heard> {
-        let callers = self.heard.iter().filter(|h| {
-            matches!(&h.message, Message::To { to, from, exchange: Exchange::Call(_) | Exchange::Report(_) }
-                if self.is_me(to) && !self.is_me(from) && !self.left(from))
-                && !h.marks.hidden
-                && !h.marks.ignored
-                && !h.marks.held
-        });
-        if let Some(h) = best(callers) {
+        if let Some(h) = first_max(self.calling(), |h| self.queue_key(h)) {
             return Some(h.clone());
         }
         if self.settings.automation != Automation::AutoCall {
@@ -1333,8 +1356,10 @@ impl QsoStateMachine {
             self.next = Tx::Tx1;
             return;
         };
-        // The automaton starts only with a call or a report ([`Self::pick`]).
-        self.set_partner(Partner::new(from, None, h.snr), false);
+        // The automaton starts with a call or a report, or with the R-report of one whose QSO was
+        // left after our report went out: that QSO goes on ([`Self::pick`]).
+        let goes_on = matches!(exchange, Exchange::RogerReport(_));
+        self.set_partner(Partner::new(from, None, h.snr), goes_on);
         self.answer(exchange, h.snr, period, out);
     }
 
@@ -1388,6 +1413,8 @@ enum End {
     Done,
     /// The attempt limit.
     Spent,
+    /// Its repeats ran out while another station called us: it waits its turn in the queue.
+    Postponed,
     /// The station we called answered another.
     Busy,
 }
@@ -1433,6 +1460,9 @@ fn first_max<'a, K: Ord>(
         _ => Some(h),
     })
 }
+
+mod callers;
+pub use callers::{Caller, Standing};
 
 #[cfg(test)]
 mod tests;

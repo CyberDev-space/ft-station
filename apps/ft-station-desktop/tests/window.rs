@@ -45,6 +45,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::HaltTx => "halt_tx",
         EngineCommand::Tune(_) => "tune",
         EngineCommand::Call(_) => "call",
+        EngineCommand::Caller(_) => "caller",
         EngineCommand::Select(_) => "select",
         EngineCommand::Now(_) => "now",
         EngineCommand::Message { .. } => "message",
@@ -74,7 +75,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 40] = [
+const FROM_THE_WINDOW: [&str; 41] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -95,6 +96,7 @@ const FROM_THE_WINDOW: [&str; 40] = [
     "halt_tx",
     "tune",
     "call",
+    "caller",
     "select",
     "now",
     "message",
@@ -150,7 +152,22 @@ fn decode(id: u64, text: &str) -> DecodeEvent {
 }
 
 fn qso() -> QsoStatus {
+    let caller = |call: &str, snr, standing, periods| Caller {
+        call: call.into(),
+        flag: None,
+        country: None,
+        snr,
+        standing,
+        repeats: 1,
+        roger: false,
+        held: false,
+        periods,
+    };
     QsoStatus {
+        callers: vec![
+            caller("K1ABC", -10, Standing::Working, 2),
+            caller("DL2XYZ", -8, Standing::Calling, 1),
+        ],
         mode_switch: None,
         tx_enabled: false,
         tx_first: false,
@@ -193,6 +210,7 @@ fn k1abc() -> Partner {
 /// The watchdog has taken the permission to transmit.
 fn runaway() -> QsoStatus {
     QsoStatus {
+        callers: Vec::new(),
         watchdog_minutes: Some(0),
         watchdog_tripped: true,
         ..qso()
@@ -314,6 +332,12 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         }
     );
     all.extend(logged);
+    // The queue of a pile-up on tab "1": "Next caller" works the first station waiting.
+    h.get_by_label("Next caller").click();
+    h.run();
+    let next = taken(&sent);
+    assert_eq!(next, [EngineCommand::Caller("DL2XYZ".into())]);
+    all.extend(next);
 
     // "Erase": a click the right window, a double click both.
     h.get_by_label("Erase").click();

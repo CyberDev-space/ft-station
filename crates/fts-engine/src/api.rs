@@ -78,6 +78,8 @@ pub enum EngineCommand {
     Tune(bool),
     /// A double-click on the decode with this [`DecodeEvent::id`]: work its sender.
     Call(u64),
+    /// "Next" or a double-click on a station in the queue ([`QsoStatus::callers`]).
+    Caller(String),
     /// Send this message next: a click on Tx1–Tx6 under WSJT-X's "Next". Tx6 leaves the partner to
     /// call CQ. With no partner only a message the operator wrote can be picked.
     Select(Tx),
@@ -407,6 +409,27 @@ pub struct RigStatus {
     pub error: Option<String>,
 }
 
+pub use fts_core::qso::Standing;
+
+/// A station in the queue of a pile-up ([`QsoStatus::callers`]).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Caller {
+    pub call: String,
+    pub flag: Option<String>,
+    pub country: Option<String>,
+    /// Its latest signal, dB.
+    pub snr: i32,
+    pub standing: Standing,
+    /// The partner's: how many times in a row our latest message went to it.
+    pub repeats: u8,
+    /// It has our report, and lacks only our RR73.
+    pub roger: bool,
+    /// Its latest message is most likely one nobody sent: shown with "?".
+    pub held: bool,
+    /// Periods since it first called us.
+    pub periods: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QsoStatus {
     pub tx_enabled: bool,
@@ -422,6 +445,10 @@ pub struct QsoStatus {
     /// then the QSOs left before they were logged, the latest first.
     #[serde(default)]
     pub log: Vec<Partner>,
+    /// The queue of a pile-up: the stations that called us lately, in the order the automaton
+    /// takes them.
+    #[serde(default)]
+    pub callers: Vec<Caller>,
     /// WSJT-X's "Report": what our messages report to the partner, dB.
     pub report: i8,
     /// WSJT-Z's "Pounce" waits for the station in DX Call.
