@@ -120,6 +120,9 @@ pub struct Prefs {
     pub recordings: String,
     /// Play them at the pace of the air.
     pub realtime: bool,
+    /// WSJT-X's "View" > "Wide Graph" off: the waterfall is hidden, and the window is drawn a
+    /// few times a second instead of with every line of it.
+    pub wide_graph_hidden: bool,
 }
 
 /// Where eframe keeps [`Prefs`].
@@ -419,36 +422,38 @@ impl Station {
         self.keys(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui, t));
-        egui::Panel::top("waterfall")
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                let rows = waterfall::ROWS as f32;
-                let current = &self.view.settings.waterfall;
-                let mut controls = current.controls;
-                let click = self.waterfall.show(ui, &self.view, t, rows, &mut controls);
-                if let Some(c) = click {
-                    if c.rx {
-                        self.outbox.push(EngineCommand::RxFrequency(c.hz));
+        if !self.prefs.wide_graph_hidden {
+            egui::Panel::top("waterfall")
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    let rows = waterfall::ROWS as f32;
+                    let current = &self.view.settings.waterfall;
+                    let mut controls = current.controls;
+                    let click = self.waterfall.show(ui, &self.view, t, rows, &mut controls);
+                    if let Some(c) = click {
+                        if c.rx {
+                            self.outbox.push(EngineCommand::RxFrequency(c.hz));
+                        }
+                        // WSJT-X's `setFreq4`: a transmission under way moves there at once.
+                        if c.tx {
+                            self.outbox.push(EngineCommand::TxFrequencyNow(c.hz));
+                        }
+                        if c.decode && !self.view.decoding {
+                            self.outbox.push(EngineCommand::DecodeAgain);
+                        }
                     }
-                    // WSJT-X's `setFreq4`: a transmission under way moves there at once.
-                    if c.tx {
-                        self.outbox.push(EngineCommand::TxFrequencyNow(c.hz));
+                    let mut new = (controls != current.controls).then(|| WideGraph {
+                        controls,
+                        ..current.clone()
+                    });
+                    if current.controls {
+                        new = self.waterfall.controls(ui, current, t).or(new);
                     }
-                    if c.decode && !self.view.decoding {
-                        self.outbox.push(EngineCommand::DecodeAgain);
+                    if let Some(w) = new {
+                        self.outbox.push(EngineCommand::Waterfall(w));
                     }
-                }
-                let mut new = (controls != current.controls).then(|| WideGraph {
-                    controls,
-                    ..current.clone()
                 });
-                if current.controls {
-                    new = self.waterfall.controls(ui, current, t).or(new);
-                }
-                if let Some(w) = new {
-                    self.outbox.push(EngineCommand::Waterfall(w));
-                }
-            });
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, t));
         egui::Panel::bottom("controls").show(ui, |ui| self.controls(ui, t));
         egui::CentralPanel::default().show(ui, |ui| self.windows(ui, t));
@@ -459,8 +464,10 @@ impl Station {
         for c in std::mem::take(&mut self.outbox) {
             (self.commands)(c);
         }
-        // The waterfall moves 15 to 20 lines a second; the clock needs a few frames a second.
-        let busy = self.view.listening != Listening::Off || self.view.transmitting.is_some();
+        // The waterfall moves 15 to 20 lines a second; the clock needs a few frames a second, and
+        // with the waterfall hidden those are all.
+        let busy = !self.prefs.wide_graph_hidden
+            && (self.view.listening != Listening::Off || self.view.transmitting.is_some());
         ctx.request_repaint_after(Duration::from_millis(if busy { 50 } else { 250 }));
     }
 
@@ -544,6 +551,14 @@ impl Station {
                 ui.separator();
                 if ui.button(t.exit).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            // WSJT-X's menu "View": "Wide Graph" shows the waterfall or hides it.
+            ui.menu_button(t.view_menu, |ui| {
+                let mut shown = !self.prefs.wide_graph_hidden;
+                if ui.checkbox(&mut shown, t.wide_graph).changed() {
+                    self.prefs.wide_graph_hidden = !shown;
+                    ui.close();
                 }
             });
             ui.menu_button(t.mode, |ui| {

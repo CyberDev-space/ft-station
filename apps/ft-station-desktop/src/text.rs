@@ -54,6 +54,8 @@ pub struct Text {
     pub mode: &'static str,
     /// WSJT-X's menu "Decode": the depth, and FT8's "Enable AP".
     pub decode_menu: &'static str,
+    pub view_menu: &'static str,
+    pub wide_graph: &'static str,
     pub enable_ap: &'static str,
     /// JTDX's "AGCc" and what its tooltip says.
     pub agcc: &'static str,
@@ -485,6 +487,8 @@ pub static EN: Text = Text {
     exit: "Exit",
     mode: "Mode",
     decode_menu: "Decode",
+    view_menu: "View",
+    wide_graph: "Wide Graph",
     enable_ap: "Enable AP",
     agcc: "AGCc",
     agcc_tip: "AGC compensation: evens out the receiver's gain at the start of each period. For a receiver with its AGC on.",
@@ -955,6 +959,8 @@ pub static UK: Text = Text {
     exit: "Вихід",
     mode: "Режим",
     decode_menu: "Декодування",
+    view_menu: "Вигляд",
+    wide_graph: "Широкий графік",
     enable_ap: "Апріорне декодування",
     agcc: "AGCc",
     agcc_tip: "Компенсація АРУ: вирівнює підсилення приймача на початку кожного періоду. Для приймача з увімкненою АРУ.",

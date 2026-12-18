@@ -37,3 +37,8 @@ opt-level = 3
 
 [profile.dev]
 opt-level = 1
+
+# Symbols were a third of a release exe (the window's 51.9 MB for Windows, 35.8 MB without them);
+# a panic's backtrace then names no functions.
+[profile.release]
+strip = true
