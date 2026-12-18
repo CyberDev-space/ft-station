@@ -110,6 +110,14 @@ const ATTESTED: &[(&str, &str)] = &[
     // The answer to `K8JDC LZ3CQ -25` of the period before, and `jt9` decodes this same message
     // on the same frequency two periods later (`websdr_test13`).
     ("websdr_test11", "LZ3CQ K8JDC R-08"),
+    // Background, since a decode is subtracted where its waveform fits.
+    // `jt9` decodes these same two messages two periods before (`191111_110630`,
+    // 1722 and 1695 Hz): both stations sent them again.
+    ("191111_110700", "CQ SM7HZK JO76"),
+    ("191111_110700", "JA2GQT F8NHF -10"),
+    // HA1BL calls SQ7MRR, whose CQ `jt9` decodes in `websdr_test4` and `websdr_test6` and whom
+    // ON7AN calls in this same period; `jt9` decodes HA1BL with this grid in `websdr_test5`.
+    ("websdr_test7", "SQ7MRR HA1BL JN87"),
 ];
 
 /// (recording, message): what is decoded from the recordings played backwards. Each is a false
@@ -260,7 +268,9 @@ fn the_question_mark_is_where_jt9_puts_it() {
     // Three of the figures are within 0.004 of the limit: where the FFT rounds differently
     // each of them may fall on the other side.
     assert!(differ.len() <= 3 * tolerated(), "{differ:#?}");
+    // `CQ OE4ATS JN87` (`websdr_test11`) is decoded with nothing assumed since a decode is
+    // subtracted where its waveform fits.
     if tolerated() == 0 {
-        assert_eq!((compared, marked), (11, 3));
+        assert_eq!((compared, marked), (10, 3));
     }
 }

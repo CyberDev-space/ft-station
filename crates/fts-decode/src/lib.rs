@@ -182,6 +182,13 @@ const SEARCH_CQ: bool = true;
 /// at +2.5 to +2.8 s, WSJT-X 16 earlier than -2.0 s.
 const SYNC_LAG_S: f32 = 3.0;
 
+/// Whether FT8 takes a decode out of the audio at the start, near its DT, where its waveform fits
+/// best (the library's `subtract_matched`, a change of the fork), in the library's SIC passes and
+/// in the session's own subtractions. A DT lies on the fine sync's 5 ms grid, and a strong signal
+/// subtracted there is left far above the noise, over the weaker ones beside it. JTDX moves the
+/// start before it subtracts (`lib/ft8b.f90`); WSJT-X does not.
+const FT8_SUBTRACT_MATCHED: bool = true;
+
 /// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode this near Rx, Hz, Rx is not looked at
 /// for what the partner could send (a8).
 const RX_DECODED_HZ: f32 = 3.0;
@@ -808,6 +815,7 @@ impl Mode for Ft8 {
         extras.search_cells = SEARCH_CELLS;
         extras.search_cq = SEARCH_CQ;
         extras.sync_lag = Some(SYNC_LAG_S);
+        extras.subtract_matched = FT8_SUBTRACT_MATCHED;
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
     }
@@ -843,7 +851,11 @@ impl Mode for Ft8 {
     }
 
     fn subtract(audio: &mut [i16], found: &DecodeResult) {
-        mfsk_core::ft8::subtract::subtract_signal_lpf(audio, found);
+        if FT8_SUBTRACT_MATCHED {
+            mfsk_core::ft8::subtract::subtract_signal_lpf_matched(audio, found);
+        } else {
+            mfsk_core::ft8::subtract::subtract_signal_lpf(audio, found);
+        }
     }
 
     fn noise_band(decoder: &mut Decoder<Self>, band: Option<(f32, f32)>) {
