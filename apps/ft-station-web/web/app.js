@@ -14,6 +14,7 @@ const STRINGS = {
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
     enable_ap: 'Enable AP',
+    wide_graph: 'Wide Graph', wide_graph_tip: 'Shows the waterfall: View > Wide Graph in WSJT-X',
     agcc: 'AGCc',
     agcc_tip: "AGC compensation: evens out the receiver's gain at the start of each period. For a receiver with its AGC on.",
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
@@ -243,6 +244,7 @@ const STRINGS = {
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
     enable_ap: 'Апріорне декодування',
+    wide_graph: 'Широкий графік', wide_graph_tip: 'Показує водоспад: «Вигляд» > «Широкий графік» у WSJT-X',
     agcc: 'AGCc',
     agcc_tip: 'Компенсація АРУ: вирівнює підсилення приймача на початку кожного періоду. Для приймача з увімкненою АРУ.',
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
@@ -907,10 +909,24 @@ function spectrumLine(frame) {
   const bins = frame.subarray(1);
   lines.push(bins);
   if (lines.length > waterfall.height) lines.shift();
+  // Hidden ("Wide Graph" off), the waterfall is not drawn; shown again, it is drawn anew.
+  if ($('waterfall-box').hidden) return;
   if (!view || !row) return;
   paint(row.data, 0, columns(bins, span(), view.hz_per_bin), colours());
   wctx.drawImage(waterfall, 0, 1);
   wctx.putImageData(row, 0, 0);
+}
+
+// WSJT-X's "View" > "Wide Graph", as the window has it: the waterfall shown or hidden, kept in
+// this browser. Shown again, its lines are drawn anew.
+function showWideGraph(shown) {
+  $('wide-graph').checked = shown;
+  $('waterfall-box').hidden = !shown;
+  localStorage.setItem('wide_graph', shown ? '1' : '0');
+  if (shown) {
+    drawn = null;
+    setupWaterfall();
+  }
 }
 
 function hzAt(clientX, el) {
@@ -2103,6 +2119,8 @@ function wire() {
   }
   window.addEventListener('resize', setupWaterfall);
   $('wf-controls').addEventListener('change', (e) => sendWaterfall({ controls: e.target.checked }));
+  $('wide-graph').addEventListener('change', (e) => showWideGraph(e.target.checked));
+  showWideGraph(localStorage.getItem('wide_graph') !== '0');
   const number = (id, key) => $(id).addEventListener('change', (e) => {
     const v = parseInt(e.target.value, 10);
     if (Number.isFinite(v)) sendWaterfall({ [key]: v });
