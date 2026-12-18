@@ -1,5 +1,6 @@
 [package]
 name = "ft-station-desktop"
+build = "../../assets/exe-icon.rs"
 description = "FT Station in a desktop window laid out like WSJT-X's main window"
 version.workspace = true
 edition.workspace = true
@@ -31,3 +32,6 @@ png = "0.18.1"
 egui_kittest = { version = "0.38", features = ["wgpu"] }
 # The picture saved as PNG: the version egui_kittest takes, with its PNG encoder.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[build-dependencies]
+embed-resource = "3"

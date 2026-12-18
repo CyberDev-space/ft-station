@@ -1,5 +1,6 @@
 [package]
 name = "ft-station-web"
+build = "../../assets/exe-icon.rs"
 description = "FT Station with a web interface: the engine behind a page in the browser"
 version.workspace = true
 edition.workspace = true
@@ -17,3 +18,6 @@ tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "syn
 [dev-dependencies]
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+
+[build-dependencies]
+embed-resource = "3"
