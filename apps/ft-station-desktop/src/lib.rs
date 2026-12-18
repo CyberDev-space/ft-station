@@ -105,6 +105,9 @@ const SETTINGS_MIN_HEIGHT: f32 = 200.0;
 const SETTINGS_CHROME: f32 = 170.0;
 /// A field of the settings window.
 const FIELD_WIDTH: f32 = 220.0;
+/// Every spin box of the window and of the settings, so that those of a block line up: as wide as
+/// "4000 Hz" in either language.
+const SPIN_WIDTH: f32 = 72.0;
 /// The least of the list of countries on "UaHam Filter", which takes what the page has left,
 /// and a column of ticks in it.
 const COUNTRIES_HEIGHT: f32 = 120.0;
@@ -890,7 +893,7 @@ impl Station {
                     if let Some(call) = typed {
                         self.outbox.push(EngineCommand::DxCall(call));
                     }
-                    let (field, typed) = entry(ui, &mut self.dx_grid, &grid, 64.0);
+                    let (field, typed) = entry(ui, &mut self.dx_grid, &grid, 100.0);
                     field
                         .labelled_by(grid_label.id)
                         .on_hover_text(t.dx_grid_tip);
@@ -2273,7 +2276,9 @@ fn drag_field<N: egui::emath::Numeric>(
     } else {
         drag.suffix(format!(" {unit}"))
     };
-    let field = ui.add(drag).labelled_by(label);
+    let field = ui
+        .add_sized([SPIN_WIDTH, ui.spacing().interact_size.y], drag)
+        .labelled_by(label);
     if field.dragged() || field.has_focus() {
         *edit = Some(value);
         return None;
@@ -2559,8 +2564,11 @@ fn number_row<N: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<N>,
 ) {
     let label = ui.label(name);
-    ui.add(egui::DragValue::new(value).range(range))
-        .labelled_by(label.id);
+    ui.add_sized(
+        [SPIN_WIDTH, ui.spacing().interact_size.y],
+        egui::DragValue::new(value).range(range),
+    )
+    .labelled_by(label.id);
     ui.end_row();
 }
 
@@ -2577,7 +2585,8 @@ fn watchdog_row(
         .range(0..=max)
         .custom_formatter(|n, _| watchdog_text(n, suffix, t))
         .custom_parser(|text| watchdog_value(text, suffix, t));
-    ui.add(field).labelled_by(label.id);
+    ui.add_sized([SPIN_WIDTH, ui.spacing().interact_size.y], field)
+        .labelled_by(label.id);
     ui.end_row();
 }
 
