@@ -789,7 +789,8 @@ impl QsoStateMachine {
             Command::Automation(automation) => {
                 self.settings.automation = automation;
                 self.given_up.clear();
-                self.callers.clear();
+                // The queue stays: it is who calls us, whatever the mode, and "Auto Queue" is
+                // ticked in the middle of a pile-up.
                 // WSJT-Z's `resetAutoSwitch`: the mode the operator picked starts its turn afresh.
                 self.turn_left = self.turn();
                 // WSJT-Z: Pounce turns Auto CQ and Auto Call off, so they turn it off here.

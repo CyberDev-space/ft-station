@@ -436,4 +436,24 @@ mod tests {
         assert_eq!(slot(&mut m, 10), None);
         assert!(!m.tx_enabled());
     }
+
+    /// The queue is who calls us, whatever the mode: a mode ticked in the middle of a pile-up
+    /// keeps it as it stands, with its waits and marks.
+    #[test]
+    fn a_mode_ticked_in_a_pile_up_keeps_the_queue() {
+        let mut m = allowed();
+        decodes(
+            &mut m,
+            1,
+            vec![
+                heard("K1ABC SP9XYZ KO09", -5),
+                heard("K1ABC DL1ABC JO62", -14),
+            ],
+        );
+        assert_eq!(slot(&mut m, 2).as_deref(), Some("SP9XYZ K1ABC -05"));
+        let queue = m.callers();
+        assert_eq!(queue.len(), 2);
+        m.handle(Event::Operator(Command::Automation(Automation::AutoQueue)));
+        assert_eq!(m.callers(), queue);
+    }
 }
