@@ -35,9 +35,8 @@ use fts_engine::settings::{
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
-use serde::{Deserialize, Serialize};
 
-pub use text::Lang;
+pub use text::{Lang, Words};
 use text::{Text, fill};
 use waterfall::Waterfall;
 
@@ -112,21 +111,6 @@ const SPIN_WIDTH: f32 = 72.0;
 /// and a column of ticks in it.
 const COUNTRIES_HEIGHT: f32 = 120.0;
 const TICK_WIDTH: f32 = 76.0;
-
-/// What the window keeps between runs, beside the engine's settings.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Prefs {
-    /// `None`: the system's language.
-    pub lang: Option<Lang>,
-    /// The recordings opened last.
-    pub recordings: String,
-    /// Play them at the pace of the air.
-    pub realtime: bool,
-}
-
-/// Where eframe keeps [`Prefs`].
-pub const PREFS_KEY: &str = "prefs";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
@@ -267,7 +251,6 @@ pub struct Station {
     /// Commands of this frame, sent at its end.
     outbox: Vec<EngineCommand>,
     view: View,
-    prefs: Prefs,
     system_lang: Lang,
     styled: bool,
     /// The picture of the flags, made a texture with the window's style.
@@ -304,20 +287,20 @@ pub struct Station {
     draft: Option<Draft>,
     /// The settings window opens on the tab it was closed on, as WSJT-X's does.
     settings_tab: SettingsTab,
-    /// The path in the "Open recordings" window while it is open.
-    open: Option<String>,
+    /// The path and "at the pace of the air" in the "Open recordings" window while it is open.
+    open: Option<(String, bool)>,
     log: Option<LogDraft>,
 }
 
 impl Station {
     /// The window of a running engine. Closing it ends the engine, and so releases PTT.
-    pub fn new(engine: Engine, events: EngineEvents, prefs: Prefs) -> Station {
+    pub fn new(engine: Engine, events: EngineEvents, system_lang: Lang) -> Station {
         let sender = engine.sender();
         let mut station = Station::detached(
             move |c| {
                 sender.send(c);
             },
-            prefs,
+            system_lang,
         );
         station.events = Some(events);
         station.engine = Some(engine);
@@ -325,16 +308,15 @@ impl Station {
     }
 
     /// The window alone: its commands go to `commands`, the engine's events come in through
-    /// [`Station::apply`].
-    pub fn detached(commands: impl FnMut(EngineCommand) + 'static, prefs: Prefs) -> Station {
+    /// [`Station::apply`]. `system_lang` is its language while the settings name none.
+    pub fn detached(commands: impl FnMut(EngineCommand) + 'static, system_lang: Lang) -> Station {
         Station {
             commands: Box::new(commands),
             events: None,
             engine: None,
             outbox: Vec::new(),
             view: View::default(),
-            prefs,
-            system_lang: Lang::of_system(),
+            system_lang,
             styled: false,
             flags: None,
             waterfall: Waterfall::default(),
@@ -368,12 +350,9 @@ impl Station {
         &self.view
     }
 
-    pub fn prefs(&self) -> &Prefs {
-        &self.prefs
-    }
-
     fn lang(&self) -> Lang {
-        self.prefs.lang.unwrap_or(self.system_lang)
+        // The engine's, one for the window and the page (the owner, 2026-12-18).
+        self.view.settings.lang.unwrap_or(self.system_lang)
     }
 
     /// What an event of the engine changes in the window.
@@ -1525,7 +1504,9 @@ impl Station {
     }
 
     fn open_recordings(&mut self) {
-        self.open = Some(self.prefs.recordings.clone());
+        // What was opened last, here or on the page: the engine keeps it.
+        let r = &self.view.settings.recordings;
+        self.open = Some((r.path.display().to_string(), r.realtime));
     }
 
     /// WSJT-X's "Log QSO" (`on_logQSOButton_clicked`, `LogQSO::initLogQSO`): the window, filled
@@ -1708,17 +1689,18 @@ impl Station {
         let dir = d.save_dir.trim();
         s.save.dir = (!dir.is_empty()).then(|| PathBuf::from(dir));
         s.ignore.permanent = IgnoreList::new(d.permanent.split_whitespace());
+        // The language is the engine's, one for the window and the page.
+        s.lang = Some(d.lang);
         self.outbox.push(EngineCommand::Settings(Box::new(s)));
         if !d.password.is_empty() {
             self.outbox.push(EngineCommand::QrzPassword(d.password));
         }
-        self.prefs.lang = Some(d.lang);
     }
 
     /// WSJT-X's "File → Open", for a folder of "Save all" files or one of them. A path typed in:
     /// a file dialog would need the system's GTK on Linux (rule 9).
     fn open_window(&mut self, ctx: &egui::Context, t: &Text) {
-        let Some(mut path) = self.open.take() else {
+        let Some((mut path, mut realtime)) = self.open.take() else {
             return;
         };
         let mut done = None;
@@ -1733,7 +1715,7 @@ impl Station {
                     done = Some(true);
                 }
             });
-            ui.checkbox(&mut self.prefs.realtime, t.realtime);
+            ui.checkbox(&mut realtime, t.realtime);
             ui.horizontal(|ui| {
                 if ui.button(t.cancel).clicked() {
                     done = Some(false);
@@ -1746,17 +1728,17 @@ impl Station {
         match done {
             Some(true) => {
                 let path = path.trim();
+                // The engine keeps what was opened, for the window and the page alike.
                 if !path.is_empty() {
-                    self.prefs.recordings = path.to_string();
                     self.outbox.push(EngineCommand::Playback {
                         files: vec![PathBuf::from(path)],
-                        realtime: self.prefs.realtime,
+                        realtime,
                     });
                 }
             }
             Some(false) => {}
             None if modal.should_close() => {}
-            None => self.open = Some(path),
+            None => self.open = Some((path, realtime)),
         }
     }
 }
@@ -1913,10 +1895,6 @@ impl Station {
 impl eframe::App for Station {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
-    }
-
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, PREFS_KEY, &self.prefs);
     }
 
     /// The engine goes with the window: transmitting stops and PTT is released.

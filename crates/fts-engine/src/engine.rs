@@ -1108,7 +1108,13 @@ impl State {
             }
             EngineCommand::Monitor(true) => self.start_live(),
             EngineCommand::Monitor(false) => self.stop_source(),
-            EngineCommand::Playback { files, realtime } => self.start_playback(files, realtime),
+            EngineCommand::Playback { files, realtime } => {
+                // Offered again by the window and the page alike, as WSJT-X keeps its `MRUdir`.
+                if let Some(path) = files.first().cloned() {
+                    self.change(|s| s.recordings = settings::Recordings { path, realtime });
+                }
+                self.start_playback(files, realtime)
+            }
             EngineCommand::Mode(mode) => self.change(|s| s.mode = mode),
             EngineCommand::Dial(hz) => self.dial(hz),
             EngineCommand::RxFrequency(hz) => self.change(|s| s.rx_hz = hz),
@@ -3900,6 +3906,34 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 .try_iter()
                 .any(|e| matches!(e, EngineEvent::Spectrum(_)))
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// "File → Open", in the window or on the page: what was opened is kept, as WSJT-X's
+    /// `MRUdir`, and both offer it again.
+    #[test]
+    fn the_recordings_opened_last_are_kept_for_both_interfaces() {
+        use crate::settings::Recordings;
+        let dir = temp_dir("engine-recordings");
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, _ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
+        assert_eq!(state.settings.recordings, Recordings::default());
+        let path = dir.join("20m");
+        state.command(EngineCommand::Playback {
+            files: vec![path.clone()],
+            realtime: true,
+        });
+        let want = Recordings {
+            path,
+            realtime: true,
+        };
+        assert_eq!(state.settings.recordings, want);
+        assert_eq!(settings::load(&dir).settings.recordings, want, "kept");
         let _ = fs::remove_dir_all(&dir);
     }
 

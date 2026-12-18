@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
-use ft_station_desktop::{Lang, Prefs, Station};
+use ft_station_desktop::{Lang, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
     Continent, Depth, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
@@ -241,11 +241,7 @@ fn harness(station: Station) -> Harness<'static, Station> {
 fn window(lang: Lang, events: &[EngineEvent]) -> (Harness<'static, Station>, Sent) {
     let sent: Sent = Rc::default();
     let log = sent.clone();
-    let prefs = Prefs {
-        lang: Some(lang),
-        ..Prefs::default()
-    };
-    let mut station = Station::detached(move |c| log.borrow_mut().push(c), prefs);
+    let mut station = Station::detached(move |c| log.borrow_mut().push(c), lang);
     station.apply(&EngineEvent::Started {
         version: "test".into(),
         settings: settings(),
@@ -1367,6 +1363,44 @@ fn the_tx_frequency_is_held_while_transmitting_with_split() {
     assert!(!disabled(&h, "Tx") && !disabled(&h, "Hold Tx Freq"));
 }
 
+/// The language, the recordings opened last and "at the pace of the air" are the engine's
+/// settings, one for the window and the page (the owner, 2026-12-18): set on the page, the window
+/// has them, and offers the recordings again.
+#[test]
+fn the_language_and_the_recordings_opened_are_the_engines() {
+    let mut s = settings();
+    s.lang = Some(Lang::Uk);
+    s.recordings = fts_engine::settings::Recordings {
+        path: "/data/20m".into(),
+        realtime: true,
+    };
+    let started = EngineEvent::Started {
+        version: "test".into(),
+        settings: s,
+        config_dir: "/home/op/.config/ft-station".into(),
+    };
+    // Ukrainian, though the system's is English.
+    let (mut h, sent) = window(Lang::En, &[started]);
+    h.run();
+    h.get_by_label("Файл").click();
+    h.run();
+    h.get_by_label_contains("Відкрити записи").click();
+    h.run();
+    h.get_by_label("Відтворити").click();
+    h.run();
+    let played: Vec<EngineCommand> = taken(&sent)
+        .into_iter()
+        .filter(|c| matches!(c, EngineCommand::Playback { .. }))
+        .collect();
+    assert_eq!(
+        played,
+        [EngineCommand::Playback {
+            files: vec![PathBuf::from("/data/20m")],
+            realtime: true,
+        }]
+    );
+}
+
 /// WSJT-X's "View" > "Wide Graph": a setting of the engine's, one for the window and the page, so
 /// the waterfall hidden in one is hidden in the other (the owner, 2026-12-18).
 #[test]
@@ -2344,11 +2378,7 @@ fn a_recording_played_by_the_engine_fills_the_window() {
         files: vec![recording],
         realtime: false,
     });
-    let prefs = Prefs {
-        lang: Some(Lang::En),
-        ..Prefs::default()
-    };
-    let mut h = harness(Station::new(engine, events, prefs));
+    let mut h = harness(Station::new(engine, events, Lang::En));
     let heard = |h: &Harness<'_, Station>| {
         h.state()
             .view()
@@ -2723,11 +2753,7 @@ fn picture_of_a_recording_played() {
         files: vec![recording],
         realtime: true,
     });
-    let prefs = Prefs {
-        lang: Some(Lang::En),
-        ..Prefs::default()
-    };
-    let mut h = harness(Station::new(engine, events, prefs));
+    let mut h = harness(Station::new(engine, events, Lang::En));
     let start = Instant::now();
     while !h
         .state()

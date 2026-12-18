@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use eframe::egui;
-use ft_station_desktop::{PREFS_KEY, Prefs, Station};
+use ft_station_desktop::{Lang, Station, Words};
 use ft_station_web::{Access, DEFAULT_PORT, Hub, serve_to_network_by_setting};
 use fts_engine::api::{Level, Notice};
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Options};
@@ -104,11 +104,7 @@ fn main() -> ExitCode {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 ctx.request_repaint();
             });
-            let prefs: Prefs = cc
-                .storage
-                .and_then(|s| eframe::get_value(s, PREFS_KEY))
-                .unwrap_or_default();
-            Ok(Box::new(Station::new(engine, events, prefs)))
+            Ok(Box::new(Station::new(engine, events, Lang::of_system())))
         }),
     );
     match run {

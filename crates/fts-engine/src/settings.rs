@@ -118,6 +118,11 @@ pub struct Settings {
     pub waterfall: Waterfall,
     /// WSJT-X's "Colors" tab: the colours of decodes.
     pub highlighting: Highlighting,
+    /// The language of the window and the page, one for both; `None`: each takes its own, the
+    /// system's or the browser's.
+    pub lang: Option<Lang>,
+    /// WSJT-X's "File → Open": what was opened last, in the window or on the page.
+    pub recordings: Recordings,
     pub audio: Audio,
     pub save: Save,
     pub rig: Rig,
@@ -164,6 +169,8 @@ impl Default for Settings {
             decoding: Decoding::default(),
             waterfall: Waterfall::default(),
             highlighting: Highlighting::default(),
+            lang: None,
+            recordings: Recordings::default(),
             audio: Audio::default(),
             save: Save::default(),
             rig: Rig::default(),
@@ -322,6 +329,27 @@ impl Default for Waterfall {
             hidden: false,
         }
     }
+}
+
+/// The language of both interfaces. What the window or the page sets is the engine's, so both
+/// show the same: settings are not kept by an interface (the owner, 2026-12-18).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    #[default]
+    En,
+    Uk,
+}
+
+/// What "File → Open" opened last and how, kept as WSJT-X keeps its `MRUdir`: the window and the
+/// page offer it again.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Recordings {
+    /// A folder of "Save all" files, or one of them.
+    pub path: PathBuf,
+    /// Played at the pace of the air.
+    pub realtime: bool,
 }
 
 impl Waterfall {

@@ -3,33 +3,34 @@
 //! it, in Ukrainian as `wsjtx/translations/wsjtx_uk.ts` has it; the rest is worded as on the
 //! web build's page.
 
-use serde::{Deserialize, Serialize};
+pub use fts_engine::settings::Lang;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Lang {
-    #[default]
-    En,
-    Uk,
+/// The window's words in a language, and the language of the system. The language itself is the
+/// engine's setting, one for the window and the page.
+pub trait Words {
+    /// Ukrainian on a Ukrainian system, English elsewhere.
+    fn of_system() -> Self;
+    fn text(self) -> &'static Text;
+    /// The language's own name, for the list to choose from.
+    fn name(self) -> &'static str;
 }
 
-impl Lang {
-    /// Ukrainian on a Ukrainian system, English elsewhere.
-    pub fn of_system() -> Lang {
+impl Words for Lang {
+    fn of_system() -> Lang {
         match sys_locale::get_locale() {
             Some(l) if l.to_ascii_lowercase().starts_with("uk") => Lang::Uk,
             _ => Lang::En,
         }
     }
 
-    pub fn text(self) -> &'static Text {
+    fn text(self) -> &'static Text {
         match self {
             Lang::En => &EN,
             Lang::Uk => &UK,
         }
     }
 
-    /// The language's own name, for the list to choose from.
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Lang::En => "English",
             Lang::Uk => "Українська",

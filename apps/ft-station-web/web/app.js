@@ -476,7 +476,10 @@ const STRINGS = {
   },
 };
 
-let lang = localStorage.getItem('lang') || (navigator.language.startsWith('uk') ? 'uk' : 'en');
+// The browser's language, the page's until the page or the window sets one for both: the
+// language is the engine's setting, as all settings are (the owner, 2026-12-18).
+const browserLang = navigator.language.startsWith('uk') ? 'uk' : 'en';
+let lang = browserLang;
 
 function t(key, ...args) {
   let s = STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
@@ -486,9 +489,15 @@ function t(key, ...args) {
 }
 
 function setLang(chosen) {
+  if (chosen === lang) return;
   lang = chosen;
-  localStorage.setItem('lang', lang);
   translate();
+}
+
+// Chosen on the page: the engine keeps it, and the window takes it too.
+function chooseLang(chosen) {
+  setLang(chosen);
+  if (view) send({ settings: { ...view.settings, lang: chosen } });
 }
 
 function translate() {
@@ -1039,6 +1048,7 @@ function setIfIdle(input, value) {
 
 function renderSettings() {
   const s = view.settings;
+  setLang(s.lang || browserLang);
   $('mode').value = s.mode;
   const band = $('band');
   band.replaceChildren();
@@ -1844,13 +1854,16 @@ function formSettings() {
 }
 
 function saveSettings() {
-  send({ settings: formSettings() });
+  const s = formSettings();
+  // The language is the engine's, one for the page and the window.
+  s.lang = $('settings-lang').value;
+  send({ settings: s });
   // The settings saved end "Test CAT" in the engine.
   testing = null;
   const password = $('qrz-password').value;
   if (password) send({ qrz_password: password });
   $('qrz-password').value = '';
-  if ($('settings-lang').value !== lang) setLang($('settings-lang').value);
+  setLang(s.lang);
 }
 
 // ---------------------------------------------------------------- WSJT-X's "Log QSO"
@@ -1980,7 +1993,7 @@ function dialFromText(text) {
 
 function wire() {
   buildTxRows();
-  $('lang').addEventListener('change', (e) => setLang(e.target.value));
+  $('lang').addEventListener('change', (e) => chooseLang(e.target.value));
   $('mode').addEventListener('change', (e) => send({ mode: e.target.value }));
   $('band').addEventListener('change', (e) => { if (e.target.value) send({ dial: Number(e.target.value) }); });
   $('dial').addEventListener('change', (e) => {
@@ -2194,16 +2207,16 @@ function wire() {
     $('log-dialog').close();
   });
   $('open-button').addEventListener('click', () => {
-    $('open-path').value = localStorage.getItem('recordings') || '';
+    // What was opened last, here or in the window: the engine keeps it, as WSJT-X its "MRUdir".
+    const r = view ? view.settings.recordings : { path: '', realtime: false };
+    $('open-path').value = r.path;
+    $('open-realtime').checked = r.realtime;
     $('open-dialog').showModal();
   });
   $('open-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const path = $('open-path').value.trim();
-    if (path) {
-      localStorage.setItem('recordings', path);
-      send({ playback: { files: [path], realtime: $('open-realtime').checked } });
-    }
+    if (path) send({ playback: { files: [path], realtime: $('open-realtime').checked } });
     $('open-dialog').close();
   });
   for (const b of document.querySelectorAll('dialog .cancel')) {
