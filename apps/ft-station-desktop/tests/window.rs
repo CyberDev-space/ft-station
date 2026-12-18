@@ -152,9 +152,9 @@ fn decode(id: u64, text: &str) -> DecodeEvent {
 }
 
 fn qso() -> QsoStatus {
-    let caller = |call: &str, snr, standing, periods| Caller {
+    let caller = |call: &str, prefix: &str, snr, standing, periods| Caller {
         call: call.into(),
-        flag: None,
+        flag: fts_engine::flags::flag(prefix).map(Into::into),
         country: None,
         snr,
         standing,
@@ -165,8 +165,8 @@ fn qso() -> QsoStatus {
     };
     QsoStatus {
         callers: vec![
-            caller("K1ABC", -10, Standing::Working, 2),
-            caller("DL2XYZ", -8, Standing::Calling, 1),
+            caller("K1ABC", "K", -10, Standing::Working, 2),
+            caller("DL2XYZ", "DL", -8, Standing::Calling, 1),
         ],
         mode_switch: None,
         tx_enabled: false,
@@ -204,6 +204,7 @@ fn k1abc() -> Partner {
         acked: false,
         rogered: false,
         logged: false,
+        site_waiting: false,
     }
 }
 
@@ -223,6 +224,7 @@ fn site(enabled: bool, clients: usize) -> SiteStatus {
         port: Some(8080),
         clients,
         sent: 3,
+        unsent: 0,
         error: None,
     }
 }
@@ -2216,6 +2218,7 @@ fn the_log_qso_window_is_wsjtxs() {
         acked: true,
         rogered: false,
         logged: false,
+        site_waiting: false,
     };
     let mut kept = settings();
     kept.log_window.keep_tx_power = true;

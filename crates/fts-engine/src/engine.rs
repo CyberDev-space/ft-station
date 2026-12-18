@@ -20,6 +20,7 @@ use fts_core::marks::{Doubts, Marker};
 use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, same_station};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
 use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
+use serde::{Deserialize, Serialize};
 
 use crate::all_txt;
 use crate::api::*;
@@ -54,6 +55,8 @@ const HOUND_TOP_HZ: u32 = 1000;
 /// For how long after "Enable Tx" was on the decoder still takes the QSO as known, ms: WSJT-X's
 /// 300 s (`isecs_since_tx > 300`, `MainWindow::decode`).
 const LISTENING_AFTER_MS: f64 = 300_000.0;
+/// The QSOs logged while no page of the site was connected, in the configuration folder.
+const SITE_UNSENT: &str = "site_unsent.json";
 
 /// How the engine is started.
 #[derive(Clone, Debug, Default)]
@@ -433,6 +436,8 @@ struct State {
     psk: Option<Psk>,
     site: Option<SiteServer>,
     site_status: SiteStatus,
+    /// The QSOs logged while no page of the site was connected, the first logged first.
+    site_unsent: Vec<Unsent>,
     qrz: Qrz,
     recent: VecDeque<Recent>,
     next_decode_id: u64,
@@ -642,6 +647,22 @@ pub(crate) fn append_log(path: &Path, record: &str) -> io::Result<()> {
     writeln!(f, "{record}")
 }
 
+/// A QSO no page of the site has had yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Unsent {
+    call: String,
+    /// The ADIF record, as [`site::qso_payload`] takes it.
+    adif: String,
+}
+
+/// The QSOs that were waiting for a page of the site when the program last stopped.
+fn load_site_unsent(dir: &Path) -> Vec<Unsent> {
+    fs::read_to_string(dir.join(SITE_UNSENT))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
 impl State {
     fn new(
         dir: PathBuf,
@@ -650,6 +671,7 @@ impl State {
         cty_fallbacks: Vec<PathBuf>,
     ) -> State {
         let loaded = settings::load(&dir);
+        let site_unsent = load_site_unsent(&dir);
         let mut notices = Vec::new();
         if let Some(p) = loaded.problem {
             notices.push(Notice {
@@ -715,6 +737,7 @@ impl State {
             psk: None,
             site: None,
             site_status: SiteStatus::default(),
+            site_unsent,
             qrz,
             recent: VecDeque::new(),
             next_decode_id: 0,
@@ -1014,6 +1037,9 @@ impl State {
             Input::Udp(m) => self.udp_request(m),
             Input::Site(clients) => {
                 self.site_status.clients = clients;
+                if clients > 0 {
+                    self.send_unsent();
+                }
                 self.events
                     .send(EngineEvent::Site(self.site_status.clone()));
             }
@@ -2844,6 +2870,7 @@ impl State {
     fn qso_status(&mut self) {
         let q = &self.qso;
         let t = self.timing;
+        let unsent = &self.site_unsent;
         let partner = |p: &qso::Partner| Partner {
             call: p.call.clone(),
             grid: p.grid,
@@ -2853,6 +2880,7 @@ impl State {
             acked: p.acked,
             rogered: p.rogered,
             logged: p.logged,
+            site_waiting: p.logged && unsent.iter().any(|u| same_station(&u.call, &p.call)),
         };
         let status = QsoStatus {
             tx_enabled: q.tx_enabled(),
@@ -3032,13 +3060,27 @@ impl State {
                 self.notice(Level::Warning, format!("N1MM {}:{}: {e}", n.server, n.port));
             }
         }
-        if let Some(site) = &self.site {
+        if self.settings.site.enabled {
             let now = site::now_iso();
-            if site.publish_qso(site::qso_payload(record, &now), &now) > 0 {
+            let sent = self
+                .site
+                .as_ref()
+                .is_some_and(|site| site.publish_qso(site::qso_payload(record, &now), &now) > 0);
+            if sent {
                 self.site_status.sent += 1;
-                self.events
-                    .send(EngineEvent::Site(self.site_status.clone()));
+            } else {
+                // No page is connected: the QSO waits for the first that is, over a restart too.
+                // The operator may open the site only after the QSOs (the owner, 2026-12-18);
+                // WSJT-X's fork sends it to no page and forgets it.
+                self.site_unsent.push(Unsent {
+                    call: qso.call.clone(),
+                    adif: record.to_string(),
+                });
+                self.save_site_unsent();
             }
+            self.site_status.unsent = self.site_unsent.len();
+            self.events
+                .send(EngineEvent::Site(self.site_status.clone()));
         }
     }
 
@@ -3366,10 +3408,57 @@ impl State {
         u.client.status(&status);
     }
 
+    /// The QSOs logged while no page of the site was connected go to the page that now is, in
+    /// the order they were logged.
+    fn send_unsent(&mut self) {
+        let Some(site) = &self.site else {
+            return;
+        };
+        if self.site_unsent.is_empty() {
+            return;
+        }
+        let now = site::now_iso();
+        let before = self.site_unsent.len();
+        // One no page took, the page gone meanwhile, waits on with those after it.
+        let mut gone = false;
+        self.site_unsent.retain(|u| {
+            gone = gone || site.publish_qso(site::qso_payload(&u.adif, &now), &now) == 0;
+            gone
+        });
+        let sent = before - self.site_unsent.len();
+        self.site_status.sent += sent as u64;
+        self.site_status.unsent = self.site_unsent.len();
+        self.save_site_unsent();
+        if sent > 0 {
+            let said =
+                format!("UaHam: {sent} QSO logged while no page was connected sent to the site");
+            self.notice(Level::Info, said);
+        }
+    }
+
+    /// [`SITE_UNSENT`] as the queue is: with none waiting, no file.
+    fn save_site_unsent(&mut self) {
+        let path = self.dir.join(SITE_UNSENT);
+        let saved = if self.site_unsent.is_empty() {
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            serde_json::to_string_pretty(&self.site_unsent)
+                .map_err(io::Error::other)
+                .and_then(|text| fs::write(&path, text))
+        };
+        if let Err(e) = saved {
+            self.notice(Level::Error, format!("{}: {e}", path.display()));
+        }
+    }
+
     fn start_site(&mut self) {
         self.site = None;
         self.site_status = SiteStatus {
             enabled: self.settings.site.enabled,
+            unsent: self.site_unsent.len(),
             ..SiteStatus::default()
         };
         if self.settings.site.enabled {
@@ -3953,6 +4042,54 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(p["activatorCallsign"], "UR3PKI");
         assert!(!p["rawAdif"].as_str().unwrap().contains("<eor>"));
         assert_eq!(state.site_status.sent, 1);
+    }
+
+    /// A QSO logged with no page of the site connected waits for one, over a restart too, and
+    /// goes to the first that connects: the owner may open the site only after the QSOs
+    /// (2026-12-18).
+    #[test]
+    fn a_qso_logged_with_no_page_goes_to_the_first_that_connects() {
+        let mut s = Settings::default();
+        s.site.port = 0;
+        let (mut state, _ev_rx, dir) = ur3pki("engine-site-unsent", s);
+        state.start_site();
+        state.log(Contact {
+            call: "K1ABC".into(),
+            grid: Grid::parse("FN42"),
+            rst_sent: "-12".into(),
+            rst_rcvd: "+05".into(),
+            first: 1_796_379_300 / 15,
+            last: 1_796_379_300 / 15 + 3,
+        });
+        assert_eq!((state.site_status.sent, state.site_status.unsent), (0, 1));
+        drop(state);
+
+        // The program started again, and the site's page opened.
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, _ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
+        state.start_site();
+        assert_eq!(state.site_status.unsent, 1);
+        let port = state.site.as_ref().unwrap().port();
+        let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).unwrap();
+        let _hello = ws.read().unwrap();
+        for _ in 0..100 {
+            if state.site.as_ref().unwrap().clients() == 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        state.input(Input::Site(1));
+        let qso: serde_json::Value =
+            serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(qso["type"], "qso_logged");
+        assert_eq!(qso["payload"]["workedCallsign"], "K1ABC");
+        assert_eq!((state.site_status.sent, state.site_status.unsent), (1, 0));
+        assert!(!dir.join(SITE_UNSENT).exists());
     }
 
     /// A QSO the operator logs by hand ("Log QSO") goes where a completed one goes, with what the

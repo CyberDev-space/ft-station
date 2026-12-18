@@ -1090,12 +1090,15 @@ impl Station {
         let waits = |c: &fts_engine::api::Caller| {
             matches!(c.standing, Standing::Calling | Standing::Back) && !c.held
         };
+        // The flag before the call, as in "Band Activity": the country at a glance (the owner,
+        // 2026-12-18).
+        let flags = self.flags.as_ref().map(|f| f.id());
         ui.vertical(|ui| {
             ui.label(RichText::new(t.callers).color(DIM));
             let mut pick = None;
             let mut n = 0;
             egui::Grid::new("callers")
-                .num_columns(4)
+                .num_columns(5)
                 .spacing([10.0, 2.0])
                 .show(ui, |ui| {
                     for c in callers {
@@ -1108,6 +1111,7 @@ impl Station {
                             _ => String::new(),
                         };
                         ui.label(RichText::new(mark).monospace());
+                        flag_place(ui, flags, c.flag.as_deref());
                         let name = if c.held {
                             format!("{} ?", c.call)
                         } else {
@@ -1414,12 +1418,21 @@ impl Station {
                 indicator(ui, fill(t.filter_status, &[&does, &v.hidden]), None, TEXT);
             }
             if v.site.enabled {
-                let text = if v.site.clients > 0 {
+                let mut text = if v.site.clients > 0 {
                     fill(t.site_connected, &[&v.site.sent])
                 } else {
                     fill(t.site_waiting, &[&port_text(v.site.port)])
                 };
-                let colour = if v.site.error.is_some() { ERROR } else { TEXT };
+                if v.site.unsent > 0 {
+                    text += &fill(t.site_unsent, &[&v.site.unsent]);
+                }
+                let colour = if v.site.error.is_some() {
+                    ERROR
+                } else if v.site.unsent > 0 {
+                    WARNING
+                } else {
+                    TEXT
+                };
                 indicator(ui, text, None, colour);
             }
             // WSJT-X's "HWD:Nm" in the same place, in a Hound's last two minutes of calling the
@@ -2212,10 +2225,7 @@ fn line(
             let x = |index| at.x + galley.pos_from_cursor(CCursor::new(index)).min.x;
             let middle = (x(index) + x(index + FLAG_CHARS)) / 2.0;
             let place = Rect::from_center_size(pos2(middle, rect.center().y), FLAG_SIZE);
-            let (columns, rows) = (flags::COLUMNS as f32, flags::ROWS as f32);
-            let cell = pos2(column as f32 / columns, row as f32 / rows);
-            let uv = Rect::from_min_size(cell, vec2(1.0 / columns, 1.0 / rows));
-            painter.image(*flags, place, uv, fade(Color32::WHITE));
+            painter.image(*flags, place, flag_uv((column, row)), fade(Color32::WHITE));
         }
         painter.galley(at, galley, fade(fg));
     }
@@ -2524,7 +2534,12 @@ fn offered_text(p: &Partner) -> String {
 /// for the program to log it by itself (rule 6), or that it is in the log already.
 fn exchange_said(p: &Partner, t: &Text) -> (String, Color32) {
     let missing = if p.logged {
-        return (fill(t.log_logged, &[&p.call]), WARNING);
+        let said = if p.site_waiting {
+            t.log_logged_waiting
+        } else {
+            t.log_logged
+        };
+        return (fill(said, &[&p.call]), WARNING);
     } else if p.rst_rcvd.is_none() {
         t.log_no_report
     } else if p.rst_sent.is_none() {
@@ -2537,6 +2552,23 @@ fn exchange_said(p: &Partner, t: &Text) -> (String, Color32) {
         return (t.log_complete.into(), DIM);
     };
     (missing.into(), WARNING)
+}
+
+/// Where a flag's cell is in the picture of the flags.
+fn flag_uv((column, row): (u32, u32)) -> Rect {
+    let (columns, rows) = (flags::COLUMNS as f32, flags::ROWS as f32);
+    let cell = pos2(column as f32 / columns, row as f32 / rows);
+    Rect::from_min_size(cell, vec2(1.0 / columns, 1.0 / rows))
+}
+
+/// A country's flag in a place of its own, as a line of "Band Activity" has it; with none, the
+/// place empty.
+fn flag_place(ui: &mut egui::Ui, flags: Option<egui::TextureId>, flag: Option<&str>) {
+    let (place, _) = ui.allocate_exact_size(FLAG_SIZE, Sense::hover());
+    if let (Some(flags), Some(cell)) = (flags, flag.and_then(flags::cell)) {
+        ui.painter()
+            .image(flags, place, flag_uv(cell), Color32::WHITE);
+    }
 }
 
 /// The time, UTC, as WSJT-X's clock shows it.

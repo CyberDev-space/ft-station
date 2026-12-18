@@ -92,6 +92,7 @@ const STRINGS = {
     log_bad_freq: 'Band: the frequency transmitted on, in MHz.',
     log_bad_grid: 'Grid: four or six characters, or none.',
     log_logged: '%1 is in the log already: OK writes the QSO once more.',
+    log_logged_waiting: '%1 is in the log already, and goes to the site as soon as its page connects: OK writes the QSO once more.',
     log_complete: 'The exchange is complete: both reports went through.',
     log_no_report: 'The exchange is not complete: their report has not come.',
     log_not_sent: 'The exchange is not complete: our report has not gone out.',
@@ -217,7 +218,7 @@ const STRINGS = {
     clipping: 'clipping %1 %',
     filter_status: 'Filter: %1 (%2 hidden)',
     status_hunting: 'hunt %1', status_excluding: 'excluding %1',
-    site_connected: 'UaHam: connected, %1 sent', site_waiting: 'UaHam: waiting on %1',
+    site_connected: 'UaHam: connected, %1 sent', site_waiting: 'UaHam: waiting on %1', site_unsent: ', %1 not sent yet',
     connected_on_port: 'connected on port %1', waiting_on_port: 'waiting for a browser on port %1',
     site_error: 'error: %1',
     add_qrz: 'Add a QRZ.com account under Settings → QRZ to see who this is.',
@@ -323,6 +324,7 @@ const STRINGS = {
     log_bad_freq: 'Діапазон: частота передачі в МГц.',
     log_bad_grid: 'Локатор: чотири чи шість знаків або жодного.',
     log_logged: '%1 уже в журналі: «Гаразд» запише зв’язок ще раз.',
+    log_logged_waiting: '%1 уже в журналі й піде на сайт, щойно підключиться його сторінка: «Гаразд» запише зв’язок ще раз.',
     log_complete: 'Обмін завершено: обидва рапорти пройшли.',
     log_no_report: 'Обмін не завершено: їхній рапорт не надійшов.',
     log_not_sent: 'Обмін не завершено: наш рапорт не пішов.',
@@ -450,7 +452,7 @@ const STRINGS = {
     clipping: 'зрізання %1 %',
     filter_status: 'Фільтр: %1 (приховано %2)',
     status_hunting: 'лише потрібні %1', status_excluding: 'виключено %1',
-    site_connected: 'UaHam: підключено, надіслано %1', site_waiting: 'UaHam: очікує на порту %1',
+    site_connected: 'UaHam: підключено, надіслано %1', site_waiting: 'UaHam: очікує на порту %1', site_unsent: ', ще не надіслано %1',
     connected_on_port: 'підключено на порту %1', waiting_on_port: 'очікує на браузер на порту %1',
     site_error: 'помилка: %1',
     add_qrz: 'Додайте обліковий запис QRZ.com у Налаштування → QRZ, щоб бачити, хто це.',
@@ -1391,7 +1393,8 @@ function renderUaham() {
   filter.textContent = t('filter_status', does, view.hidden);
   const st = $('st-site');
   st.hidden = !site.enabled;
-  st.textContent = site.clients > 0 ? t('site_connected', site.sent) : t('site_waiting', site.port ?? '—');
+  st.textContent = (site.clients > 0 ? t('site_connected', site.sent) : t('site_waiting', site.port ?? '—'))
+    + (site.unsent ? t('site_unsent', site.unsent) : '');
   st.classList.toggle('error', !!site.error);
 }
 
@@ -1931,7 +1934,7 @@ function logEntry() {
 // How far the exchange with p went: the first thing missing for the program to log it by itself
 // (rule 6), or that it is in the log already.
 function exchangeSaid(p) {
-  if (p.logged) return [t('log_logged', p.call), true];
+  if (p.logged) return [t(p.site_waiting ? 'log_logged_waiting' : 'log_logged', p.call), true];
   if (p.rst_rcvd == null) return [t('log_no_report'), true];
   if (p.rst_sent == null) return [t('log_not_sent'), true];
   if (!p.acked) return [t('log_not_acked'), true];

@@ -484,6 +484,10 @@ pub struct Partner {
     pub rogered: bool,
     /// The QSO is in the log.
     pub logged: bool,
+    /// In the log, but not yet on the site: no page was connected when it was logged, and it goes
+    /// to the first that connects.
+    #[serde(default)]
+    pub site_waiting: bool,
 }
 
 /// "Tune" under way: WSJT-X's "Tx: TUNE".
@@ -570,6 +574,10 @@ pub struct SiteStatus {
     pub clients: usize,
     /// QSOs that reached at least one browser.
     pub sent: u64,
+    /// QSOs logged while no browser was connected: they go to the first that connects, and wait
+    /// for it over a restart too.
+    #[serde(default)]
+    pub unsent: usize,
     pub error: Option<String>,
 }
 
