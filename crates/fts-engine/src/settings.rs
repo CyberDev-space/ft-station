@@ -303,6 +303,9 @@ pub struct Waterfall {
     pub zero: i32,
     /// The "Controls" box: the row of these under the waterfall is shown.
     pub controls: bool,
+    /// WSJT-X's "View" > "Wide Graph" unchecked: the waterfall is hidden in the window and on the
+    /// page alike, and its lines go nowhere (the owner, 2026-12-18).
+    pub hidden: bool,
 }
 
 impl Default for Waterfall {
@@ -316,6 +319,7 @@ impl Default for Waterfall {
             gain: 0,
             zero: 0,
             controls: true,
+            hidden: false,
         }
     }
 }

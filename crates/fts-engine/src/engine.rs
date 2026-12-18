@@ -1799,8 +1799,11 @@ impl State {
         }
         let mut rows = Vec::new();
         self.spectrum.push(&samples, &mut rows);
-        for row in rows {
-            self.events.spectrum(row);
+        // "Wide Graph" off: no interface shows the waterfall, and its lines go nowhere.
+        if !self.settings.waterfall.hidden {
+            for row in rows {
+                self.events.spectrum(row);
+            }
         }
         let mut ready = Vec::new();
         let lost = self.assembler.push(t0_ms, &samples, &mut ready);
@@ -3858,6 +3861,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             gain: 70,
             zero: -70,
             controls: false,
+            hidden: false,
         }));
         let want = Waterfall {
             start_hz: 4900,
@@ -3868,6 +3872,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             gain: 50,
             zero: -50,
             controls: false,
+            hidden: false,
         };
         assert_eq!(state.settings.waterfall, want);
         assert_eq!(settings::load(&dir).settings.waterfall, want, "kept");
@@ -3883,6 +3888,18 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             .filter(|e| matches!(e, EngineEvent::Spectrum(_)))
             .count();
         assert_eq!(lines, 4);
+        // "Wide Graph" off: no lines go out.
+        state.command(EngineCommand::Waterfall(Waterfall {
+            hidden: true,
+            ..Waterfall::default()
+        }));
+        let _ = ev_rx.try_iter().count();
+        state.audio(0.0, vec![0; 4500 + 750 * 7]);
+        assert!(
+            !ev_rx
+                .try_iter()
+                .any(|e| matches!(e, EngineEvent::Spectrum(_)))
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

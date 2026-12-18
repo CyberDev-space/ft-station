@@ -1367,6 +1367,35 @@ fn the_tx_frequency_is_held_while_transmitting_with_split() {
     assert!(!disabled(&h, "Tx") && !disabled(&h, "Hold Tx Freq"));
 }
 
+/// WSJT-X's "View" > "Wide Graph": a setting of the engine's, one for the window and the page, so
+/// the waterfall hidden in one is hidden in the other (the owner, 2026-12-18).
+#[test]
+fn view_wide_graph_is_one_setting_for_the_window_and_the_page() {
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    h.get_by_label("View").click();
+    h.run();
+    h.get_by_label("Wide Graph").click();
+    h.run();
+    let hidden = Waterfall {
+        hidden: true,
+        ..Waterfall::default()
+    };
+    assert_eq!(taken(&sent), [EngineCommand::Waterfall(hidden.clone())]);
+
+    // Hidden on the page: the window has no waterfall either.
+    let mut s = settings();
+    s.waterfall = hidden;
+    let started = EngineEvent::Started {
+        version: "test".into(),
+        settings: s,
+        config_dir: "/home/op/.config/ft-station".into(),
+    };
+    let (mut h, _) = window(Lang::En, &[started]);
+    h.run();
+    assert!(h.query_by_label("Flatten").is_none());
+}
+
 /// Under the waterfall, WSJT-X's "Wide Graph" controls, hidden and shown with its "Controls"
 /// box; a number is sent once set, as WSJT-X's Ukrainian names it.
 #[test]

@@ -884,6 +884,15 @@ function paint(data, at, values, pal) {
 // palette or width is new; and the scale and the controls under it.
 function setupWaterfall() {
   if (!view) return;
+  // WSJT-X's "View" > "Wide Graph", one setting for the page and the window: hidden, the
+  // waterfall is not drawn, and shown again, all its lines are drawn anew.
+  const hidden = !!view.settings.waterfall.hidden;
+  $('wide-graph').checked = !hidden;
+  $('waterfall-box').hidden = hidden;
+  if (hidden) {
+    drawn = null;
+    return;
+  }
   const sp = span();
   const key = JSON.stringify([sp, view.hz_per_bin, view.settings.waterfall.palette, !!palettes]);
   if (key !== drawn) {
@@ -915,18 +924,6 @@ function spectrumLine(frame) {
   paint(row.data, 0, columns(bins, span(), view.hz_per_bin), colours());
   wctx.drawImage(waterfall, 0, 1);
   wctx.putImageData(row, 0, 0);
-}
-
-// WSJT-X's "View" > "Wide Graph", as the window has it: the waterfall shown or hidden, kept in
-// this browser. Shown again, its lines are drawn anew.
-function showWideGraph(shown) {
-  $('wide-graph').checked = shown;
-  $('waterfall-box').hidden = !shown;
-  localStorage.setItem('wide_graph', shown ? '1' : '0');
-  if (shown) {
-    drawn = null;
-    setupWaterfall();
-  }
 }
 
 function hzAt(clientX, el) {
@@ -2119,8 +2116,7 @@ function wire() {
   }
   window.addEventListener('resize', setupWaterfall);
   $('wf-controls').addEventListener('change', (e) => sendWaterfall({ controls: e.target.checked }));
-  $('wide-graph').addEventListener('change', (e) => showWideGraph(e.target.checked));
-  showWideGraph(localStorage.getItem('wide_graph') !== '0');
+  $('wide-graph').addEventListener('change', (e) => sendWaterfall({ hidden: !e.target.checked }));
   const number = (id, key) => $(id).addEventListener('change', (e) => {
     const v = parseInt(e.target.value, 10);
     if (Number.isFinite(v)) sendWaterfall({ [key]: v });

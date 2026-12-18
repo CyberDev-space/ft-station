@@ -123,9 +123,6 @@ pub struct Prefs {
     pub recordings: String,
     /// Play them at the pace of the air.
     pub realtime: bool,
-    /// WSJT-X's "View" > "Wide Graph" off: the waterfall is hidden, and the window is drawn a
-    /// few times a second instead of with every line of it.
-    pub wide_graph_hidden: bool,
 }
 
 /// Where eframe keeps [`Prefs`].
@@ -425,7 +422,7 @@ impl Station {
         self.keys(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui, t));
-        if !self.prefs.wide_graph_hidden {
+        if !self.view.settings.waterfall.hidden {
             egui::Panel::top("waterfall")
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
@@ -469,7 +466,7 @@ impl Station {
         }
         // The waterfall moves 15 to 20 lines a second; the clock needs a few frames a second, and
         // with the waterfall hidden those are all.
-        let busy = !self.prefs.wide_graph_hidden
+        let busy = !self.view.settings.waterfall.hidden
             && (self.view.listening != Listening::Off || self.view.transmitting.is_some());
         ctx.request_repaint_after(Duration::from_millis(if busy { 50 } else { 250 }));
     }
@@ -556,11 +553,16 @@ impl Station {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            // WSJT-X's menu "View": "Wide Graph" shows the waterfall or hides it.
+            // WSJT-X's menu "View": "Wide Graph" shows the waterfall or hides it, in the window
+            // and on the page alike (the owner, 2026-12-18); hidden, the window is drawn a few
+            // times a second instead of with every line of it.
             ui.menu_button(t.view_menu, |ui| {
-                let mut shown = !self.prefs.wide_graph_hidden;
+                let mut shown = !self.view.settings.waterfall.hidden;
                 if ui.checkbox(&mut shown, t.wide_graph).changed() {
-                    self.prefs.wide_graph_hidden = !shown;
+                    self.outbox.push(EngineCommand::Waterfall(WideGraph {
+                        hidden: !shown,
+                        ..self.view.settings.waterfall.clone()
+                    }));
                     ui.close();
                 }
             });
