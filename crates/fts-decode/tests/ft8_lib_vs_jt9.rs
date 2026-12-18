@@ -55,8 +55,46 @@ const ATTESTED: &[(&str, &str)] = &[
     // periods later (`RZ3OA UT9LB -06`, which `jt9` decodes in `websdr_test8`), and KN89 is in
     // Ukraine, the country of the callsign. Decoded since `search_cells`, as the one above.
     ("websdr_test6", "CQ UT9LB KN89"),
+    // Since the coarse search looks 3.0 s either side of where a signal should start (the
+    // library's `sync_lag`), where `jt9` looks 2.5 s: stations whose clock is late, and what lies
+    // under them, which `jt9` cannot take out of the audio without finding them first.
+    //
+    // UA9SIX repeats the report `jt9` decodes from it two periods earlier (`websdr_test1`, 1517
+    // Hz, DT 2.4 s), on the same frequency, now at DT 2.55 s.
+    ("websdr_test3", "GM0LIR UA9SIX -09"),
+    // A QSO in two periods on one frequency and at one DT, 1578 Hz and 2.7 s: a report, then a
+    // roger; two false decodes do not come out with one pair of callsigns. On the recording the
+    // tones of the message are the strongest of the eight in 58 and 53 of the 58 data symbols.
+    ("websdr_test1", "R7FE IK4ISR -12"),
+    ("websdr_test3", "R7FE IK4ISR RRR"),
+    // The CQ `jt9` decodes on the same frequency two and four periods earlier (`websdr_test4`
+    // and `websdr_test6`, 272 Hz), now at DT 2.8 s; ft8_lib's own lists of those recordings have
+    // it too.
+    ("websdr_test8", "CQ DL8ALH JN58"),
+    // At DT 2.97 s, +9 dB: its tones are the strongest in all 58 data symbols, and JN70 is in the
+    // IU8 call area.
+    ("websdr_test1", "CQ IU8DMZ JN70"),
+    // At DT 2.85 s, +11 dB, sent by another program than WSJT-X: the hard decisions of its
+    // symbols are this text with the callsign packed from the left, where WSJT-X packs a
+    // nonstandard callsign from the right (`ft8code` makes other symbols of the text). The
+    // twelve bits of the hash, 55 of the 58 of the callsign and the seven after them agree.
+    ("websdr_test1", "CQ LZ532PSO"),
+    // Under the late signals, their tones among those of `R7FE IK4ISR -12` (+12 dB, 17 and 22 Hz
+    // away) and of `CQ IU8DMZ JN70` (+9 dB, 10 Hz away). YP4XMAS is on the air at the same DT two
+    // periods later (`<...> YP4XMAS`, which `jt9` decodes in `websdr_test3`); JN08 is in France;
+    // EY8MM works a pileup in this period (`EY8MM YB1BML 73`, which `jt9` decodes).
+    ("websdr_test1", "CQ YP4XMAS"),
+    ("websdr_test1", "CQ F5JQQ JN08"),
+    ("websdr_test1", "EY8MM EA3NW -15"),
+    // Ten hertz under `GM0LIR UA9SIX -09` (+8 dB, DT 2.55 s): the station `jt9` decodes on the
+    // same frequency and at the same DT two periods earlier (`R2ATW IZ0VLL -16`, `websdr_test1`,
+    // 1506 Hz, 1.1 s), with a new report.
+    ("websdr_test3", "R2ATW IZ0VLL -08"),
     // Background wave, the residual pass.
     //
+    // Another station calling EY8MM (above), at -25 dB, with OI33, a square of West Java, the YB1
+    // call area.
+    ("websdr_test3", "EY8MM YB1BZV OI33"),
     // YC2FCE is the station of the first line above, four periods earlier, in another message
     // and decoded by a session that had not heard the other: two false decodes do not come out
     // with one callsign. OI42 is in the YC2 call area.

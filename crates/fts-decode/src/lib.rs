@@ -174,6 +174,14 @@ const SEARCH_CELLS: SearchCells = SearchCells::ByPass;
 /// of a spectrum JTDX takes, the search found fewer messages here.
 const SEARCH_CQ: bool = true;
 
+/// How far either side of where a signal should start the coarse search looks for it, seconds
+/// (the library's `sync_lag`, a change of the fork). WSJT-X looks 2.5 s (`JZ=62`,
+/// `lib/ft8/sync8.f90`), and a station whose clock is late by more than that is not found at
+/// all; JTDX keeps a signal as late as +3.0 s (`lib/sync8.f90`) but none earlier than -2.0 s.
+/// Both sides are heard on the air: in three hours of 40 m on 17 December JTDX logged 24 decodes
+/// at +2.5 to +2.8 s, WSJT-X 16 earlier than -2.0 s.
+const SYNC_LAG_S: f32 = 3.0;
+
 /// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode this near Rx, Hz, Rx is not looked at
 /// for what the partner could send (a8).
 const RX_DECODED_HZ: f32 = 3.0;
@@ -799,6 +807,7 @@ impl Mode for Ft8 {
         extras.audio_end = TO_THE_END.then_some(audio_end);
         extras.search_cells = SEARCH_CELLS;
         extras.search_cq = SEARCH_CQ;
+        extras.sync_lag = Some(SYNC_LAG_S);
         extras.ap_hint = Some(hint);
         extras.filter = MessageFilter::AlsoAccept(also_accept);
     }
