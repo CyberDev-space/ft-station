@@ -401,4 +401,39 @@ mod tests {
         decodes(&mut m, 1, vec![x]);
         assert!(m.callers().is_empty());
     }
+
+    /// "Auto Queue": the queue is worked through with the permission kept, and with nobody
+    /// calling the permission goes; no CQ goes out of its own.
+    #[test]
+    fn auto_queue_works_the_queue_through_and_stops_with_nobody_calling() {
+        let mut settings = Settings::new("K1ABC", None);
+        settings.automation = Automation::AutoQueue;
+        let mut m = QsoStateMachine::new(settings);
+        m.handle(Event::Operator(Command::EnableTx));
+        let dl = |text| heard(text, -14);
+        decodes(
+            &mut m,
+            1,
+            vec![heard("K1ABC SP9XYZ KO09", -5), dl("K1ABC DL1ABC JO62")],
+        );
+        assert_eq!(slot(&mut m, 2).as_deref(), Some("SP9XYZ K1ABC -05"));
+        decodes(
+            &mut m,
+            3,
+            vec![heard("K1ABC SP9XYZ R-07", -5), dl("K1ABC DL1ABC JO62")],
+        );
+        assert_eq!(slot(&mut m, 3), None);
+        assert_eq!(slot(&mut m, 4).as_deref(), Some("SP9XYZ K1ABC RR73"));
+        decodes(&mut m, 5, vec![dl("K1ABC DL1ABC JO62")]);
+        assert_eq!(slot(&mut m, 5), None);
+        assert_eq!(slot(&mut m, 6).as_deref(), Some("DL1ABC K1ABC -14"));
+        assert!(m.tx_enabled());
+        decodes(&mut m, 7, vec![dl("K1ABC DL1ABC R-12")]);
+        assert_eq!(slot(&mut m, 7), None);
+        assert_eq!(slot(&mut m, 8).as_deref(), Some("DL1ABC K1ABC RR73"));
+        decodes(&mut m, 9, vec![]);
+        assert_eq!(slot(&mut m, 9), None);
+        assert_eq!(slot(&mut m, 10), None);
+        assert!(!m.tx_enabled());
+    }
 }

@@ -157,6 +157,7 @@ pub struct Text {
     pub special_activity: &'static str,
     pub auto_cq: &'static str,
     pub auto_call: &'static str,
+    pub auto_queue: &'static str,
     pub call_info: &'static str,
     /// WSJT-Z's tab "Ignore".
     pub ignore_tab: &'static str,
@@ -588,6 +589,7 @@ pub static EN: Text = Text {
     special_activity: "Special operating activity",
     auto_cq: "Auto CQ",
     auto_call: "Auto Call",
+    auto_queue: "Auto Queue",
     call_info: "Call info",
     ignore_tab: "Ignore",
     ignored_stations: "Ignored stations",
@@ -1070,6 +1072,7 @@ pub static UK: Text = Text {
     special_activity: "Особлива активність",
     auto_cq: "Авто CQ",
     auto_call: "Автовиклик",
+    auto_queue: "Авточерга",
     call_info: "Дані позивного",
     ignore_tab: "Ігнорувати",
     ignored_stations: "Ігноровані станції",

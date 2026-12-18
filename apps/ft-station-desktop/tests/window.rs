@@ -429,6 +429,14 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
 
     // The checkboxes beside the frequencies.
+    // "Auto Queue", our own beside WSJT-Z's two: it sends its mode.
+    h.get_by_label("Auto Queue").click();
+    h.run();
+    let queue = sent.borrow_mut().pop();
+    assert_eq!(
+        queue,
+        Some(EngineCommand::Automation(Automation::AutoQueue))
+    );
     for name in ["Tx even/1st", "Hold Tx Freq", "Auto CQ", "Auto Call"] {
         h.get_by_label(name).click();
     }

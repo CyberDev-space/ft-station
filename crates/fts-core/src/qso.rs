@@ -116,6 +116,10 @@ pub enum Automation {
     /// Call the station the priorities put first among those calling CQ, and the next one after
     /// each QSO. A station that calls us is answered first.
     AutoCall,
+    /// "Auto Queue", our own: as manual, but after each QSO the next station calling us is
+    /// answered with the permission kept, and with nobody calling it goes. No CQ of its own: the
+    /// operator lets a pile-up be worked through while away.
+    AutoQueue,
 }
 
 /// Which of the stations calling CQ auto-call calls: WSJT-Z's "Priority" (`cb_autoCallPriority`,
@@ -642,7 +646,7 @@ impl QsoStateMachine {
         match self.settings.automation {
             Automation::AutoCall => ms.auto_call,
             Automation::AutoCq => ms.auto_cq,
-            Automation::Manual => 0,
+            Automation::Manual | Automation::AutoQueue => 0,
         }
     }
 
@@ -1214,6 +1218,14 @@ impl QsoStateMachine {
             if !self.tx_enabled {
                 return;
             }
+            // "Auto Queue": the next station calling us is answered, and with nobody calling the
+            // permission goes, as at the end of a manual QSO; no CQ of its own.
+            if self.settings.automation == Automation::AutoQueue {
+                if !self.start_heard(period, out) {
+                    self.tx_enabled = false;
+                }
+                return;
+            }
         }
         // No QSO under way: start one with the best station heard in the period before, or send
         // our own. A period with nothing going out counts for mode switching, and the mode whose
@@ -1267,7 +1279,7 @@ impl QsoStateMachine {
         let other = match self.settings.automation {
             Automation::AutoCall => Automation::AutoCq,
             Automation::AutoCq => Automation::AutoCall,
-            Automation::Manual => return false,
+            Automation::Manual | Automation::AutoQueue => return false,
         };
         if !ms.enabled {
             return false;

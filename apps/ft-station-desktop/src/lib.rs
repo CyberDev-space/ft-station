@@ -982,6 +982,7 @@ impl Station {
             for (mode, name) in [
                 (Automation::AutoCq, t.auto_cq),
                 (Automation::AutoCall, t.auto_call),
+                (Automation::AutoQueue, t.auto_queue),
             ] {
                 let mut on = s.automation == mode;
                 let check = egui::Checkbox::new(&mut on, name);

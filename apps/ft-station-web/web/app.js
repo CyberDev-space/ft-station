@@ -32,7 +32,7 @@ const STRINGS = {
     pwr: 'Pwr', pwr_tip: 'Transmit digital gain %1 dB',
     erase_tip: 'Erase right window. Double-click to erase both windows.',
     decode: 'Decode', decode_tip: 'Decode most recent Rx period at QSO Frequency',
-    auto_cq: 'Auto CQ', auto_call: 'Auto Call',
+    auto_cq: 'Auto CQ', auto_call: 'Auto Call', auto_queue: 'Auto Queue',
     dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
     dx_call_tip: 'Callsign of station to be worked', dx_grid_tip: 'Locator of station to be worked',
     report: 'Report', db: 'dB',
@@ -261,7 +261,7 @@ const STRINGS = {
     enable_tx: 'Дозволити передачу', halt_tx: 'Припинити передачу',
     tune: 'Налаштування тоном', tune_tip: 'Увімкнути або вимкнути чистий тон передачі',
     seconds_left: '%1 с', pwr: 'Пот.', pwr_tip: 'Цифрове підсилення при передачі %1 дБ',
-    auto_cq: 'Авто CQ', auto_call: 'Автовиклик',
+    auto_cq: 'Авто CQ', auto_call: 'Автовиклик', auto_queue: 'Авточерга',
     dx_call: 'Позивний DX', dx_grid: 'Локатор DX', reports: 'Рапорти',
     sent_rcvd: 'надіслано %1, отримано %2',
     dx_call_tip: 'Позивний станції, з якою проводиться зв’язок',
@@ -1049,6 +1049,7 @@ function renderSettings() {
   $('agcc').checked = s.decoding.agcc;
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
+  $('auto-queue').checked = s.automation === 'auto_queue';
   renderHound();
   renderOthers();
   setupWaterfall();
@@ -2014,6 +2015,7 @@ function wire() {
   $('tx-first').addEventListener('change', (e) => send({ tx_first: e.target.checked }));
   $('auto-cq').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_cq' : 'manual' }));
   $('auto-call').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_call' : 'manual' }));
+  $('auto-queue').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_queue' : 'manual' }));
   $('monitor').addEventListener('click', () => send({ monitor: view.listening !== 'sound_card' }));
   // As WSJT-X's "Erase": a click clears the right window, a second click within half a second
   // both (1 and 2 as in the engine's `Erase`).
