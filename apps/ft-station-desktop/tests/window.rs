@@ -1856,14 +1856,15 @@ fn band_activity_numbers_its_lines() {
 
 /// The window has the setting that serves the web page to the local network, in "Reporting" as
 /// the page has it, with what it gives whoever opens the page: the window's program serves the
-/// page beside it while it is on.
+/// page beside it while it is on; and the names the page is opened by besides the address.
 #[test]
 fn the_web_page_is_opened_to_the_network_in_the_settings() {
-    for (lang, tab, name, hint, ok) in [
+    for (lang, tab, name, names, hint, ok) in [
         (
             Lang::En,
             "Reporting",
             "Open the web page to the local network",
+            "Names in the network:",
             "Whoever opens the page controls the station",
             "OK",
         ),
@@ -1871,6 +1872,7 @@ fn the_web_page_is_opened_to_the_network_in_the_settings() {
             Lang::Uk,
             "Звітування",
             "Відкрити веб-сторінку для локальної мережі",
+            "Імена в мережі:",
             "Хто відкрив сторінку, той керує станцією",
             "Гаразд",
         ),
@@ -1884,13 +1886,18 @@ fn the_web_page_is_opened_to_the_network_in_the_settings() {
         h.get_by_label_contains(hint);
         h.get_by_label(name).click();
         h.run();
+        h.get_by_label(names)
+            .set_text_value_accesskit("ft.lan, shack");
+        h.run();
         h.get_by_label(ok).click();
         h.run();
         let saved = taken(&sent).into_iter().find_map(|c| match c {
             EngineCommand::Settings(s) => Some(s),
             _ => None,
         });
-        assert!(saved.expect("OK sends the settings").web.lan, "{name}");
+        let web = saved.expect("OK sends the settings").web;
+        assert!(web.lan, "{name}");
+        assert_eq!(web.names, ["ft.lan", "shack"], "{names}");
     }
 }
 

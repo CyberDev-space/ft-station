@@ -314,7 +314,10 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 ..Settings::default()
             })),
             EngineCommand::Settings(Box::new(Settings {
-                web: Web { lan: true },
+                web: Web {
+                    lan: true,
+                    ..Web::default()
+                },
                 ..Settings::default()
             })),
             EngineCommand::LogQso(Box::new(QsoEntry {

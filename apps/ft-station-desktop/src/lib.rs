@@ -165,6 +165,8 @@ struct Draft {
     save_dir: String,
     /// WSJT-Z's permanent ignore list, one callsign a line.
     permanent: String,
+    /// "Names in the network", as typed: separated by spaces or commas.
+    names: String,
     password: String,
     lang: Lang,
     /// WSJT-X's "Test CAT": the transceiver settings the engine runs with until the window
@@ -1496,6 +1498,7 @@ impl Station {
             listed: None,
             save_dir: save_dir.unwrap_or_default(),
             permanent: settings.ignore.permanent.calls().join("\n"),
+            names: settings.web.names.join(" "),
             settings,
             password: String::new(),
             lang: self.lang(),
@@ -1612,7 +1615,7 @@ impl Station {
                     SettingsTab::Audio => {
                         audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t)
                     }
-                    SettingsTab::Reporting => reporting_tab(ui, s, t),
+                    SettingsTab::Reporting => reporting_tab(ui, s, &mut d.names, t),
                     SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
                     SettingsTab::Advanced => advanced_tab(ui, s, t),
                     SettingsTab::Filter => {
@@ -1689,6 +1692,10 @@ impl Station {
         let dir = d.save_dir.trim();
         s.save.dir = (!dir.is_empty()).then(|| PathBuf::from(dir));
         s.ignore.permanent = IgnoreList::new(d.permanent.split_whitespace());
+        let names = d
+            .names
+            .split(|c: char| c.is_whitespace() || c == ',' || c == ';');
+        s.web.names = names.filter(|n| !n.is_empty()).map(String::from).collect();
         // The language is the engine's, one for the window and the page.
         s.lang = Some(d.lang);
         self.outbox.push(EngineCommand::Settings(Box::new(s)));
@@ -3302,7 +3309,7 @@ fn audio_tab(
 
 /// WSJT-X's "Reporting": "Network Services", "UDP Server" and "Secondary UDP Server". The UDP
 /// server is turned on and off by its group's box, where WSJT-X has an empty name for off.
-fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, names: &mut String, t: &Text) {
     section(ui, t.network_services, |ui| {
         check_row(ui, &mut s.psk_reporter.enabled, t.psk);
         text_row(ui, t.antenna, &mut s.psk_reporter.antenna);
@@ -3325,6 +3332,13 @@ fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     group(ui, RichText::new(t.web_group).strong(), |ui| {
         let tip = fill(t.web_lan_tip, &[&ft_station_web::DEFAULT_PORT]);
         ui.checkbox(&mut s.web.lan, t.web_lan).on_hover_text(tip);
+        ui.horizontal(|ui| {
+            let label = ui.label(t.web_names);
+            let edit = TextEdit::singleline(names).desired_width(FIELD_WIDTH);
+            ui.add(edit)
+                .labelled_by(label.id)
+                .on_hover_text(t.web_names_tip);
+        });
         ui.label(RichText::new(t.web_lan_hint).color(DIM));
     });
 }

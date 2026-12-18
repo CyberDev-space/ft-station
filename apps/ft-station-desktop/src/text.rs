@@ -411,6 +411,8 @@ pub struct Text {
     pub web_lan: &'static str,
     pub web_lan_tip: &'static str,
     pub web_lan_hint: &'static str,
+    pub web_names: &'static str,
+    pub web_names_tip: &'static str,
     pub psk: &'static str,
     pub antenna: &'static str,
     pub filter_tab: &'static str,
@@ -884,6 +886,11 @@ pub static EN: Text = Text {
         machine's address and port %1.",
     web_lan_hint: "The status line then shows the address for the other devices. Whoever opens \
         the page controls the station, transmitting included.",
+    web_names: "Names in the network:",
+    web_names_tip: "Names the page is opened by besides this machine's address, such as the one a \
+        proxy of the network gives it (ft.lan); several are separated by spaces. By a name not \
+        here the page does not open, so that a site of the internet cannot reach the station by \
+        a name of its own.",
     psk: "Enable PSK Reporter Spotting",
     antenna: "Antenna:",
     filter_tab: "UaHam Filter",
@@ -1365,6 +1372,10 @@ pub static UK: Text = Text {
         й портом %1.",
     web_lan_hint: "Адресу для інших пристроїв тоді покаже рядок стану. Хто відкрив сторінку, той \
         керує станцією, і передачею теж.",
+    web_names: "Імена в мережі:",
+    web_names_tip: "Імена, за якими сторінку відкривають, крім адреси цієї машини, як-от дане їй \
+        проксі мережі (ft.lan); кілька — через пропуск. Іменем, якого тут немає, сторінка не \
+        відкриється: так сайт з інтернету не дістанеться станції власним іменем.",
     psk: "Надсилати споти на PSK Reporter",
     antenna: "Антена:",
     filter_tab: "Фільтр країн",

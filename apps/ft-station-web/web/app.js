@@ -187,6 +187,8 @@ const STRINGS = {
     web_group: 'Web Interface', web_lan: 'Open this page to the local network',
     web_lan_hint: 'The status line then shows the address for the other devices. Whoever opens the page controls the station, transmitting included.',
     web_lan_tip: 'Off: the page is served to this machine only. On: to the machines of the local network too, at this machine\'s address and the same port. Started with --listen, the program serves the address named there and this changes nothing. The window build serves the page only while this is on.',
+    web_names: 'Names in the network:',
+    web_names_tip: 'Names the page is opened by besides this machine\'s address, such as the one a proxy of the network gives it (ft.lan); several are separated by spaces. By a name not here the page does not open, so that a site of the internet cannot reach the station by a name of its own.',
     filter_tab: 'UaHam Filter', country_filter_group: 'Country filter',
     filter_exclude: 'Exclude: hide the excluded countries and never work them',
     filter_hunt: 'Hunt: show only the wanted countries',
@@ -421,6 +423,8 @@ const STRINGS = {
     web_group: 'Веб-інтерфейс', web_lan: 'Відкрити цю сторінку для локальної мережі',
     web_lan_hint: 'Адресу для інших пристроїв тоді покаже рядок стану. Хто відкрив сторінку, той керує станцією, і передачею теж.',
     web_lan_tip: 'Вимкнено: сторінку видно лише на цій машині. Увімкнено: ще й на машинах локальної мережі, за адресою цієї машини й тим самим портом. Якщо програму запущено з --listen, вона слухає названу там адресу, і цей прапорець нічого не міняє. Віконна збірка віддає сторінку лише тоді, коли прапорець увімкнено.',
+    web_names: 'Імена в мережі:',
+    web_names_tip: 'Імена, за якими сторінку відкривають, крім адреси цієї машини, як-от дане їй проксі мережі (ft.lan); кілька — через пропуск. Іменем, якого тут немає, сторінка не відкриється: так сайт з інтернету не дістанеться станції власним іменем.',
     filter_tab: 'Фільтр країн', country_filter_group: 'Фільтр країн',
     filter_exclude: 'Виключення: ховати виключені країни й не працювати з ними',
     filter_hunt: 'Лише потрібні: показувати тільки потрібні країни',
@@ -1806,7 +1810,7 @@ function openSettings() {
     const v = getPath(s, el.dataset.path);
     if (el.type === 'checkbox') el.checked = !!v;
     else if (el.type === 'radio') el.checked = el.value === v;
-    else if (el.dataset.kind === 'list') el.value = (v || []).join(el.tagName === 'TEXTAREA' ? '\n' : ' ');
+    else if (el.dataset.kind === 'list' || el.dataset.kind === 'names') el.value = (v || []).join(el.tagName === 'TEXTAREA' ? '\n' : ' ');
     else el.value = v ?? '';
   }
   renderSpecialOp();
@@ -1844,6 +1848,7 @@ function formSettings() {
     else if (el.dataset.kind === 'device') v = el.value || null;
     else if (el.dataset.kind === 'path') v = el.value.trim() || null;
     else if (el.dataset.kind === 'list') v = el.value.split(/[\s,;]+/).filter(Boolean).map((x) => x.toUpperCase());
+    else if (el.dataset.kind === 'names') v = el.value.split(/[\s,;]+/).filter(Boolean);
     else v = el.value.trim();
     setPath(s, el.dataset.path, v);
   }

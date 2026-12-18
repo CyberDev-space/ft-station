@@ -160,6 +160,12 @@ impl Hub {
         let _ = self.events.send(text);
     }
 
+    /// The settings' "Names in the network", which the page is opened by as by an address.
+    fn names(&self) -> Vec<String> {
+        let view = self.view.lock().unwrap_or_else(|e| e.into_inner());
+        view.settings.web.names.clone()
+    }
+
     /// A page joins: the view as it is, and the events from here on.
     fn join(&self) -> (Utf8Bytes, broadcast::Receiver<Utf8Bytes>) {
         let view = self.view.lock().unwrap_or_else(|e| e.into_inner());
@@ -197,7 +203,7 @@ pub struct Access {
 }
 
 impl Access {
-    fn host_allowed(&self, host: &str) -> bool {
+    fn host_allowed(&self, host: &str, names: &[String]) -> bool {
         let name = match host.strip_prefix('[') {
             Some(v6) => match v6.split_once(']') {
                 Some((addr, _)) => addr,
@@ -211,21 +217,34 @@ impl Access {
         !name.is_empty()
             && (name.parse::<IpAddr>().is_ok()
                 || name.eq_ignore_ascii_case("localhost")
-                || self.names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+                || self
+                    .names
+                    .iter()
+                    .chain(names)
+                    .any(|n| n.eq_ignore_ascii_case(name)))
     }
 
-    /// `None` when the request may go on, else why not.
-    fn refuse(&self, headers: &HeaderMap) -> Option<&'static str> {
+    /// `None` when the request may go on, else why not. `names` are the settings' "Names in the
+    /// network" ([`fts_engine::settings::Web::names`]), allowed as `--allow-host` ones are.
+    fn refuse(&self, headers: &HeaderMap, names: &[String]) -> Option<&'static str> {
         let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-        let Some(host) = host.filter(|h| self.host_allowed(h)) else {
+        let Some(host) = host.filter(|h| self.host_allowed(h, names)) else {
             return Some(
-                "ft-station: the page is not served under this name; \
-                 start the program with --allow-host NAME to allow it",
+                "ft-station: the page is not served under this name; add it to the names in \
+                 the network in the settings, or start the program with --allow-host NAME",
             );
+        };
+        // The page itself, by http, or by https through a proxy that serves it over TLS under
+        // its name (`ft.lan` of the owner's network): a page of another site has another origin
+        // either way.
+        let ours = |origin: &str| {
+            ["http", "https"]
+                .iter()
+                .any(|scheme| origin.eq_ignore_ascii_case(&format!("{scheme}://{host}")))
         };
         match headers.get(header::ORIGIN).map(|o| o.to_str()) {
             None => None,
-            Some(Ok(origin)) if origin.eq_ignore_ascii_case(&format!("http://{host}")) => None,
+            Some(Ok(origin)) if ours(origin) => None,
             Some(_) => Some("ft-station: not from a page of this program"),
         }
     }
@@ -474,7 +493,7 @@ async fn guard(
         let why = "ft-station: the page is not served to this address";
         return (StatusCode::FORBIDDEN, why).into_response();
     }
-    match app.access.refuse(request.headers()) {
+    match app.access.refuse(request.headers(), &app.hub.names()) {
         None => next.run(request).await,
         Some(why) => (StatusCode::FORBIDDEN, why).into_response(),
     }
@@ -630,6 +649,7 @@ mod tests {
         let a = Access {
             names: vec!["shack-pi".into()],
         };
+        let none: &[String] = &[];
         for host in [
             "127.0.0.1:7074",
             "localhost:7074",
@@ -638,25 +658,34 @@ mod tests {
             "SHACK-PI:7074",
             "127.0.0.1",
         ] {
-            assert_eq!(a.refuse(&headers(host, None)), None, "{host}");
+            assert_eq!(a.refuse(&headers(host, None), none), None, "{host}");
         }
         for host in ["evil.example:7074", "evil.example", "[::1", ":7074", ""] {
-            assert!(a.refuse(&headers(host, None)).is_some(), "{host}");
+            assert!(a.refuse(&headers(host, None), none).is_some(), "{host}");
         }
-        assert_eq!(
-            a.refuse(&headers("127.0.0.1:7074", Some("http://127.0.0.1:7074"))),
-            None
-        );
+        // The page itself, and the page through a proxy with TLS.
+        for origin in ["http://127.0.0.1:7074", "https://127.0.0.1:7074"] {
+            let refused = a.refuse(&headers("127.0.0.1:7074", Some(origin)), none);
+            assert_eq!(refused, None, "{origin}");
+        }
         for origin in [
             "http://evil.example",
+            "https://evil.example",
             "http://127.0.0.1:8080",
-            "https://127.0.0.1:7074",
             "null",
         ] {
             assert!(
-                a.refuse(&headers("127.0.0.1:7074", Some(origin))).is_some(),
+                a.refuse(&headers("127.0.0.1:7074", Some(origin)), none)
+                    .is_some(),
                 "{origin}"
             );
         }
+        // A name of the settings' "Names in the network", as `ft.lan` behind the owner's Caddy.
+        let names = ["ft.lan".to_string()];
+        assert!(a.refuse(&headers("ft.lan", None), none).is_some());
+        let through_proxy = headers("ft.lan", Some("https://ft.lan"));
+        assert_eq!(a.refuse(&through_proxy, &names), None);
+        let foreign = headers("ft.lan", Some("https://evil.example"));
+        assert!(a.refuse(&foreign, &names).is_some());
     }
 }

@@ -771,6 +771,11 @@ pub struct Web {
     /// transmitting included, so this is off until the operator turns it on. `--listen` of the
     /// program names an address itself, and this then changes nothing.
     pub lan: bool,
+    /// "Names in the network": names the page is opened by besides IP addresses and `localhost`,
+    /// as the program's `--allow-host` ones are, such as the one a proxy of the network serves it
+    /// under (`ft.lan` of the owner's, 2026-12-18). A name not here is refused, so that a site of
+    /// the internet cannot reach the station by a name of its own (DNS rebinding).
+    pub names: Vec<String>,
 }
 
 /// The country filter (`fts_core::filter`): two lists of DXCC entities, by primary prefix (`UR`,
