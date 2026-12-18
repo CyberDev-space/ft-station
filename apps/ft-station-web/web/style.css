@@ -36,6 +36,13 @@ body {
   grid-template-rows: auto auto minmax(160px, 1fr) auto auto;
   height: 100vh;
 }
+/* Each part in its own row: the waterfall hidden ("Wide Graph" off) leaves its row empty, and the
+   decodes still take all the height left, the controls at the bottom, as in the window. */
+#top { grid-row: 1; }
+#waterfall-box { grid-row: 2; }
+#windows { grid-row: 3; }
+#controls { grid-row: 4; }
+#status { grid-row: 5; }
 
 button, select, input, textarea {
   font: inherit;
