@@ -21,6 +21,8 @@ pub const RX_FREQUENCY_LINES: usize = 300;
 pub const NOTICES: usize = 20;
 /// Logged QSOs kept.
 pub const LOGGED: usize = 20;
+/// Callsigns coloured for one period alone, kept.
+pub const HIGHLIGHTED_PERIODS: usize = 100;
 
 /// A line of the "Rx Frequency" window: a decode, or the station's own transmission.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -187,11 +189,25 @@ impl View {
             EngineEvent::Site(s) => self.site = s.clone(),
             EngineEvent::Clock(c) => self.clock = c.clone(),
             EngineEvent::Qrz(a) => self.qrz = Some(a.clone()),
+            // WSJT-X's `DisplayText::highlight_callsign`: a callsign's colours replace those it
+            // had for the same decodes, and none take them away; "CLEARALL!" takes all away.
+            EngineEvent::Highlight(h) if h.call == "CLEARALL!" => self.highlights.clear(),
             EngineEvent::Highlight(h) => {
-                self.highlights
-                    .retain(|old| !old.call.eq_ignore_ascii_case(&h.call));
+                self.highlights.retain(|old| {
+                    !(old.call.eq_ignore_ascii_case(&h.call) && old.period == h.period)
+                });
                 if h.background.is_some() || h.foreground.is_some() {
                     self.highlights.push(h.clone());
+                }
+                // Those of a period alone go when the period is long gone.
+                let periods = self
+                    .highlights
+                    .iter()
+                    .filter(|h| h.period.is_some())
+                    .count();
+                if periods > HIGHLIGHTED_PERIODS {
+                    let first = self.highlights.iter().position(|h| h.period.is_some());
+                    self.highlights.remove(first.unwrap());
                 }
             }
             EngineEvent::Cleared(window) => {
@@ -372,22 +388,35 @@ mod tests {
     #[test]
     fn a_highlight_is_replaced_and_taken_away() {
         let mut v = View::default();
-        let h = |call: &str, bg: Option<[u8; 3]>| {
+        let h = |call: &str, bg: Option<[u8; 3]>, period| {
             EngineEvent::Highlight(Highlight {
                 call: call.into(),
                 background: bg,
                 foreground: None,
-                last_period_only: false,
+                period,
             })
         };
-        v.apply(&h("K1ABC", Some([255, 0, 0])));
-        v.apply(&h("k1abc", Some([0, 255, 0])));
-        v.apply(&h("W9XYZ", Some([0, 0, 255])));
+        v.apply(&h("K1ABC", Some([255, 0, 0]), None));
+        v.apply(&h("k1abc", Some([0, 255, 0]), None));
+        v.apply(&h("W9XYZ", Some([0, 0, 255]), None));
         assert_eq!(v.highlights.len(), 2);
         assert_eq!(v.highlights[0].background, Some([0, 255, 0]));
         assert_eq!(v.highlights[1].background, Some([0, 0, 255]));
-        v.apply(&h("K1ABC", None));
+        // "Last period only" stands beside the colours of every period.
+        v.apply(&h("K1ABC", Some([1, 2, 3]), Some(7)));
+        assert_eq!(v.highlights.len(), 3);
+        v.apply(&h("K1ABC", None, None));
+        assert_eq!(v.highlights.len(), 2);
+        v.apply(&h("K1ABC", None, Some(7)));
         assert_eq!(v.highlights.len(), 1);
+        // Those of a period alone are kept for so many periods.
+        for p in 0..HIGHLIGHTED_PERIODS as i64 + 5 {
+            v.apply(&h("SP9XYZ", Some([1, 2, 3]), Some(p)));
+        }
+        assert_eq!(v.highlights.len(), 1 + HIGHLIGHTED_PERIODS);
+        assert_eq!(v.highlights[1].period, Some(5));
+        v.apply(&h("CLEARALL!", None, None));
+        assert!(v.highlights.is_empty());
     }
 
     #[test]

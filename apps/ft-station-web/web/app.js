@@ -592,6 +592,7 @@ function activity() {
 
 const BAND_ACTIVITY_LINES = 1000;
 const RX_FREQUENCY_LINES = 300;
+const HIGHLIGHTED_PERIODS = 100;
 
 // One event of the engine, as `fts_engine::View::apply` takes it, and what it changes on the page.
 function event(msg) {
@@ -652,9 +653,16 @@ function event(msg) {
     case 'site': view.site = data; renderUaham(); break;
     case 'clock': view.clock = data; renderClock(); break;
     case 'qrz': view.qrz = data; renderQrz(); break;
+    // As `View::apply`: the colours of a callsign for the same decodes replace those it had;
+    // "CLEARALL!" takes all away, and those of a period alone go when it is long gone.
     case 'highlight':
-      view.highlights = view.highlights.filter((h) => h.call.toUpperCase() !== data.call.toUpperCase());
-      if (data.background || data.foreground) view.highlights.push(data);
+      if (data.call === 'CLEARALL!') view.highlights = [];
+      else {
+        view.highlights = view.highlights.filter((h) => h.call.toUpperCase() !== data.call.toUpperCase() || h.period !== data.period);
+        if (data.background || data.foreground) view.highlights.push(data);
+        const periods = view.highlights.filter((h) => h.period != null);
+        if (periods.length > HIGHLIGHTED_PERIODS) view.highlights.splice(view.highlights.indexOf(periods[0]), 1);
+      }
       recolour();
       break;
     case 'cleared':
@@ -841,7 +849,9 @@ function colour(el) {
   const text = el.dataset.text;
   if (text) {
     const words = text.replace(/[<>]/g, '').toUpperCase().split(/\s+/);
-    const h = view.highlights.find((x) => words.includes(x.call.toUpperCase()));
+    // The last asked of the colours for every period and for this line's.
+    const period = Number(el.dataset.period);
+    const h = view.highlights.findLast((x) => (x.period == null || x.period === period) && words.includes(x.call.toUpperCase()));
     if (h) {
       background = h.background || background;
       foreground = h.foreground || foreground;

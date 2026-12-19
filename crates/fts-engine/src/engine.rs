@@ -3422,12 +3422,22 @@ impl State {
                 background,
                 foreground,
                 last_only,
-            } => self.events.send(EngineEvent::Highlight(Highlight {
-                call,
-                background,
-                foreground,
-                last_period_only: last_only,
-            })),
+            } => {
+                // "Last period only": the period of the last decode, or the one before this one
+                // when none has come.
+                let period = last_only.then(|| {
+                    self.recent.back().map_or_else(
+                        || self.timing.period_at(self.now_ms() as i64) - 1,
+                        |r| r.event.period,
+                    )
+                });
+                self.events.send(EngineEvent::Highlight(Highlight {
+                    call,
+                    background,
+                    foreground,
+                    period,
+                }))
+            }
             // Only a CQ, as a double-click on it: it never allows transmitting.
             Incoming::Reply {
                 time_ms,
@@ -4508,6 +4518,38 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             spectrum: Arc::default(),
         };
         (State::new(dir.clone(), tx, events, Vec::new()), ev_rx, dir)
+    }
+
+    /// WSJT-X's "Highlight Callsign" for the last period only names the period: the one of the
+    /// last decode, or the one before this when none has come; otherwise every period.
+    #[test]
+    fn a_highlight_for_the_last_period_names_it() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-highlight", Settings::default());
+        let ask = |state: &mut State, last_only| {
+            state.udp_request(wsjtx_udp::Incoming::Highlight {
+                call: "K1ABC".into(),
+                background: Some([1, 2, 3]),
+                foreground: None,
+                last_only,
+            })
+        };
+        let before = state.timing.period_at(state.now_ms() as i64);
+        ask(&mut state, false);
+        ask(&mut state, true);
+        let after = state.timing.period_at(state.now_ms() as i64);
+        let periods: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Highlight(h) => Some(h.period),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(periods[0], None);
+        assert!(
+            (before - 1..after).contains(&periods[1].unwrap()),
+            "{periods:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The program keeps its own time by a time server when the operator asks it to, and leaves

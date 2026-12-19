@@ -2132,7 +2132,7 @@ fn line(
         Row::Decode(d) => {
             id = Some(d.id);
             let mut colours = d.marks.colours;
-            if let Some(h) = highlight(&v.highlights, &d.text) {
+            if let Some(h) = highlight(&v.highlights, &d.text, d.period) {
                 colours.background = h.background.or(colours.background);
                 colours.foreground = h.foreground.or(colours.foreground);
             }
@@ -2351,7 +2351,9 @@ fn dim_on(fg: Color32, bg: Option<Color32>) -> Color32 {
 }
 
 /// The colours a program on UDP asked for a callsign in `text`.
-fn highlight<'a>(list: &'a [Highlight], text: &str) -> Option<&'a Highlight> {
+/// The colours a program on UDP asked for a callsign of `text`, a decode of `period`: the last
+/// asked of those for every period and for that one.
+fn highlight<'a>(list: &'a [Highlight], text: &str, period: i64) -> Option<&'a Highlight> {
     if list.is_empty() {
         return None;
     }
@@ -2359,8 +2361,10 @@ fn highlight<'a>(list: &'a [Highlight], text: &str) -> Option<&'a Highlight> {
         .split_whitespace()
         .map(|w| w.trim_matches(|c| c == '<' || c == '>'))
         .collect();
-    list.iter()
-        .find(|h| words.iter().any(|w| w.eq_ignore_ascii_case(&h.call)))
+    list.iter().rev().find(|h| {
+        h.period.is_none_or(|p| p == period)
+            && words.iter().any(|w| w.eq_ignore_ascii_case(&h.call))
+    })
 }
 
 // ---------------------------------------------------------------------- small pieces
@@ -4120,11 +4124,24 @@ mod tests {
             call: "K1ABC".into(),
             background: Some([255, 0, 0]),
             foreground: None,
-            last_period_only: false,
+            period: None,
         };
-        let list = [h];
-        assert!(highlight(&list, "UR3PKI <k1abc> -10").is_some());
-        assert!(highlight(&list, "CQ K1ABCD FN42").is_none());
+        let last = Highlight {
+            background: Some([0, 0, 255]),
+            period: Some(7),
+            ..h.clone()
+        };
+        let list = [h, last];
+        assert!(highlight(&list, "UR3PKI <k1abc> -10", 6).is_some());
+        assert!(highlight(&list, "CQ K1ABCD FN42", 6).is_none());
+        // "Last period only" colours that period's decodes alone, over the colours of all.
+        let of = |period| {
+            highlight(&list, "CQ K1ABC FN42", period)
+                .unwrap()
+                .background
+        };
+        assert_eq!(of(7), Some([0, 0, 255]));
+        assert_eq!(of(8), Some([255, 0, 0]));
     }
 
     #[test]

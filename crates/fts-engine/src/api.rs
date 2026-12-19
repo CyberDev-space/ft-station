@@ -671,8 +671,9 @@ pub struct Highlight {
     pub call: String,
     pub background: Option<[u8; 3]>,
     pub foreground: Option<[u8; 3]>,
-    /// Only the decodes of the last period are to be coloured.
-    pub last_period_only: bool,
+    /// The period whose decodes alone are coloured: WSJT-X's "last period only", the last one
+    /// heard when the request came. `None`: every decode of the callsign, those to come too.
+    pub period: Option<i64>,
 }
 
 /// A usual working frequency, for the band list.
