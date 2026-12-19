@@ -927,6 +927,10 @@ impl Station {
                     ui.end_row();
                 });
             let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
+            if let Some(b) = partner.and_then(|p| p.bearing) {
+                let (az, km) = (b.azimuth.to_string(), b.km.to_string());
+                ui.label(fill(t.bearing, &[&az, &km]));
+            }
             ui.add_space(6.0);
             ui.label(RichText::new(t.reports).color(DIM));
             if let Some(p) = partner {

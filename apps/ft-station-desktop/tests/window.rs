@@ -207,6 +207,10 @@ fn k1abc() -> Partner {
         rogered: false,
         logged: false,
         site_waiting: false,
+        bearing: Some(Bearing {
+            azimuth: 293,
+            km: 7171,
+        }),
     }
 }
 
@@ -1393,6 +1397,14 @@ fn the_colors_tab_is_wsjtxs() {
         _ => None,
     });
     assert_eq!(saved, Some(highlight::default_2()));
+}
+
+/// WSJT-X's "Az: … km" under DX Grid.
+#[test]
+fn the_way_to_the_partner_stands_under_dx_grid() {
+    let (mut h, _) = window(Lang::Uk, &[EngineEvent::Qso(qso())]);
+    h.run();
+    h.get_by_label("Az: 293   7171 km");
 }
 
 /// WSJT-X's double-clicks on tab "1": on Tx1 it is skipped or not, on Tx4 RR73 or RRR, both
@@ -2593,6 +2605,7 @@ fn the_log_qso_window_is_wsjtxs() {
         rogered: false,
         logged: false,
         site_waiting: false,
+        bearing: None,
     };
     let mut kept = settings();
     kept.log_window.keep_tx_power = true;

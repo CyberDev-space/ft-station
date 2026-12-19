@@ -534,6 +534,27 @@ pub struct Partner {
     /// to the first that connects.
     #[serde(default)]
     pub site_waiting: bool,
+    /// WSJT-X's "Az: … km" under DX Grid: the way from our square to theirs, with both known.
+    #[serde(default)]
+    pub bearing: Option<Bearing>,
+}
+
+/// Which way to turn the antenna and how far it is (WSJT-X's `azdist`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bearing {
+    /// Degrees from true north, clockwise.
+    pub azimuth: u16,
+    pub km: u32,
+}
+
+impl Bearing {
+    pub fn between(from: Grid, to: Grid) -> Self {
+        let path = fts_core::grid::path(from, to);
+        Bearing {
+            azimuth: path.azimuth.round() as u16 % 360,
+            km: path.km.round() as u32,
+        }
+    }
 }
 
 /// "Tune" under way: WSJT-X's "Tx: TUNE".

@@ -138,6 +138,8 @@ pub struct Text {
     pub dx_grid_tip: &'static str,
     pub reports: &'static str,
     pub sent_rcvd: &'static str,
+    /// WSJT-X's line under DX Grid, untranslated there: the azimuth, then kilometres.
+    pub bearing: &'static str,
     /// The transceiver's meters under the reports: a name and what each shows.
     pub meter_power: &'static str,
     pub meter_power_tip: &'static str,
@@ -612,6 +614,7 @@ pub static EN: Text = Text {
     meter_alc_tip: "ALC as the rig reads it, which FT8 is best without. The scale is the rig's: \
                     0 to 1 on most, 0 to 5 on the TS-480.",
     sent_rcvd: "sent %1, rcvd %2",
+    bearing: "Az: %1   %2 km",
     report: "Report",
     report_tip: "Signal report: Signal-to-noise ratio in 2500 Hz reference bandwidth (dB).",
     db: "dB",
@@ -1135,6 +1138,7 @@ pub static UK: Text = Text {
     meter_alc_tip: "ALC, як її читає трансивер; FT8 найкраще без неї. Шкала — трансивера: \
                     0–1 у більшості, 0–5 у TS-480.",
     sent_rcvd: "надіслано %1, отримано %2",
+    bearing: "Az: %1   %2 km",
     report: "Рапорт",
     report_tip: "Рапорт: відношення сигнал/шум у смузі 2500 Гц (дБ).",
     db: "дБ",

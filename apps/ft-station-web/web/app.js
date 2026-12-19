@@ -37,6 +37,8 @@ const STRINGS = {
     decode: 'Decode', decode_tip: 'Decode most recent Rx period at QSO Frequency',
     auto_cq: 'Auto CQ', auto_call: 'Auto Call', auto_queue: 'Auto Queue',
     dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
+    // WSJT-X's line under DX Grid, untranslated there.
+    bearing: 'Az: %1   %2 km',
     dx_call_tip: 'Callsign of station to be worked', dx_grid_tip: 'Locator of station to be worked',
     report: 'Report', db: 'dB',
     report_tip: 'Signal report: Signal-to-noise ratio in 2500 Hz reference bandwidth (dB).',
@@ -295,6 +297,7 @@ const STRINGS = {
     auto_cq: 'Авто CQ', auto_call: 'Автовиклик', auto_queue: 'Авточерга',
     dx_call: 'Позивний DX', dx_grid: 'Локатор DX', reports: 'Рапорти',
     sent_rcvd: 'надіслано %1, отримано %2',
+    bearing: 'Az: %1   %2 km',
     dx_call_tip: 'Позивний станції, з якою проводиться зв’язок',
     dx_grid_tip: 'Локатор станції, з якою проводиться зв’язок',
     report: 'Рапорт', db: 'дБ',
@@ -1538,6 +1541,7 @@ function renderQso() {
   setIfIdle($('dx-grid'), p && p.grid ? p.grid : '');
   setIfIdle($('report'), q.report);
   $('reports').value = p ? t('sent_rcvd', p.rst_sent ?? '—', p.rst_rcvd ?? '—') : '';
+  $('bearing').value = p && p.bearing ? t('bearing', p.bearing.azimuth, p.bearing.km) : '';
   q.messages.forEach((text, i) => {
     const row = txRows[i];
     setIfIdle(row.text, text);

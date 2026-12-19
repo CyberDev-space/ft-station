@@ -203,6 +203,8 @@ label { white-space: nowrap; }
 .dx-column { width: 16em; }
 .dx { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; align-self: stretch; }
 .dx input { width: 100%; min-width: 0; }
+/* WSJT-X's "Az: … km", its blanks kept. */
+#bearing { white-space: pre; }
 #dx-call, #dx-grid { font-family: var(--mono); font-size: 15px; text-transform: uppercase; }
 #dx-call { color: var(--accent); font-weight: 700; }
 output { min-height: 1.35em; }

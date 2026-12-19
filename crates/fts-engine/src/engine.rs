@@ -2955,6 +2955,7 @@ impl State {
         let q = &self.qso;
         let t = self.timing;
         let unsent = &self.site_unsent;
+        let mine = self.settings.grid();
         let partner = |p: &qso::Partner| Partner {
             call: p.call.clone(),
             grid: p.grid,
@@ -2965,6 +2966,7 @@ impl State {
             rogered: p.rogered,
             logged: p.logged,
             site_waiting: p.logged && unsent.iter().any(|u| same_station(&u.call, &p.call)),
+            bearing: mine.zip(p.grid).map(|(a, b)| Bearing::between(a, b)),
         };
         let status = QsoStatus {
             tx_enabled: q.tx_enabled(),
@@ -4548,6 +4550,32 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let told = told.expect("the interfaces told");
         assert_eq!(told.messages[3], "K1ABC UR3PKI RRR");
         assert_eq!(told.next, Tx::Tx2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Az: … km" under DX Grid: the partner's square known, the interfaces have the way
+    /// to it; with none, nothing.
+    #[test]
+    fn the_partner_comes_with_the_way_to_it() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-bearing", Settings::default());
+        let last = |rx: &mpsc::Receiver<EngineEvent>| {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Qso(q) => q.partner,
+                    _ => None,
+                })
+                .last()
+        };
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        assert_eq!(last(&ev_rx).unwrap().bearing, None);
+        let fn42 = Grid::parse("FN42").unwrap();
+        state.command(EngineCommand::DxGrid(Some(fn42)));
+        let way = last(&ev_rx).unwrap().bearing.unwrap();
+        assert_eq!(way, Bearing::between(state.settings.grid().unwrap(), fn42));
+        assert!(
+            (280..320).contains(&way.azimuth) && (6500..7500).contains(&way.km),
+            "{way:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
