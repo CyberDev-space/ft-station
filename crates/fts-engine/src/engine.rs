@@ -1148,12 +1148,20 @@ impl State {
             }
             EngineCommand::Tune(true) => self.tune(),
             EngineCommand::Tune(false) => self.end_tune(),
-            EngineCommand::Call(id) => self.call(id),
+            EngineCommand::Call(id) => {
+                if self.call(id) {
+                    self.quick_call();
+                }
+            }
             EngineCommand::Caller(call) => {
                 if self.excludes(&call) {
                     self.refuse(&call);
                 } else {
-                    self.operator(Command::Caller(call));
+                    self.operator(Command::Caller(call.clone()));
+                    let partner = self.qso.partner();
+                    if partner.is_some_and(|p| same_station(&p.call, &call)) {
+                        self.quick_call();
+                    }
                 }
             }
             EngineCommand::Select(tx) => self.operator(Command::Select(tx)),
@@ -2107,6 +2115,10 @@ impl State {
                     low_confidence,
                     marks,
                     to_me,
+                    caller: message
+                        .as_ref()
+                        .filter(|_| to_me)
+                        .map(|m| m.from().to_string()),
                     cq,
                     // A Hound's Rx Frequency shows only what is for it (`readFromStdout`).
                     rx_window: to_me || (!hound && freq.abs_diff(rx_hz) <= 10),
@@ -2496,23 +2508,32 @@ impl State {
         self.change(|s| s.dial_hz = hz);
     }
 
-    /// A double-click on a decode, or a server's Reply to one.
-    fn call(&mut self, id: u64) {
+    /// WSJT-X's "Double-click on call sets Tx enable": the operator's double-click that picked a
+    /// station allows transmitting, as "Enable Tx" does (`MainWindow::processMessage`), unless
+    /// Tune is on, which refuses "Enable Tx".
+    fn quick_call(&mut self) {
+        if self.settings.quick_call && self.tune.is_none() {
+            self.operator(Command::EnableTx);
+        }
+    }
+
+    /// A double-click on a decode, or a server's Reply to one. True if the station is picked.
+    fn call(&mut self, id: u64) -> bool {
         let Some(r) = self.recent.iter().find(|r| r.event.id == id) else {
-            return;
+            return false;
         };
         let (Some(heard), period) = (r.heard.clone(), r.event.period) else {
-            return;
+            return false;
         };
         // A decode shown before its sender's country was excluded.
         if self.excludes(heard.message.from()) {
             self.refuse(heard.message.from());
-            return;
+            return false;
         }
         // A Hound picks nothing the other Hounds send (`MainWindow::doubleClickOnCall`: "ignore
         // stations calling in the wrong time slot").
         if self.settings.hound && period.rem_euclid(2) == 1 {
-            return;
+            return false;
         }
         // As WSJT-X does (`MainWindow::processMessage`): Rx goes to the station, and Tx with it,
         // unless "Hold Tx Freq" holds it or the station is calling us, which is answered where
@@ -2525,10 +2546,13 @@ impl State {
                 s.tx_hz = freq;
             }
         });
+        let from = heard.message.from().to_string();
         self.operator(Command::Call {
             heard: Box::new(heard),
             period: period as u64,
         });
+        let partner = self.qso.partner();
+        partner.is_some_and(|p| same_station(&p.call, &from))
     }
 
     fn apply(&mut self, actions: Vec<Action>) {
@@ -2913,6 +2937,7 @@ impl State {
                     standing: c.standing,
                     repeats: c.repeats,
                     periods: c.waited,
+                    tried: c.tried,
                     call: c.call,
                 })
                 .collect(),
@@ -5091,6 +5116,61 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(warnings(&ev_rx), [format!("RA3XYZ: {RUSSIA_EXCLUDED}")]);
         state.command(EngineCommand::Call(shown[1].0));
         assert_eq!(partner(&state).as_deref(), Some("K1ABC"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Double-click on call sets Tx enable", on by default: the operator's double-click
+    /// on a decode, or on a station of the queue, allows transmitting, as "Enable Tx" does; with
+    /// it off neither does, and a server's Reply never does (rule 5).
+    #[test]
+    fn a_double_click_on_a_call_allows_transmitting() {
+        let mut s = Settings::default();
+        s.udp.accept_requests = true;
+        let (mut state, ev_rx, dir) =
+            filtering("engine-quick-call", excluding(false, &[]), s.clone());
+        assert!(state.settings.quick_call);
+        let partner = |state: &State| state.qso.partner().map(|p| p.call.clone());
+        let period = state.timing.period_at(now_ms() as i64);
+        let decodes = ["CQ K1ABC FN42", "UR3PKI DL2XYZ JO62"].map(|t| decode(t, 1200.0, -5.0));
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: decodes.into(),
+        });
+        let shown = shown(&ev_rx);
+        // A server's Reply to the CQ picks the station as a double-click does, and no more.
+        let udp = state.recent.iter().find(|r| r.event.id == shown[0].0);
+        let udp = udp.unwrap().udp.clone();
+        state.udp_request(wsjtx_udp::Incoming::Reply {
+            time_ms: udp.time_ms,
+            snr: udp.snr,
+            dt: udp.dt,
+            df: udp.df,
+            mode: udp.mode.clone(),
+            message: udp.message.clone(),
+            low_confidence: false,
+            modifiers: 0,
+        });
+        assert_eq!(partner(&state).as_deref(), Some("K1ABC"));
+        assert!(!state.qso.tx_enabled());
+        // The operator's double-click on the decode.
+        state.command(EngineCommand::Call(shown[0].0));
+        assert!(state.qso.tx_enabled());
+        state.command(EngineCommand::HaltTx);
+        // A double-click on the station calling us in the queue.
+        state.command(EngineCommand::Caller("DL2XYZ".into()));
+        assert_eq!(partner(&state).as_deref(), Some("DL2XYZ"));
+        assert!(state.qso.tx_enabled());
+        state.command(EngineCommand::HaltTx);
+        // With the box off, the double-click picks the station only.
+        s.quick_call = false;
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            filter: state.settings.filter.clone(),
+            ..s
+        })));
+        state.command(EngineCommand::Call(shown[0].0));
+        assert_eq!(partner(&state).as_deref(), Some("K1ABC"));
+        assert!(!state.qso.tx_enabled());
         let _ = fs::remove_dir_all(&dir);
     }
 

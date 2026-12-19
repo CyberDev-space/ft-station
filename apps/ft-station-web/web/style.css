@@ -102,7 +102,7 @@ label { white-space: nowrap; }
 #windows { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 4px 6px 6px; min-height: 0; }
 .window {
   display: flex; flex-direction: column; min-height: 0;
-  --line-columns: 6ch 3ch 4ch 4ch 1ch minmax(28ch, max-content) var(--flag-width) minmax(0, 20ch) 1.4em 8ch;
+  --line-columns: 6ch 3ch 4ch 4ch 1ch minmax(28ch, max-content) 1.2em var(--flag-width) minmax(0, 20ch) 1.4em 8ch;
 }
 /* The window's name over it, as WSJT-X centres it, and the names of the columns under that. They
    follow the lines when a narrow window scrolls them sideways, and the room at their end lets
@@ -138,6 +138,8 @@ label { white-space: nowrap; }
 .line .badge { justify-self: start; align-self: center; margin-left: 0; }
 /* What a line of the station's own transmission says after it: across the columns of a decode. */
 .line .rest { grid-column: 7 / -1; }
+/* What became of a station in the queue, after the message of its line. */
+.line .queue { justify-self: center; }
 /* A flag: one of flags.png, where flags.css says. */
 .flag {
   align-self: center; width: var(--flag-width); height: var(--flag-height);

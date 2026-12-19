@@ -47,7 +47,7 @@ const STRINGS = {
     callers: 'Callers', next_caller: 'Next caller', next_caller_tip: 'Answer the first station waiting in the queue',
     caller_tip: 'Double-click: answer this station',
     caller_calling: 'calling', caller_working: 'working', caller_postponed: 'postponed',
-    caller_back: 'back', caller_back_roger: 'back, needs RR73', caller_logged: 'logged', caller_gone: 'gone',
+    caller_back: 'back', caller_back_roger: 'back, needs RR73', caller_logged: 'logged', caller_gone: 'gone', caller_gone_tried: 'gone, no answer',
     pounce: 'Pounce',
     cq_only: 'CQ only', cq_only_tip: 'CQ messages only.',
     cq_73: 'CQ/73', cq_73_tip: 'CQ or 73 messages only.',
@@ -118,6 +118,7 @@ const STRINGS = {
     behavior: 'Behavior', rr73: 'RR73 rather than RRR',
     tx_qsy_allowed: 'Allow Tx frequency changes while transmitting',
     tx_qsy_allowed_tip: 'Some rigs are not able to process CAT commands while transmitting. This means that if you are operating in split mode you may have to uncheck this option.',
+    quick_call: 'Double-click on call sets Tx enable', quick_call_tip: 'Automatic transmission mode.',
     tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
     watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
     tune_watchdog: 'Tune watchdog, seconds:',
@@ -295,7 +296,7 @@ const STRINGS = {
     callers: 'Черга', next_caller: 'Наступна станція', next_caller_tip: 'Відповісти першій станції, що чекає в черзі',
     caller_tip: 'Подвійний клік: відповісти цій станції',
     caller_calling: 'кличе', caller_working: 'працюю', caller_postponed: 'відкладено',
-    caller_back: 'повернувся', caller_back_roger: 'повернувся, чекає RR73', caller_logged: 'записано', caller_gone: 'пішов',
+    caller_back: 'повернувся', caller_back_roger: 'повернувся, чекає RR73', caller_logged: 'записано', caller_gone: 'пішов', caller_gone_tried: 'пішов, не відповів',
     pounce: 'Полювання',
     cq_only: 'Лише CQ', cq_only_tip: 'Лише повідомлення CQ.',
     cq_73: 'CQ/73', cq_73_tip: 'Лише повідомлення CQ або 73.',
@@ -366,6 +367,7 @@ const STRINGS = {
     behavior: 'Поведінка', rr73: 'RR73 замість RRR',
     tx_qsy_allowed: 'Дозволити зміну частоти передачі під час передачі',
     tx_qsy_allowed_tip: 'Деякі трансивери не обробляють команди CAT під час передачі. Тобто в режимі рознесення частот цей параметр, можливо, доведеться вимкнути.',
+    quick_call: 'Подвійний клік на позивному вмикає передачу', quick_call_tip: 'Режим автоматичної передачі.',
     tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
     watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
     tune_watchdog: 'Сторож налаштування тоном, секунд:',
@@ -711,8 +713,12 @@ function decodeLine(d, numbered = false) {
   if (numbered) el.append(cell(d.number != null ? String(d.number) : '', 'info num'));
   el.append(
     cell(d.time), cell(String(d.snr), 'snr'), cell(d.dt.toFixed(1), 'dt'), cell(String(d.freq), 'freq'),
-    cell(MODE_MARK[d.mode] || ''), msg, flag, country, square, km,
+    cell(MODE_MARK[d.mode] || ''), msg, cell('', 'queue'), flag, country, square, km,
   );
+  if (d.caller) {
+    el.dataset.caller = d.caller;
+    markQueue([el]);
+  }
 
   const notes = [];
   if (d.marks.new_entity) notes.push(t('new_entity'));
@@ -1365,7 +1371,10 @@ function renderMeters() {
 // waiting in the order the automaton takes them (numbered), then the postponed, the logged and
 // the gone. A double-click on a station, Enter on it, or "Next caller" for the first waiting,
 // works it.
-const waits = (c) => (c.standing === 'Calling' || c.standing === 'Back') && !c.held;
+// Those the automaton answers in their turn: calling us, back, or gone to another and not called
+// once yet.
+const waits = (c) =>
+  (c.standing === 'Calling' || c.standing === 'Back' || (c.standing === 'Gone' && !c.tried)) && !c.held;
 const signed = (n) => (n < 0 ? '-' : '+') + String(Math.abs(n)).padStart(2, '0');
 
 function renderCallers() {
@@ -1380,25 +1389,46 @@ function renderCallers() {
     row.dataset.call = c.call;
     row.title = c.country ? `${c.country}\n${t('caller_tip')}` : t('caller_tip');
     const mark = c.standing === 'Working' ? '▶' : waits(c) ? String(++n) : '';
-    const secs = Math.floor(c.periods * period);
-    const state = {
-      Calling: () => `${t('caller_calling')} ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`,
-      Working: () => `${t('caller_working')} ×${c.repeats}`,
-      Postponed: () => t('caller_postponed'),
-      Back: () => t(c.roger ? 'caller_back_roger' : 'caller_back'),
-      Logged: () => t('caller_logged'),
-      Gone: () => t('caller_gone'),
-    }[c.standing];
     row.append(
       cell(mark, 'mark'),
       cell('', c.flag ? `flag flag-${c.flag}` : ''),
       cell(c.held ? `${c.call} ?` : c.call, 'call'),
       cell(signed(c.snr), 'snr'),
-      cell(state ? state() : '', 'state'),
+      cell(standingText(c, period), 'state'),
     );
     return row;
   }));
   $('next-caller').disabled = !callers.some(waits);
+  markQueue();
+}
+
+// What became of a station in the queue, as the queue says it.
+function standingText(c, period) {
+  const secs = Math.floor(c.periods * period);
+  const state = {
+    Calling: () => `${t('caller_calling')} ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`,
+    Working: () => `${t('caller_working')} ×${c.repeats}`,
+    Postponed: () => t('caller_postponed'),
+    Back: () => t(c.roger ? 'caller_back_roger' : 'caller_back'),
+    Logged: () => t('caller_logged'),
+    Gone: () => t(c.tried ? 'caller_gone_tried' : 'caller_gone'),
+  }[c.standing];
+  return state ? state() : '';
+}
+
+// The mark a line from a station in the queue carries after its message: what became of the
+// station there, whichever line of its it is (the owner's decision, 2026-12-18).
+const STANDING_MARK = { Working: '▶', Calling: '•', Postponed: '⏸', Back: '↩', Logged: '✔', Gone: '↗' };
+
+function markQueue(lines = document.querySelectorAll('.line[data-caller]')) {
+  const callers = (view.qso && view.qso.callers) || [];
+  const period = view.settings.mode === 'FT4' ? 7.5 : 15;
+  for (const el of lines) {
+    const c = callers.find((c) => c.call === el.dataset.caller);
+    const mark = el.querySelector('.queue');
+    mark.textContent = c ? STANDING_MARK[c.standing] || '' : '';
+    mark.title = c ? `${t('callers')}: ${standingText(c, period)}` : '';
+  }
 }
 
 // WSJT-X's "CQ only", which says "CQ/73" when 73s count too (WSJT-X's "Highlight also messages
@@ -2115,7 +2145,7 @@ function offeredText(p) {
   const r = (x) => x ?? '—';
   let text = `${p.call}  ${r(p.rst_sent)} / ${r(p.rst_rcvd)}`;
   if (p.started_ms != null) text += '  ' + logTime(p.started_ms).slice(11);
-  if (p.logged) text += '  ✓';
+  if (p.logged) text += '  ✔';
   return text;
 }
 

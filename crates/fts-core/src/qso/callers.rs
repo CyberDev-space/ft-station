@@ -28,7 +28,8 @@ pub enum Standing {
     Back,
     /// Its QSO is logged.
     Logged,
-    /// It calls another station now.
+    /// It calls another station now. Many call several stations by turns and answer whichever
+    /// answers them first: until it is [`Caller::tried`], it is called once in its turn.
     Gone,
 }
 
@@ -46,6 +47,8 @@ pub struct Caller {
     pub repeats: u8,
     /// Periods from its first call to the latest period heard.
     pub waited: u64,
+    /// It was called after it went to another station, and has not called us since.
+    pub tried: bool,
 }
 
 impl Caller {
@@ -61,10 +64,19 @@ impl Caller {
     }
 }
 
+impl Caller {
+    /// Gone to another station and not called since: the automaton calls it once in its turn
+    /// ([`QsoStateMachine::gone_once`]).
+    pub fn once(&self) -> bool {
+        self.standing == Standing::Gone && !self.tried
+    }
+}
+
 impl QsoStateMachine {
     /// The queue in the order the automaton takes it: the partner, those it answers next
-    /// ([`Self::queue_key`]), those it does not answer by itself ([`Self::answerable`]), then the
-    /// postponed, the logged and the gone, the latest heard first.
+    /// ([`Self::queue_key`]), the gone it calls once among them, those it does not answer by
+    /// itself ([`Self::answerable`]), then the postponed, the logged and the gone it called, the
+    /// latest heard first.
     pub fn callers(&self) -> Vec<Caller> {
         let mut list: Vec<Caller> = self
             .callers
@@ -86,6 +98,7 @@ impl QsoStateMachine {
             let rank = match c.standing {
                 Standing::Working => 0,
                 Standing::Calling | Standing::Back if self.answerable(&c.heard) => 1,
+                Standing::Gone if c.once() && self.answerable(&c.heard) => 1,
                 Standing::Calling | Standing::Back => 2,
                 Standing::Postponed => 3,
                 Standing::Logged => 4,
@@ -100,7 +113,7 @@ impl QsoStateMachine {
     /// left at the attempt limit, or the R-report of one whose QSO was left after our report went
     /// out. None the filter hides or the ignore list names, none most likely sent by nobody
     /// ([`Marks::held`]): the operator can still work such a station by hand.
-    fn answerable(&self, h: &Heard) -> bool {
+    pub(super) fn answerable(&self, h: &Heard) -> bool {
         let Message::To { to, from, exchange } = &h.message else {
             return false;
         };
@@ -140,6 +153,28 @@ impl QsoStateMachine {
             })
             .map(|c| (&c.heard, c.last));
         fresh.chain(waiting)
+    }
+
+    /// The stations gone to another that the automaton calls once, each with the period its
+    /// latest call to us came in. Many call several stations by turns and answer whichever answers
+    /// first: on 2026-12-18 three such stations answered the operator, one of them at the third
+    /// call while it went on calling another (the owner: "call at least once the one we took for
+    /// gone").
+    pub(super) fn gone_once(&self) -> impl Iterator<Item = (&Heard, u64)> {
+        self.callers
+            .iter()
+            .filter(|c| c.once() && self.answerable(&c.heard))
+            .map(|c| (&c.heard, c.last))
+    }
+
+    /// Whether the partner went to another station before we called it: with another station
+    /// calling us, it has one call, and then waits as gone.
+    pub(super) fn partner_gone(&self) -> bool {
+        self.partner.as_ref().is_some_and(|p| {
+            self.callers
+                .iter()
+                .any(|c| same_station(&c.call, &p.call) && c.standing == Standing::Gone)
+        })
     }
 
     /// The order of the queue, highest first (the owner's decision, 2026-12-18): one back with its
@@ -209,6 +244,7 @@ impl QsoStateMachine {
                     if period >= c.last {
                         c.heard = h.clone();
                         c.last = period;
+                        c.tried = false;
                     }
                     c.standing = match c.standing {
                         Standing::Gone => Standing::Calling,
@@ -224,6 +260,7 @@ impl QsoStateMachine {
                     standing: Standing::Calling,
                     repeats: 0,
                     waited: 0,
+                    tried: false,
                 }),
             }
         }
@@ -239,6 +276,19 @@ impl QsoStateMachine {
             && matches!(c.standing, Standing::Calling | Standing::Back)
         {
             c.standing = Standing::Postponed;
+        }
+    }
+
+    /// The station is called after it went to another: it is not called by itself again until it
+    /// calls us.
+    pub(super) fn try_gone(&mut self, call: &str) {
+        if let Some(c) = self
+            .callers
+            .iter_mut()
+            .find(|c| same_station(&c.call, call))
+            && c.standing == Standing::Gone
+        {
+            c.tried = true;
         }
     }
 
@@ -340,7 +390,8 @@ mod tests {
 
     /// Two repeats to a partner that does not answer while another calls, and the other gets its
     /// answer, with transmitting still allowed; the partner comes back with its R-report and gets
-    /// our RR73, its QSO logged with the report that went out to it before.
+    /// our RR73 in the first period the other sent nothing new in, its QSO logged with the report
+    /// that went out to it before; the QSO under way goes on where it was.
     #[test]
     fn a_silent_partner_waits_its_turn_and_comes_back_for_its_rr73() {
         let mut m = allowed();
@@ -364,12 +415,9 @@ mod tests {
         decodes(&mut m, 7, vec![back()]);
         assert_eq!(standings(&m)[1], ("SP9XYZ".to_string(), Standing::Back));
         assert_eq!(slot(&mut m, 7), None);
-        assert_eq!(slot(&mut m, 8).as_deref(), Some("DL1ABC K1ABC -14"));
-        decodes(&mut m, 9, vec![back()]);
-        assert_eq!(slot(&mut m, 9), None);
-        let actions = m.handle(Event::Slot { period: 10 });
+        let actions = m.handle(Event::Slot { period: 8 });
         let rr73 = Action::Transmit {
-            period: 10,
+            period: 8,
             text: "SP9XYZ K1ABC RR73".into(),
         };
         assert!(actions.contains(&rr73), "{actions:?}");
@@ -378,11 +426,113 @@ mod tests {
             _ => None,
         });
         assert_eq!(log, Some(("SP9XYZ".into(), "-05".into(), "-07".into())));
-        let want = [
-            ("DL1ABC", Standing::Postponed),
-            ("SP9XYZ", Standing::Logged),
-        ];
+        let want = [("DL1ABC", Standing::Working), ("SP9XYZ", Standing::Logged)];
         assert_eq!(standings(&m), owned(&want));
+        assert_eq!(m.partner().map(|p| p.call.as_str()), Some("DL1ABC"));
+        decodes(&mut m, 9, vec![]);
+        assert_eq!(slot(&mut m, 10).as_deref(), Some("DL1ABC K1ABC -14"));
+        decodes(&mut m, 11, vec![heard("K1ABC DL1ABC R-12", -14)]);
+        assert_eq!(slot(&mut m, 12).as_deref(), Some("DL1ABC K1ABC RR73"));
+    }
+
+    /// The partner answers in the period the returned station sends its R-report again: the QSO
+    /// under way is answered, and the returned station is made ready after it, in manual mode for
+    /// the operator to allow.
+    #[test]
+    fn a_returned_station_waits_while_the_partner_answers() {
+        let mut m = allowed();
+        let dl = |text, snr| heard(text, snr);
+        decodes(
+            &mut m,
+            1,
+            vec![heard("K1ABC SP9XYZ KO09", -5), dl("K1ABC DL1ABC JO62", -15)],
+        );
+        assert_eq!(slot(&mut m, 2).as_deref(), Some("SP9XYZ K1ABC -05"));
+        decodes(&mut m, 3, vec![dl("K1ABC DL1ABC JO62", -15)]);
+        assert_eq!(slot(&mut m, 4).as_deref(), Some("SP9XYZ K1ABC -05"));
+        decodes(&mut m, 5, vec![dl("K1ABC DL1ABC JO62", -14)]);
+        assert_eq!(slot(&mut m, 6).as_deref(), Some("DL1ABC K1ABC -14"));
+        decodes(
+            &mut m,
+            7,
+            vec![heard("K1ABC SP9XYZ R-07", -6), dl("K1ABC DL1ABC R-11", -14)],
+        );
+        assert_eq!(slot(&mut m, 8).as_deref(), Some("DL1ABC K1ABC RR73"));
+        decodes(&mut m, 9, vec![heard("K1ABC SP9XYZ R-07", -6)]);
+        assert_eq!(slot(&mut m, 10), None);
+        assert!(!m.tx_enabled());
+        assert_eq!(m.partner().map(|p| p.call.as_str()), Some("SP9XYZ"));
+        assert_eq!(m.next(), Tx::Tx4);
+        m.handle(Event::Operator(Command::EnableTx));
+        decodes(&mut m, 11, vec![]);
+        let actions = m.handle(Event::Slot { period: 12 });
+        let rr73 = Action::Transmit {
+            period: 12,
+            text: "SP9XYZ K1ABC RR73".into(),
+        };
+        assert!(actions.contains(&rr73), "{actions:?}");
+        assert!(actions.iter().any(|a| matches!(a, Action::Log(_))));
+    }
+
+    /// Gone to another station, the stronger of two is called once in its turn, before the
+    /// weaker that calls us now; with no answer it waits as gone and called, and the other is
+    /// answered; it is called again only once it calls us again.
+    #[test]
+    fn one_gone_to_another_is_called_once_in_its_turn() {
+        let mut m = allowed();
+        decodes(&mut m, 1, vec![heard("K1ABC TA2ED KM57", -13)]);
+        let pd = || heard("K1ABC PD2HVT JO21", -23);
+        decodes(&mut m, 3, vec![heard("9A2AJ TA2ED KM57", -16), pd()]);
+        let want = [("TA2ED", Standing::Gone), ("PD2HVT", Standing::Calling)];
+        assert_eq!(standings(&m), owned(&want));
+        assert!(m.callers()[0].once());
+        assert_eq!(slot(&mut m, 4).as_deref(), Some("TA2ED K1ABC -13"));
+        decodes(&mut m, 5, vec![heard("9A2AJ TA2ED KM57", -16), pd()]);
+        assert_eq!(slot(&mut m, 6).as_deref(), Some("PD2HVT K1ABC -23"));
+        let queue = m.callers();
+        assert_eq!(
+            (queue[1].call.as_str(), queue[1].standing, queue[1].tried),
+            ("TA2ED", Standing::Gone, true)
+        );
+        decodes(&mut m, 7, vec![]);
+        decodes(&mut m, 9, vec![heard("K1ABC TA2ED KM57", -12)]);
+        assert_eq!(m.callers()[1].standing, Standing::Calling);
+        assert!(!m.callers()[1].tried);
+    }
+
+    /// Gone to another station and the only one there: it is called as any other, and it answers,
+    /// as one did on 2026-12-18 at the third call while it went on calling another.
+    #[test]
+    fn one_gone_to_another_answers_and_is_logged() {
+        let mut m = allowed();
+        decodes(&mut m, 1, vec![heard("K1ABC DO7TTR JN58", -19)]);
+        decodes(&mut m, 3, vec![heard("IK7XNF DO7TTR JN58", -21)]);
+        assert_eq!(slot(&mut m, 4).as_deref(), Some("DO7TTR K1ABC -19"));
+        decodes(&mut m, 5, vec![heard("IK7XNF DO7TTR JN58", -15)]);
+        assert_eq!(slot(&mut m, 6).as_deref(), Some("DO7TTR K1ABC -19"));
+        decodes(&mut m, 7, vec![heard("K1ABC DO7TTR R+01", -25)]);
+        assert_eq!(slot(&mut m, 8).as_deref(), Some("DO7TTR K1ABC RR73"));
+        assert_eq!(standings(&m), owned(&[("DO7TTR", Standing::Logged)]));
+    }
+
+    /// Manual mode: once a QSO is over, the next station calling is made ready as "Next" would,
+    /// and nothing goes out until the operator allows it (rule 5).
+    #[test]
+    fn manual_mode_makes_the_next_caller_ready() {
+        let mut m = allowed();
+        let dl = || heard("K1ABC DL1ABC JO62", -14);
+        decodes(&mut m, 1, vec![heard("K1ABC SP9XYZ KO09", -5), dl()]);
+        assert_eq!(slot(&mut m, 2).as_deref(), Some("SP9XYZ K1ABC -05"));
+        decodes(&mut m, 3, vec![heard("K1ABC SP9XYZ R-07", -5), dl()]);
+        assert_eq!(slot(&mut m, 4).as_deref(), Some("SP9XYZ K1ABC RR73"));
+        decodes(&mut m, 5, vec![heard("K1ABC SP9XYZ 73", -5), dl()]);
+        assert_eq!(slot(&mut m, 6), None);
+        assert!(!m.tx_enabled());
+        assert_eq!(m.partner().map(|p| p.call.as_str()), Some("DL1ABC"));
+        assert_eq!(m.next(), Tx::Tx2);
+        m.handle(Event::Operator(Command::EnableTx));
+        decodes(&mut m, 7, vec![dl()]);
+        assert_eq!(slot(&mut m, 8).as_deref(), Some("DL1ABC K1ABC -14"));
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub const LOGGED: usize = 20;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Line {
-    Decode(DecodeEvent),
+    Decode(Box<DecodeEvent>),
     Transmit(Transmission),
 }
 
@@ -154,7 +154,7 @@ impl View {
                 if d.rx_window {
                     push(
                         &mut self.rx_frequency,
-                        Line::Decode(d.clone()),
+                        Line::Decode(Box::new(d.clone())),
                         RX_FREQUENCY_LINES,
                     );
                 }
@@ -228,6 +228,7 @@ mod tests {
             low_confidence: false,
             marks: Marks::default(),
             to_me: false,
+            caller: None,
             cq: true,
             rx_window,
             band_activity: true,

@@ -112,6 +112,10 @@ pub struct Settings {
     /// transceiver hears of no frequency while PTT is on, and with split the Tx frequency is not
     /// the operator's to change then: some transceivers take no CAT commands while transmitting.
     pub tx_qsy_allowed: bool,
+    /// WSJT-X's "Double-click on call sets Tx enable" ("QuickCall", on by default): the
+    /// operator's double-click on a decode, or on a station in the queue, allows transmitting as
+    /// "Enable Tx" does. A server's Reply and Pounce never do (rule 5).
+    pub quick_call: bool,
     pub display: Display,
     pub decoding: Decoding,
     /// WSJT-X's "Wide Graph": what the waterfall shows and how.
@@ -165,6 +169,7 @@ impl Default for Settings {
             tx_watchdog: 6,
             tune_watchdog: 90,
             tx_qsy_allowed: false,
+            quick_call: true,
             display: Display::default(),
             decoding: Decoding::default(),
             waterfall: Waterfall::default(),

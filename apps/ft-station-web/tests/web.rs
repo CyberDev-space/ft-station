@@ -101,6 +101,7 @@ fn decode(id: u64) -> EngineEvent {
         low_confidence: false,
         marks: Marks::default(),
         to_me: false,
+        caller: None,
         cq: true,
         rx_window: true,
         band_activity: true,

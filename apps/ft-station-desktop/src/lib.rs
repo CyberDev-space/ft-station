@@ -1066,17 +1066,15 @@ impl Station {
     }
 
     /// The queue of a pile-up, the right block of tab "1": the partner, those waiting in the
-    /// order the automaton takes them (numbered), then the postponed, the logged and the gone. A
-    /// double-click on a station, or "Next" for the first waiting, works it.
+    /// order the automaton takes them (numbered), the gone it calls once among them, then the
+    /// postponed, the logged and the gone it called. A double-click on a station, or "Next" for
+    /// the first waiting, works it.
     fn callers(&mut self, ui: &mut egui::Ui, t: &Text, callers: &[fts_engine::api::Caller]) {
         use fts_engine::api::Standing;
-        let period = if self.view.settings.mode == Mode::Ft4 {
-            7.5
-        } else {
-            15.0
-        };
+        let period = period_secs(self.view.settings.mode);
         let waits = |c: &fts_engine::api::Caller| {
-            matches!(c.standing, Standing::Calling | Standing::Back) && !c.held
+            let once = c.standing == Standing::Gone && !c.tried;
+            (matches!(c.standing, Standing::Calling | Standing::Back) || once) && !c.held
         };
         // The flag before the call, as in "Band Activity": the country at a glance (the owner,
         // 2026-12-18).
@@ -1115,19 +1113,7 @@ impl Station {
                             pick = Some(c.call.clone());
                         }
                         ui.label(RichText::new(format!("{:+03}", c.snr)).monospace());
-                        let secs = (c.periods as f32 * period) as u64;
-                        let state = match c.standing {
-                            Standing::Calling => {
-                                format!("{} {}:{:02}", t.caller_calling, secs / 60, secs % 60)
-                            }
-                            Standing::Working => format!("{} ×{}", t.caller_working, c.repeats),
-                            Standing::Postponed => t.caller_postponed.to_string(),
-                            Standing::Back if c.roger => t.caller_back_roger.to_string(),
-                            Standing::Back => t.caller_back.to_string(),
-                            Standing::Logged => t.caller_logged.to_string(),
-                            Standing::Gone => t.caller_gone.to_string(),
-                        };
-                        ui.label(RichText::new(state).color(DIM));
+                        ui.label(RichText::new(standing_text(c, t, period)).color(DIM));
                         ui.end_row();
                     }
                 });
@@ -2028,6 +2014,41 @@ fn decode_window<'a>(
     called
 }
 
+/// The length of a period of the mode, seconds.
+fn period_secs(mode: Mode) -> f32 {
+    if mode == Mode::Ft4 { 7.5 } else { 15.0 }
+}
+
+/// What became of a station in the queue, as the queue says it.
+fn standing_text(c: &fts_engine::api::Caller, t: &Text, period: f32) -> String {
+    use fts_engine::api::Standing;
+    let secs = (c.periods as f32 * period) as u64;
+    match c.standing {
+        Standing::Calling => format!("{} {}:{:02}", t.caller_calling, secs / 60, secs % 60),
+        Standing::Working => format!("{} ×{}", t.caller_working, c.repeats),
+        Standing::Postponed => t.caller_postponed.to_string(),
+        Standing::Back if c.roger => t.caller_back_roger.to_string(),
+        Standing::Back => t.caller_back.to_string(),
+        Standing::Logged => t.caller_logged.to_string(),
+        Standing::Gone if c.tried => t.caller_gone_tried.to_string(),
+        Standing::Gone => t.caller_gone.to_string(),
+    }
+}
+
+/// The mark a line from a station in the queue carries after its message: what became of the
+/// station there (the owner's decision, 2026-12-18).
+fn standing_mark(c: &fts_engine::api::Caller) -> &'static str {
+    use fts_engine::api::Standing;
+    match c.standing {
+        Standing::Working => "▶",
+        Standing::Calling => "•",
+        Standing::Postponed => "⏸",
+        Standing::Back => "↩",
+        Standing::Logged => "✔",
+        Standing::Gone => "↗",
+    }
+}
+
 /// What the lines of a decode window are drawn with.
 struct Look {
     font: FontId,
@@ -2066,6 +2087,7 @@ fn line(
     let format = |c: Color32| TextFormat::simple(font.clone(), fade(c));
     let mut job = LayoutJob::default();
     let mut notes = Vec::new();
+    let mut queue_note = None;
     let bg;
     let fg;
     let mut background_wave = false;
@@ -2116,10 +2138,28 @@ fn line(
             let country = d.marks.note.as_ref().or(d.marks.country.as_ref());
             let km = d.marks.km.map(|km| format!(" {:>5} km", km.round()));
             let square = d.marks.new_square;
-            if country.is_some() || d.marks.flag.is_some() || square || km.is_some() {
+            // A station in the queue: what became of it there, in the gap after the message's
+            // column, whichever line of its it is.
+            let queued = d.caller.as_deref().and_then(|call| {
+                let q = v.qso.as_ref()?;
+                q.callers.iter().find(|c| c.call == call)
+            });
+            if let Some(c) = queued {
+                let period = period_secs(v.settings.mode);
+                queue_note = Some(format!("{}: {}", t.callers, standing_text(c, t, period)));
+            }
+            let flag = d.marks.flag.is_some();
+            if country.is_some() || flag || square || km.is_some() || queued.is_some() {
                 let used = job.text.chars().count() - message_at;
                 let gap = MESSAGE_CHARS.saturating_sub(used) + 2;
-                job.append(&" ".repeat(gap), 0.0, format(dim));
+                match queued {
+                    Some(c) => {
+                        job.append(&" ".repeat(gap - 2), 0.0, format(dim));
+                        job.append(standing_mark(c), 0.0, format(fg));
+                        job.append(" ", 0.0, format(dim));
+                    }
+                    None => job.append(&" ".repeat(gap), 0.0, format(dim)),
+                }
                 let cell = d.marks.flag.as_deref().and_then(flags::cell);
                 flag_at = cell.map(|cell| (job.text.chars().count(), cell));
                 job.append(&" ".repeat(FLAG_CHARS), 0.0, format(dim));
@@ -2220,6 +2260,10 @@ fn line(
             painter.image(*flags, place, flag_uv((column, row)), fade(Color32::WHITE));
         }
         painter.galley(at, galley, fade(fg));
+    }
+    let mut notes: Vec<&str> = notes;
+    if let Some(note) = &queue_note {
+        notes.insert(0, note);
     }
     let response = if notes.is_empty() {
         response
@@ -2659,7 +2703,7 @@ fn offered_text(p: &Partner) -> String {
         text += &format!("  {:02}:{:02}:{:02}", t.hour, t.minute, t.second);
     }
     if p.logged {
-        text += "  ✓";
+        text += "  ✔";
     }
     text
 }
@@ -2992,6 +3036,10 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
         ui.label("");
         ui.checkbox(&mut s.tx_qsy_allowed, t.tx_qsy_allowed)
             .on_hover_text(t.tx_qsy_allowed_tip);
+        ui.end_row();
+        ui.label("");
+        ui.checkbox(&mut s.quick_call, t.quick_call)
+            .on_hover_text(t.quick_call_tip);
         ui.end_row();
         let tx = (t.tx_watchdog, t.minutes, 99);
         watchdog_row(ui, &mut s.tx_watchdog, tx, t);

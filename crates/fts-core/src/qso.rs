@@ -895,6 +895,7 @@ impl QsoStateMachine {
                 p.take_up(earlier);
             }
         }
+        self.try_gone(&p.call);
         let call = base_call(&p.call).to_ascii_uppercase();
         if self.last_call.as_ref() != Some(&call) {
             self.texts[4] = None;
@@ -1192,6 +1193,8 @@ impl QsoStateMachine {
                 // A Hound calls the Fox until the Hound watchdog stops it.
                 Tx::Tx1 if hound => None,
                 Tx::Tx1 => Some(self.settings.limits.calls),
+                // One gone to another has its one call while another station calls us.
+                _ if waiting && self.partner_gone() => Some(1),
                 _ if waiting => Some(
                     self.settings
                         .limits
@@ -1209,6 +1212,8 @@ impl QsoStateMachine {
                 self.leave(End::Spent);
             } else if p.busy {
                 self.leave(End::Busy);
+            } else if !answered && !hound && self.rr73_between(period, out) {
+                return;
             } else {
                 if answered {
                     self.tx_first = period.is_multiple_of(2);
@@ -1217,6 +1222,16 @@ impl QsoStateMachine {
                 return;
             }
             if !self.tx_enabled {
+                // Manual mode: the next station calling is made ready, as "Next" would, and the
+                // operator allows it (the owner's decision, 2026-12-18; rule 5).
+                if self.settings.automation == Automation::Manual
+                    && !hound
+                    && self.heard_period == before
+                    && let Some((h, heard_in)) = self.pick()
+                {
+                    self.start(h, heard_in, out);
+                    self.tx_first = period.is_multiple_of(2);
+                }
                 return;
             }
             // "Auto Queue": the next station calling us is answered, and with nobody calling the
@@ -1326,7 +1341,8 @@ impl QsoStateMachine {
     /// nobody sent ([`Marks::held`]): the operator can still call such a station by hand. With
     /// the period its message was heard in.
     fn pick(&self) -> Option<(Heard, u64)> {
-        if let Some((h, heard_in)) = first_max(self.calling(), |(h, _)| self.queue_key(h)) {
+        let callers = self.calling().chain(self.gone_once());
+        if let Some((h, heard_in)) = first_max(callers, |(h, _)| self.queue_key(h)) {
             return Some((h.clone(), heard_in));
         }
         if self.settings.automation != Automation::AutoCall {
@@ -1352,6 +1368,59 @@ impl QsoStateMachine {
                 && !h.marks.cq_elsewhere
         });
         by_priority(self.settings.priority, cqs).map(|h| (h.clone(), latest))
+    }
+
+    /// The owner's decision of 2026-12-18: one back with its R-report has our RR73 at once, in
+    /// the first period in which the partner of the QSO under way sent nothing new, and the QSO
+    /// under way goes on. The returned QSO is logged; the partner's messages and their count stay
+    /// as they were. True if the RR73 went out.
+    fn rr73_between(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
+        let Some(partner) = &self.partner else {
+            return false;
+        };
+        if self.heard_period != period.checked_sub(1) {
+            return false;
+        }
+        let back = self.heard.iter().filter(|h| {
+            matches!(
+                h.message,
+                Message::To {
+                    exchange: Exchange::RogerReport(_),
+                    ..
+                }
+            ) && self.answerable(h)
+                && !same_station(h.message.from(), &partner.call)
+        });
+        let Some(h) = first_max(back, |h| self.queue_key(h)).cloned() else {
+            return false;
+        };
+        let Some(i) = self
+            .left
+            .iter()
+            .position(|p| same_station(&p.call, h.message.from()))
+        else {
+            return false;
+        };
+        let Some(Exchange::RogerReport(report)) = self.to_me(&h.message) else {
+            return false;
+        };
+        let mut back = self.left.remove(i);
+        back.heard = self.heard_period;
+        back.rst_rcvd = Some(report);
+        back.acked = true;
+        back.done = false;
+        // The QSO under way steps aside for one period, its Tx1–Tx4 texts with it.
+        let current = self.partner.replace(back);
+        let next = std::mem::replace(&mut self.next, Tx::Tx4);
+        let texts: Vec<Option<String>> = self.texts[..4].iter_mut().map(Option::take).collect();
+        self.transmit(period, out);
+        self.last = self.partner.take();
+        self.partner = current;
+        self.next = next;
+        for (t, text) in self.texts.iter_mut().zip(texts) {
+            *t = text;
+        }
+        true
     }
 
     fn left(&self, call: &str) -> bool {

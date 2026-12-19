@@ -143,6 +143,7 @@ fn decode(id: u64, text: &str) -> DecodeEvent {
         low_confidence: false,
         marks: Marks::default(),
         to_me: false,
+        caller: None,
         cq: text.starts_with("CQ "),
         rx_window: false,
         band_activity: true,
@@ -162,6 +163,7 @@ fn qso() -> QsoStatus {
         roger: false,
         held: false,
         periods,
+        tried: false,
     };
     QsoStatus {
         callers: vec![
@@ -1393,6 +1395,83 @@ fn the_colors_tab_is_wsjtxs() {
     assert_eq!(saved, Some(highlight::default_2()));
 }
 
+/// What became of a station in the queue (the owner's decision, 2026-12-18): the queue says it,
+/// a station gone to another and called once "gone, no answer"; a line from a station in the
+/// queue carries its mark after the message, and its tip says the same words.
+#[test]
+fn a_line_from_a_station_in_the_queue_carries_its_mark() {
+    let mut q = qso();
+    q.callers.push(Caller {
+        call: "TA2ED".into(),
+        flag: None,
+        country: None,
+        snr: -13,
+        standing: Standing::Gone,
+        repeats: 0,
+        roger: false,
+        held: false,
+        periods: 3,
+        tried: true,
+    });
+    let to_me = |id, text: &str, caller: &str| DecodeEvent {
+        to_me: true,
+        caller: Some(caller.into()),
+        rx_window: true,
+        ..decode(id, text)
+    };
+    let (mut h, _sent) = window(
+        Lang::En,
+        &[
+            EngineEvent::Qso(q),
+            EngineEvent::Decode(to_me(43, "UR3PKI TA2ED KM57", "TA2ED")),
+            EngineEvent::Decode(to_me(44, "UR3PKI DL2XYZ JO62", "DL2XYZ")),
+            EngineEvent::Decode(to_me(45, "UR3PKI SP9XYZ KO09", "SP9XYZ")),
+        ],
+    );
+    h.run();
+    assert!(h.query_by_label("gone, no answer").is_some());
+    let line = |h: &Harness<'_, Station>, text: &str| {
+        let lines = h.get_all_by_label_contains(text);
+        lines
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    for (text, mark) in [("UR3PKI TA2ED KM57", '↗'), ("UR3PKI DL2XYZ JO62", '•')] {
+        let lines = line(&h, text);
+        assert!(!lines.is_empty(), "{text}");
+        assert!(lines.iter().all(|l| l.contains(mark)), "{lines:?}");
+    }
+    // One the queue no longer has carries none.
+    let lines = line(&h, "UR3PKI SP9XYZ KO09");
+    assert!(!lines.is_empty());
+    assert!(
+        lines
+            .iter()
+            .all(|l| !l.contains(['↗', '•', '▶', '⏸', '↩', '✔']))
+    );
+}
+
+/// WSJT-X's "Double-click on call sets Tx enable" on the "General" tab, on as WSJT-X has it.
+#[test]
+fn the_settings_have_double_click_sets_tx_enable() {
+    let (mut h, sent) = window(Lang::Uk, &[]);
+    h.run();
+    h.get_by_label("Файл").click();
+    h.run();
+    h.get_by_label_contains("Налаштування…").click();
+    h.run();
+    h.get_by_label("Подвійний клік на позивному вмикає передачу")
+        .click();
+    h.run();
+    h.get_by_label("Гаразд").click();
+    h.run();
+    let saved = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(*s),
+        _ => None,
+    });
+    assert!(!saved.expect("the settings").quick_call);
+}
+
 /// WSJT-X's "Tx" field and "Hold Tx Freq" while a transmission goes out with split
 /// (`MainWindow::transmitDisplay`): disabled, unless the settings' "Allow Tx frequency changes
 /// while transmitting" is on, WSJT-X's box on its "General" tab.
@@ -2516,8 +2595,17 @@ fn pictures_of_the_window() {
     cq.marks.note = Some("AS".into());
     let mut to_me = decode(2, "UR3PKI K1ABC -12");
     to_me.to_me = true;
+    to_me.caller = Some("K1ABC".into());
     to_me.rx_window = true;
     to_me.marks.colours = lit([0xff, 0x66, 0x66]);
+    // A station waiting in the queue: its mark after the message.
+    let mut waiting = decode(9, "UR3PKI DL2XYZ JO62");
+    waiting.to_me = true;
+    waiting.caller = Some("DL2XYZ".into());
+    waiting.rx_window = true;
+    waiting.marks.country = Some("Germany".into());
+    waiting.marks.flag = Some("de".into());
+    waiting.marks.colours = lit([0xff, 0x66, 0x66]);
     let mut worked = decode(3, "CQ DL1ABC JO62");
     worked.marks.worked = true;
     worked.marks.entity = Some("DL".into());
@@ -2614,7 +2702,9 @@ fn pictures_of_the_window() {
             ..RigStatus::default()
         }),
     ];
-    for d in [cq, to_me, worked, late, elsewhere, dxcc, plain, nobody] {
+    for d in [
+        cq, to_me, worked, late, elsewhere, dxcc, plain, nobody, waiting,
+    ] {
         events.push(EngineEvent::Decode(d));
     }
     events.push(EngineEvent::Transmit(Transmission {

@@ -360,6 +360,10 @@ pub struct DecodeEvent {
     pub marks: Marks,
     /// The message is to the station's own callsign.
     pub to_me: bool,
+    /// Its sender, when the message is to the station's own callsign: the queue of a pile-up
+    /// ([`QsoStatus::callers`]) names it so, and its line shows what became of the station there.
+    #[serde(default)]
+    pub caller: Option<String>,
     /// The message is a CQ (or QRZ).
     pub cq: bool,
     /// It goes to the "Rx Frequency" window too: it is to the station's own callsign, or within
@@ -464,6 +468,10 @@ pub struct Caller {
     pub held: bool,
     /// Periods since it first called us.
     pub periods: u64,
+    /// Gone to another station, it was called once and has not called us since: the automaton
+    /// does not call it again by itself. Gone and not yet called, it is called once in its turn.
+    #[serde(default)]
+    pub tried: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
