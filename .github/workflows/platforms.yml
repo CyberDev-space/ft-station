@@ -4,27 +4,50 @@ name: Platforms
 # `gh workflow run platforms.yml`. It becomes part of every commit's CI once the program
 # works as planned on Linux x86_64. Until then nobody is expected
 # to watch it or to fix what it finds.
+#
+# `-f systems=linux` (or windows, macos) runs one system's two targets alone: on the
+# organisation's free plan a private repository's minutes count twice on Windows and ten times
+# on macOS, so a run for one system should not pay for the other two.
 
 on:
   workflow_dispatch:
+    inputs:
+      systems:
+        description: The systems to build and test on
+        type: choice
+        options: [all, linux, windows, macos]
+        default: all
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          SYSTEMS: ${{ inputs.systems }}
+        run: |
+          jq -nc --arg systems "$SYSTEMS" '[
+            {system: "linux",   os: "ubuntu-latest",    target: "x86_64-unknown-linux-gnu"},
+            {system: "linux",   os: "ubuntu-24.04-arm", target: "aarch64-unknown-linux-gnu"},
+            {system: "windows", os: "windows-latest",   target: "x86_64-pc-windows-msvc"},
+            {system: "windows", os: "windows-11-arm",   target: "aarch64-pc-windows-msvc"},
+            {system: "macos",   os: "macos-15-intel",   target: "x86_64-apple-darwin"},
+            {system: "macos",   os: "macos-latest",     target: "aarch64-apple-darwin"}
+          ] | map(select($systems == "all" or .system == $systems))' | sed 's/^/matrix=/' >> "$GITHUB_OUTPUT"
+
   test:
+    needs: targets
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest,    target: x86_64-unknown-linux-gnu }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { os: windows-latest,   target: x86_64-pc-windows-msvc }
-          - { os: windows-11-arm,   target: aarch64-pc-windows-msvc }
-          - { os: macos-15-intel,   target: x86_64-apple-darwin }
-          - { os: macos-latest,     target: aarch64-apple-darwin }
+        include: ${{ fromJSON(needs.targets.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - name: Rust
