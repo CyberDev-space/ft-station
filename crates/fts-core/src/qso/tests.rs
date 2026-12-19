@@ -1162,6 +1162,86 @@ fn a_caller_that_skips_tx1_gets_the_roger_at_once() {
     assert!(!air.stations[1].machine.tx_enabled());
 }
 
+/// WSJT-X's Tx1 disabled by a double-click: auto-call answers a CQ with the report, and calls
+/// with it as many times as with Tx1 before it leaves the station.
+#[test]
+fn with_tx1_skipped_a_qso_starts_with_the_report() {
+    let mut air = cq_and_caller();
+    air.stations[1].machine.set_messages(true, true);
+    air.run(0..8, no_loss);
+    assert_eq!(
+        air.said_from(0),
+        [
+            (0, "UR3PKI", "CQ UR3PKI KN29"),
+            (1, "K1ABC", "UR3PKI K1ABC -15"),
+            (2, "UR3PKI", "K1ABC UR3PKI R-12"),
+            (3, "K1ABC", "UR3PKI K1ABC RR73"),
+            (4, "UR3PKI", "K1ABC UR3PKI 73"),
+            (6, "UR3PKI", "CQ UR3PKI KN29"),
+        ]
+    );
+    assert_eq!(
+        air.stations[1].log,
+        [contact("UR3PKI", "KN29", "-15", "-12", 1, 3)]
+    );
+
+    let mut air = cq_and_caller();
+    air.stations[1].machine.set_messages(true, true);
+    air.run(0..16, |_, from, _| from == "K1ABC");
+    let calls: Vec<u64> = air
+        .said_from(0)
+        .into_iter()
+        .filter(|(_, from, _)| *from == "K1ABC")
+        .map(|(period, _, text)| {
+            assert_eq!(text, "UR3PKI K1ABC -15");
+            period
+        })
+        .collect();
+    assert_eq!(calls, [1, 3, 5, 7]);
+}
+
+/// The double-clicks change the messages of the QSO under way and leave it going: Tx1 skipped
+/// moves a partner still being called to Tx2, and RR73 or RRR makes Tx1–Tx4 anew. A Hound calls
+/// the Fox with Tx1 whatever.
+#[test]
+fn the_double_clicks_on_tx1_and_tx4_leave_the_qso_going() {
+    let mut b = Station::new("UR3PKI", "KN29", Automation::Manual, -9);
+    b.operator(Command::DxCall("K1ABC".into()));
+    b.operator(Command::Message {
+        tx: Tx::Tx2,
+        text: "K1ABC UR3PKI -01".into(),
+    });
+    let m = &mut b.machine;
+    assert_eq!(m.next(), Tx::Tx1);
+    m.set_messages(false, true);
+    assert_eq!(m.next(), Tx::Tx2);
+    assert_eq!(m.partner().map(|p| p.call.as_str()), Some("K1ABC"));
+    assert_eq!(m.messages()[1], "K1ABC UR3PKI -15", "made anew");
+    assert_eq!(m.messages()[3], "K1ABC UR3PKI RRR");
+    m.set_messages(true, false);
+    assert_eq!(m.next(), Tx::Tx2, "Tx1 allowed again picks nothing");
+    assert_eq!(m.messages()[3], "K1ABC UR3PKI RR73");
+    let now = |tx| Command::Now {
+        tx,
+        under_way: None,
+    };
+    b.operator(now(Tx::Tx1));
+    assert_eq!(b.machine.next(), Tx::Tx1);
+    b.machine.set_messages(true, true);
+    b.operator(now(Tx::Tx1));
+    assert_eq!(b.machine.next(), Tx::Tx2, "Tx1 skipped sends Tx2");
+
+    let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
+    settings.hound = true;
+    settings.skip_tx1 = true;
+    let mut hound = Station {
+        machine: QsoStateMachine::new(settings),
+        ..Station::new("UR3PKI", "KN29", Automation::Manual, -9)
+    };
+    hound.operator(Command::DxCall("K1ABC".into()));
+    assert_eq!(hound.machine.next(), Tx::Tx1);
+}
+
 #[test]
 fn a_reply_the_background_wave_finds_moves_the_qso_on() {
     let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));

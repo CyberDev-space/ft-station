@@ -87,6 +87,9 @@ const STRINGS = {
     send_next_tip: 'Send this message in next Tx interval',
     now: 'Now', now_tip: 'Switch to this Tx message NOW',
     free_text_tip: 'Enter a free text message (maximum 13 characters)',
+    tx1_double_tip: 'Double click to toggle the use of the Tx1 message to start a QSO with a station',
+    tx4_double_tip: 'Double-click to toggle between RRR and RR73 messages in Tx4\nRR73 messages should only be used when you are reasonably confident that no message repetitions will be required',
+    tx5_double_tip: 'Double-click to reset to the standard 73 message',
     country_filter: 'Country filter:', decodes_hidden: 'Decodes hidden:',
     qsos_sent: 'QSOs sent:', reset_counters: 'Reset counters', lookup: 'Lookup',
     open_hint: 'A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.',
@@ -342,6 +345,9 @@ const STRINGS = {
     next: 'Наступне', next_tip: 'Поставити в чергу наступне повідомлення', next_tx: 'Наступне %1',
     send_next_tip: 'Надіслати це повідомлення в наступному інтервалі передачі',
     now: 'Зараз', now_tip: 'Перемкнутися на це повідомлення ЗАРАЗ',
+    tx1_double_tip: 'Подвійний клік вмикає або вимикає початок QSO з повідомлення Tx1',
+    tx4_double_tip: 'Подвійний клік перемикає між RRR і RR73 у Tx4\nRR73 варто слати, лише коли ви досить певні, що повторів не знадобиться',
+    tx5_double_tip: 'Подвійний клік повертає стандартне повідомлення 73',
     free_text_tip: 'Введіть довільне повідомлення (не більше 13 символів)',
     country_filter: 'Фільтр країн:', decodes_hidden: 'Приховано декодів:',
     qsos_sent: 'Надіслано QSO:', reset_counters: 'Скинути лічильники', lookup: 'Пошук',
@@ -543,7 +549,8 @@ function setLang(chosen) {
 function translate() {
   document.documentElement.lang = lang;
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
-  for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
+  // A tip of several keys has them line by line.
+  for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = el.dataset.i18nTitle.split(' ').map(t).join('\n');
   for (const row of txRows) row.radio.setAttribute('aria-label', t('next_tx', row.radio.value));
   if (items) renderHighlighting();
   if (lists) renderCountries();
@@ -1487,6 +1494,8 @@ function renderHound() {
     row.radio.disabled = off;
     row.now.disabled = off;
   });
+  // Tx1 skipped (a double-click on it) is greyed, as WSJT-X disables its box.
+  txRows[0].text.disabled = s.skip_tx1 && !hound;
 }
 
 // WSJT-X's "WD:Nm": yellow in the last minute while transmitting is allowed, red when it has
@@ -1555,12 +1564,22 @@ function buildTxRows() {
     radio.type = 'radio';
     radio.name = 'next';
     radio.value = name;
-    radio.dataset.i18nTitle = 'send_next_tip';
+    // WSJT-X's double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73
+    // or RRR, the standard 73 back. The first two are settings of the engine.
+    const double = { 0: 'tx1_double_tip', 3: 'tx4_double_tip', 4: 'tx5_double_tip' }[i];
+    radio.dataset.i18nTitle = double ? `send_next_tip ${double}` : 'send_next_tip';
     radio.addEventListener('change', () => send({ select: name }));
     const now = document.createElement('button');
     now.textContent = `Tx ${i + 1}`;
-    now.dataset.i18nTitle = 'now_tip';
+    now.dataset.i18nTitle = double ? `now_tip ${double}` : 'now_tip';
     now.addEventListener('click', () => send({ now: name }));
+    const doubleClick = () => {
+      const s = view.settings;
+      if (i === 0 && !s.hound) send({ settings: { ...s, skip_tx1: !s.skip_tx1 } });
+      else if (i === 3) send({ settings: { ...s, rr73: !s.rr73 } });
+      else if (i === 4) send({ message: { tx: name, text: '' } });
+    };
+    if (double) for (const el of [radio, now]) el.addEventListener('dblclick', doubleClick);
     grid.append(text, radio, now);
     txRows.push({ text, radio, now });
   }

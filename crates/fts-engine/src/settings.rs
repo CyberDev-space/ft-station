@@ -99,8 +99,10 @@ pub struct Settings {
     pub mode_switch: ModeSwitch,
     /// WSJT-Z's ignore list.
     pub ignore: Ignore,
-    /// RR73 rather than RRR in Tx4.
+    /// RR73 rather than RRR in Tx4: WSJT-X's double-click on Tx4.
     pub rr73: bool,
+    /// WSJT-X's double-click on Tx1, which disables it: a QSO starts with the report (Tx2).
+    pub skip_tx1: bool,
     pub limits: Limits,
     /// WSJT-X's "Tx watchdog", minutes: this long with transmitting allowed and nothing from the
     /// operator or a partner, and the permission goes. 0 is off; WSJT-X's default is 6.
@@ -167,6 +169,7 @@ impl Default for Settings {
             mode_switch: ModeSwitch::default(),
             ignore: Ignore::default(),
             rr73: true,
+            skip_tx1: false,
             limits: Limits::default(),
             tx_watchdog: 6,
             tune_watchdog: 90,

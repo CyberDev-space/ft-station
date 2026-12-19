@@ -500,6 +500,7 @@ fn qso_settings(s: &Settings) -> qso::Settings {
     let mut q = qso::Settings::new(&s.call(), s.grid());
     q.automation = s.automation;
     q.rr73 = s.rr73;
+    q.skip_tx1 = s.skip_tx1;
     q.limits = s.limits;
     q.watchdog = watchdog_periods(s);
     q.priority = s.priority;
@@ -1318,7 +1319,6 @@ impl State {
         self.spectrum.set(Look::of(&s));
         let station = old.call() != s.call()
             || old.my_grid != s.my_grid
-            || old.rr73 != s.rr73
             || old.limits != s.limits
             || old.hound != s.hound;
         if old.hound != s.hound {
@@ -1344,6 +1344,12 @@ impl State {
         if old.mode == s.mode && !station && options(&old) != options(&s) {
             self.qso
                 .set_options(s.priority, s.mode_switch, s.ignore.auto, s.treat_73);
+        }
+        // WSJT-X's double-clicks on Tx4 and Tx1 change the messages of the QSO under way.
+        let messages = |s: &Settings| (s.rr73, s.skip_tx1);
+        if old.mode == s.mode && !station && messages(&old) != messages(&s) {
+            self.qso.set_messages(s.rr73, s.skip_tx1);
+            self.qso_status();
         }
         // A station made permanent is ignored at once; WSJT-Z takes the permanent list only when
         // it starts and on "Clear".
@@ -4518,6 +4524,31 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             spectrum: Arc::default(),
         };
         (State::new(dir.clone(), tx, events, Vec::new()), ev_rx, dir)
+    }
+
+    /// WSJT-X's double-clicks on Tx4 and Tx1 are settings here, and they leave the QSO under way
+    /// as it was: the partner stays, transmitting stays allowed, the messages change.
+    #[test]
+    fn rr73_and_tx1_skipped_leave_the_qso_going() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-rr73-skip", Settings::default());
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::EnableTx);
+        let _ = ev_rx.try_iter().count();
+        let mut s = state.settings.clone();
+        s.rr73 = false;
+        s.skip_tx1 = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert_eq!(state.qso.partner().map(|p| p.call.as_str()), Some("K1ABC"));
+        assert!(state.qso.tx_enabled());
+        assert_eq!(state.qso.next(), Tx::Tx2);
+        let told = ev_rx.try_iter().find_map(|e| match e {
+            EngineEvent::Qso(q) => Some(q),
+            _ => None,
+        });
+        let told = told.expect("the interfaces told");
+        assert_eq!(told.messages[3], "K1ABC UR3PKI RRR");
+        assert_eq!(told.next, Tx::Tx2);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// WSJT-X's "Highlight Callsign" for the last period only names the period: the one of the

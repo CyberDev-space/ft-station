@@ -191,6 +191,9 @@ pub struct Settings {
     pub automation: Automation,
     /// RR73 rather than RRR in Tx4.
     pub rr73: bool,
+    /// WSJT-X's Tx1 disabled by a double-click on it: a QSO starts with the report (Tx2), not
+    /// with the call that gives the square. A Hound calls the Fox with Tx1 all the same.
+    pub skip_tx1: bool,
     pub limits: Limits,
     /// The Tx watchdog, in periods: this many with transmitting allowed and the operator away
     /// take the permission. 0 is off. The engine makes it of WSJT-X's minutes.
@@ -218,6 +221,7 @@ impl Settings {
             my_grid,
             automation: Automation::Manual,
             rr73: true,
+            skip_tx1: false,
             limits: Limits::default(),
             watchdog: 0,
             priority: Priority::default(),
@@ -526,6 +530,26 @@ impl QsoStateMachine {
         }
     }
 
+    /// The message a QSO starts with: Tx1, or Tx2 with Tx1 skipped.
+    fn first(&self) -> Tx {
+        if self.settings.skip_tx1 && !self.settings.hound {
+            Tx::Tx2
+        } else {
+            Tx::Tx1
+        }
+    }
+
+    /// The partner just set is called: with Tx1, or with Tx2 when Tx1 is skipped, and the QSO
+    /// starts then, as with Tx2 picked (`on_txrb2_toggled`).
+    fn call_partner(&mut self) {
+        self.next = self.first();
+        if self.next == Tx::Tx2
+            && let (Some(p), Some(now)) = (&mut self.partner, self.now)
+        {
+            p.start(Tx::Tx2, now);
+        }
+    }
+
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -630,6 +654,20 @@ impl QsoStateMachine {
         if self.settings.mode_switch != mode_switch {
             self.settings.mode_switch = mode_switch;
             self.turn_left = self.turn();
+        }
+    }
+
+    /// WSJT-X's double-clicks on Tx4 and on Tx1: RR73 or RRR, and whether a QSO starts with Tx1.
+    /// The QSO goes on: the standard messages are made anew (`genStdMsgs`), and a partner still to
+    /// be called with Tx1 is called with Tx2 (`on_txrb1_doubleClicked` clicks Tx2).
+    pub fn set_messages(&mut self, rr73: bool, skip_tx1: bool) {
+        if self.settings.rr73 != rr73 {
+            self.settings.rr73 = rr73;
+            self.texts[..4].fill(None);
+        }
+        self.settings.skip_tx1 = skip_tx1;
+        if self.first() == Tx::Tx2 && self.next == Tx::Tx1 && self.partner.is_some() {
+            self.choose(Tx::Tx2);
         }
     }
 
@@ -745,6 +783,7 @@ impl QsoStateMachine {
             }
             Command::Select(tx) => self.choose(tx),
             Command::Now { tx, under_way } => {
+                let tx = if tx == Tx::Tx1 { self.first() } else { tx };
                 self.choose(tx);
                 if let Some(period) = under_way
                     && self.next == tx
@@ -816,6 +855,8 @@ impl QsoStateMachine {
     /// CQ and ends Pounce; another is taken if it has a text, and its attempts count afresh. A
     /// Hound takes only Tx1 and Tx3: WSJT-X disables the others' buttons.
     fn choose(&mut self, tx: Tx) {
+        // Tx1 skipped is not sent: Tx2 goes instead (`on_txb1_clicked`).
+        let tx = if tx == Tx::Tx1 { self.first() } else { tx };
         if self.settings.hound && !matches!(tx, Tx::Tx1 | Tx::Tx3) {
             return;
         }
@@ -860,7 +901,7 @@ impl QsoStateMachine {
         // Not heard yet: the report is "Report"'s.
         let report = i32::from(self.report());
         self.set_partner(Partner::new(&call, None, report), false);
-        self.next = Tx::Tx1;
+        self.call_partner();
     }
 
     /// The partner goes: Tx1–Tx4 are the standard messages again, and "Report" keeps its report.
@@ -952,7 +993,7 @@ impl QsoStateMachine {
             }
             None => {
                 self.set_partner(Partner::new(&from, grid, heard.snr), false);
-                self.next = Tx::Tx1;
+                self.call_partner();
             }
         }
     }
@@ -1193,6 +1234,10 @@ impl QsoStateMachine {
                 // A Hound calls the Fox until the Hound watchdog stops it.
                 Tx::Tx1 if hound => None,
                 Tx::Tx1 => Some(self.settings.limits.calls),
+                // With Tx1 skipped, Tx2 is the call until the partner answers.
+                Tx::Tx2 if self.settings.skip_tx1 && p.heard.is_none() => {
+                    Some(self.settings.limits.calls)
+                }
                 // One gone to another has its one call while another station calls us.
                 _ if waiting && self.partner_gone() => Some(1),
                 _ if waiting => Some(
@@ -1437,7 +1482,7 @@ impl QsoStateMachine {
                 _ => None,
             };
             self.set_partner(Partner::new(from, grid, h.snr), false);
-            self.next = Tx::Tx1;
+            self.call_partner();
             return;
         };
         // The automaton starts with a call or a report, or with the R-report of one whose QSO was

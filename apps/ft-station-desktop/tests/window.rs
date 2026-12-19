@@ -1395,6 +1395,44 @@ fn the_colors_tab_is_wsjtxs() {
     assert_eq!(saved, Some(highlight::default_2()));
 }
 
+/// WSJT-X's double-clicks on tab "1": on Tx1 it is skipped or not, on Tx4 RR73 or RRR, both
+/// settings of the engine; on Tx5 the standard 73 comes back. Tx1 skipped is greyed.
+#[test]
+fn double_clicks_on_tx1_tx4_and_tx5() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    let double = |h: &mut Harness<'static, Station>, name: &str| {
+        h.run_steps(30);
+        let button = h.get_by_label(name);
+        button.click();
+        button.click();
+        h.run();
+    };
+    let changed = |sent: &Sent| {
+        taken(sent).into_iter().find_map(|c| match c {
+            EngineCommand::Settings(s) => Some((s.skip_tx1, s.rr73)),
+            EngineCommand::Message { tx, text } => {
+                assert_eq!((tx, text.as_str()), (Tx::Tx5, ""));
+                Some((false, false))
+            }
+            _ => None,
+        })
+    };
+    double(&mut h, "Tx 1");
+    assert_eq!(changed(&sent), Some((true, true)));
+    double(&mut h, "Tx 4");
+    assert_eq!(changed(&sent), Some((false, false)));
+    double(&mut h, "Tx 5");
+    assert_eq!(changed(&sent), Some((false, false)), "Tx5 back to 73");
+
+    assert!(!h.get_by_label("Tx1").accesskit_node().is_disabled());
+    let mut skipped = settings();
+    skipped.skip_tx1 = true;
+    h.state_mut().apply(&EngineEvent::Settings(skipped));
+    h.run();
+    assert!(h.get_by_label("Tx1").accesskit_node().is_disabled());
+}
+
 /// WSJT-X's Alt+1–6 ("Now") and Ctrl+1–6 ("Next") on tab "1"; a Hound's keys, as its buttons,
 /// only for Tx1 and Tx3.
 #[test]

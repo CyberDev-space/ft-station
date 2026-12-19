@@ -1048,6 +1048,10 @@ impl Station {
         let (next, messages) = (q.next, q.messages.clone());
         let callers = q.callers.clone();
         let hound = self.view.settings.hound;
+        let skip_tx1 = self.view.settings.skip_tx1 && !hound;
+        // WSJT-X's double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73
+        // or RRR, the standard 73 back. The first two are settings of the engine.
+        let mut double = None;
         // Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up in the room
         // on the right.
         ui.horizontal_top(|ui| {
@@ -1068,8 +1072,13 @@ impl Station {
                         // WSJT-X's boxes and radio buttons have no words: a screen reader is given
                         // their names.
                         let name = format!("Tx{}", n + 1);
-                        let (field, typed) =
-                            entry(ui, &mut self.written[n], &messages[n], MESSAGE_WIDTH);
+                        // Tx1 skipped is greyed, as WSJT-X disables its box.
+                        let written = &mut self.written[n];
+                        let (field, typed) = ui
+                            .add_enabled_ui(!(tx == Tx::Tx1 && skip_tx1), |ui| {
+                                entry(ui, written, &messages[n], MESSAGE_WIDTH)
+                            })
+                            .inner;
                         ui.ctx()
                             .accesskit_node_builder(field.id, |node| node.set_label(name.as_str()));
                         if tx == Tx::Tx5 {
@@ -1083,13 +1092,23 @@ impl Station {
                         let label = fill(t.next_tx, &[&name]);
                         ui.ctx()
                             .accesskit_node_builder(radio.id, |node| node.set_label(label));
-                        if radio.on_hover_text(t.send_next_tip).clicked() {
+                        let tip = |first: &str| match tx {
+                            Tx::Tx1 => format!("{first}\n{}", t.tx1_double_tip),
+                            Tx::Tx4 => format!("{first}\n{}", t.tx4_double_tip),
+                            Tx::Tx5 => format!("{first}\n{}", t.tx5_double_tip),
+                            _ => first.to_string(),
+                        };
+                        let radio = radio.on_hover_text(tip(t.send_next_tip));
+                        if radio.clicked() {
                             self.outbox.push(EngineCommand::Select(tx));
                         }
                         let now = egui::Button::new(format!("Tx {}", n + 1));
-                        let now = ui.add_enabled(allowed, now);
-                        if now.on_hover_text(t.now_tip).clicked() {
+                        let now = ui.add_enabled(allowed, now).on_hover_text(tip(t.now_tip));
+                        if now.clicked() {
                             self.outbox.push(EngineCommand::Now(tx));
+                        }
+                        if radio.double_clicked() || now.double_clicked() {
+                            double = Some(tx);
                         }
                         ui.end_row();
                     }
@@ -1100,6 +1119,24 @@ impl Station {
             ui.separator();
             self.callers(ui, t, &callers, block);
         });
+        let s = &self.view.settings;
+        match double {
+            Some(Tx::Tx1) if !hound => {
+                self.outbox.push(EngineCommand::Settings(Box::new(Settings {
+                    skip_tx1: !s.skip_tx1,
+                    ..s.clone()
+                })))
+            }
+            Some(Tx::Tx4) => self.outbox.push(EngineCommand::Settings(Box::new(Settings {
+                rr73: !s.rr73,
+                ..s.clone()
+            }))),
+            Some(Tx::Tx5) => self.outbox.push(EngineCommand::Message {
+                tx: Tx::Tx5,
+                text: String::new(),
+            }),
+            _ => {}
+        }
     }
 
     /// The queue of a pile-up, the right block of tab "1": the partner, those waiting in the
