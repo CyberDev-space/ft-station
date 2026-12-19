@@ -32,6 +32,7 @@ pub mod rx;
 mod save;
 pub mod settings;
 pub mod site;
+pub mod sntp;
 mod time;
 pub mod view;
 pub mod wsjtx_udp;

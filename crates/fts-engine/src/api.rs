@@ -205,6 +205,8 @@ pub enum EngineEvent {
     Ignored(Vec<String>),
     /// The WebSocket endpoint uahamaward.com connects to.
     Site(SiteStatus),
+    /// The program's clock against the computer's.
+    Clock(ClockStatus),
     /// What QRZ.com said.
     Qrz(QrzAnswer),
     /// A program on UDP asks that this callsign be shown in these colours.
@@ -622,6 +624,21 @@ pub struct SiteStatus {
     /// for it over a restart too.
     #[serde(default)]
     pub unsent: usize,
+    pub error: Option<String>,
+}
+
+/// The program's clock: the computer's, or kept by a time server (`Settings::clock`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClockStatus {
+    /// Kept by time servers.
+    pub sync: bool,
+    /// What the program's clock is ahead of the computer's by, ms: what an interface adds to the
+    /// computer's clock to show the time the program keeps. 0 until a server has answered.
+    pub offset_ms: f64,
+    /// The server the time was last taken from.
+    pub server: Option<String>,
+    /// Why no server answered the last time they were asked; the time is still the one taken
+    /// before, if any was.
     pub error: Option<String>,
 }
 

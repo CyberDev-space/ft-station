@@ -22,9 +22,9 @@ use eframe::egui::{
     vec2,
 };
 use fts_engine::api::{
-    AudioLevel, Automation, CatPort, Country, DecodeEvent, Device, Doubt, Grid, Highlight, Level,
-    Listening, Meter, MeterKind, Mode, Notice, Partner, QrzAnswer, QsoEntry, RigModel, RigStatus,
-    Rigs, Transmission, Tx, UtcTime, Wave, band_of, is_callsign,
+    AudioLevel, Automation, CatPort, ClockStatus, Country, DecodeEvent, Device, Doubt, Grid,
+    Highlight, Level, Listening, Meter, MeterKind, Mode, Notice, Partner, QrzAnswer, QsoEntry,
+    RigModel, RigStatus, Rigs, Transmission, Tx, UtcTime, Wave, band_of, is_callsign,
 };
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
@@ -167,6 +167,8 @@ struct Draft {
     permanent: String,
     /// "Names in the network", as typed: separated by spaces or commas.
     names: String,
+    /// "Time servers", as typed, the same way.
+    servers: String,
     password: String,
     lang: Lang,
     /// WSJT-X's "Test CAT": the transceiver settings the engine runs with until the window
@@ -848,7 +850,7 @@ impl Station {
                     }
                 }
             });
-            ui.label(RichText::new(utc_now()).monospace().size(18.0));
+            ui.label(RichText::new(utc_now(&self.view)).monospace().size(18.0));
             level_meter(ui, self.view.level.as_ref(), t);
         });
     }
@@ -1409,6 +1411,10 @@ impl Station {
                 };
                 indicator(ui, text, None, colour);
             }
+            if v.clock.sync {
+                let (text, colour, tip) = clock_summary(&v.clock, t);
+                indicator(ui, text, None, colour).on_hover_text(tip);
+            }
             // WSJT-X's "HWD:Nm" in the same place, in a Hound's last two minutes of calling the
             // Fox: yellow in the last one, red when it has taken the permission; "WD:1m" stands
             // over "HWD:2m" (`guiUpdate`).
@@ -1490,6 +1496,7 @@ impl Station {
             save_dir: save_dir.unwrap_or_default(),
             permanent: settings.ignore.permanent.calls().join("\n"),
             names: settings.web.names.join(" "),
+            servers: settings.clock.servers.join(" "),
             settings,
             password: String::new(),
             lang: self.lang(),
@@ -1509,7 +1516,7 @@ impl Station {
     /// (`cease_auto_Tx_after_QSO`): a QSO left before is logged while the next one goes on.
     fn open_log(&mut self) {
         let s = &self.view.settings;
-        let now = now_ms() as i64;
+        let now = now_ms(&self.view) as i64;
         let period = if s.mode == Mode::Ft4 { 7_500 } else { 15_000 };
         let kept = &s.log_window;
         let mut d = LogDraft {
@@ -1552,6 +1559,7 @@ impl Station {
         let countries = self.view.countries.clone();
         let rigs = self.view.rigs.clone();
         let rig_status = self.view.rig.clone();
+        let clock = self.view.clock.clone();
         let mut radio = Vec::new();
         let default_save = self.view.config_dir.join(SAVE_DIR).display().to_string();
         let mut done = None;
@@ -1608,7 +1616,7 @@ impl Station {
                     }
                     SettingsTab::Reporting => reporting_tab(ui, s, &mut d.names, t),
                     SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
-                    SettingsTab::Advanced => advanced_tab(ui, s, t),
+                    SettingsTab::Advanced => advanced_tab(ui, s, &mut d.servers, &clock, t),
                     SettingsTab::Filter => {
                         let shown = (&mut d.find, &mut d.listed);
                         filter_tab(ui, s, &countries, shown, height, t)
@@ -1683,10 +1691,12 @@ impl Station {
         let dir = d.save_dir.trim();
         s.save.dir = (!dir.is_empty()).then(|| PathBuf::from(dir));
         s.ignore.permanent = IgnoreList::new(d.permanent.split_whitespace());
-        let names = d
-            .names
-            .split(|c: char| c.is_whitespace() || c == ',' || c == ';');
-        s.web.names = names.filter(|n| !n.is_empty()).map(String::from).collect();
+        let list = |text: &str| {
+            let names = text.split(|c: char| c.is_whitespace() || c == ',' || c == ';');
+            names.filter(|n| !n.is_empty()).map(String::from).collect()
+        };
+        s.web.names = list(&d.names);
+        s.clock.servers = list(&d.servers);
         // The language is the engine's, one for the window and the page.
         s.lang = Some(d.lang);
         self.outbox.push(EngineCommand::Settings(Box::new(s)));
@@ -2377,13 +2387,19 @@ fn entry(
 }
 
 /// A label in the status bar.
-fn indicator(ui: &mut egui::Ui, text: impl Into<String>, bg: Option<Color32>, colour: Color32) {
+fn indicator(
+    ui: &mut egui::Ui,
+    text: impl Into<String>,
+    bg: Option<Color32>,
+    colour: Color32,
+) -> egui::Response {
     egui::Frame::NONE
         .fill(bg.unwrap_or(Color32::TRANSPARENT))
         .stroke(Stroke::new(1.0, LINE))
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(6, 1))
-        .show(ui, |ui| ui.label(RichText::new(text.into()).color(colour)));
+        .show(ui, |ui| ui.label(RichText::new(text.into()).color(colour)))
+        .inner
 }
 
 /// A number, as a frequency in the passband or the report, sent once set: at the end of a drag,
@@ -2668,7 +2684,7 @@ fn period_bar(ui: &mut egui::Ui, v: &View) {
     } else {
         15_000
     };
-    let ms = now_ms() % len;
+    let ms = now_ms(v) % len;
     let colour = if v.transmitting.is_some() { TX } else { ACCENT };
     ui.add(
         egui::ProgressBar::new(ms as f32 / len as f32)
@@ -2678,10 +2694,13 @@ fn period_bar(ui: &mut egui::Ui, v: &View) {
     );
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
+/// The program's time, ms since 1970: the computer's clock, or the time servers' when the engine
+/// keeps it by them (`Settings::clock`).
+fn now_ms(v: &View) -> u64 {
+    let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+    (ms + v.clock.offset_ms).max(0.0) as u64
 }
 
 /// A moment as the "Log QSO" window writes it, UTC.
@@ -2750,8 +2769,8 @@ fn flag_place(ui: &mut egui::Ui, flags: Option<egui::TextureId>, flag: Option<&s
 }
 
 /// The time, UTC, as WSJT-X's clock shows it.
-fn utc_now() -> String {
-    let s = now_ms() / 1000;
+fn utc_now(v: &View) -> String {
+    let s = now_ms(v) / 1000;
     format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
 }
 
@@ -3721,7 +3740,13 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
 }
 
 /// WSJT-X's "Advanced", where its decoding parameters are: the program's own.
-fn advanced_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
+fn advanced_tab(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    servers: &mut String,
+    clock: &ClockStatus,
+    t: &Text,
+) {
     section(ui, t.decoding, |ui| {
         let depths = [
             (Depth::Quick, t.fast.to_string()),
@@ -3747,6 +3772,44 @@ fn advanced_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
             ui.radio(s.hound, t.hound).on_hover_text(t.hound_tip);
         });
     });
+    // The program's own: its clock kept by time servers.
+    section(ui, t.clock_group, |ui| {
+        ui.label("");
+        ui.checkbox(&mut s.clock.sync, t.clock_sync)
+            .on_hover_text(t.clock_sync_tip);
+        ui.end_row();
+        let label = ui.label(t.time_servers);
+        let edit = TextEdit::singleline(servers).desired_width(FIELD_WIDTH);
+        ui.add_enabled(s.clock.sync, edit)
+            .labelled_by(label.id)
+            .on_hover_text(t.time_servers_tip);
+        ui.end_row();
+        if clock.sync {
+            let (text, colour, tip) = clock_summary(clock, t);
+            ui.label("");
+            ui.label(RichText::new(text).color(colour))
+                .on_hover_text(tip);
+            ui.end_row();
+        }
+    });
+}
+
+/// The program's clock as the status bar says it, its colour and its tip: its offset from the
+/// computer's clock, and whether the time servers answered.
+fn clock_summary(c: &ClockStatus, t: &Text) -> (String, Color32, String) {
+    let offset = format!("{:+.3}", c.offset_ms / 1000.0);
+    match (&c.server, &c.error) {
+        (None, None) => (t.clock_asking.into(), TEXT, t.clock_sync_tip.into()),
+        (None, Some(e)) => (t.clock_no_server.into(), ERROR, e.clone()),
+        (Some(server), error) => {
+            let mut tip = fill(t.clock_tip, &[server, &offset]);
+            if let Some(e) = error {
+                tip = format!("{tip}\n{e}");
+            }
+            let colour = if error.is_some() { WARNING } else { TEXT };
+            (fill(t.clock_label, &[&offset]), colour, tip)
+        }
+    }
 }
 
 /// The fork's "UaHam Filter" (`UaHam/SettingsTabs.cpp`, `FilterSettingsWidget`), made of two

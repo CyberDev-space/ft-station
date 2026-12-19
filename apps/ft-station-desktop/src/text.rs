@@ -289,6 +289,15 @@ pub struct Text {
     pub tx_qsy_allowed_tip: &'static str,
     pub quick_call: &'static str,
     pub quick_call_tip: &'static str,
+    pub clock_group: &'static str,
+    pub clock_sync: &'static str,
+    pub clock_sync_tip: &'static str,
+    pub time_servers: &'static str,
+    pub time_servers_tip: &'static str,
+    pub clock_label: &'static str,
+    pub clock_tip: &'static str,
+    pub clock_asking: &'static str,
+    pub clock_no_server: &'static str,
     pub tx_watchdog: &'static str,
     /// After the number of minutes of the watchdog: WSJT-X's suffix.
     pub minutes: &'static str,
@@ -737,6 +746,19 @@ pub static EN: Text = Text {
     tx_qsy_allowed_tip: "Some rigs are not able to process CAT commands while transmitting. This means that if you are operating in split mode you may have to uncheck this option.",
     quick_call: "Double-click on call sets Tx enable",
     quick_call_tip: "Automatic transmission mode.",
+    clock_group: "Clock",
+    clock_sync: "Keep time by time servers (SNTP)",
+    clock_sync_tip: "FT8 and FT4 need the clock within a second of UTC. The program asks the \
+                     servers every 15 minutes and keeps its own time by them: the periods, \
+                     transmitting, the log. The computer's clock is left as it is, so no \
+                     administrator is needed.",
+    time_servers: "Time servers:",
+    time_servers_tip: "Names of NTP servers, with :port when it is not 123; several are \
+                       separated by spaces. The one that answers fastest is taken.",
+    clock_label: "Clock %1 s",
+    clock_tip: "UTC by %1: %2 s from the computer's clock",
+    clock_asking: "Clock: asking",
+    clock_no_server: "Clock: no server",
     tx_watchdog: "Tx watchdog:",
     minutes: " minutes",
     tune_watchdog: "Tune watchdog:",
@@ -1243,6 +1265,19 @@ pub static UK: Text = Text {
     tx_qsy_allowed_tip: "Деякі трансивери не обробляють команди CAT під час передачі. Тобто в режимі рознесення частот цей параметр, можливо, доведеться вимкнути.",
     quick_call: "Подвійний клік на позивному вмикає передачу",
     quick_call_tip: "Режим автоматичної передачі.",
+    clock_group: "Годинник",
+    clock_sync: "Брати час із серверів часу (SNTP)",
+    clock_sync_tip: "FT8 і FT4 потребують годинника, що відстає від UTC чи поспішає не більше \
+                     ніж на секунду. Програма питає сервери кожні 15 хвилин і веде за ними \
+                     власний час: періоди, передачу, журнал. Годинника комп'ютера вона не \
+                     змінює, тож права адміністратора не потрібні.",
+    time_servers: "Сервери часу:",
+    time_servers_tip: "Імена серверів NTP, з :портом, якщо він не 123; кілька — через пропуск. \
+                       Береться той, що відповів найшвидше.",
+    clock_label: "Годинник %1 с",
+    clock_tip: "UTC за %1: %2 с від годинника комп'ютера",
+    clock_asking: "Годинник: питаю",
+    clock_no_server: "Годинник: немає сервера",
     tx_watchdog: "Сторож передачі:",
     minutes: " хвилин",
     tune_watchdog: "Сторож налаштування тоном:",

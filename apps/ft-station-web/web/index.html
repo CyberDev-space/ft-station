@@ -246,6 +246,7 @@
   <span id="st-rig" class="indicator"></span>
   <span id="st-filter" class="indicator" hidden></span>
   <span id="st-site" class="indicator" hidden></span>
+  <span id="st-clock" class="indicator" hidden></span>
   <span id="st-wd" class="indicator" hidden></span>
   <span id="st-ms" class="indicator" hidden></span>
   <span id="st-notice" class="notice"></span>
@@ -562,6 +563,13 @@
           <div class="radios column">
             <label data-i18n-title="hound_tip"><input type="radio" id="special-hound" name="special-op-activity" value="hound"> <span data-i18n="hound">Hound</span></label>
           </div>
+        </div>
+        <!-- The program's own: its clock kept by time servers, the computer's left alone. -->
+        <div class="group" role="group" aria-labelledby="g-clock_group">
+          <span class="legend" id="g-clock_group" data-i18n="clock_group">Clock</span>
+          <label class="wide" data-i18n-title="clock_sync_tip"><input type="checkbox" id="set-clock-sync" data-path="clock.sync" name="clock.sync"> <span data-i18n="clock_sync">Keep time by time servers (SNTP)</span></label>
+          <label class="wide" data-i18n-title="time_servers_tip"><span data-i18n="time_servers">Time servers:</span> <input id="set-clock-servers" data-path="clock.servers" data-kind="names" name="clock.servers" autocomplete="off" spellcheck="false"></label>
+          <p class="hint countries-wide" id="set-clock-state" hidden></p>
         </div>
       </div>
       <div class="settings-page" id="set-filter" role="tabpanel" hidden>

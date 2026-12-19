@@ -33,6 +33,7 @@ use crate::rx::{Assembler, Look, Spectrum, Timing};
 use crate::save::{self, Recording, Saver};
 use crate::settings::{self, LogWindow, PttMethod, RigKind, SavePeriods, Settings, Split};
 use crate::site::{self, SiteServer};
+use crate::sntp;
 use crate::time::{now_ms, now_s};
 use crate::wsjtx_udp;
 use fts_decode::QsoProgress;
@@ -222,6 +223,9 @@ enum Input {
     TxDone(u64),
     PlaybackEnd(u64),
     SaveFailed(String),
+    /// What the time servers said, with the number of the thread that asked: one that has been
+    /// replaced may still have told something.
+    Clock(u64, Result<sntp::Measured, String>),
 }
 
 struct Events {
@@ -416,6 +420,18 @@ struct State {
     tx_periods: VecDeque<i64>,
     next_tx_id: u64,
     tune: Option<TuneRun>,
+    /// The program's clock (`Settings::clock`): what it is ahead of the computer's by, ms.
+    clock_offset_ms: f64,
+    clock_status: ClockStatus,
+    /// The thread that asks the time servers: a message asks it again now, and it ends when this
+    /// is dropped.
+    clock: Option<mpsc::Sender<()>>,
+    clock_id: u64,
+    /// A time taken while transmitting: put in use when the transmission is over.
+    clock_pending: Option<sntp::Measured>,
+    /// The computer's clock and a steady one at the last tick: when the two part, the computer's
+    /// clock was set or the computer slept, and the servers are asked again.
+    clock_seen: (f64, Instant),
     /// PTT is still on for a transmission that is over.
     ptt_tail: Option<PttTail>,
     /// The dial moved while PTT was on and the transceiver was to hear of no frequency: the Tx
@@ -726,6 +742,12 @@ impl State {
             tx_periods: VecDeque::new(),
             next_tx_id: 0,
             tune: None,
+            clock_offset_ms: 0.0,
+            clock_status: ClockStatus::default(),
+            clock: None,
+            clock_id: 0,
+            clock_pending: None,
+            clock_seen: (now_ms(), Instant::now()),
             ptt_tail: None,
             dial_held: false,
             wspr_warned: 0,
@@ -770,7 +792,7 @@ impl State {
     fn run(&mut self, inputs: mpsc::Receiver<Input>) {
         self.startup();
         loop {
-            let now = now_ms();
+            let now = self.now_ms();
             let wait = (self.next_wake(now) - now).clamp(1.0, 1000.0);
             match inputs.recv_timeout(Duration::from_secs_f64(wait / 1000.0)) {
                 Ok(Input::Command(EngineCommand::Shutdown)) => break,
@@ -781,7 +803,7 @@ impl State {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            self.tick(now_ms());
+            self.tick(self.now_ms());
         }
         self.shutdown();
     }
@@ -798,6 +820,9 @@ impl State {
         self.countries();
         self.warn_filter();
         self.ignored_changed();
+        if self.settings.clock.sync {
+            self.start_clock();
+        }
         self.warn_split();
         self.start_rig();
         self.start_udp();
@@ -816,6 +841,7 @@ impl State {
         self.rig = None;
         self.site = None;
         self.psk = None;
+        self.clock = None;
         self.events.send(EngineEvent::Stopped);
     }
 
@@ -922,6 +948,7 @@ impl State {
 
     fn tick(&mut self, now: f64) {
         self.wspr_guard();
+        self.watch_clock();
         if let Some(sound) = &mut self.sound
             && sound.quiet(now)
         {
@@ -1052,6 +1079,8 @@ impl State {
                 }
             }
             Input::SaveFailed(e) => self.notice(Level::Error, format!("Save: {e}")),
+            Input::Clock(id, found) if id == self.clock_id => self.clock_found(found),
+            Input::Clock(..) => {}
             Input::PlaybackEnd(source) => {
                 if source == self.source_id {
                     self.stop_source();
@@ -1245,7 +1274,7 @@ impl State {
                     self.ignored_changed();
                 }
             }
-            EngineCommand::ClearIgnored => self.clear_ignored(now_ms()),
+            EngineCommand::ClearIgnored => self.clear_ignored(self.now_ms()),
             EngineCommand::KeepIgnored => {
                 let mut s = self.settings.clone();
                 if s.ignore.permanent.merge(&self.ignored) {
@@ -1390,6 +1419,9 @@ impl State {
         if old.site != s.site {
             self.start_site();
         }
+        if old.clock != s.clock {
+            self.start_clock();
+        }
         if old.qrz_user != s.qrz_user {
             self.qrz.credentials(&s.qrz_user, &self.qrz_password);
         }
@@ -1480,7 +1512,7 @@ impl State {
         ) {
             Ok(capture) => {
                 self.source = Source::Live { _capture: capture };
-                self.sound = Some(SoundWatch::new(now_ms()));
+                self.sound = Some(SoundWatch::new(self.now_ms()));
             }
             Err(err) => {
                 self.notice(Level::Error, format!("sound input: {err}"));
@@ -1573,6 +1605,7 @@ impl State {
             let thread = crate::playback::spawn_realtime(
                 files,
                 self.timing,
+                self.clock_offset_ms,
                 stop.clone(),
                 move |t0_ms, samples| {
                     let _ = a.send(Input::Audio {
@@ -1608,6 +1641,7 @@ impl State {
     /// background phase, so that playing a set of files gives the same decodes every time.
     fn next_file(&mut self) {
         loop {
+            let now = self.now_ms();
             let Source::Files { files, last, busy } = &mut self.source else {
                 return;
             };
@@ -1623,7 +1657,7 @@ impl State {
             let named = crate::playback::period_from_name(&path, self.timing);
             let period = named
                 .or(last.map(|p| p + 1))
-                .unwrap_or_else(|| self.timing.period_at(now_ms() as i64));
+                .unwrap_or_else(|| self.timing.period_at(now as i64));
             *last = Some(period);
             let mut samples = match crate::playback::read_wav(&path) {
                 Ok(s) => s,
@@ -1715,7 +1749,7 @@ impl State {
             && !self.going()
             && self
                 .went
-                .is_none_or(|at| now_ms() - at > LISTENING_AFTER_MS)
+                .is_none_or(|at| self.now_ms() - at > LISTENING_AFTER_MS)
     }
 
     /// The sound card is heard, not a recording.
@@ -1771,7 +1805,7 @@ impl State {
                 grid.unwrap_or_default()
             ),
             software: format!("ft-station v{}", crate::VERSION),
-            created: save::created(now_ms() as i64),
+            created: save::created(self.now_ms() as i64),
         };
         let n = save::samples_written(s.mode).min(samples.len());
         Recording {
@@ -1808,8 +1842,16 @@ impl State {
     }
 
     fn audio(&mut self, t0_ms: f64, samples: Vec<i16>) {
+        // The sound card's audio comes timed by the computer's clock.
+        #[cfg(feature = "audio")]
+        let t0_ms = if matches!(self.source, Source::Live { .. }) {
+            t0_ms + self.clock_offset_ms
+        } else {
+            t0_ms
+        };
+        let now = self.now_ms();
         if let Some(sound) = &mut self.sound
-            && sound.came(now_ms(), &samples)
+            && sound.came(now, &samples)
         {
             self.notice(Level::Info, "sound: coming in again");
         }
@@ -1856,7 +1898,7 @@ impl State {
             self.slot(period + 1);
             return;
         }
-        let now = now_ms();
+        let now = self.now_ms();
         let start = t.start_ms(period) as f64;
         let at = |ms: f64| {
             Some(Instant::now() + Duration::from_secs_f64(((ms - now) / 1000.0).max(0.0)))
@@ -2219,7 +2261,7 @@ impl State {
                 snr,
                 frequency: freq,
                 mode: mode.name().to_string(),
-                time: now_s() as u32,
+                time: self.now_s() as u32,
             }));
         }
     }
@@ -2425,7 +2467,7 @@ impl State {
         if matches!(self.source, Source::None | Source::Files { .. }) {
             return;
         }
-        let now = now_ms();
+        let now = self.now_ms();
         let t = self.timing;
         let period = t.period_at(now as i64);
         if now - (t.start_ms(period) as f64) < LATE_START * t.period_ms as f64 {
@@ -2702,7 +2744,7 @@ impl State {
         // in the period, as WSJT-X's modulator carries on with the new tones.
         let replaced = self.tx.take_if(|r| r.period == period);
         if replaced.is_none() {
-            if now_ms() > start + LATE_START * t.period_ms as f64 {
+            if self.now_ms() > start + LATE_START * t.period_ms as f64 {
                 self.notice(
                     Level::Warning,
                     format!("too late in the period to send {text}"),
@@ -2734,7 +2776,8 @@ impl State {
             let level = 10f32.powf(self.settings.audio.tx_level_db / 20.0);
             let samples =
                 encoded.synthesize(&TxAudio::new(out.rate(), audio_hz as f32).amplitude(level));
-            out.play(id, samples, audio_start);
+            // The output keeps the computer's clock.
+            out.play(id, samples, audio_start - self.clock_offset_ms);
             simulated = false;
         }
         #[cfg(not(feature = "audio"))]
@@ -2747,7 +2790,7 @@ impl State {
         if on {
             // On the air already: the interfaces see the new message go out, as WSJT-X shows it,
             // and `ALL.TXT` has it, as WSJT-X writes a restarted message (`m_restart`).
-            self.all_txt_tx(now_ms(), &text, freq);
+            self.all_txt_tx(self.now_ms(), &text, freq);
             self.events.send(EngineEvent::Transmit(Transmission {
                 period,
                 time: hhmmss(t.start_ms(period)),
@@ -2774,7 +2817,7 @@ impl State {
         }
         // The transceiver has the Tx dial before PTT.
         self.update_split();
-        self.tick(now_ms());
+        self.tick(self.now_ms());
     }
 
     /// The transmission is over: its audio has gone to the sound card. PTT stays on until 200 ms
@@ -2788,7 +2831,7 @@ impl State {
             // audio waits out `tx_delay_ms`.
             let over = run.end_ms + (1000 - self.timing.tx_delay_ms) as f64;
             self.ptt_tail = Some(PttTail {
-                until: now_ms().max(over) + PTT_TAIL_MS,
+                until: self.now_ms().max(over) + PTT_TAIL_MS,
                 xit: run.xit,
             });
         }
@@ -2837,13 +2880,13 @@ impl State {
         if !matches!(self.source, Source::Live { .. }) {
             self.start_live();
         }
-        let now = now_ms();
+        let now = self.now_ms();
         let mut simulated = true;
         #[cfg(feature = "audio")]
         if !self.simulating
             && let Some(out) = &self.output
         {
-            let start = now + self.timing.tx_delay_ms as f64;
+            let start = now + self.timing.tx_delay_ms as f64 - self.clock_offset_ms;
             out.repeat(self.tone(out.rate()), start);
             simulated = false;
         }
@@ -3345,7 +3388,7 @@ impl State {
         }
         self.udp = Some(Udp { client, stop });
         self.next_heartbeat = 0.0;
-        self.tick(now_ms());
+        self.tick(self.now_ms());
         self.udp_status();
     }
 
@@ -3508,6 +3551,104 @@ impl State {
         }
     }
 
+    /// The program's time, ms since 1970 UTC: the computer's clock, or the time servers' when
+    /// they keep it (`Settings::clock`). Everything the engine times goes by it: the periods, the
+    /// moment of decoding and of transmitting, the log, `ALL.TXT`.
+    fn now_ms(&self) -> f64 {
+        now_ms() + self.clock_offset_ms
+    }
+
+    fn now_s(&self) -> u64 {
+        (self.now_ms() / 1000.0).max(0.0) as u64
+    }
+
+    /// Start keeping time by the time servers, or stop: a new thread asks them, the old one ends
+    /// after its question and what it finds then is not taken. The time taken before stays in
+    /// use until the new thread has one.
+    fn start_clock(&mut self) {
+        self.clock = None;
+        self.clock_id += 1;
+        self.clock_pending = None;
+        let c = self.settings.clock.clone();
+        if !c.sync {
+            self.set_clock_offset(0.0);
+            self.clock_status = ClockStatus::default();
+        } else {
+            let (again, asked) = mpsc::channel();
+            let inputs = self.inputs.clone();
+            let id = self.clock_id;
+            let _ = std::thread::Builder::new()
+                .name("clock".into())
+                .spawn(move || clock_thread(id, c.servers, inputs, asked));
+            self.clock = Some(again);
+            self.clock_status.sync = true;
+            self.clock_status.error = None;
+        }
+        self.events
+            .send(EngineEvent::Clock(self.clock_status.clone()));
+    }
+
+    fn clock_found(&mut self, found: Result<sntp::Measured, String>) {
+        match found {
+            // A transmission under way, or one waiting for its moment, was timed by the clock as
+            // it was: it is not moved under it.
+            Ok(m) if self.tx.is_some() || self.tune.is_some() => self.clock_pending = Some(m),
+            Ok(m) => self.take_time(m),
+            Err(e) => {
+                if self.clock_status.error.is_none() {
+                    self.notice(
+                        Level::Warning,
+                        format!("clock: no time server answered: {e}"),
+                    );
+                }
+                self.clock_status.error = Some(e);
+                self.events
+                    .send(EngineEvent::Clock(self.clock_status.clone()));
+            }
+        }
+    }
+
+    fn take_time(&mut self, m: sntp::Measured) {
+        self.set_clock_offset(m.sample.offset_ms);
+        self.clock_status = ClockStatus {
+            sync: true,
+            offset_ms: m.sample.offset_ms,
+            server: Some(m.server),
+            error: None,
+        };
+        self.events
+            .send(EngineEvent::Clock(self.clock_status.clone()));
+    }
+
+    /// A new offset of the program's clock. A step the period being heard cannot take (more than
+    /// [`crate::rx::Assembler`] puts up with) starts it afresh, rather than tell of audio lost.
+    fn set_clock_offset(&mut self, offset_ms: f64) {
+        if (offset_ms - self.clock_offset_ms).abs() >= 100.0 {
+            self.assembler = Assembler::new(self.timing);
+        }
+        self.clock_offset_ms = offset_ms;
+    }
+
+    /// Each tick: a time that waited for a transmission to end is taken, and when the
+    /// computer's clock has jumped against a steady one the servers are asked again.
+    fn watch_clock(&mut self) {
+        if self.tx.is_none()
+            && self.tune.is_none()
+            && let Some(m) = self.clock_pending.take()
+        {
+            self.take_time(m);
+        }
+        let seen = (now_ms(), Instant::now());
+        let (was, at) = self.clock_seen;
+        let jump = (seen.0 - was) - seen.1.duration_since(at).as_secs_f64() * 1000.0;
+        self.clock_seen = seen;
+        if jump.abs() > CLOCK_JUMP_MS
+            && let Some(again) = &self.clock
+        {
+            let _ = again.send(());
+        }
+    }
+
     fn start_site(&mut self) {
         self.site = None;
         self.site_status = SiteStatus {
@@ -3529,6 +3670,39 @@ impl State {
         }
         self.events
             .send(EngineEvent::Site(self.site_status.clone()));
+    }
+}
+
+/// How often the time servers are asked while they answer, and while none does.
+const CLOCK_EVERY: Duration = Duration::from_secs(15 * 60);
+const CLOCK_RETRY: Duration = Duration::from_secs(60);
+/// A jump of the computer's clock against a steady one past this, ms, is the clock set, or the
+/// computer back from sleep: no clock drifts so fast.
+const CLOCK_JUMP_MS: f64 = 500.0;
+
+/// Ask the time servers until `again` is dropped: every [`CLOCK_EVERY`], after [`CLOCK_RETRY`]
+/// when none answered, and when asked to.
+fn clock_thread(
+    id: u64,
+    servers: Vec<String>,
+    inputs: mpsc::Sender<Input>,
+    again: mpsc::Receiver<()>,
+) {
+    loop {
+        let found = sntp::measure(&servers);
+        let wait = if found.is_ok() {
+            CLOCK_EVERY
+        } else {
+            CLOCK_RETRY
+        };
+        if inputs.send(Input::Clock(id, found)).is_err() {
+            return;
+        }
+        match again.recv_timeout(wait) {
+            Ok(()) => while again.try_recv().is_ok() {},
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
     }
 }
 
@@ -4334,6 +4508,110 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             spectrum: Arc::default(),
         };
         (State::new(dir.clone(), tx, events, Vec::new()), ev_rx, dir)
+    }
+
+    /// The program keeps its own time by a time server when the operator asks it to, and leaves
+    /// the computer's clock alone: what the server says goes into use at once, but for a
+    /// transmission, which goes out by the clock it was timed by and has the new time after.
+    #[test]
+    fn the_clock_is_kept_by_a_time_server() {
+        let dir = temp_dir("engine-clock");
+        settings::save(&dir, &Settings::default(), "").unwrap();
+        let (tx, inputs) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
+        let clocks = |rx: &mpsc::Receiver<EngineEvent>| {
+            rx.try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Clock(c) => Some(c),
+                    EngineEvent::Notice(n) => Some(ClockStatus {
+                        error: Some(n.text),
+                        ..ClockStatus::default()
+                    }),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let ahead = |state: &State| state.now_ms() - now_ms();
+        assert!(ahead(&state).abs() < 1.0);
+
+        // A server 2.5 s ahead of this computer.
+        let server = crate::sntp::tests::server(2500.0, 4);
+        let mut s = state.settings.clone();
+        s.clock.sync = true;
+        s.clock.servers = vec![server.clone()];
+        state.command(EngineCommand::Settings(Box::new(s.clone())));
+        let sync = ClockStatus {
+            sync: true,
+            ..ClockStatus::default()
+        };
+        assert_eq!(clocks(&ev_rx), [sync]);
+        let first = loop {
+            if let i @ Input::Clock(..) = inputs.recv_timeout(Duration::from_secs(10)).unwrap() {
+                break i;
+            }
+        };
+        state.input(first);
+        let told = clocks(&ev_rx);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].server.as_deref(), Some(server.as_str()));
+        assert!((told[0].offset_ms - 2500.0).abs() < 100.0, "{told:?}");
+        assert!((ahead(&state) - 2500.0).abs() < 100.0);
+
+        // While Tune is on, a new time waits for it to end.
+        state.tune = Some(TuneRun {
+            until: None,
+            left_s: None,
+            simulated: true,
+            xit: 0,
+        });
+        let id = state.clock_id;
+        let later = |offset_ms| {
+            Ok(sntp::Measured {
+                server: server.clone(),
+                sample: sntp::Sample {
+                    offset_ms,
+                    delay_ms: 1.0,
+                },
+            })
+        };
+        state.input(Input::Clock(id, later(2600.0)));
+        assert!((ahead(&state) - 2500.0).abs() < 100.0);
+        assert!(clocks(&ev_rx).is_empty());
+        state.tune = None;
+        state.tick(state.now_ms());
+        assert!((ahead(&state) - 2600.0).abs() < 1.0);
+        assert_eq!(clocks(&ev_rx)[0].offset_ms, 2600.0);
+
+        // No server: the operator is told once, and the time taken before is kept.
+        state.input(Input::Clock(id, Err("no answer".into())));
+        state.input(Input::Clock(id, Err("no answer".into())));
+        let told = clocks(&ev_rx);
+        assert_eq!(
+            told.iter()
+                .map(|c| c.error.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "clock: no time server answered: no answer",
+                "no answer",
+                "no answer"
+            ]
+        );
+        assert!((ahead(&state) - 2600.0).abs() < 1.0);
+        // What a thread that was replaced says is not taken.
+        state.input(Input::Clock(id - 1, later(9000.0)));
+        assert!((ahead(&state) - 2600.0).abs() < 1.0);
+
+        // Off: the computer's clock again.
+        s.clock.sync = false;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert_eq!(clocks(&ev_rx), [ClockStatus::default()]);
+        assert!(ahead(&state).abs() < 1.0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// The operator is told of audio that is missing, and of a sound card that runs at another

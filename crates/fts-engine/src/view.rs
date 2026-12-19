@@ -60,6 +60,9 @@ pub struct View {
     /// WSJT-Z's ignore list.
     pub ignored: Vec<String>,
     pub site: SiteStatus,
+    /// The program's clock against the computer's.
+    #[serde(default)]
+    pub clock: ClockStatus,
     pub qrz: Option<QrzAnswer>,
     /// The callsigns the programs on UDP asked to be coloured.
     pub highlights: Vec<Highlight>,
@@ -96,6 +99,7 @@ impl Default for View {
             countries: Vec::new(),
             ignored: Vec::new(),
             site: SiteStatus::default(),
+            clock: ClockStatus::default(),
             qrz: None,
             highlights: Vec::new(),
             band_activity: VecDeque::new(),
@@ -181,6 +185,7 @@ impl View {
             EngineEvent::Countries(c) => self.countries = c.clone(),
             EngineEvent::Ignored(calls) => self.ignored = calls.clone(),
             EngineEvent::Site(s) => self.site = s.clone(),
+            EngineEvent::Clock(c) => self.clock = c.clone(),
             EngineEvent::Qrz(a) => self.qrz = Some(a.clone()),
             EngineEvent::Highlight(h) => {
                 self.highlights

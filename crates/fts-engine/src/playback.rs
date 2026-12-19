@@ -102,10 +102,12 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// Play `files` as a sound card would, one to a period from the next period on, in blocks of
-/// 20 ms as the clock goes. Each file is cut or filled with silence to a whole period.
+/// 20 ms as the clock goes: the computer's clock, `offset_ms` ahead, the program's. Each file is
+/// cut or filled with silence to a whole period.
 pub fn spawn_realtime(
     files: Vec<std::path::PathBuf>,
     timing: Timing,
+    offset_ms: f64,
     stop: Arc<AtomicBool>,
     mut on_audio: impl FnMut(f64, Vec<i16>) + Send + 'static,
     mut on_error: impl FnMut(String) + Send + 'static,
@@ -118,14 +120,14 @@ pub fn spawn_realtime(
                 if stop.load(Ordering::Relaxed) {
                     return false;
                 }
-                let left = t - now_ms();
+                let left = t - (now_ms() + offset_ms);
                 if left <= 0.0 {
                     return true;
                 }
                 std::thread::sleep(Duration::from_secs_f64((left / 1000.0).min(0.05)));
             };
             let block = RATE as usize / 50;
-            let mut next = timing.period_at(now_ms() as i64) + 1;
+            let mut next = timing.period_at((now_ms() + offset_ms) as i64) + 1;
             for path in files {
                 let mut samples = match read_wav(&path) {
                     Ok(s) => s,

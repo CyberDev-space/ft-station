@@ -116,6 +116,8 @@ pub struct Settings {
     /// operator's double-click on a decode, or on a station in the queue, allows transmitting as
     /// "Enable Tx" does. A server's Reply and Pounce never do (rule 5).
     pub quick_call: bool,
+    /// The program's own clock, by time servers.
+    pub clock: Clock,
     pub display: Display,
     pub decoding: Decoding,
     /// WSJT-X's "Wide Graph": what the waterfall shows and how.
@@ -170,6 +172,7 @@ impl Default for Settings {
             tune_watchdog: 90,
             tx_qsy_allowed: false,
             quick_call: true,
+            clock: Clock::default(),
             display: Display::default(),
             decoding: Decoding::default(),
             waterfall: Waterfall::default(),
@@ -189,6 +192,25 @@ impl Default for Settings {
             cty_file: None,
             log_file: None,
             log_window: LogWindow::default(),
+        }
+    }
+}
+
+/// The program's clock: the computer's, or kept by time servers (SNTP) without changing the
+/// computer's. Off by default: most computers keep their clocks right by themselves.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Clock {
+    pub sync: bool,
+    /// The servers asked, "name" or "name:port"; the answer that came back fastest is taken.
+    pub servers: Vec<String>,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Clock {
+            sync: false,
+            servers: vec!["pool.ntp.org".into(), "time.cloudflare.com".into()],
         }
     }
 }

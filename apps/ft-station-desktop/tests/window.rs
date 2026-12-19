@@ -1451,6 +1451,63 @@ fn a_line_from_a_station_in_the_queue_carries_its_mark() {
     );
 }
 
+/// The program's clock kept by time servers: turned on, and the servers named, on "Advanced";
+/// what it keeps in the status bar while it is on, and what went wrong.
+#[test]
+fn the_clock_is_kept_by_time_servers_on_advanced() {
+    let kept = ClockStatus {
+        sync: true,
+        offset_ms: -1234.0,
+        server: Some("pool.ntp.org".into()),
+        error: None,
+    };
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    assert!(h.query_by_label_contains("Clock").is_none());
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Advanced").click();
+    h.run();
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    assert!(disabled(&h, "Time servers:"));
+    h.get_by_label("Keep time by time servers (SNTP)").click();
+    h.run();
+    assert!(!disabled(&h, "Time servers:"));
+    h.get_by_label("Time servers:").click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_label("Time servers:")
+        .type_text("ntp.lan, time.nist.gov:123");
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let saved = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.clock),
+        _ => None,
+    });
+    assert_eq!(
+        saved,
+        Some(fts_engine::settings::Clock {
+            sync: true,
+            servers: vec!["ntp.lan".into(), "time.nist.gov:123".into()],
+        })
+    );
+
+    h.state_mut().apply(&EngineEvent::Clock(kept.clone()));
+    h.run();
+    h.get_by_label("Clock -1.234 s");
+    h.state_mut().apply(&EngineEvent::Clock(ClockStatus {
+        server: None,
+        offset_ms: 0.0,
+        error: Some("pool.ntp.org: no answer".into()),
+        ..kept
+    }));
+    h.run();
+    h.get_by_label("Clock: no server");
+}
+
 /// WSJT-X's "Double-click on call sets Tx enable" on the "General" tab, on as WSJT-X has it.
 #[test]
 fn the_settings_have_double_click_sets_tx_enable() {

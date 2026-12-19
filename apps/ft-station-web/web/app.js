@@ -119,6 +119,13 @@ const STRINGS = {
     tx_qsy_allowed: 'Allow Tx frequency changes while transmitting',
     tx_qsy_allowed_tip: 'Some rigs are not able to process CAT commands while transmitting. This means that if you are operating in split mode you may have to uncheck this option.',
     quick_call: 'Double-click on call sets Tx enable', quick_call_tip: 'Automatic transmission mode.',
+    clock_group: 'Clock',
+    clock_sync: 'Keep time by time servers (SNTP)',
+    clock_sync_tip: 'FT8 and FT4 need the clock within a second of UTC. The program asks the servers every 15 minutes and keeps its own time by them: the periods, transmitting, the log. The computer\'s clock is left as it is, so no administrator is needed.',
+    time_servers: 'Time servers:',
+    time_servers_tip: 'Names of NTP servers, with :port when it is not 123; several are separated by spaces. The one that answers fastest is taken.',
+    clock_label: 'Clock %1 s', clock_tip: 'UTC by %1: %2 s from the computer\'s clock',
+    clock_asking: 'Clock: asking', clock_no_server: 'Clock: no server',
     tx_watchdog: 'Tx watchdog, minutes:', watchdog_off: '0 is off',
     watchdog_label: 'WD:%1m', runaway: 'Runaway Tx watchdog',
     tune_watchdog: 'Tune watchdog, seconds:',
@@ -368,6 +375,13 @@ const STRINGS = {
     tx_qsy_allowed: 'Дозволити зміну частоти передачі під час передачі',
     tx_qsy_allowed_tip: 'Деякі трансивери не обробляють команди CAT під час передачі. Тобто в режимі рознесення частот цей параметр, можливо, доведеться вимкнути.',
     quick_call: 'Подвійний клік на позивному вмикає передачу', quick_call_tip: 'Режим автоматичної передачі.',
+    clock_group: 'Годинник',
+    clock_sync: 'Брати час із серверів часу (SNTP)',
+    clock_sync_tip: 'FT8 і FT4 потребують годинника, що відстає від UTC чи поспішає не більше ніж на секунду. Програма питає сервери кожні 15 хвилин і веде за ними власний час: періоди, передачу, журнал. Годинника комп\'ютера вона не змінює, тож права адміністратора не потрібні.',
+    time_servers: 'Сервери часу:',
+    time_servers_tip: 'Імена серверів NTP, з :портом, якщо він не 123; кілька — через пропуск. Береться той, що відповів найшвидше.',
+    clock_label: 'Годинник %1 с', clock_tip: 'UTC за %1: %2 с від годинника комп\'ютера',
+    clock_asking: 'Годинник: питаю', clock_no_server: 'Годинник: немає сервера',
     tx_watchdog: 'Сторож передачі, хвилин:', watchdog_off: '0 — вимкнено',
     watchdog_label: 'WD:%1m', runaway: 'Сторож передачі спрацював',
     tune_watchdog: 'Сторож налаштування тоном, секунд:',
@@ -636,6 +650,7 @@ function event(msg) {
     case 'countries': view.countries = data; renderCountries(); break;
     case 'ignored': view.ignored = data; renderIgnored(); break;
     case 'site': view.site = data; renderUaham(); break;
+    case 'clock': view.clock = data; renderClock(); break;
     case 'qrz': view.qrz = data; renderQrz(); break;
     case 'highlight':
       view.highlights = view.highlights.filter((h) => h.call.toUpperCase() !== data.call.toUpperCase());
@@ -1068,6 +1083,7 @@ function renderAll() {
   renderPwr();
   renderTx();
   renderUaham();
+  renderClock();
   renderQrz();
   renderIgnored();
   fillDevices();
@@ -1663,6 +1679,36 @@ function renderUaham() {
   st.classList.toggle('warning', !site.error && site.unsent > 0);
 }
 
+// The program's time, ms since 1970: this machine's clock, and what the engine keeps ahead of
+// it when time servers keep its time (`Settings::clock`).
+function nowMs() {
+  return Date.now() + ((view && view.clock && view.clock.offset_ms) || 0);
+}
+
+// The program's clock as the window's status bar says it: its offset from the computer's, and
+// whether the time servers answered; the same words under its settings.
+function renderClock() {
+  const c = view.clock || { sync: false, offset_ms: 0 };
+  const offset = (c.offset_ms >= 0 ? '+' : '') + (c.offset_ms / 1000).toFixed(3);
+  let text, tip, level = '';
+  if (c.server) {
+    text = t('clock_label', offset);
+    tip = t('clock_tip', c.server, offset) + (c.error ? '\n' + c.error : '');
+    if (c.error) level = 'warning';
+  } else if (c.error) {
+    [text, tip, level] = [t('clock_no_server'), c.error, 'error'];
+  } else {
+    [text, tip] = [t('clock_asking'), t('clock_sync_tip')];
+  }
+  for (const el of [$('st-clock'), $('set-clock-state')]) {
+    el.hidden = !c.sync;
+    el.textContent = text;
+    el.title = tip;
+    el.classList.toggle('error', level === 'error');
+    el.classList.toggle('warning', level === 'warning');
+  }
+}
+
 function renderQrz() {
   const box = $('qrz');
   box.replaceChildren();
@@ -1844,6 +1890,11 @@ function renderSpecialOp() {
   const on = $('special-op').checked;
   $('special-hound').checked = on;
   $('special-hound').disabled = !on;
+}
+
+// The time servers are asked only while the program keeps its time by them.
+function renderClockSync() {
+  $('set-clock-servers').disabled = !$('set-clock-sync').checked;
 }
 
 // ---------------------------------------------------------------- WSJT-X's "Colors"
@@ -2060,6 +2111,7 @@ function openSettings() {
     else el.value = v ?? '';
   }
   renderSpecialOp();
+  renderClockSync();
   fillDevices();
   fillRigs(rigValue(s.rig), rigName(s.rig));
   $('poll-interval').value = Math.min(99, Math.max(0.1, s.rig.poll_ms / 1000)).toFixed(1);
@@ -2163,7 +2215,7 @@ function takeQso(p) {
 // Seq" on: a QSO left before is logged while the next one goes on.
 function openLog() {
   const s = view.settings;
-  const now = Date.now();
+  const now = nowMs();
   const period = s.mode === 'FT4' ? 7500 : 15000;
   logOffered = (view.qso && view.qso.log) || [];
   for (const id of ['log-call', 'log-grid', 'log-sent', 'log-rcvd', 'log-name']) $(id).value = '';
@@ -2314,6 +2366,7 @@ function wire() {
   $('hound').addEventListener('click', () => send({ settings: { ...view.settings, hound: !view.settings.hound } }));
   $('rx-all').addEventListener('change', (e) => send({ settings: { ...view.settings, rx_all_freqs: e.target.checked } }));
   $('special-op').addEventListener('change', renderSpecialOp);
+  $('set-clock-sync').addEventListener('change', renderClockSync);
   wireHighlighting();
   $('set-radio').addEventListener('input', renderRadio);
   $('set-radio').addEventListener('change', renderRadio);
@@ -2550,9 +2603,10 @@ function wire() {
     b.addEventListener('click', () => b.closest('dialog').close());
   }
 
-  // The clock and where the period is, from this machine's clock: its seconds on the bar.
+  // The clock and where the period is, from this machine's clock as the engine keeps it: its
+  // seconds on the bar.
   setInterval(() => {
-    const now = new Date();
+    const now = new Date(nowMs());
     $('clock').textContent = now.toISOString().slice(11, 19);
     if (view) {
       const len = view.settings.mode === 'FT4' ? 7500 : 15000;
