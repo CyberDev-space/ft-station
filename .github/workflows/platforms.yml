@@ -37,6 +37,10 @@ jobs:
           # closes the pipe at the first match, rustc dies of SIGPIPE on its next line and
           # `pipefail` makes that the step's failure (exit 141), most of the time.
           test "$(rustc -vV | sed -n 's/^host: //p')" = "${{ matrix.target }}"
+      # On Linux cpal speaks ALSA, whose headers the build needs, as in ci.yml.
+      - name: ALSA headers for cpal
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --all-targets --locked
       - run: cargo test --workspace --locked
