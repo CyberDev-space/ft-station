@@ -2488,7 +2488,9 @@ function wire() {
     if (opened && !opened.parentElement.contains(e.target)) closeDropdown();
   });
   // WSJT-X's keys, as the window has them: Esc halts Tx, F2 opens the settings, Ctrl+O the
-  // recordings. A dialog takes Esc for itself, and an open menu is only closed by it.
+  // recordings, Alt+1–6 send that message of tab "1" now and Ctrl+1–6 next. A dialog takes Esc for
+  // itself, and an open menu is only closed by it. A browser may keep Ctrl or Alt with a digit
+  // for its own tabs, and the page then never hears them.
   document.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape') {
@@ -2502,6 +2504,12 @@ function wire() {
     } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
       e.preventDefault();
       openRecordings();
+    } else if (/^Digit[1-6]$/.test(e.code) && !e.shiftKey && e.altKey !== (e.ctrlKey || e.metaKey)) {
+      const row = txRows[Number(e.code.slice(5)) - 1];
+      // As the buttons: none without the automaton's state, a Hound's Tx1 and Tx3 alone.
+      if (!view || !view.qso || row.now.disabled) return;
+      e.preventDefault();
+      send(e.altKey ? { now: row.radio.value } : { select: row.radio.value });
     }
   });
   for (const box of [$('band-activity'), $('rx-frequency')]) box.addEventListener('scroll', closeMenu);

@@ -1395,6 +1395,37 @@ fn the_colors_tab_is_wsjtxs() {
     assert_eq!(saved, Some(highlight::default_2()));
 }
 
+/// WSJT-X's Alt+1–6 ("Now") and Ctrl+1–6 ("Next") on tab "1"; a Hound's keys, as its buttons,
+/// only for Tx1 and Tx3.
+#[test]
+fn alt_and_ctrl_with_a_digit_send_now_and_next() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    h.key_press_modifiers(Modifiers::ALT, Key::Num3);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    h.run();
+    let tx = |sent: &Sent| {
+        taken(sent)
+            .into_iter()
+            .filter(|c| matches!(c, EngineCommand::Now(_) | EngineCommand::Select(_)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        tx(&sent),
+        [EngineCommand::Now(Tx::Tx3), EngineCommand::Select(Tx::Tx5)]
+    );
+    let mut hound = settings();
+    hound.hound = true;
+    h.state_mut().apply(&EngineEvent::Settings(hound));
+    h.run();
+    h.key_press_modifiers(Modifiers::ALT, Key::Num2);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num1);
+    h.run();
+    assert_eq!(tx(&sent), [EngineCommand::Select(Tx::Tx1)]);
+}
+
 /// A long queue scrolls in its place on tab "1", and "Next caller" stays under it in the
 /// window: a pile-up of a dozen does not push it off the bottom.
 #[test]

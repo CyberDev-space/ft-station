@@ -486,14 +486,35 @@ impl Station {
     }
 
     /// WSJT-X's keys: Esc halts Tx, F2 opens the settings; and Ctrl+O the recordings, as WSJT-X's
-    /// "Open".
+    /// "Open". Alt+1–6 send that message of tab "1" now, Ctrl+1–6 next (WSJT-X's shortcuts of
+    /// its "Now" buttons and "Next" radio buttons).
     fn keys(&mut self, ctx: &egui::Context) {
         let open = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
-        let (esc, f2, ctrl_o) = ctx.input_mut(|i| {
+        let digits = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ];
+        let (esc, f2, ctrl_o, now, next) = ctx.input_mut(|i| {
+            let mut digit = |modifiers| {
+                let mut found = None;
+                for (n, &key) in digits.iter().enumerate() {
+                    if i.consume_shortcut(&KeyboardShortcut::new(modifiers, key)) {
+                        found = Some(TXS[n]);
+                    }
+                }
+                found
+            };
+            let (now, next) = (digit(Modifiers::ALT), digit(Modifiers::COMMAND));
             (
                 i.key_pressed(Key::Escape),
                 i.key_pressed(Key::F2),
                 i.consume_shortcut(&open),
+                now,
+                next,
             )
         });
         // A window on top takes Esc for itself, as WSJT-X's dialogs do.
@@ -508,6 +529,17 @@ impl Station {
         }
         if ctrl_o {
             self.open_recordings();
+        }
+        // As the buttons: a Hound sends only Tx1 and Tx3.
+        let hound = self.view.settings.hound;
+        let allowed = |tx: &Tx| !hound || matches!(tx, Tx::Tx1 | Tx::Tx3);
+        if self.view.qso.is_some() {
+            if let Some(tx) = now.filter(allowed) {
+                self.outbox.push(EngineCommand::Now(tx));
+            }
+            if let Some(tx) = next.filter(allowed) {
+                self.outbox.push(EngineCommand::Select(tx));
+            }
         }
     }
 
