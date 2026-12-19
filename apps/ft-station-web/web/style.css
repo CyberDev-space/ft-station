@@ -121,7 +121,7 @@ label { white-space: nowrap; }
    the distance stand one under the other whether a line has them or not. Those before the message
    are WSJT-X's, in characters, as the window has them. The message's column holds a message of
    22 characters and WSJT-X's "? a7" after it; a longer one pushes the rest of its own line along.
-   A country longer than its column is cut, and its name is in its tip; in a narrow window the
+   After it, the mark of what became of the sender in the queue, on a line to us. A country longer than its column is cut, and its name is in its tip; in a narrow window the
    country's column gives way first. */
 .line {
   display: grid;
@@ -244,8 +244,13 @@ output { min-height: 1.35em; }
 #tx-grid input[type="radio"] { justify-self: center; margin: 0; }
 /* The queue of a pile-up: the partner, those waiting in the order they are taken (numbered), then
    the rest; a double-click, Enter or "Next caller" works one. */
-.callers { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 16em; padding-left: 12px; border-left: 1px solid var(--line); }
-#callers { display: grid; grid-template-columns: 1.6ch var(--flag-width) max-content 3ch max-content; gap: 2px 10px; }
+/* As high as the Tx1–Tx6 block beside it, whatever it holds (`contain: size`): a long queue scrolls
+   there, rather than push the decode windows up and "Next caller" off the page. */
+.callers {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-left: 12px; border-left: 1px solid var(--line);
+  flex: 1 1 16em; align-self: stretch; contain: size; min-height: 12em;
+}
+#callers { display: grid; grid-template-columns: 1.6ch var(--flag-width) max-content 3ch max-content; gap: 2px 10px; flex: 0 1 auto; min-height: 0; overflow-y: auto; padding-right: 8px; align-content: start; }
 .caller { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; cursor: default; border-radius: 2px; }
 .caller:hover, .caller:focus-visible { background: var(--panel); outline: none; }
 .caller :is(.mark, .call, .snr) { font-family: var(--mono); }

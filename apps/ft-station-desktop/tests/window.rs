@@ -1395,6 +1395,25 @@ fn the_colors_tab_is_wsjtxs() {
     assert_eq!(saved, Some(highlight::default_2()));
 }
 
+/// A long queue scrolls in its place on tab "1", and "Next caller" stays under it in the
+/// window: a pile-up of a dozen does not push it off the bottom.
+#[test]
+fn a_long_queue_scrolls_and_next_caller_stays_in_sight() {
+    let mut q = qso();
+    for i in 0..12 {
+        let mut c = q.callers[1].clone();
+        c.call = format!("DL{i}XYZ");
+        q.callers.push(c);
+    }
+    let (mut h, _) = window(Lang::En, &[EngineEvent::Qso(q)]);
+    h.run();
+    let next = h.get_by_label("Next caller").rect();
+    let status = h.get_by_label("WD:6m").rect();
+    assert!(next.bottom() <= status.top(), "{next:?} {status:?}");
+    let tx6 = h.get_by_label("Tx 6").rect();
+    assert!(next.bottom() <= tx6.bottom() + 30.0, "{next:?} {tx6:?}");
+}
+
 /// What became of a station in the queue (the owner's decision, 2026-12-18): the queue says it,
 /// a station gone to another and called once "gone, no answer"; a line from a station in the
 /// queue carries its mark after the message, and its tip says the same words.

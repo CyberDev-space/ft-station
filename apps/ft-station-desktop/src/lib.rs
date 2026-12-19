@@ -1019,7 +1019,7 @@ impl Station {
         // Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up in the room
         // on the right.
         ui.horizontal_top(|ui| {
-            egui::Grid::new("tx1-6")
+            let block = egui::Grid::new("tx1-6")
                 .num_columns(3)
                 .spacing([6.0, 2.0])
                 .show(ui, |ui| {
@@ -1061,9 +1061,12 @@ impl Station {
                         }
                         ui.end_row();
                     }
-                });
+                })
+                .response
+                .rect
+                .height();
             ui.separator();
-            self.callers(ui, t, &callers);
+            self.callers(ui, t, &callers, block);
         });
     }
 
@@ -1071,7 +1074,15 @@ impl Station {
     /// order the automaton takes them (numbered), the gone it calls once among them, then the
     /// postponed, the logged and the gone it called. A double-click on a station, or "Next" for
     /// the first waiting, works it.
-    fn callers(&mut self, ui: &mut egui::Ui, t: &Text, callers: &[fts_engine::api::Caller]) {
+    /// The queue in `height`, the height of the Tx1–Tx6 block beside it: a long queue scrolls
+    /// there, rather than push the decode windows up and "Next caller" off the window.
+    fn callers(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &Text,
+        callers: &[fts_engine::api::Caller],
+        height: f32,
+    ) {
         use fts_engine::api::Standing;
         let period = period_secs(self.view.settings.mode);
         let waits = |c: &fts_engine::api::Caller| {
@@ -1082,43 +1093,51 @@ impl Station {
         // 2026-12-18).
         let flags = self.flags.as_ref().map(|f| f.id());
         ui.vertical(|ui| {
+            let top = ui.cursor().top();
             ui.label(RichText::new(t.callers).color(DIM));
+            let button = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+            let room = height - (ui.cursor().top() - top) - button;
             let mut pick = None;
             let mut n = 0;
-            egui::Grid::new("callers")
-                .num_columns(5)
-                .spacing([10.0, 2.0])
-                .show(ui, |ui| {
-                    for c in callers {
-                        let mark = match c.standing {
-                            Standing::Working => "▶".to_string(),
-                            _ if waits(c) => {
-                                n += 1;
-                                n.to_string()
+            let scroll = egui::ScrollArea::vertical()
+                .id_salt("callers")
+                .max_height(room.max(2.0 * ui.spacing().interact_size.y));
+            scroll.show(ui, |ui| {
+                egui::Grid::new("callers")
+                    .num_columns(5)
+                    .spacing([10.0, 2.0])
+                    .show(ui, |ui| {
+                        for c in callers {
+                            let mark = match c.standing {
+                                Standing::Working => "▶".to_string(),
+                                _ if waits(c) => {
+                                    n += 1;
+                                    n.to_string()
+                                }
+                                _ => String::new(),
+                            };
+                            ui.label(RichText::new(mark).monospace());
+                            flag_place(ui, flags, c.flag.as_deref());
+                            let name = if c.held {
+                                format!("{} ?", c.call)
+                            } else {
+                                c.call.clone()
+                            };
+                            let tip = match &c.country {
+                                Some(country) => format!("{country}\n{}", t.caller_tip),
+                                None => t.caller_tip.to_string(),
+                            };
+                            let label = egui::Label::new(RichText::new(name).monospace())
+                                .sense(Sense::click());
+                            if ui.add(label).on_hover_text(tip).double_clicked() {
+                                pick = Some(c.call.clone());
                             }
-                            _ => String::new(),
-                        };
-                        ui.label(RichText::new(mark).monospace());
-                        flag_place(ui, flags, c.flag.as_deref());
-                        let name = if c.held {
-                            format!("{} ?", c.call)
-                        } else {
-                            c.call.clone()
-                        };
-                        let tip = match &c.country {
-                            Some(country) => format!("{country}\n{}", t.caller_tip),
-                            None => t.caller_tip.to_string(),
-                        };
-                        let label =
-                            egui::Label::new(RichText::new(name).monospace()).sense(Sense::click());
-                        if ui.add(label).on_hover_text(tip).double_clicked() {
-                            pick = Some(c.call.clone());
+                            ui.label(RichText::new(format!("{:+03}", c.snr)).monospace());
+                            ui.label(RichText::new(standing_text(c, t, period)).color(DIM));
+                            ui.end_row();
                         }
-                        ui.label(RichText::new(format!("{:+03}", c.snr)).monospace());
-                        ui.label(RichText::new(standing_text(c, t, period)).color(DIM));
-                        ui.end_row();
-                    }
-                });
+                    });
+            });
             let first = callers.iter().find(|c| waits(c));
             let next = ui.add_enabled(first.is_some(), egui::Button::new(t.next_caller));
             if next.on_hover_text(t.next_caller_tip).clicked() {
@@ -1599,7 +1618,9 @@ impl Station {
             // A modal gives what is in it the room it had the frame before. The page takes the
             // height it is given and no other, or it would take all that room, the buttons
             // would go past it, and the window would grow by their row a frame.
+            // Its bar's room kept on every tab, so that the window is as wide on all.
             let scroll = egui::ScrollArea::vertical()
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .auto_shrink(false)
                 .max_height(height)
                 .min_scrolled_height(height);
@@ -1933,6 +1954,9 @@ fn style(ctx: &egui::Context) {
         v.hyperlink_color = ACCENT;
         v.window_stroke = Stroke::new(1.0, LINE);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+        // Scroll bars in sight whenever there is more than is shown, as WSJT-X's and the page's
+        // are: egui's own show only under the mouse.
+        s.spacing.scroll = egui::style::ScrollStyle::thin();
     });
 }
 
