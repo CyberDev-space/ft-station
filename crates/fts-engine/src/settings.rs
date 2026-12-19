@@ -496,8 +496,14 @@ pub struct Rig {
     /// The Hamlib library, `libhamlib.so.4`, `libhamlib.4.dylib` or `libhamlib-4.dll`: where the
     /// system keeps it when empty.
     pub hamlib: String,
-    /// WSJT-X's "Poll Interval": how often the frequency is read, milliseconds.
+    /// WSJT-X's "Poll Interval": how often the frequency is read, milliseconds; the meters too,
+    /// while PTT is on.
     pub poll_ms: u64,
+    /// WSJT-X's "Read and display PWR and SWR", which reads ALC too: the transceiver's output
+    /// power, SWR and ALC are read while it transmits, the ones it can read (`crate::rig`).
+    pub meters: bool,
+    /// WSJT-X's "Halt Tx when SWR > 2.5", with the meters read.
+    pub halt_swr: bool,
     /// The mode the transceiver is put in.
     pub mode: RigMode,
     /// WSJT-X's "Split Operation"; nothing without CAT.
@@ -521,6 +527,8 @@ impl Default for Rig {
             audio_source: AudioSource::Front,
             hamlib: String::new(),
             poll_ms: 1000,
+            meters: false,
+            halt_swr: false,
             mode: RigMode::None,
             split: Split::None,
         }

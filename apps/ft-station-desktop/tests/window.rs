@@ -1042,6 +1042,86 @@ fn split_is_set_on_the_radio_tab_as_in_wsjtx() {
     h.get_by_label("Rig: 14.074000 MHz: rigctld: I 14074500: RPRT -11");
 }
 
+/// The transceiver's meters under the reports: a panel for each it reads, none for the others,
+/// with the readings while it transmits.
+#[test]
+fn the_meters_the_transceiver_reads_have_panels() {
+    let (mut h, _) = window(Lang::En, &[]);
+    h.run();
+    assert!(h.query_by_label_contains("SWR").is_none());
+    let meter = |kind, value| Meter { kind, value };
+    let mut status = RigStatus {
+        connected: true,
+        dial_hz: 14_074_000,
+        meters: vec![meter(MeterKind::Power, None), meter(MeterKind::Swr, None)],
+        ..RigStatus::default()
+    };
+    h.state_mut().apply(&EngineEvent::Rig(status.clone()));
+    h.run();
+    h.get_by_label("PWR —");
+    h.get_by_label("SWR —");
+    assert!(h.query_by_label_contains("ALC").is_none(), "not read");
+    status.ptt = true;
+    status.meters = vec![
+        meter(MeterKind::Power, Some(0.42)),
+        meter(MeterKind::Swr, Some(1.6)),
+    ];
+    h.state_mut().apply(&EngineEvent::Rig(status.clone()));
+    h.run();
+    h.get_by_label("PWR 42%");
+    h.get_by_label("SWR 1.60");
+    // An SWR under 1 is no reading.
+    status.meters[1].value = Some(0.0);
+    h.state_mut().apply(&EngineEvent::Rig(status.clone()));
+    h.run();
+    h.get_by_label("SWR —");
+    status.meters.clear();
+    h.state_mut().apply(&EngineEvent::Rig(status));
+    h.run();
+    assert!(h.query_by_label_contains("PWR").is_none());
+}
+
+/// WSJT-X's "Rig Data" on "Radio": disabled with no CAT and with OmniRig's rigs; "Halt Tx when
+/// SWR > 2.5" once the meters are read. The poll interval goes down to tenths of a second.
+#[test]
+fn rig_data_is_set_on_the_radio_tab_as_in_wsjtx() {
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    let open = |s: Settings| {
+        let (mut h, sent) = window(Lang::En, &[EngineEvent::Settings(s)]);
+        h.run();
+        h.key_press(Key::F2);
+        h.run();
+        h.get_by_label("Radio").click();
+        h.run();
+        (h, sent)
+    };
+    let (h, _) = open(settings());
+    assert!(disabled(&h, "Read and display PWR and SWR"), "no CAT");
+    let mut cat = settings();
+    cat.rig.kind = RigKind::Rigctld;
+    cat.rig.poll_ms = 300;
+    let (mut h, sent) = open(cat);
+    assert_eq!(
+        h.get_by_label("Poll Interval:").value().as_deref(),
+        Some("0.3 s")
+    );
+    assert!(disabled(&h, "Halt Tx when SWR > 2.5"));
+    h.get_by_label("Read and display PWR and SWR").click();
+    h.run();
+    h.get_by_label("Halt Tx when SWR > 2.5").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let rig = taken(&sent).into_iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.rig),
+        _ => None,
+    });
+    let rig = rig.expect("the settings");
+    assert!(rig.meters && rig.halt_swr);
+    assert_eq!(rig.poll_ms, 300);
+}
+
 /// Hamlib's transceivers as the engine lists them.
 fn rigs() -> Rigs {
     let model = |model, name: &str, port, mic_data| RigModel {
@@ -2512,6 +2592,26 @@ fn pictures_of_the_window() {
             rms_db: -32.0,
             peak_db: -14.0,
             clipped: 0.0,
+        }),
+        EngineEvent::Rig(RigStatus {
+            connected: true,
+            dial_hz: 14_074_000,
+            ptt: true,
+            meters: vec![
+                Meter {
+                    kind: MeterKind::Power,
+                    value: Some(0.42),
+                },
+                Meter {
+                    kind: MeterKind::Swr,
+                    value: Some(1.7),
+                },
+                Meter {
+                    kind: MeterKind::Alc,
+                    value: Some(0.08),
+                },
+            ],
+            ..RigStatus::default()
         }),
     ];
     for d in [cq, to_me, worked, late, elsewhere, dxcc, plain, nobody] {

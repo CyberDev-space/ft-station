@@ -13,13 +13,14 @@ const STRINGS = {
     offline: 'No connection to the program. Trying again…',
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
+    file: 'File', view_menu: 'View', decode_menu: 'Decode', settings_menu: 'Settings…',
     enable_ap: 'Enable AP',
     wide_graph: 'Wide Graph', wide_graph_tip: 'Shows the waterfall: View > Wide Graph in WSJT-X',
     agcc: 'AGCc',
     agcc_tip: "AGC compensation: evens out the receiver's gain at the start of each period. For a receiver with its AGC on.",
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
     remove_after_30_days: 'Remove saved files after 30 days',
-    band_activity: 'Band Activity', rx_frequency: 'Rx Frequency',
+    band_activity: 'Band Activity', rx_frequency: 'Rx Frequency', number: '#', message: 'Message',
     controls: 'Controls', start: 'Start', start_tip: 'Frequency at left edge of waterfall',
     bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Compression factor for frequency scale',
     n_avg: 'N Avg', n_avg_tip: 'Number of FFTs averaged (controls waterfall scrolling rate)',
@@ -29,6 +30,7 @@ const STRINGS = {
     log_qso: 'Log QSO',
     log_qso_tip: 'Write a QSO into the log: the window shows what goes there, and OK writes it.',
     monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
+    stop: 'Stop', stop_tip: 'Stop listening, or playing the recordings.',
     tune: 'Tune', tune_tip: 'Toggle a pure Tx tone On/Off', seconds_left: '%1 s',
     pwr: 'Pwr', pwr_tip: 'Transmit digital gain %1 dB',
     erase_tip: 'Erase right window. Double-click to erase both windows.',
@@ -38,6 +40,14 @@ const STRINGS = {
     dx_call_tip: 'Callsign of station to be worked', dx_grid_tip: 'Locator of station to be worked',
     report: 'Report', db: 'dB',
     report_tip: 'Signal report: Signal-to-noise ratio in 2500 Hz reference bandwidth (dB).',
+    meter_power: 'PWR', meter_power_tip: 'Output power as the rig reads it, of its full power.',
+    meter_swr: 'SWR', meter_swr_tip: 'SWR as the rig reads it: yellow over 1.5, red over 2.',
+    meter_alc: 'ALC',
+    meter_alc_tip: "ALC as the rig reads it, which FT8 is best without. The scale is the rig's: 0 to 1 on most, 0 to 5 on the TS-480.",
+    callers: 'Callers', next_caller: 'Next caller', next_caller_tip: 'Answer the first station waiting in the queue',
+    caller_tip: 'Double-click: answer this station',
+    caller_calling: 'calling', caller_working: 'working', caller_postponed: 'postponed',
+    caller_back: 'back', caller_back_roger: 'back, needs RR73', caller_logged: 'logged', caller_gone: 'gone',
     pounce: 'Pounce',
     cq_only: 'CQ only', cq_only_tip: 'CQ messages only.',
     cq_73: 'CQ/73', cq_73_tip: 'CQ or 73 messages only.',
@@ -121,6 +131,9 @@ const STRINGS = {
     split_rig: 'Rig', split_rig_tip: 'Use VFO A+B for split operation (works with many rigs, but requires the use of both VFOs).',
     split_fake_it: 'Fake It',
     split_fake_it_tip: 'Use only VFO A for split operation (the program temporarily changes the QRG of your rig during transmission).',
+    rig_data: 'Rig Data', pwr_and_swr: 'Read and display PWR and SWR',
+    pwr_and_swr_tip: 'Read and display transmit PWR and SWR of your rig. ALC too, where the rig reads it; what it cannot read is not shown.',
+    halt_swr: 'Halt Tx when SWR > 2.5', halt_swr_tip: 'Stop transmitting immediately when SWR exceeds 2.5.',
     poll_interval: 'Poll Interval:', poll_suffix: 's',
     poll_interval_tip: 'Interval to poll rig for status. Longer intervals will mean that changes to the rig will take longer to be detected.',
     serial_port: 'Serial Port:', serial_port_tip: 'Serial port used for CAT control.',
@@ -216,7 +229,7 @@ const STRINGS = {
     qrz_user: 'QRZ.com user:', password: 'Password:',
     config_dir: 'Settings, the log and cty.dat are in %1',
     receiving: 'Receiving', playback: 'Playing recordings', monitor_off: 'Not listening',
-    tx_status: 'Tx: %1', simulated: '(a recording: nothing goes out)',
+    tx_status: 'Tx: %1', last_tx: 'Last Tx: %1', simulated: '(a recording: nothing goes out)',
     rig_none_status: 'Rig: none', rig_connected: 'Rig: %1 MHz', rig_off: 'Rig: no connection',
     clipping: 'clipping %1 %',
     filter_status: 'Filter: %1 (%2 hidden)',
@@ -245,13 +258,14 @@ const STRINGS = {
     offline: 'Немає зв’язку з програмою. Пробую ще…',
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
+    file: 'Файл', view_menu: 'Вигляд', decode_menu: 'Декодування', settings_menu: 'Налаштування…',
     enable_ap: 'Апріорне декодування',
     wide_graph: 'Широкий графік', wide_graph_tip: 'Показує водоспад: «Вигляд» > «Широкий графік» у WSJT-X',
     agcc: 'AGCc',
     agcc_tip: 'Компенсація АРУ: вирівнює підсилення приймача на початку кожного періоду. Для приймача з увімкненою АРУ.',
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
     remove_after_30_days: 'Видаляти збережені файли через 30 днів',
-    band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому',
+    band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому', number: '№', message: 'Повідомлення',
     controls: 'Керування', start: 'Початок', start_tip: 'Частота на лівому краю водоспаду',
     bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Коефіцієнт стиснення шкали частот',
     n_avg: 'Усер. N', n_avg_tip: 'Скільки перетворень Фур’є усереднюється (задає швидкість прокрутки водоспаду)',
@@ -264,6 +278,7 @@ const STRINGS = {
     erase_tip: 'Очистити праве вікно. Подвійний клік очищає обидва.',
     decode: 'Декодувати', decode_tip: 'Декодувати останній період прийому на частоті зв\'язку',
     enable_tx: 'Дозволити передачу', halt_tx: 'Припинити передачу',
+    stop: 'Стоп', stop_tip: 'Перестати слухати чи відтворювати записи.',
     tune: 'Налаштування тоном', tune_tip: 'Увімкнути або вимкнути чистий тон передачі',
     seconds_left: '%1 с', pwr: 'Пот.', pwr_tip: 'Цифрове підсилення при передачі %1 дБ',
     auto_cq: 'Авто CQ', auto_call: 'Автовиклик', auto_queue: 'Авточерга',
@@ -273,6 +288,14 @@ const STRINGS = {
     dx_grid_tip: 'Локатор станції, з якою проводиться зв’язок',
     report: 'Рапорт', db: 'дБ',
     report_tip: 'Рапорт: відношення сигнал/шум у смузі 2500 Гц (дБ).',
+    meter_power: 'Пот.', meter_power_tip: 'Вихідна потужність, як її читає трансивер, частка повної.',
+    meter_swr: 'КСХ', meter_swr_tip: 'КСХ, як його читає трансивер: жовтий понад 1,5, червоний понад 2.',
+    meter_alc: 'ALC',
+    meter_alc_tip: 'ALC, як її читає трансивер; FT8 найкраще без неї. Шкала — трансивера: 0–1 у більшості, 0–5 у TS-480.',
+    callers: 'Черга', next_caller: 'Наступна станція', next_caller_tip: 'Відповісти першій станції, що чекає в черзі',
+    caller_tip: 'Подвійний клік: відповісти цій станції',
+    caller_calling: 'кличе', caller_working: 'працюю', caller_postponed: 'відкладено',
+    caller_back: 'повернувся', caller_back_roger: 'повернувся, чекає RR73', caller_logged: 'записано', caller_gone: 'пішов',
     pounce: 'Полювання',
     cq_only: 'Лише CQ', cq_only_tip: 'Лише повідомлення CQ.',
     cq_73: 'CQ/73', cq_73_tip: 'Лише повідомлення CQ або 73.',
@@ -357,6 +380,9 @@ const STRINGS = {
     split_rig_tip: 'Використовувати для рознесення VFO A+B (працює з багатьма трансиверами, але задіює обидва VFO).',
     split_fake_it: 'Імітувати',
     split_fake_it_tip: 'Використовувати для рознесення лише VFO A (програма тимчасово змінює частоту трансивера під час передачі).',
+    rig_data: 'Дані трансивера', pwr_and_swr: 'Зчитувати й показувати потужність і КСХ',
+    pwr_and_swr_tip: 'Зчитувати й показувати потужність передачі та КСХ вашого трансивера. А також ALC, якщо трансивер її читає; чого він прочитати не може, того не показано.',
+    halt_swr: 'Припиняти передачу, коли КСХ > 2,5', halt_swr_tip: 'Негайно припиняти передачу, коли КСХ перевищує 2,5.',
     poll_interval: 'Інтервал опитування:', poll_suffix: 'с',
     poll_interval_tip: 'Як часто опитувати трансивер про стан. Більший інтервал означає, що зміни в трансивері помічатимуться повільніше.',
     serial_port: 'Послідовний порт:', serial_port_tip: 'Послідовний порт для керування CAT.',
@@ -452,7 +478,7 @@ const STRINGS = {
     qrz_user: 'Користувач QRZ.com:', password: 'Пароль:',
     config_dir: 'Налаштування, журнал і cty.dat — у %1',
     receiving: 'Прийом', playback: 'Відтворення записів', monitor_off: 'Не слухає',
-    tx_status: 'Передача: %1', simulated: '(запис: в ефір нічого не йде)',
+    tx_status: 'Передача: %1', last_tx: 'Остання передача: %1', simulated: '(запис: в ефір нічого не йде)',
     rig_none_status: 'Трансивер: немає', rig_connected: 'Трансивер: %1 МГц',
     rig_off: 'Трансивер: немає зв’язку',
     clipping: 'зрізання %1 %',
@@ -498,18 +524,11 @@ function setLang(chosen) {
   translate();
 }
 
-// Chosen on the page: the engine keeps it, and the window takes it too.
-function chooseLang(chosen) {
-  setLang(chosen);
-  if (view) send({ settings: { ...view.settings, lang: chosen } });
-}
-
 function translate() {
   document.documentElement.lang = lang;
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
   for (const row of txRows) row.radio.setAttribute('aria-label', t('next_tx', row.radio.value));
-  $('lang').value = lang;
   if (items) renderHighlighting();
   if (lists) renderCountries();
   if (view) renderAll();
@@ -590,12 +609,14 @@ function event(msg) {
       }
       break;
     case 'level': view.level = data; renderLevel(); break;
-    case 'rig': view.rig = data; renderRig(); renderRadio(); break;
+    case 'rig': view.rig = data; renderRig(); renderMeters(); renderRadio(); break;
     case 'rigs': view.rigs = data; fillRigs(); renderRadio(); break;
     case 'qso': view.qso = data; renderQso(); break;
     case 'transmit':
       if (data.on) {
         view.transmitting = data;
+        lastTx = data.text;
+        renderLastTx();
         view.rx_frequency.push({ transmit: data });
         trim(view.rx_frequency, RX_FREQUENCY_LINES);
         append($('rx-frequency'), txLine(data), RX_FREQUENCY_LINES);
@@ -1030,6 +1051,11 @@ function renderAll() {
   renderWindows();
   renderLevel();
   renderRig();
+  renderMeters();
+  // What went out last, as the window's status bar says it: the last of it Rx Frequency has.
+  const sent = view.rx_frequency.filter((l) => l.transmit).pop();
+  if (sent) lastTx = sent.transmit.text;
+  renderLastTx();
   renderQso();
   renderTune();
   renderDecoding();
@@ -1053,7 +1079,10 @@ function setIfIdle(input, value) {
 function renderSettings() {
   const s = view.settings;
   setLang(s.lang || browserLang);
-  $('mode').value = s.mode;
+  const pick = (name, value) => {
+    for (const r of document.querySelectorAll(`input[name=${name}]`)) r.checked = r.value === value;
+  };
+  pick('menu-mode', s.mode);
   const band = $('band');
   band.replaceChildren();
   let found = false;
@@ -1071,7 +1100,9 @@ function renderSettings() {
   setIfIdle($('tx-hz'), s.tx_hz);
   $('hold-tx').checked = s.hold_tx;
   renderCqOnly();
-  $('save').value = s.save.periods;
+  pick('menu-save', s.save.periods);
+  $('save-remove').checked = s.save.remove_after_30_days;
+  pick('menu-depth', s.decoding.depth);
   // WSJT-X has "Enable AP" for FT8 alone: its FT4 decoder tries what the QSO allows anyway.
   $('ap').checked = s.decoding.ap;
   $('ap-label').hidden = s.mode !== 'FT8';
@@ -1115,8 +1146,16 @@ function renderTx() {
     st.textContent = t(key);
     st.className = 'indicator' + (view.listening === 'off' ? '' : ' receiving');
   }
-  $('period-bar').classList.toggle('tx', !!tx || !!tune);
+  $('period-bar').classList.toggle('tx', !!tx);
   renderTxHeld();
+}
+
+// What went out last, beside what goes out now, as the window's status bar has it.
+let lastTx = null;
+function renderLastTx() {
+  const st = $('st-last');
+  st.hidden = !lastTx;
+  if (lastTx) st.textContent = st.title = t('last_tx', lastTx);
 }
 
 // WSJT-X disables "Tx" and "Hold Tx Freq" while a transmission or Tune goes out with split,
@@ -1152,24 +1191,66 @@ function renderPwr() {
   pwr.title = t('pwr_tip', Number(pwr.value).toFixed(1));
 }
 
+// The input level as JTDX's meter shows it (`meterwidget.cpp`, `signalmeter.cpp`), and the window
+// with it: the highest sample of a reading in dB of the 16-bit samples, its dBFS + 90.3, on a scale
+// of 0 to "90+" with a tick every 10 dB. The bar is orange, light red under 30 and over 89; a mark
+// stands at the highest of the last 0.8 s. Clipping in red beside it.
+const FULL_SCALE_DB = 90.3;
+let levelSeen = []; // [ms, dB] of the last 0.8 s
 function renderLevel() {
-  const box = $('st-level');
-  const l = view.level;
-  const pct = (db) => Math.min(100, Math.max(0, ((db + 80) / 80) * 100));
+  const c = $('level-meter');
+  const w = 44, h = 100, top = 5, height = 90;
+  const dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(w * dpr)) {
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+  }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const bar = { left: 7, width: 10 };
+  const y = (db) => top + height - height * Math.min(1, Math.max(0, db / 90));
+  ctx.fillStyle = '#0a0e14';
+  ctx.fillRect(bar.left, top, bar.width, height);
+  const x = bar.left + bar.width + 2;
+  ctx.strokeStyle = ctx.fillStyle = '#a9b6c6';
+  ctx.lineWidth = 1;
+  ctx.font = '9px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.beginPath();
+  ctx.moveTo(x + 0.5, top);
+  ctx.lineTo(x + 0.5, top + height);
+  for (let i = 0; i <= 9; i++) {
+    const at = Math.round(y(10 * i)) + 0.5;
+    ctx.moveTo(x, at);
+    ctx.lineTo(x + 4, at);
+    ctx.fillText(i === 9 ? '90+' : String(10 * i), x + 6, at);
+  }
+  ctx.stroke();
+  const l = view && view.level;
+  const text = $('level-text');
   if (!l) {
-    $('level-bar').style.width = '0';
-    $('peak-mark').style.left = '0';
-    $('level-text').textContent = '—';
-    box.classList.remove('clipped');
+    levelSeen = [];
+    text.textContent = '—';
+    text.classList.remove('clipped');
     return;
   }
-  $('level-bar').style.width = pct(l.rms_db) + '%';
-  $('peak-mark').style.left = `calc(${pct(l.peak_db)}% - 2px)`;
+  const db = l.peak_db + FULL_SCALE_DB;
+  const now = performance.now();
+  levelSeen.push([now, db]);
+  levelSeen = levelSeen.filter(([at]) => now - at <= 800);
+  const peak = Math.max(...levelSeen.map(([, v]) => v));
+  ctx.fillStyle = db > 89 || db < 30 ? 'rgb(255, 150, 150)' : 'rgb(255, 180, 0)';
+  ctx.fillRect(bar.left, y(db), bar.width, top + height - y(db));
+  ctx.fillStyle = '#d8e0ea';
+  ctx.beginPath();
+  ctx.moveTo(bar.left - 6, y(peak) - 4);
+  ctx.lineTo(bar.left - 1, y(peak));
+  ctx.lineTo(bar.left - 6, y(peak) + 4);
+  ctx.fill();
   const clipped = l.clipped > 0;
-  $('level-text').textContent = clipped
-    ? t('clipping', (l.clipped * 100).toFixed(2))
-    : `${Math.round(l.rms_db)} dBFS`;
-  box.classList.toggle('clipped', clipped);
+  text.textContent = clipped ? t('clipping', (l.clipped * 100).toFixed(2)) : `${Math.round(db)} ${t('db')}`;
+  text.classList.toggle('clipped', clipped);
 }
 
 function renderRig() {
@@ -1196,6 +1277,130 @@ function renderRig() {
   }
 }
 
+// The transceiver's meters as its own panel shows them, under the reports as in the window: a bar
+// of segments each, its scale under it and the reading beside it, lit while it transmits. Only the
+// meters it reads, which the engine lists.
+const METERS = {
+  power: { name: 'meter_power', tip: 'meter_power_tip', scale: [[0, '0'], [0.5, '50'], [1, '100%']] },
+  swr: { name: 'meter_swr', tip: 'meter_swr_tip', scale: [[0, '1'], [0.2, '1.5'], [1 / 3, '2'], [0.5, '3'], [1, '∞']] },
+  alc: { name: 'meter_alc', tip: 'meter_alc_tip', scale: [[0, '0'], [0.5, '0.5'], [1, '1']] },
+};
+const SEGMENTS = 20;
+
+// Where a reading stands on its meter, 0 to 1. SWR's is the reflection coefficient, as a
+// transceiver's scale has it: 1.5 a fifth of the way, 2 a third, 3 half, infinity the end.
+function meterPlace(kind, value) {
+  const v = Number.isNaN(value) ? 0 : value;
+  const place = kind === 'swr' ? 1 - 2 / (Math.max(v, 1) + 1) : v;
+  return Math.min(1, Math.max(0, place));
+}
+
+// The colour of a meter at a place on it: SWR's green to 1.5, yellow to 2 and red over it, as
+// WSJT-X colours its SWR; ALC's red over half its scale.
+function meterColour(kind, place) {
+  if (kind === 'swr') {
+    if (place <= meterPlace('swr', 1.5)) return '#3fd46b';
+    return place <= meterPlace('swr', 2) ? '#ffe03d' : '#ff4a3d';
+  }
+  return kind === 'alc' && place > 0.5 ? '#ff4a3d' : '#ffb400';
+}
+
+// A reading as its meter says it; none for an SWR under 1, which is no reading, as WSJT-X takes it.
+function meterText(kind, v) {
+  if (kind === 'power') return `${(v * 100).toFixed(0)}%`;
+  if (kind === 'swr') {
+    if (Number.isNaN(v) || v < 1) return null;
+    return v >= 10 ? v.toFixed(0) : v.toFixed(2);
+  }
+  return v.toFixed(2);
+}
+
+function meterRow(kind) {
+  const row = document.createElement('div');
+  row.className = 'meter';
+  const bar = document.createElement('div');
+  bar.className = 'bar';
+  bar.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < SEGMENTS; i++) bar.append(document.createElement('span'));
+  const scale = document.createElement('div');
+  scale.className = 'scale';
+  scale.setAttribute('aria-hidden', 'true');
+  for (const [at, text] of METERS[kind].scale) {
+    const mark = cell(text, at <= 0 ? 'first' : at >= 1 ? 'last' : '');
+    mark.style.left = `${at * 100}%`;
+    scale.append(mark);
+  }
+  row.append(cell('', 'name'), bar, cell('', 'value'), scale);
+  return row;
+}
+
+let meterKinds = null; // the meters the panel has rows for
+function renderMeters() {
+  const box = $('meters');
+  const meters = (view.rig && view.rig.meters) || [];
+  box.hidden = meters.length === 0;
+  const kinds = meters.map((m) => m.kind).join(' ');
+  if (kinds !== meterKinds) {
+    meterKinds = kinds;
+    box.replaceChildren(...meters.map((m) => meterRow(m.kind)));
+  }
+  meters.forEach((m, i) => {
+    const row = box.children[i];
+    row.title = t(METERS[m.kind].tip);
+    row.querySelector('.name').textContent = t(METERS[m.kind].name);
+    const v = m.value;
+    const reading = v == null ? null : meterText(m.kind, v);
+    const lit = v == null ? 0 : Math.round(meterPlace(m.kind, v) * SEGMENTS);
+    [...row.querySelector('.bar').children].forEach((s, j) => {
+      s.style.background = j < lit ? meterColour(m.kind, (j + 0.5) / SEGMENTS) : '';
+    });
+    const value = row.querySelector('.value');
+    value.textContent = reading ?? '—';
+    value.classList.toggle('none', reading == null);
+    value.style.color = m.kind === 'swr' && reading != null ? meterColour('swr', meterPlace('swr', v)) : '';
+  });
+}
+
+// The queue of a pile-up, the right block of tab "1", as the window shows it: the partner, those
+// waiting in the order the automaton takes them (numbered), then the postponed, the logged and
+// the gone. A double-click on a station, Enter on it, or "Next caller" for the first waiting,
+// works it.
+const waits = (c) => (c.standing === 'Calling' || c.standing === 'Back') && !c.held;
+const signed = (n) => (n < 0 ? '-' : '+') + String(Math.abs(n)).padStart(2, '0');
+
+function renderCallers() {
+  const callers = (view.qso && view.qso.callers) || [];
+  const period = view.settings.mode === 'FT4' ? 7.5 : 15;
+  let n = 0;
+  $('callers').replaceChildren(...callers.map((c) => {
+    const row = document.createElement('div');
+    row.className = 'caller';
+    row.setAttribute('role', 'listitem');
+    row.tabIndex = 0;
+    row.dataset.call = c.call;
+    row.title = c.country ? `${c.country}\n${t('caller_tip')}` : t('caller_tip');
+    const mark = c.standing === 'Working' ? '▶' : waits(c) ? String(++n) : '';
+    const secs = Math.floor(c.periods * period);
+    const state = {
+      Calling: () => `${t('caller_calling')} ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`,
+      Working: () => `${t('caller_working')} ×${c.repeats}`,
+      Postponed: () => t('caller_postponed'),
+      Back: () => t(c.roger ? 'caller_back_roger' : 'caller_back'),
+      Logged: () => t('caller_logged'),
+      Gone: () => t('caller_gone'),
+    }[c.standing];
+    row.append(
+      cell(mark, 'mark'),
+      cell('', c.flag ? `flag flag-${c.flag}` : ''),
+      cell(c.held ? `${c.call} ?` : c.call, 'call'),
+      cell(signed(c.snr), 'snr'),
+      cell(state ? state() : '', 'state'),
+    );
+    return row;
+  }));
+  $('next-caller').disabled = !callers.some(waits);
+}
+
 // WSJT-X's "CQ only", which says "CQ/73" when 73s count too (WSJT-X's "Highlight also messages
 // with 73 or RR73", WSJT-Z's "Treat 73's as CQ") and which a Hound does not have.
 function renderCqOnly() {
@@ -1219,7 +1424,7 @@ function renderHound() {
   $('rx-all').checked = s.rx_all_freqs;
   $('hound-label').hidden = !hound;
   $('hold-tx').checked = s.hold_tx || hound;
-  for (const id of ['hold-tx', 'tx-first', 'auto-cq', 'auto-call']) $(id).disabled = hound;
+  for (const id of ['hold-tx', 'tx-first', 'auto-cq', 'auto-call', 'auto-queue']) $(id).disabled = hound;
   renderTxHeld();
   txRows.forEach((row, i) => {
     const off = hound && i !== 0 && i !== 2;
@@ -1273,6 +1478,7 @@ function renderQso() {
     setIfIdle(row.text, text);
     row.radio.checked = q.next === `Tx${i + 1}`;
   });
+  renderCallers();
 }
 
 // WSJT-X's tab "1", made once: a box being written in stays as the engine's word comes in.
@@ -1422,7 +1628,9 @@ function renderUaham() {
   st.hidden = !site.enabled;
   st.textContent = (site.clients > 0 ? t('site_connected', site.sent) : t('site_waiting', site.port ?? '—'))
     + (site.unsent ? t('site_unsent', site.unsent) : '');
+  // As the window has it: red with an error, yellow while QSOs wait to be sent.
   st.classList.toggle('error', !!site.error);
+  st.classList.toggle('warning', !site.error && site.unsent > 0);
 }
 
 function renderQrz() {
@@ -1513,7 +1721,9 @@ function readRig(rig) {
     rig.model = Number(v.slice(7));
     rig.model_name = $('rig-model').selectedOptions[0].text;
   } else rig.kind = v;
-  rig.poll_ms = Math.min(99, Math.max(1, Math.round(Number($('poll-interval').value) || 1))) * 1000;
+  // From a tenth of a second, as OmniRig polls, to WSJT-X's 99 seconds, by tenths.
+  const seconds = Math.min(99, Math.max(0.1, Number($('poll-interval').value) || 1));
+  rig.poll_ms = Math.round(seconds * 10) * 100;
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -1568,6 +1778,12 @@ function renderRadio() {
   all('rig.audio_source')[0].closest('.group').classList.toggle('off', !source);
   for (const el of all('rig.split')) el.disabled = !cat;
   all('rig.split')[0].closest('.group').classList.toggle('off', !cat);
+  // WSJT-X 3's "Rig Data": the meters through Hamlib, the library or rigctld; and "Halt Tx when
+  // SWR > 2.5" only while they are read.
+  const meters = kind === 'hamlib' || kind === 'rigctld';
+  $('rig-meters').disabled = !meters;
+  $('halt-swr').disabled = !meters || !$('rig-meters').checked;
+  $('rig-data').classList.toggle('off', !meters);
 
   const rig = formSettings().rig;
   const tested = testing !== null && same(testing, rig);
@@ -1816,7 +2032,7 @@ function openSettings() {
   renderSpecialOp();
   fillDevices();
   fillRigs(rigValue(s.rig), rigName(s.rig));
-  $('poll-interval').value = Math.min(99, Math.max(1, Math.floor(s.rig.poll_ms / 1000)));
+  $('poll-interval').value = Math.min(99, Math.max(0.1, s.rig.poll_ms / 1000)).toFixed(1);
   testing = null;
   items = structuredClone(s.highlighting.items);
   renderHighlighting();
@@ -1996,10 +2212,65 @@ function dialFromText(text) {
   return Math.round(v >= 1000 ? v * 1000 : v * 1e6);
 }
 
+// WSJT-X's menu bar, as the window's: a menu opens on a click on its name and closes on a choice
+// in it, a click elsewhere or Esc; while one is open, pointing at another's name opens that one.
+let opened = null; // the name of the menu open
+function openDropdown(title) {
+  closeDropdown();
+  opened = title;
+  title.setAttribute('aria-expanded', 'true');
+  $(title.getAttribute('aria-controls')).hidden = false;
+}
+
+function closeDropdown() {
+  if (!opened) return;
+  opened.setAttribute('aria-expanded', 'false');
+  $(opened.getAttribute('aria-controls')).hidden = true;
+  opened = null;
+}
+
+function openRecordings() {
+  // What was opened last, here or in the window: the engine keeps it, as WSJT-X its "MRUdir".
+  const r = view ? view.settings.recordings : { path: '', realtime: false };
+  $('open-path').value = r.path;
+  $('open-realtime').checked = r.realtime;
+  $('open-dialog').showModal();
+}
+
 function wire() {
   buildTxRows();
-  $('lang').addEventListener('change', (e) => chooseLang(e.target.value));
-  $('mode').addEventListener('change', (e) => send({ mode: e.target.value }));
+  // A narrow window's names of columns go sideways with its lines.
+  for (const lines of document.querySelectorAll('.window .lines')) {
+    const head = lines.previousElementSibling;
+    lines.addEventListener('scroll', () => { head.scrollLeft = lines.scrollLeft; }, { passive: true });
+  }
+  for (const title of document.querySelectorAll('.menu-title')) {
+    title.addEventListener('click', () => (opened === title ? closeDropdown() : openDropdown(title)));
+    title.addEventListener('pointerenter', () => { if (opened && opened !== title) openDropdown(title); });
+  }
+  for (const menu of document.querySelectorAll('.dropdown')) menu.addEventListener('change', closeDropdown);
+  $('open-keys').textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘O' : 'Ctrl+O';
+  for (const r of document.querySelectorAll('input[name=menu-mode]')) {
+    r.addEventListener('change', () => send({ mode: r.value }));
+  }
+  // WSJT-X's menu "Decode": the depth.
+  for (const r of document.querySelectorAll('input[name=menu-depth]')) {
+    r.addEventListener('change', () => {
+      const decoding = { ...view.settings.decoding, depth: r.value };
+      send({ settings: { ...view.settings, decoding } });
+    });
+  }
+  // WSJT-X's menu "Save".
+  for (const r of document.querySelectorAll('input[name=menu-save]')) {
+    r.addEventListener('change', () => {
+      const save = { ...view.settings.save, periods: r.value };
+      send({ settings: { ...view.settings, save } });
+    });
+  }
+  $('save-remove').addEventListener('change', (e) => {
+    const save = { ...view.settings.save, remove_after_30_days: e.target.checked };
+    send({ settings: { ...view.settings, save } });
+  });
   $('band').addEventListener('change', (e) => { if (e.target.value) send({ dial: Number(e.target.value) }); });
   $('dial').addEventListener('change', (e) => {
     const hz = dialFromText(e.target.value);
@@ -2041,15 +2312,11 @@ function wire() {
     const decoding = { ...view.settings.decoding, agcc: e.target.checked };
     send({ settings: { ...view.settings, decoding } });
   });
-  // WSJT-X's menu "Save".
-  $('save').addEventListener('change', (e) => {
-    const save = { ...view.settings.save, periods: e.target.value };
-    send({ settings: { ...view.settings, save } });
-  });
   $('tx-first').addEventListener('change', (e) => send({ tx_first: e.target.checked }));
   $('auto-cq').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_cq' : 'manual' }));
   $('auto-call').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_call' : 'manual' }));
   $('auto-queue').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_queue' : 'manual' }));
+  $('stop').addEventListener('click', () => send({ monitor: false }));
   $('monitor').addEventListener('click', () => send({ monitor: view.listening !== 'sound_card' }));
   // As WSJT-X's "Erase": a click clears the right window, a second click within half a second
   // both (1 and 2 as in the engine's `Erase`).
@@ -2069,6 +2336,14 @@ function wire() {
   $('pwr').addEventListener('change', (e) => send({ tx_level: Number(e.target.value) }));
   $('pounce').addEventListener('change', (e) => send({ pounce: e.target.checked }));
   $('generate').addEventListener('click', () => send('generate_messages'));
+  // The queue: a station by a double-click or Enter, the first waiting by "Next caller".
+  const caller = (e) => e.target.closest('.caller')?.dataset.call;
+  $('callers').addEventListener('dblclick', (e) => { if (caller(e)) send({ caller: caller(e) }); });
+  $('callers').addEventListener('keydown', (e) => { if (e.key === 'Enter' && caller(e)) send({ caller: caller(e) }); });
+  $('next-caller').addEventListener('click', () => {
+    const first = ((view && view.qso && view.qso.callers) || []).find(waits);
+    if (first) send({ caller: first.call });
+  });
   const partner = () => (view.qso && view.qso.partner) || null;
   entry($('dx-call'), () => (partner() ? partner().call : ''), (call) => send({ dx_call: call }));
   // What is not a square is not taken, as WSJT-X's box does not take it.
@@ -2117,8 +2392,25 @@ function wire() {
   });
   document.addEventListener('pointerdown', (e) => {
     if (!$('line-menu').contains(e.target)) closeMenu();
+    if (opened && !opened.parentElement.contains(e.target)) closeDropdown();
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+  // WSJT-X's keys, as the window has them: Esc halts Tx, F2 opens the settings, Ctrl+O the
+  // recordings. A dialog takes Esc for itself, and an open menu is only closed by it.
+  document.addEventListener('keydown', (e) => {
+    if (document.querySelector('dialog[open]')) return;
+    if (e.key === 'Escape') {
+      const menu = opened || !$('line-menu').hidden;
+      closeMenu();
+      closeDropdown();
+      if (!menu) send('halt_tx');
+    } else if (e.key === 'F2') {
+      e.preventDefault();
+      if (view) openSettings();
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      openRecordings();
+    }
+  });
   for (const box of [$('band-activity'), $('rx-frequency')]) box.addEventListener('scroll', closeMenu);
   $('lookup-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2190,7 +2482,10 @@ function wire() {
     const ticks = [...$('countries').querySelectorAll('input')];
     ticks.find((b) => b.dataset.list === list && b.dataset.prefix === prefix)?.focus();
   });
-  $('settings-button').addEventListener('click', () => { if (view) openSettings(); });
+  $('settings-button').addEventListener('click', () => {
+    closeDropdown();
+    if (view) openSettings();
+  });
   $('settings-form').addEventListener('submit', (e) => {
     e.preventDefault();
     saveSettings();
@@ -2212,11 +2507,8 @@ function wire() {
     $('log-dialog').close();
   });
   $('open-button').addEventListener('click', () => {
-    // What was opened last, here or in the window: the engine keeps it, as WSJT-X its "MRUdir".
-    const r = view ? view.settings.recordings : { path: '', realtime: false };
-    $('open-path').value = r.path;
-    $('open-realtime').checked = r.realtime;
-    $('open-dialog').showModal();
+    closeDropdown();
+    openRecordings();
   });
   $('open-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2228,19 +2520,22 @@ function wire() {
     b.addEventListener('click', () => b.closest('dialog').close());
   }
 
-  // The clock and where the period is, from this machine's clock.
+  // The clock and where the period is, from this machine's clock: its seconds on the bar.
   setInterval(() => {
     const now = new Date();
     $('clock').textContent = now.toISOString().slice(11, 19);
     if (view) {
       const len = view.settings.mode === 'FT4' ? 7500 : 15000;
-      $('period-bar').style.width = ((now.getTime() % len) / len) * 100 + '%';
+      const ms = now.getTime() % len;
+      $('period-bar').style.width = (ms / len) * 100 + '%';
+      $('period-s').textContent = String(Math.floor(ms / 1000));
     }
   }, 200);
 }
 
 wire();
 translate();
+renderLevel();
 loadPalettes();
 loadDefaults();
 connect();

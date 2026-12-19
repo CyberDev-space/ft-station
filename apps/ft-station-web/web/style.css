@@ -57,7 +57,6 @@ button:hover { border-color: var(--dim); }
 input[type=number] { width: 6em; }
 input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 label { white-space: nowrap; }
-.spacer { flex: 1; }
 .label { color: var(--dim); }
 
 #offline {
@@ -65,19 +64,28 @@ label { white-space: nowrap; }
   background: #7a2020; color: #fff; text-align: center; padding: 4px;
 }
 
-/* ---- the top bar ---- */
+/* ---- the menu bar ---- */
 #top {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
+  padding: 2px 6px; background: var(--panel); border-bottom: 1px solid var(--line);
 }
-.brand { font-weight: 700; letter-spacing: 0.03em; color: var(--accent); }
-/* The name is in the tab's title too: on a narrow screen the bar keeps to one line without it. */
-@media (max-width: 1400px) { .brand { display: none; } }
-#dial { font-family: var(--mono); text-align: right; }
-.clock { font-family: var(--mono); font-size: 18px; }
-.period { width: 64px; height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; }
-#period-bar { display: block; height: 100%; width: 0; background: var(--rx); }
-#period-bar.tx { background: var(--tx); }
+.menu-root { position: relative; }
+.menu-title { border: none; background: none; padding: 2px 10px; }
+.menu-title:hover, .menu-title[aria-expanded=true] { background: var(--panel2); }
+/* A menu: under its name, over what is below; a choice in it closes it. */
+.dropdown {
+  position: absolute; z-index: 20; top: 100%; left: 0; min-width: 15em;
+  display: grid; gap: 1px; padding: 4px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+.dropdown > button, .dropdown > label {
+  display: flex; align-items: center; gap: 8px; padding: 3px 8px;
+  border: none; border-radius: 3px; background: none; text-align: left; cursor: pointer;
+}
+.dropdown > button:hover, .dropdown > label:hover, .dropdown > button:focus-visible { background: var(--panel2); }
+.dropdown kbd { margin-left: auto; padding-left: 18px; font: inherit; font-size: 12px; color: var(--dim); }
+.dropdown hr { width: 100%; margin: 3px 0; border: none; border-top: 1px solid var(--line); }
 
 /* ---- the waterfall ---- */
 #waterfall-box { position: relative; background: #000; border-bottom: 1px solid var(--line); }
@@ -91,23 +99,38 @@ label { white-space: nowrap; }
 #wf-row input[type=range] { width: 90px; vertical-align: middle; }
 
 /* ---- Band Activity and Rx Frequency ---- */
-#windows { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; min-height: 0; }
-.window { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
-.window h2 { margin: 0; padding: 3px 8px; font-size: 13px; font-weight: 600; color: var(--dim); border-bottom: 1px solid var(--line); }
-.lines { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 13px;
-  --line-columns: 4.6em 2.6em 3.2em 3.4em 1.2em minmax(28ch, max-content) var(--flag-width) minmax(8ch, 20ch) 1.4em 8ch; }
+#windows { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 4px 6px 6px; min-height: 0; }
+.window {
+  display: flex; flex-direction: column; min-height: 0;
+  --line-columns: 6ch 3ch 4ch 4ch 1ch minmax(28ch, max-content) var(--flag-width) minmax(0, 20ch) 1.4em 8ch;
+}
+/* The window's name over it, as WSJT-X centres it, and the names of the columns under that. They
+   follow the lines when a narrow window scrolls them sideways, and the room at their end lets
+   them go as far as the lines, whose own scroll bar takes some of their width. */
+.window h2 { margin: 0 0 2px; font-size: 13px; font-weight: 600; text-align: center; }
+.line.head {
+  margin-left: 1px; padding-right: 32px; overflow: hidden;
+  font-family: var(--mono); font-size: 13px; color: var(--dim); cursor: default;
+}
+.line.head:hover { outline: none; }
+.lines {
+  flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 13px;
+  background: var(--bg); border: 1px solid var(--line);
+}
 /* Every line has the same columns, so that the flag, the country, the mark of a new square and
-   the distance stand one under the other whether a line has them or not. The message's column
-   holds a message of 22 characters and WSJT-X's "? a7" after it; a longer one pushes the rest of
-   its own line along. A country longer than its column is cut, and its name is in its tip. */
+   the distance stand one under the other whether a line has them or not. Those before the message
+   are WSJT-X's, in characters, as the window has them. The message's column holds a message of
+   22 characters and WSJT-X's "? a7" after it; a longer one pushes the rest of its own line along.
+   A country longer than its column is cut, and its name is in its tip; in a narrow window the
+   country's column gives way first. */
 .line {
   display: grid;
   grid-template-columns: var(--line-columns);
-  gap: 0 6px; padding: 0 8px; white-space: pre; cursor: default;
+  gap: 0 1ch; padding: 0 8px; white-space: pre; cursor: default;
   border-left: 3px solid transparent;
 }
 /* Band Activity's lines have the number of the line in its period before them, the owner's. */
-#band-activity .line { grid-template-columns: 3ch var(--line-columns); }
+#band-activity .line, .line.head.numbered { grid-template-columns: 3ch var(--line-columns); }
 .line :is(.num, .snr, .dt, .freq) { text-align: right; }
 .line .info { color: var(--dim); }
 .line .country { overflow: hidden; text-overflow: ellipsis; justify-self: start; max-width: 100%; }
@@ -141,36 +164,95 @@ label { white-space: nowrap; }
 .ap { color: var(--dim); }
 
 /* ---- the controls ---- */
-#controls { background: var(--panel); border-top: 1px solid var(--line); padding: 6px 10px; }
+/* In the window's size of text, which leaves the queue room beside Tx1–Tx6. */
+#controls { background: var(--panel); border-top: 1px solid var(--line); padding: 5px 8px 6px; font-size: 13px; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .row + .row { margin-top: 6px; }
-.panel { align-items: flex-start; }
+/* WSJT-X's buttons, as wide as one another but for a longer name. On a narrow screen they narrow
+   to their names before the row breaks in two. */
+.buttons-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding-bottom: 5px; border-bottom: 1px solid var(--line);
+}
+.buttons-row > button { flex: 1 1 auto; min-width: max-content; max-width: 9em; white-space: nowrap; }
 #monitor.on { background: #1d5a33; border-color: var(--rx); }
 #enable-tx.on, #tune.on { background: #6a1f1b; border-color: var(--tx); }
 /* WSJT-X's "Decode" while the decoder is busy: cyan, the text black. */
 #decode.on, #decode.on:disabled { background: #00ffff; border-color: #000; color: #000; }
 /* WSJT-X's Hound: "H" red while on, and the red label by the frequencies. */
 #hound.on, #hound-label { background: #c62828; border-color: var(--tx); color: #fff; }
-#hound-label { padding: 1px 8px; border-radius: 3px; }
-.pwr { display: inline-flex; align-items: center; gap: 6px; }
-.pwr input { width: 120px; }
+#hound-label { justify-self: start; align-self: start; padding: 1px 8px; border-radius: 3px; }
 #halt-tx { border-color: #6a4a1b; }
-.station, .freqs { display: grid; gap: 4px; min-width: 14em; }
-output { font-family: var(--mono); font-size: 15px; }
+
+/* The columns under the buttons, a line between one and the next. */
+.panel { display: flex; align-items: stretch; flex-wrap: wrap; row-gap: 6px; padding-top: 6px; }
+.column { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 0 12px; }
+.column + .column, .panel > .tabs { border-left: 1px solid var(--line); }
+.dial-column { min-width: 15em; padding-left: 0; }
+.dial-column .row { gap: 6px; flex-wrap: nowrap; }
+.dial-column select { max-width: 9em; }
+.dial { display: flex; align-items: center; gap: 8px; }
+#dial { font-family: var(--mono); font-size: 18px; text-align: right; width: 8.5em; }
+.clock { font-family: var(--mono); font-size: 18px; }
+/* JTDX's level meter: a bar on a scale of 0 to "90+", and the level beside it. */
+.level { display: flex; align-items: center; gap: 8px; }
+#level-meter { width: 44px; height: 100px; }
+#level-text.clipped { padding: 0 4px; border-radius: 3px; background: #6a1f1b; color: #fff; }
+.dx-column { width: 16em; }
+.dx { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; align-self: stretch; }
+.dx input { width: 100%; min-width: 0; }
 #dx-call, #dx-grid { font-family: var(--mono); font-size: 15px; text-transform: uppercase; }
 #dx-call { color: var(--accent); font-weight: 700; }
-#report { width: 4.5em; }
+output { min-height: 1.35em; }
+.freq-column { min-width: 11em; }
+.freqs { display: grid; grid-template-columns: max-content auto; gap: 4px 10px; align-items: center; }
+.freqs input { width: 5.5em; }
 
-.tabs { flex: 1; min-width: 22em; }
+/* The transceiver's meters, as its own panel shows them: a bar of segments each, its scale
+   under it and the reading beside it. Only those it reads. */
+.meters {
+  display: grid; gap: 3px; align-self: stretch; margin-top: 4px; padding: 4px 6px;
+  background: #0a0e14; border: 1px solid var(--line); border-radius: 3px;
+}
+.meter { display: grid; grid-template-columns: 30px 1fr 46px; align-items: center; }
+.meter .name { font-size: 11px; color: var(--dim); }
+.meter .bar { display: grid; grid-template-columns: repeat(20, 1fr); gap: 1.5px; height: 7px; }
+.meter .bar span { border-radius: 1px; background: #1c2430; }
+.meter .scale { position: relative; grid-column: 2; height: 10px; font-size: 9px; line-height: 10px; color: var(--dim); }
+.meter .scale span { position: absolute; top: 0; transform: translateX(-50%); }
+.meter .scale span.first { transform: none; }
+.meter .scale span.last { transform: translateX(-100%); }
+.meter .value { grid-column: 3; grid-row: 1 / span 2; justify-self: end; font-family: var(--mono); font-size: 12px; }
+.meter .value.none { color: var(--dim); }
+
+.tabs { flex: 1; min-width: 24em; padding: 0 12px; }
 .tabs nav { display: flex; gap: 2px; }
 .tab, .settings-tabs button { border-radius: 4px 4px 0 0; border-bottom: none; background: var(--panel); }
 .tab.active, .settings-tabs button.active { background: var(--panel2); color: var(--accent); }
-.tab-page { background: var(--panel2); border: 1px solid var(--line); border-radius: 0 4px 4px 4px; padding: 6px 8px; min-height: 9.5em; }
-/* WSJT-X's tab "1": the boxes, "Next" and "Now" in three columns. */
-#tx-grid { display: grid; grid-template-columns: minmax(14em, 20em) auto auto; gap: 2px 8px; align-items: center; justify-content: start; }
+.tab-page { background: var(--panel2); border: 1px solid var(--line); border-radius: 0 4px 4px 4px; padding: 6px 8px; min-height: 13.5em; }
+/* WSJT-X's tab "1": the boxes, "Next" and "Now" in three columns; the queue beside them, the
+   boxes narrower before the queue goes under them on a narrow screen. */
+.tab-1 { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 0; }
+#tx-grid {
+  flex: 1 1 min-content; max-width: max-content;
+  display: grid; grid-template-columns: minmax(12em, 16em) auto auto; gap: 2px 8px; align-items: center; padding-right: 12px;
+}
 .tx-head { color: var(--dim); font-size: 12px; text-align: center; }
 #tx-grid .tx-text { font-family: var(--mono); text-transform: uppercase; }
 #tx-grid input[type="radio"] { justify-self: center; margin: 0; }
+/* The queue of a pile-up: the partner, those waiting in the order they are taken (numbered), then
+   the rest; a double-click, Enter or "Next caller" works one. */
+.callers { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 16em; padding-left: 12px; border-left: 1px solid var(--line); }
+#callers { display: grid; grid-template-columns: 1.6ch var(--flag-width) max-content 3ch max-content; gap: 2px 10px; }
+.caller { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; cursor: default; border-radius: 2px; }
+.caller:hover, .caller:focus-visible { background: var(--panel); outline: none; }
+.caller :is(.mark, .call, .snr) { font-family: var(--mono); }
+.caller .snr { text-align: right; }
+.caller .state { color: var(--dim); }
+
+/* WSJT-X's "Pwr", upright, its top the loudest. */
+.pwr { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 40px; margin-left: auto; }
+.pwr input { writing-mode: vertical-lr; direction: rtl; width: 18px; height: 140px; padding: 0; border: none; background: none; }
 dl.form { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0 0 8px; }
 dl.form dt { color: var(--dim); text-align: right; }
 dl.form dd { margin: 0; }
@@ -201,14 +283,18 @@ dl.form dd { margin: 0; }
 #st-tx.runaway, #st-wd.alarm { background: #c62828; color: #fff; }
 #st-wd.warn { background: #ffcf66; color: #111; }
 #st-rig.error, .indicator.error { color: #ff8a80; }
-.level { display: inline-flex; align-items: center; gap: 6px; }
-.meter { position: relative; display: inline-block; width: 90px; height: 8px; background: #0a0e14; border-radius: 2px; overflow: hidden; }
-#level-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--rx); }
-#peak-mark { position: absolute; top: 0; bottom: 0; width: 2px; left: 0; background: #e8e8e8; }
-.level.clipped { background: #6a1f1b; color: #fff; }
-.notice { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 10em; }
+.indicator.warning { color: #ffcf66; }
+/* "Last Tx" is cut short, its whole in its tip, before the period's bar would go down a line. */
+#st-last { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
+/* The last word on the right, by the period. */
+.notice { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; text-align: right; }
 .notice.warning { color: #ffcf66; }
 .notice.error { color: #ff8a80; }
+/* How far into its period the clock is, its seconds on it: red while transmitting. */
+.period { position: relative; flex: none; width: 110px; height: 18px; overflow: hidden; background: var(--panel); border-radius: 3px; }
+#period-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); }
+#period-bar.tx { background: var(--tx); }
+#period-s { position: absolute; left: 6px; top: 0; line-height: 18px; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
 
 /* WSJT-Z's menu of a decode. */
 .menu {
@@ -300,6 +386,6 @@ p.countries-wide { margin: 0; white-space: normal; }
 .picker { position: fixed; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
 @media (max-width: 800px) {
-  #windows { grid-template-columns: 1fr; }
+  #windows { grid-template-columns: minmax(0, 1fr); }
   body { grid-template-rows: auto auto minmax(300px, 1fr) auto auto; height: auto; min-height: 100vh; }
 }

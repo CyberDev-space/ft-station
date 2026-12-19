@@ -13,32 +13,52 @@
 <body>
 <div id="offline" hidden data-i18n="offline">No connection to the program. Trying again…</div>
 
+<!-- WSJT-X's menu bar, as the window has it: a menu opens on a click on its name. The language is
+     in the settings, as in the window. -->
 <header id="top">
-  <span class="brand">FT Station</span>
-  <label><span data-i18n="mode">Mode</span>
-    <select id="mode"><option value="FT8">FT8</option><option value="FT4">FT4</option></select>
-  </label>
-  <label><span data-i18n="band">Band</span> <select id="band"></select></label>
-  <button id="hound" type="button" aria-pressed="false" data-i18n-title="hound_button_tip">H</button>
-  <label class="dial"><input id="dial" inputmode="decimal" size="11" autocomplete="off"> <span data-i18n="mhz">MHz</span></label>
-  <span id="clock" class="clock">--:--:--</span>
-  <span class="period"><span id="period-bar"></span></span>
-  <span class="spacer"></span>
-  <!-- WSJT-X's menu "View": its "Wide Graph", the waterfall shown or hidden: one setting with the window's. -->
-  <label data-i18n-title="wide_graph_tip"><input type="checkbox" id="wide-graph" checked> <span data-i18n="wide_graph">Wide Graph</span></label>
-  <!-- WSJT-X's menu "Decode": its "Enable AP", which is FT8's. The depth is in the settings. -->
-  <label id="ap-label"><input type="checkbox" id="ap"> <span data-i18n="enable_ap">Enable AP</span></label>
-  <!-- JTDX's "AGCc", a button of its main window: the decoder's switch, as "Enable AP" is. -->
-  <label data-i18n-title="agcc_tip"><input type="checkbox" id="agcc"> <span data-i18n="agcc">AGCc</span></label>
-  <label><span data-i18n="save_menu">Save</span>
-    <select id="save">
-      <option value="none" data-i18n="save_none">None</option>
-      <option value="decoded" data-i18n="save_decoded">Save decoded</option>
-      <option value="all" data-i18n="save_all">Save all</option>
-    </select></label>
-  <button id="open-button" data-i18n="open_recordings">Open recordings…</button>
-  <button id="settings-button" data-i18n="settings">Settings</button>
-  <select id="lang" aria-label="Language"><option value="uk">УКР</option><option value="en">ENG</option></select>
+  <div class="menu-root">
+    <button type="button" class="menu-title" id="m-file" aria-expanded="false" aria-controls="menu-file" data-i18n="file">File</button>
+    <div class="dropdown" id="menu-file" role="group" aria-labelledby="m-file" hidden>
+      <button type="button" id="open-button"><span data-i18n="open_recordings">Open recordings…</span> <kbd id="open-keys">Ctrl+O</kbd></button>
+      <button type="button" id="settings-button"><span data-i18n="settings_menu">Settings…</span> <kbd>F2</kbd></button>
+    </div>
+  </div>
+  <!-- "Wide Graph", the waterfall shown or hidden: one setting with the window's. -->
+  <div class="menu-root">
+    <button type="button" class="menu-title" id="m-view" aria-expanded="false" aria-controls="menu-view" data-i18n="view_menu">View</button>
+    <div class="dropdown" id="menu-view" role="group" aria-labelledby="m-view" hidden>
+      <label data-i18n-title="wide_graph_tip"><input type="checkbox" id="wide-graph" checked> <span data-i18n="wide_graph">Wide Graph</span></label>
+    </div>
+  </div>
+  <div class="menu-root">
+    <button type="button" class="menu-title" id="m-mode" aria-expanded="false" aria-controls="menu-mode" data-i18n="mode">Mode</button>
+    <div class="dropdown" id="menu-mode" role="radiogroup" aria-labelledby="m-mode" hidden>
+      <label><input type="radio" name="menu-mode" value="FT8"> FT8</label>
+      <label><input type="radio" name="menu-mode" value="FT4"> FT4</label>
+    </div>
+  </div>
+  <!-- The depth, and "Enable AP", which WSJT-X has for FT8 alone; after them JTDX's "AGCc", a
+       button of its main window, which is the decoder's switch as they are. -->
+  <div class="menu-root">
+    <button type="button" class="menu-title" id="m-decode" aria-expanded="false" aria-controls="menu-decode" data-i18n="decode_menu">Decode</button>
+    <div class="dropdown" id="menu-decode" role="group" aria-labelledby="m-decode" hidden>
+      <label><input type="radio" name="menu-depth" value="quick"> <span data-i18n="fast">Fast</span></label>
+      <label><input type="radio" name="menu-depth" value="normal"> <span data-i18n="normal">Normal</span></label>
+      <label><input type="radio" name="menu-depth" value="deep"> <span data-i18n="deep">Deep</span></label>
+      <hr>
+      <label id="ap-label"><input type="checkbox" id="ap"> <span data-i18n="enable_ap">Enable AP</span></label>
+      <label data-i18n-title="agcc_tip"><input type="checkbox" id="agcc"> <span data-i18n="agcc">AGCc</span></label>
+    </div>
+  </div>
+  <div class="menu-root">
+    <button type="button" class="menu-title" id="m-save" aria-expanded="false" aria-controls="menu-save" data-i18n="save_menu">Save</button>
+    <div class="dropdown" id="menu-save" role="group" aria-labelledby="m-save" hidden>
+      <label><input type="radio" name="menu-save" value="none"> <span data-i18n="save_none">None</span></label>
+      <label><input type="radio" name="menu-save" value="decoded"> <span data-i18n="save_decoded">Save decoded</span></label>
+      <label><input type="radio" name="menu-save" value="all"> <span data-i18n="save_all">Save all</span></label>
+      <label><input type="checkbox" id="save-remove"> <span data-i18n="remove_after_30_days">Remove saved files after 30 days</span></label>
+    </div>
+  </div>
 </header>
 
 <section id="waterfall-box">
@@ -63,21 +83,26 @@
   </div>
 </section>
 
+<!-- The two windows, their names over them and the names of their columns under those. -->
 <main id="windows">
   <section class="window">
     <h2 data-i18n="band_activity">Band Activity</h2>
+    <div class="line head numbered"><span class="num" data-i18n="number">#</span><span>UTC</span><span class="snr">dB</span><span class="dt">DT</span><span class="freq">Freq</span><span></span><span data-i18n="message">Message</span></div>
     <div class="lines" id="band-activity"></div>
   </section>
   <section class="window">
     <h2 data-i18n="rx_frequency">Rx Frequency</h2>
+    <div class="line head"><span>UTC</span><span class="snr">dB</span><span class="dt">DT</span><span class="freq">Freq</span><span></span><span data-i18n="message">Message</span></div>
     <div class="lines" id="rx-frequency"></div>
   </section>
 </main>
 
 <section id="controls">
-  <div class="row buttons">
+  <!-- WSJT-X's row of buttons, "Stop" among them as the window has it. -->
+  <div class="buttons-row">
     <label id="cq-only-box"><input type="checkbox" id="cq-only"> <span id="cq-only-name"></span></label>
     <button id="log-qso" data-i18n="log_qso" data-i18n-title="log_qso_tip">Log QSO</button>
+    <button id="stop" data-i18n="stop" data-i18n-title="stop_tip">Stop</button>
     <button id="monitor" data-i18n="monitor">Monitor</button>
     <button id="erase" data-i18n="erase" data-i18n-title="erase_tip">Erase</button>
     <button id="decode" data-i18n="decode" data-i18n-title="decode_tip">Decode</button>
@@ -85,26 +110,50 @@
     <button id="halt-tx" data-i18n="halt_tx">Halt Tx</button>
     <button id="tune" data-i18n="tune" data-i18n-title="tune_tip">Tune</button>
     <label data-i18n-title="pounce_tip"><input type="checkbox" id="pounce"> <span data-i18n="pounce">Pounce</span></label>
-    <label class="pwr"><span data-i18n="pwr">Pwr</span> <input type="range" id="pwr" min="-60" max="0" step="0.1"></label>
-    <span class="spacer"></span>
-    <label><input type="checkbox" id="auto-cq"> <span data-i18n="auto_cq">Auto CQ</span></label>
-    <label><input type="checkbox" id="auto-call"> <span data-i18n="auto_call">Auto Call</span></label>
-    <label><input type="checkbox" id="auto-queue"> <span data-i18n="auto_queue">Auto Queue</span></label>
   </div>
-  <div class="row panel">
-    <div class="station">
-      <label data-i18n-title="dx_call_tip"><span class="label" data-i18n="dx_call">DX Call</span> <input id="dx-call" size="11" autocomplete="off" spellcheck="false"></label>
-      <label data-i18n-title="dx_grid_tip"><span class="label" data-i18n="dx_grid">DX Grid</span> <input id="dx-grid" size="6" autocomplete="off" spellcheck="false"></label>
-      <div><span class="label" data-i18n="reports">Reports</span> <output id="reports"></output></div>
+  <!-- Under the buttons the window's columns: the band, the dial, the clock and the level; the DX
+       station, its reports and the transceiver's meters; the frequencies and the automation; the
+       tabs; and "Pwr" upright at the right edge. -->
+  <div class="panel">
+    <div class="column dial-column">
+      <div class="row">
+        <label><span data-i18n="band">Band</span> <select id="band"></select></label>
+        <button id="hound" type="button" aria-pressed="false" data-i18n-title="hound_button_tip">H</button>
+      </div>
+      <label class="dial"><input id="dial" inputmode="decimal" size="10" autocomplete="off" spellcheck="false"> <span data-i18n="mhz">MHz</span></label>
+      <span id="clock" class="clock">--:--:--</span>
+      <div class="level">
+        <canvas id="level-meter" aria-hidden="true"></canvas>
+        <span id="level-text">—</span>
+      </div>
     </div>
-    <div class="freqs">
-      <label><span class="label">Rx</span> <input type="number" id="rx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></label>
-      <label><span class="label">Tx</span> <input type="number" id="tx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></label>
-      <label data-i18n-title="report_tip"><span class="label" data-i18n="report">Report</span> <input type="number" id="report" min="-50" max="49" step="1"> <span data-i18n="db">dB</span></label>
-      <label><input type="checkbox" id="hold-tx"> <span data-i18n="hold_tx">Hold Tx Freq</span></label>
+    <div class="column dx-column">
+      <div class="dx">
+        <label for="dx-call" class="label" data-i18n="dx_call" data-i18n-title="dx_call_tip">DX Call</label>
+        <label for="dx-grid" class="label" data-i18n="dx_grid" data-i18n-title="dx_grid_tip">DX Grid</label>
+        <input id="dx-call" size="9" autocomplete="off" spellcheck="false" data-i18n-title="dx_call_tip">
+        <input id="dx-grid" size="6" autocomplete="off" spellcheck="false" data-i18n-title="dx_grid_tip">
+      </div>
+      <span class="label" data-i18n="reports">Reports</span>
+      <output id="reports"></output>
+      <div id="meters" class="meters" hidden></div>
+    </div>
+    <div class="column freq-column">
       <label><input type="checkbox" id="tx-first"> <span data-i18n="tx_first">Tx even/1st</span></label>
       <label id="rx-all-box" data-i18n-title="rx_all_freqs_tip" hidden><input type="checkbox" id="rx-all"> <span data-i18n="rx_all_freqs">Rx All Freqs</span></label>
       <span id="hound-label" data-i18n="hound" hidden>Hound</span>
+      <label><input type="checkbox" id="hold-tx"> <span data-i18n="hold_tx">Hold Tx Freq</span></label>
+      <div class="freqs">
+        <label for="tx-hz">Tx</label>
+        <span class="field"><input type="number" id="tx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></span>
+        <label for="rx-hz">Rx</label>
+        <span class="field"><input type="number" id="rx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></span>
+        <label for="report" data-i18n="report" data-i18n-title="report_tip">Report</label>
+        <span class="field"><input type="number" id="report" min="-50" max="49" step="1"> <span data-i18n="db">dB</span></span>
+      </div>
+      <label><input type="checkbox" id="auto-cq"> <span data-i18n="auto_cq">Auto CQ</span></label>
+      <label><input type="checkbox" id="auto-call"> <span data-i18n="auto_call">Auto Call</span></label>
+      <label><input type="checkbox" id="auto-queue"> <span data-i18n="auto_queue">Auto Queue</span></label>
     </div>
     <div class="tabs">
       <nav>
@@ -114,11 +163,19 @@
         <button class="tab" data-tab="tab-ignore" data-i18n="ignore_tab">Ignore</button>
         <button class="tab" data-tab="tab-others" data-i18n="others_tab">Others</button>
       </nav>
+      <!-- Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up on the right. -->
       <div class="tab-page" id="tab-1">
-        <div id="tx-grid">
-          <button id="generate" data-i18n="generate" data-i18n-title="generate_tip">Generate Std Msgs</button>
-          <span class="tx-head" data-i18n="next" data-i18n-title="next_tip">Next</span>
-          <span class="tx-head" data-i18n="now" data-i18n-title="now_tip">Now</span>
+        <div class="tab-1">
+          <div id="tx-grid">
+            <button id="generate" data-i18n="generate" data-i18n-title="generate_tip">Generate Std Msgs</button>
+            <span class="tx-head" data-i18n="next" data-i18n-title="next_tip">Next</span>
+            <span class="tx-head" data-i18n="now" data-i18n-title="now_tip">Now</span>
+          </div>
+          <div class="callers">
+            <span class="label" id="callers-name" data-i18n="callers">Callers</span>
+            <div id="callers" role="list" aria-labelledby="callers-name"></div>
+            <button type="button" id="next-caller" data-i18n="next_caller" data-i18n-title="next_caller_tip">Next caller</button>
+          </div>
         </div>
       </div>
       <div class="tab-page" id="tab-uaham" hidden>
@@ -173,19 +230,26 @@
           </select></label>
       </div>
     </div>
+    <div class="pwr">
+      <label for="pwr" data-i18n="pwr">Pwr</label>
+      <input type="range" id="pwr" min="-60" max="0" step="0.1">
+    </div>
   </div>
 </section>
 
+<!-- The window's status bar: what goes on, the transceiver, the filter, the site, the watchdog;
+     the last word on the right, and how far into its period the clock is. -->
 <footer id="status">
   <span id="st-tx" class="indicator"></span>
   <span id="st-mode" class="indicator"></span>
+  <span id="st-last" class="indicator" hidden></span>
   <span id="st-rig" class="indicator"></span>
-  <span id="st-level" class="indicator level"><span class="meter"><span id="level-bar"></span><span id="peak-mark"></span></span> <span id="level-text"></span></span>
   <span id="st-filter" class="indicator" hidden></span>
   <span id="st-site" class="indicator" hidden></span>
   <span id="st-wd" class="indicator" hidden></span>
   <span id="st-ms" class="indicator" hidden></span>
   <span id="st-notice" class="notice"></span>
+  <span class="period" aria-hidden="true"><span id="period-bar"></span><span id="period-s"></span></span>
 </footer>
 
 <!-- WSJT-Z's menu of a decode. -->
@@ -292,7 +356,7 @@
       <div class="settings-page" id="set-radio" role="tabpanel" hidden>
         <div class="loose">
           <label><span data-i18n="rig">Rig:</span> <select id="rig-model" name="rig-model"></select></label>
-          <label data-i18n-title="poll_interval_tip"><span data-i18n="poll_interval">Poll Interval:</span> <span class="field"><input type="number" id="poll-interval" name="poll-interval" min="1" max="99"> <span class="hint" data-i18n="poll_suffix">s</span></span></label>
+          <label data-i18n-title="poll_interval_tip"><span data-i18n="poll_interval">Poll Interval:</span> <span class="field"><input type="number" id="poll-interval" name="poll-interval" min="0.1" max="99" step="0.1"> <span class="hint" data-i18n="poll_suffix">s</span></span></label>
         </div>
         <div class="group" role="group" aria-labelledby="g-cat_control" id="cat-control">
           <span class="legend" id="g-cat_control" data-i18n="cat_control">CAT Control</span>
@@ -380,6 +444,15 @@
             <label data-i18n-title="split_none_tip"><input type="radio" data-path="rig.split" name="rig.split" value="none"> <span data-i18n="split_none">None</span></label>
             <label data-i18n-title="split_rig_tip"><input type="radio" data-path="rig.split" name="rig.split" value="rig"> <span data-i18n="split_rig">Rig</span></label>
             <label data-i18n-title="split_fake_it_tip"><input type="radio" data-path="rig.split" name="rig.split" value="fake_it"> <span data-i18n="split_fake_it">Fake It</span></label>
+          </div>
+        </div>
+        <!-- WSJT-X 3's "Rig Data": the transceiver's meters, read while it transmits, and ALC with
+             them where it reads it; through Hamlib only, as WSJT-X has them. -->
+        <div class="group" role="group" aria-labelledby="g-rig_data" id="rig-data">
+          <span class="legend" id="g-rig_data" data-i18n="rig_data">Rig Data</span>
+          <div class="radios">
+            <label data-i18n-title="pwr_and_swr_tip"><input type="checkbox" data-path="rig.meters" name="rig.meters" id="rig-meters"> <span data-i18n="pwr_and_swr">Read and display PWR and SWR</span></label>
+            <label data-i18n-title="halt_swr_tip"><input type="checkbox" data-path="rig.halt_swr" name="rig.halt_swr" id="halt-swr"> <span data-i18n="halt_swr">Halt Tx when SWR &gt; 2.5</span></label>
           </div>
         </div>
         <!-- Not WSJT-X's, which has Hamlib built in: where the library is, and what it says. -->
@@ -524,7 +597,7 @@
         </div>
       </div>
       <div class="settings-page" id="set-language" role="tabpanel" hidden>
-        <!-- The page's language is the browser's to keep, as the bar's УКР/ENG keeps it. -->
+        <!-- The language is the engine's setting, one for the page and the window. -->
         <div class="loose">
           <label><span data-i18n="language">Interface language:</span>
             <select id="settings-lang"><option value="en">English</option><option value="uk">Українська</option></select></label>

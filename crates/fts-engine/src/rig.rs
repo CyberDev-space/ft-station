@@ -15,6 +15,14 @@
 //! `EmulateSplitTransceiver`): "Rig" has the second VFO on the Tx dial, set again before each
 //! PTT; "Fake It" moves the one VFO to the Tx dial before PTT and back after it. A transceiver
 //! that refuses a command keeps its connection, and PTT does not go on if split could not be set.
+//!
+//! The meters, WSJT-X's "Read and display PWR and SWR" with ALC besides: output power, SWR and
+//! ALC, Hamlib's levels. WSJT-X asks for those the model's capabilities promise; here each is
+//! tried once a connection is made, while the transceiver receives, as one that cannot read it
+//! may take long to say so. One it could not read is not asked for again, and has no panel; the
+//! others are read while PTT is on, at the poll interval, one at a time between whatever the
+//! engine asks, so that PTT off waits for one read at most. A meter that fails never stops a
+//! transmission: only a connection that is gone does.
 
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
@@ -24,7 +32,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::api::RigStatus;
+use crate::api::{Meter, MeterKind, RigStatus};
 use crate::hamlib::{Hamlib, HamlibRig};
 use crate::settings::{AudioSource, PttMethod, Rig, RigKind, RigMode, Split};
 
@@ -39,6 +47,13 @@ pub trait RigController: Send {
     /// Split with the second VFO transmitting at `tx`, in `mode` if one is given, or split off:
     /// Hamlib's `set_split_freq`, `set_split_mode` and `set_split_vfo`.
     fn set_split(&mut self, tx: Option<u64>, mode: Option<&str>) -> io::Result<()>;
+    /// A meter, read now: Hamlib's `get_level`. One the transceiver cannot read is refused.
+    fn meter(&mut self, kind: MeterKind) -> io::Result<f32> {
+        Err(io::Error::other(Refused(format!(
+            "no {} meter",
+            kind.hamlib()
+        ))))
+    }
 }
 
 /// `RPRT -n`, or a soft error of the Hamlib library: the transceiver did not do what it was
@@ -142,6 +157,13 @@ impl RigController for Rigctld {
             }
             None => self.command("S 0 VFOA").map(|_| ()),
         }
+    }
+
+    fn meter(&mut self, kind: MeterKind) -> io::Result<f32> {
+        let command = format!("l {}", kind.hamlib());
+        let line = self.command(&command)?;
+        line.parse()
+            .map_err(|_| io::Error::other(Refused(format!("rigctld: {command}: {line:?}"))))
     }
 }
 
@@ -270,6 +292,7 @@ fn run(
     let poll = Duration::from_millis(settings.poll_ms.max(100));
     // No CAT: Hamlib's "Dummy" keys PTT, and the dial is the operator's.
     let ptt_only = settings.kind == RigKind::None;
+    let mut meters = Meters::new(&settings);
     let mut rig: Option<Box<dyn RigController>> = None;
     let mut status = RigStatus::default();
     let mut split = SplitState {
@@ -307,6 +330,7 @@ fn run(
                     status.connected = true;
                     status.error = None;
                     resplit = split.tx.is_some();
+                    meters.connected();
                     rig = Some(r);
                 }
                 Err(e) => {
@@ -320,13 +344,21 @@ fn run(
         let request = if std::mem::take(&mut resplit) {
             Some(Request::Split(split.tx))
         } else {
-            let wait = next_poll.saturating_duration_since(Instant::now());
+            // A meter due is read at once, after what the engine asks.
+            let wait = match meters.due.is_empty() {
+                true => next_poll.saturating_duration_since(Instant::now()),
+                false => Duration::ZERO,
+            };
             match requests.recv_timeout(wait) {
                 Ok(r) => Some(r),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         };
+        // PTT on or off: the meters due were for the other side of it.
+        if let Some(Request::Ptt(_)) = request {
+            meters.due.clear();
+        }
         let asked = request.is_some();
         let result = match (&mut rig, request) {
             (Some(r), Some(Request::Ptt(on))) => split.key(&mut **r, on, &mut status),
@@ -338,6 +370,7 @@ fn run(
                 next_poll = Instant::now() + poll;
                 Ok(())
             }
+            (Some(r), None) if !meters.due.is_empty() => meters.read(&mut **r, &mut status),
             // The VFO is on the Tx dial for "Fake It": the new dial is for after the transmission.
             (Some(_), Some(Request::Frequency(hz) | Request::FrequencyAfterPtt(hz)))
                 if split.faking =>
@@ -355,15 +388,16 @@ fn run(
                 r.set_frequency(hz).map(|_| status.dial_hz = hz)
             }
             (Some(r), Some(Request::Split(tx))) => split.set(&mut **r, tx, &mut status),
-            // Transmitting with split, the transceiver may read out the Tx VFO: the dial stays.
-            // So does one that waits for PTT to go off.
-            (Some(_), None) if status.ptt && (status.split || split.dial_waits) => {
-                next_poll = Instant::now() + poll;
-                Ok(())
-            }
             (Some(r), None) => {
                 next_poll = Instant::now() + poll;
-                r.frequency().map(|hz| status.dial_hz = hz)
+                meters.poll(&status);
+                // Transmitting with split, the transceiver may read out the Tx VFO: the dial
+                // stays. So does one that waits for PTT to go off.
+                if status.ptt && (status.split || split.dial_waits) {
+                    Ok(())
+                } else {
+                    r.frequency().map(|hz| status.dial_hz = hz)
+                }
             }
             (None, Some(Request::Split(tx))) => {
                 split.tx = tx;
@@ -398,10 +432,18 @@ fn run(
                 status.ptt = false;
                 status.split = false;
                 status.error = Some(e.to_string());
+                status.meters.clear();
+                meters.due.clear();
                 next_connect = Instant::now() + Duration::from_secs(1);
             }
         }
-        report(&status, &mut last);
+        // The meters read while PTT is on, and told together.
+        if !status.ptt {
+            status.meters.iter_mut().for_each(|m| m.value = None);
+        }
+        if meters.due.is_empty() {
+            report(&status, &mut last);
+        }
     }
     // PTT off, the VFO back from the Tx dial, split off: WSJT-X takes the transceiver out of split
     // when monitoring stops (`Configuration::sync_transceiver`).
@@ -498,6 +540,79 @@ impl SplitState {
     }
 }
 
+/// The meters as the thread reads them; the status lists the ones the transceiver reads.
+struct Meters {
+    /// The ones the settings ask for: none without Hamlib, as OmniRig reads none.
+    wanted: Vec<MeterKind>,
+    /// The ones this connection has not tried yet.
+    untried: Vec<MeterKind>,
+    /// The ones the transceiver could not read, which are not asked for again.
+    failed: Vec<MeterKind>,
+    /// The ones this poll reads, first first.
+    due: Vec<MeterKind>,
+}
+
+impl Meters {
+    fn new(settings: &Rig) -> Meters {
+        let hamlib = matches!(settings.kind, RigKind::Rigctld | RigKind::Hamlib);
+        let wanted = match settings.meters && hamlib {
+            true => MeterKind::ALL.to_vec(),
+            false => Vec::new(),
+        };
+        Meters {
+            wanted,
+            untried: Vec::new(),
+            failed: Vec::new(),
+            due: Vec::new(),
+        }
+    }
+
+    /// A new connection: each meter is tried again, but the ones that failed.
+    fn connected(&mut self) {
+        let failed = &self.failed;
+        self.untried = self
+            .wanted
+            .iter()
+            .filter(|k| !failed.contains(k))
+            .copied()
+            .collect();
+        self.due.clear();
+    }
+
+    /// What a poll reads: the meters' values while PTT is on, the meters not tried yet while it
+    /// is off.
+    fn poll(&mut self, status: &RigStatus) {
+        self.due = match status.ptt {
+            true => status.meters.iter().map(|m| m.kind).collect(),
+            false => self.untried.clone(),
+        };
+    }
+
+    /// The next meter due, read. One the transceiver cannot read is gone from the status; only
+    /// a connection that is gone is an error.
+    fn read(&mut self, r: &mut dyn RigController, status: &mut RigStatus) -> io::Result<()> {
+        let kind = self.due.remove(0);
+        self.untried.retain(|k| *k != kind);
+        match r.meter(kind) {
+            Ok(value) => {
+                match status.meters.iter_mut().find(|m| m.kind == kind) {
+                    Some(m) => m.value = status.ptt.then_some(value),
+                    None => {
+                        status.meters.push(Meter { kind, value: None });
+                        status.meters.sort_by_key(|m| m.kind);
+                    }
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.failed.push(kind);
+                status.meters.retain(|m| m.kind != kind);
+                if refused(&e) { Ok(()) } else { Err(e) }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -505,7 +620,8 @@ pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     /// A rigctld that answers like the real one and writes down what it was told; one that cannot
-    /// split refuses it as Hamlib does (`RIG_ENAVAIL`).
+    /// split refuses it as Hamlib does (`RIG_ENAVAIL`). It reads output power and SWR, and no
+    /// ALC.
     pub(crate) fn fake_rigctld(can_split: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -516,6 +632,7 @@ pub(crate) mod tests {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut out = stream;
             let mut freq = 14_074_000u64;
+            let mut ptt = false;
             let mut line = String::new();
             while reader.read_line(&mut line).unwrap_or(0) > 0 {
                 let cmd = line.trim().to_string();
@@ -526,7 +643,15 @@ pub(crate) mod tests {
                         freq = hz.parse().unwrap();
                         "RPRT 0\n".into()
                     }
-                    ["M", "PKTUSB", _] | ["T", "0" | "1"] => "RPRT 0\n".into(),
+                    ["T", on @ ("0" | "1")] => {
+                        ptt = *on == "1";
+                        "RPRT 0\n".into()
+                    }
+                    ["l", "RFPOWER_METER"] if ptt => "0.420000\n".into(),
+                    ["l", "SWR"] if ptt => "1.500000\n".into(),
+                    ["l", "RFPOWER_METER"] => "0.000000\n".into(),
+                    ["l", "SWR"] => "1.000000\n".into(),
+                    ["M", "PKTUSB", _] => "RPRT 0\n".into(),
                     ["I", _] | ["X", "PKTUSB", _] | ["S", "0" | "1", _] if can_split => {
                         "RPRT 0\n".into()
                     }
@@ -542,17 +667,24 @@ pub(crate) mod tests {
 
     /// The thread on a fake rigctld, and what it tells.
     fn thread(port: u16, split: Split) -> (RigThread, mpsc::Receiver<RigStatus>) {
-        let settings = Rig {
+        start(
+            &on_rigctld(port, split),
+            Err("no Hamlib in this test".into()),
+        )
+    }
+
+    fn on_rigctld(port: u16, split: Split) -> Rig {
+        Rig {
             kind: RigKind::Rigctld,
             host: "127.0.0.1".into(),
             port,
             ptt: PttMethod::Cat,
             poll_ms: 100,
+            meters: true,
             mode: RigMode::Data,
             split,
             ..Rig::default()
-        };
-        start(&settings, Err("no Hamlib in this test".into()))
+        }
     }
 
     fn start(
@@ -576,10 +708,160 @@ pub(crate) mod tests {
         }
     }
 
-    /// What the thread told the transceiver to do: the log without the frequency read out.
+    /// What the thread told the transceiver to do: the log without the frequency and the meters
+    /// read out.
     pub(crate) fn commands(log: &Mutex<Vec<String>>) -> Vec<String> {
         let log = log.lock().unwrap();
-        log.iter().filter(|c| *c != "f").cloned().collect()
+        log.iter()
+            .filter(|c| *c != "f" && !c.starts_with("l "))
+            .cloned()
+            .collect()
+    }
+
+    fn meter(kind: MeterKind, value: Option<f32>) -> Meter {
+        Meter { kind, value }
+    }
+
+    /// The meters the transceiver reads have panels, and are read while it transmits; the one it
+    /// cannot read has none, and is asked for once.
+    #[test]
+    fn the_meters_it_reads_are_read_while_it_transmits() {
+        let (port, log) = fake_rigctld(true);
+        let (rig, rx) = thread(port, Split::None);
+        let s = wait_for(&rx, |s| !s.meters.is_empty());
+        assert_eq!(
+            s.meters,
+            [meter(MeterKind::Power, None), meter(MeterKind::Swr, None)]
+        );
+        rig.ptt(true);
+        let s = wait_for(&rx, |s| s.ptt && s.meters.iter().all(|m| m.value.is_some()));
+        assert_eq!(
+            s.meters,
+            [
+                meter(MeterKind::Power, Some(0.42)),
+                meter(MeterKind::Swr, Some(1.5))
+            ]
+        );
+        assert_eq!(s.error, None);
+        rig.ptt(false);
+        let s = wait_for(&rx, |s| !s.ptt);
+        assert!(s.meters.iter().all(|m| m.value.is_none()), "{s:?}");
+        // Some polls' worth of receiving.
+        std::thread::sleep(Duration::from_millis(350));
+        drop(rig);
+        let log = log.lock().unwrap();
+        let read = |c: &str| log.iter().filter(|l| *l == c).count();
+        assert_eq!(read("l ALC"), 1);
+        // Tried while receiving, and read while transmitting only.
+        let on = log.iter().position(|c| c == "T 1").unwrap();
+        let off = log.iter().position(|c| c == "T 0").unwrap();
+        assert_eq!(
+            read("l SWR"),
+            1 + log[on..off].iter().filter(|c| *c == "l SWR").count()
+        );
+        assert!(log[..on].iter().filter(|c| c.starts_with("l ")).count() == 3);
+    }
+
+    /// With the settings' "Read and display PWR and SWR" off nothing is asked, and there are no
+    /// panels.
+    #[test]
+    fn meters_are_not_read_when_the_settings_say_so() {
+        let (port, log) = fake_rigctld(true);
+        let settings = Rig {
+            meters: false,
+            ..on_rigctld(port, Split::None)
+        };
+        let (rig, rx) = start(&settings, Err(String::new()));
+        wait_for(&rx, |s| s.connected);
+        rig.ptt(true);
+        wait_for(&rx, |s| s.ptt);
+        std::thread::sleep(Duration::from_millis(350));
+        rig.ptt(false);
+        wait_for(&rx, |s| !s.ptt);
+        drop(rig);
+        assert!(rx.try_iter().all(|s| s.meters.is_empty()));
+        assert!(!log.lock().unwrap().iter().any(|c| c.starts_with("l ")));
+    }
+
+    /// Meters that answer as told, and what they were asked.
+    struct Metered {
+        answer: Box<dyn FnMut(MeterKind) -> io::Result<f32> + Send>,
+        asked: Vec<MeterKind>,
+    }
+
+    impl RigController for Metered {
+        fn frequency(&mut self) -> io::Result<u64> {
+            Ok(14_074_000)
+        }
+        fn set_frequency(&mut self, _: u64) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_mode(&mut self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+        fn ptt(&mut self, _: bool) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_split(&mut self, _: Option<u64>, _: Option<&str>) -> io::Result<()> {
+            Ok(())
+        }
+        fn meter(&mut self, kind: MeterKind) -> io::Result<f32> {
+            self.asked.push(kind);
+            (self.answer)(kind)
+        }
+    }
+
+    /// A poll's meters, read.
+    fn read_poll(meters: &mut Meters, r: &mut Metered, status: &mut RigStatus) -> io::Result<()> {
+        meters.poll(status);
+        while !meters.due.is_empty() {
+            meters.read(r, status)?;
+        }
+        Ok(())
+    }
+
+    /// A meter that fails while transmitting loses its panel and the transmission goes on; a
+    /// connection that goes is an error, and the meter it went on is not asked for again.
+    #[test]
+    fn a_meter_that_fails_is_gone() {
+        let mut reads = 0;
+        let mut r = Metered {
+            answer: Box::new(move |kind| {
+                reads += 1;
+                match kind {
+                    MeterKind::Power if reads > 7 => Err(io::Error::other("rigctld closed")),
+                    MeterKind::Power => Ok(0.5),
+                    MeterKind::Swr if reads > 3 => Err(io::Error::other(Refused("RPRT -8".into()))),
+                    MeterKind::Swr => Ok(1.2),
+                    MeterKind::Alc => Ok(0.1),
+                }
+            }),
+            asked: Vec::new(),
+        };
+        let mut meters = Meters::new(&on_rigctld(0, Split::None));
+        meters.connected();
+        let mut status = RigStatus::default();
+        read_poll(&mut meters, &mut r, &mut status).unwrap();
+        let kinds = |s: &RigStatus| s.meters.iter().map(|m| m.kind).collect::<Vec<_>>();
+        assert_eq!(kinds(&status), MeterKind::ALL);
+        assert!(status.meters.iter().all(|m| m.value.is_none()));
+        // Tried once while receiving.
+        read_poll(&mut meters, &mut r, &mut status).unwrap();
+        assert_eq!(r.asked.len(), 3);
+        status.ptt = true;
+        read_poll(&mut meters, &mut r, &mut status).unwrap();
+        assert_eq!(
+            status.meters,
+            [
+                meter(MeterKind::Power, Some(0.5)),
+                meter(MeterKind::Alc, Some(0.1))
+            ]
+        );
+        read_poll(&mut meters, &mut r, &mut status).unwrap();
+        assert!(read_poll(&mut meters, &mut r, &mut status).is_err());
+        assert_eq!(kinds(&status), [MeterKind::Alc]);
+        meters.connected();
+        assert_eq!(meters.untried, [MeterKind::Alc]);
     }
 
     #[test]
@@ -676,8 +958,10 @@ pub(crate) mod tests {
         let s = wait_for(&rx, |s| !s.ptt);
         assert_eq!(s.dial_hz, 14_074_000);
         drop(rig);
+        // The meters are read meanwhile, the frequency is not.
         let log = log.lock().unwrap();
-        let on = log.iter().position(|c| c == "T 1").unwrap();
+        let log: Vec<_> = log.iter().filter(|c| !c.starts_with("l ")).collect();
+        let on = log.iter().position(|c| *c == "T 1").unwrap();
         assert_eq!(log[on - 1], "F 14074500");
         assert_eq!(&log[on + 1..on + 3], ["T 0", "F 14074000"]);
         assert!(!log.iter().any(|c| c.starts_with(['I', 'S'])));
@@ -700,7 +984,10 @@ pub(crate) mod tests {
         assert!(wait_for(&rx, |s| s.dial_hz == 14_076_000).ptt);
         // Longer than the frequency is read out at.
         std::thread::sleep(Duration::from_millis(350));
-        assert!(rx.try_recv().is_err(), "the dial stays");
+        assert!(
+            rx.try_iter().all(|s| s.dial_hz == 14_076_000),
+            "the dial stays"
+        );
         rig.ptt(false);
         assert_eq!(wait_for(&rx, |s| !s.ptt).dial_hz, 14_076_000);
         drop(rig);

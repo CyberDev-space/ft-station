@@ -23,8 +23,8 @@ use eframe::egui::{
 };
 use fts_engine::api::{
     AudioLevel, Automation, CatPort, Country, DecodeEvent, Device, Doubt, Grid, Highlight, Level,
-    Listening, Mode, Notice, Partner, QrzAnswer, QsoEntry, RigModel, RigStatus, Rigs, Transmission,
-    Tx, UtcTime, Wave, band_of, is_callsign,
+    Listening, Meter, MeterKind, Mode, Notice, Partner, QrzAnswer, QsoEntry, RigModel, RigStatus,
+    Rigs, Transmission, Tx, UtcTime, Wave, band_of, is_callsign,
 };
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
@@ -900,6 +900,11 @@ impl Station {
                 let sent = p.rst_sent.as_ref().unwrap_or(&none);
                 let rcvd = p.rst_rcvd.as_ref().unwrap_or(&none);
                 ui.label(fill(t.sent_rcvd, &[sent, rcvd]));
+            }
+            // The transceiver's meters, those it reads.
+            if !self.view.rig.meters.is_empty() {
+                ui.add_space(6.0);
+                rig_meters(ui, &self.view.rig.meters, t);
             }
         });
     }
@@ -2470,6 +2475,148 @@ fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, t: &Text) {
     });
 }
 
+/// The transceiver's meters as its own panel shows them: a bar of segments each, its scale under
+/// it and the reading beside it, lit while it transmits. Only the meters it reads, which the
+/// engine lists; as wide as "DX Call" and "DX Grid" above them.
+fn rig_meters(ui: &mut egui::Ui, meters: &[Meter], t: &Text) {
+    egui::Frame::NONE
+        .fill(METER_BG)
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(egui::CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for m in meters {
+                meter_row(ui, m, t);
+            }
+        });
+}
+
+/// One meter of [`rig_meters`].
+fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
+    const SEGMENTS: usize = 20;
+    const NAME: f32 = 30.0;
+    const VALUE: f32 = 42.0;
+    let (name, tip) = match m.kind {
+        MeterKind::Power => (t.meter_power, t.meter_power_tip),
+        MeterKind::Swr => (t.meter_swr, t.meter_swr_tip),
+        MeterKind::Alc => (t.meter_alc, t.meter_alc_tip),
+    };
+    let reading = m.value.and_then(|v| meter_text(m.kind, v));
+    let (rect, response) = ui.allocate_exact_size(vec2(198.0, 18.0), Sense::hover());
+    let shown = reading.clone().unwrap_or_else(|| "—".into());
+    let label = format!("{name} {shown}");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, &label));
+    response.on_hover_text(tip);
+    let painter = ui.painter();
+    let bar = Rect::from_min_max(
+        pos2(rect.left() + NAME, rect.top() + 1.0),
+        pos2(rect.right() - VALUE, rect.top() + 8.0),
+    );
+    painter.text(
+        pos2(rect.left(), bar.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(11.0),
+        DIM,
+    );
+    let lit = m.value.map_or(0, |v| {
+        (meter_place(m.kind, v) * SEGMENTS as f32).round() as usize
+    });
+    let gap = 1.5;
+    let width = (bar.width() - gap * (SEGMENTS - 1) as f32) / SEGMENTS as f32;
+    for i in 0..SEGMENTS {
+        let x = bar.left() + i as f32 * (width + gap);
+        let segment = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
+        let middle = (i as f32 + 0.5) / SEGMENTS as f32;
+        let colour = match i < lit {
+            true => meter_colour(m.kind, middle),
+            false => Color32::from_rgb(0x1c, 0x24, 0x30),
+        };
+        painter.rect_filled(segment, 1.0, colour);
+    }
+    for &(at, text) in meter_scale(m.kind) {
+        let align = if at <= 0.0 {
+            egui::Align2::LEFT_TOP
+        } else if at >= 1.0 {
+            egui::Align2::RIGHT_TOP
+        } else {
+            egui::Align2::CENTER_TOP
+        };
+        let x = bar.left() + at * bar.width();
+        let font = FontId::proportional(8.0);
+        painter.text(pos2(x, bar.bottom() + 1.0), align, text, font, DIM);
+    }
+    let colour = match (m.kind, m.value) {
+        (MeterKind::Swr, Some(v)) if reading.is_some() => {
+            meter_colour(m.kind, meter_place(m.kind, v))
+        }
+        (_, Some(_)) => TEXT,
+        _ => DIM,
+    };
+    painter.text(
+        pos2(rect.right(), bar.center().y + 2.0),
+        egui::Align2::RIGHT_CENTER,
+        shown,
+        FontId::monospace(12.0),
+        colour,
+    );
+}
+
+/// Where a reading stands on its meter, 0 to 1. SWR's is the reflection coefficient, as a
+/// transceiver's scale has it: 1.5 a fifth of the way, 2 a third, 3 half, infinity the end.
+fn meter_place(kind: MeterKind, value: f32) -> f32 {
+    let value = if value.is_nan() { 0.0 } else { value };
+    match kind {
+        MeterKind::Swr => (1.0 - 2.0 / (value.max(1.0) + 1.0)).clamp(0.0, 1.0),
+        MeterKind::Power | MeterKind::Alc => value.clamp(0.0, 1.0),
+    }
+}
+
+/// A meter's scale: the places of its marks, and what they say.
+fn meter_scale(kind: MeterKind) -> &'static [(f32, &'static str)] {
+    match kind {
+        MeterKind::Power => &[(0.0, "0"), (0.5, "50"), (1.0, "100%")],
+        MeterKind::Swr => &[
+            (0.0, "1"),
+            (0.2, "1.5"),
+            (1.0 / 3.0, "2"),
+            (0.5, "3"),
+            (1.0, "∞"),
+        ],
+        MeterKind::Alc => &[(0.0, "0"), (0.5, "0.5"), (1.0, "1")],
+    }
+}
+
+/// The colour of a meter at a place on it: SWR's is green to 1.5, yellow to 2 and red over it,
+/// as WSJT-X colours its SWR; ALC's red over half its scale.
+fn meter_colour(kind: MeterKind, place: f32) -> Color32 {
+    const AMBER: Color32 = Color32::from_rgb(0xff, 0xb4, 0x00);
+    const GREEN: Color32 = Color32::from_rgb(0x3f, 0xd4, 0x6b);
+    const YELLOW: Color32 = Color32::from_rgb(0xff, 0xe0, 0x3d);
+    const RED: Color32 = Color32::from_rgb(0xff, 0x4a, 0x3d);
+    match kind {
+        MeterKind::Power => AMBER,
+        MeterKind::Swr if place <= meter_place(kind, 1.5) => GREEN,
+        MeterKind::Swr if place <= meter_place(kind, 2.0) => YELLOW,
+        MeterKind::Swr => RED,
+        MeterKind::Alc if place <= 0.5 => AMBER,
+        MeterKind::Alc => RED,
+    }
+}
+
+/// A reading as its meter says it; none for an SWR under 1, which is no reading, as WSJT-X
+/// takes it.
+fn meter_text(kind: MeterKind, value: f32) -> Option<String> {
+    match kind {
+        MeterKind::Power => Some(format!("{:.0}%", value * 100.0)),
+        MeterKind::Swr if value.is_nan() || value < 1.0 => None,
+        MeterKind::Swr if value >= 10.0 => Some(format!("{value:.0}")),
+        MeterKind::Swr => Some(format!("{value:.2}")),
+        MeterKind::Alc => Some(format!("{value:.2}")),
+    }
+}
+
 /// How far into its period the clock is: red while transmitting.
 fn period_bar(ui: &mut egui::Ui, v: &View) {
     let len = if v.settings.mode == Mode::Ft4 {
@@ -2899,13 +3046,16 @@ fn radio_tab(
         form(ui, "rig", |ui| {
             rig_row(ui, r, rigs, t);
             let label = ui.label(t.poll_interval);
-            let mut seconds = (r.poll_ms / 1000).clamp(1, 99);
+            // WSJT-X's whole seconds, and tenths below them: OmniRig polls every 0.1 s.
+            let mut seconds = (r.poll_ms as f64 / 1000.0).clamp(0.1, 99.0);
             let field = egui::DragValue::new(&mut seconds)
-                .range(1..=99)
+                .range(0.1..=99.0)
+                .speed(0.1)
+                .fixed_decimals(1)
                 .suffix(t.poll_suffix);
             let field = ui.add(field).labelled_by(label.id);
             if field.on_hover_text(t.poll_interval_tip).changed() {
-                r.poll_ms = seconds * 1000;
+                r.poll_ms = (seconds * 10.0).round() as u64 * 100;
             }
             ui.end_row();
         })
@@ -3045,6 +3195,19 @@ fn radio_tab(
                 for (value, text, tip) in options {
                     ui.radio_value(split, value, text).on_hover_text(tip);
                 }
+            });
+        });
+    });
+    // WSJT-X's "Rig Data", which it has not for OmniRig's rigs: the meters read while
+    // transmitting, and the SWR that halts it.
+    let meters = matches!(r.kind, RigKind::Rigctld | RigKind::Hamlib);
+    ui.add_enabled_ui(meters, |ui| {
+        group(ui, RichText::new(t.rig_data).strong(), |ui| {
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut r.meters, t.pwr_and_swr)
+                    .on_hover_text(t.pwr_and_swr_tip);
+                let halt = egui::Checkbox::new(&mut r.halt_swr, t.halt_swr);
+                ui.add_enabled(r.meters, halt).on_hover_text(t.halt_swr_tip);
             });
         });
     });

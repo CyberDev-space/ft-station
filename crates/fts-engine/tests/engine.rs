@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fts_decode::{Ft8Session, Wave as DecodeWave};
-use fts_engine::api::{Automation, Listening, QrzAnswer, RigStatus, Tx, Wave};
+use fts_engine::api::{Automation, Listening, MeterKind, QrzAnswer, RigStatus, Tx, Wave};
 use fts_engine::playback::{period_from_name, read_wav};
 use fts_engine::rx::Timing;
 use fts_engine::settings::{PttMethod, RigKind};
@@ -625,7 +625,7 @@ fn a_qso_with_a_recording_is_complete_and_logged_nowhere() {
 }
 
 /// A `rigctld` that answers as the real one does, for each connection the engine makes, and
-/// writes down what it was told but the frequency read out.
+/// writes down what it was told but the frequency and the meters read out. It reads no meter.
 fn rigctld() -> (u16, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -651,7 +651,7 @@ fn rigctld() -> (u16, Arc<Mutex<Vec<String>>>) {
                         }
                         _ => "RPRT 0\n".into(),
                     };
-                    if cmd != "f" {
+                    if cmd != "f" && !cmd.starts_with("l ") {
                         l.lock().unwrap().push(cmd);
                     }
                     if out.write_all(answer.as_bytes()).is_err() {
@@ -735,6 +735,7 @@ fn a_transceiver_through_the_hamlib_library() {
         hamlib: path,
         ptt: PttMethod::Cat,
         poll_ms: 100,
+        meters: true,
         ..settings::Rig::default()
     };
     let (engine, events) = start(
@@ -748,9 +749,15 @@ fn a_transceiver_through_the_hamlib_library() {
     engine.send(EngineCommand::Dial(7_074_000));
     rig_status(&events, |s| s.dial_hz == 7_074_000);
     engine.send(EngineCommand::TestPtt(true));
-    rig_status(&events, |s| s.ptt);
+    // The "Dummy" reads every meter.
+    let s = rig_status(&events, |s| {
+        s.ptt && !s.meters.is_empty() && s.meters.iter().all(|m| m.value.is_some())
+    });
+    let kinds: Vec<_> = s.meters.iter().map(|m| m.kind).collect();
+    assert_eq!(kinds, MeterKind::ALL);
     engine.send(EngineCommand::HaltTx);
-    rig_status(&events, |s| s.connected && !s.ptt);
+    let s = rig_status(&events, |s| s.connected && !s.ptt);
+    assert!(s.meters.iter().all(|m| m.value.is_none()), "{s:?}");
     engine.send(EngineCommand::Shutdown);
     until(&events, |e| *e == EngineEvent::Stopped);
     let _ = std::fs::remove_dir_all(&dir);

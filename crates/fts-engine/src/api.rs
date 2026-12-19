@@ -407,6 +407,42 @@ pub struct RigStatus {
     pub split: bool,
     /// Why it is not connected, or what it refused last.
     pub error: Option<String>,
+    /// The meters the transceiver reads, in [`MeterKind`]'s order: none with the settings'
+    /// "Read and display PWR and SWR" off, and none it could not read once (`crate::rig`).
+    pub meters: Vec<Meter>,
+}
+
+/// A meter of the transceiver, as Hamlib reads it (`rig_get_level`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MeterKind {
+    /// The output power, Hamlib's `RFPOWER_METER`: 0 to 1 of the transceiver's full power.
+    Power,
+    /// The standing wave ratio, Hamlib's `SWR`: 1 and up.
+    Swr,
+    /// Hamlib's `ALC`: 0 to 1 on most transceivers, 0 to 5 on Kenwood's TS-480.
+    Alc,
+}
+
+impl MeterKind {
+    pub const ALL: [MeterKind; 3] = [MeterKind::Power, MeterKind::Swr, MeterKind::Alc];
+
+    /// Hamlib's name of the level, as `rigctl` takes it.
+    pub fn hamlib(self) -> &'static str {
+        match self {
+            MeterKind::Power => "RFPOWER_METER",
+            MeterKind::Swr => "SWR",
+            MeterKind::Alc => "ALC",
+        }
+    }
+}
+
+/// A meter the transceiver reads.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Meter {
+    pub kind: MeterKind,
+    /// What it read last while PTT is on; none while the transceiver receives.
+    pub value: Option<f32>,
 }
 
 pub use fts_core::qso::Standing;

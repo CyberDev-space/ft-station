@@ -16,7 +16,7 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::api::{CatPort, RigModel};
+use crate::api::{CatPort, MeterKind, RigModel};
 use crate::rig::{Refused, RigController};
 use crate::settings::{
     AudioSource, ControlLine, DataBits, Handshake, PttMethod, Rig, RigKind, StopBits,
@@ -70,6 +70,24 @@ const PORT_USB: u64 = 9;
 const DEBUG_ERR: c_int = 2;
 /// `RIG_CONF_END`: the model has no such configuration item.
 const CONF_END: Token = 0;
+/// `setting_t`: a level, `RIG_LEVEL_*`.
+type Setting = u64;
+
+/// `value_t`, a union of two words at most, of which a float level writes `f`.
+#[repr(C)]
+union Value {
+    f: f32,
+    _words: [usize; 2],
+}
+
+/// The level of a meter, `rig.h` of Hamlib 4.
+fn level(kind: MeterKind) -> Setting {
+    match kind {
+        MeterKind::Swr => 1 << 28,
+        MeterKind::Alc => 1 << 29,
+        MeterKind::Power => 1 << 32,
+    }
+}
 
 /// The functions of the library the program calls.
 struct Api {
@@ -97,6 +115,7 @@ struct Api {
     set_split_freq: unsafe extern "C" fn(Handle, Vfo, Freq) -> c_int,
     set_split_mode: unsafe extern "C" fn(Handle, Vfo, RMode, Width) -> c_int,
     set_split_vfo: unsafe extern "C" fn(Handle, Vfo, c_int, Vfo) -> c_int,
+    get_level: unsafe extern "C" fn(Handle, Vfo, Setting, *mut Value) -> c_int,
     get_vfo_list: Option<unsafe extern "C" fn(Handle, *mut c_char, c_int) -> c_int>,
     rigerror: unsafe extern "C" fn(c_int) -> *const c_char,
     rigerror2: Option<unsafe extern "C" fn(c_int) -> *const c_char>,
@@ -177,6 +196,7 @@ impl Hamlib {
             set_split_freq: needed!("rig_set_split_freq"),
             set_split_mode: needed!("rig_set_split_mode"),
             set_split_vfo: needed!("rig_set_split_vfo"),
+            get_level: needed!("rig_get_level"),
             get_vfo_list: optional!("rig_get_vfo_list"),
             rigerror: needed!("rigerror"),
             rigerror2: optional!("rigerror2"),
@@ -685,6 +705,24 @@ impl RigController for HamlibRig {
             }
         }
     }
+
+    /// `RIG_ENAVAIL` for a level the model does not read (`rig_get_level`). Whatever went wrong,
+    /// the meter is refused: it is not worth the connection.
+    fn meter(&mut self, kind: MeterKind) -> io::Result<f32> {
+        let mut value = Value { _words: [0; 2] };
+        // SAFETY: the handle is open; `value` outlives the call.
+        let code =
+            unsafe { (self.hamlib.api.get_level)(self.handle, VFO_CURR, level(kind), &mut value) };
+        if code < 0 {
+            let error = self.hamlib.error(code);
+            return Err(io::Error::other(Refused(format!(
+                "Hamlib error: {error} while getting {}",
+                kind.hamlib()
+            ))));
+        }
+        // SAFETY: the level is a float one, which Hamlib wrote.
+        Ok(unsafe { value.f })
+    }
 }
 
 impl Drop for HamlibRig {
@@ -989,6 +1027,11 @@ pub(crate) mod tests {
         let e = rig.set_mode("NOPE").unwrap_err();
         assert!(crate::rig::refused(&e), "{e}");
         assert_eq!(rig.frequency().unwrap(), 14_074_000);
+        // The "Dummy" reads every level, its output power a share of its full one.
+        let power = rig.meter(MeterKind::Power).unwrap();
+        assert!((0.0..=1.0).contains(&power), "{power}");
+        assert!(rig.meter(MeterKind::Swr).unwrap().is_finite());
+        assert!(rig.meter(MeterKind::Alc).unwrap().is_finite());
         let none = Rig {
             kind: RigKind::Hamlib,
             model: 999_999,

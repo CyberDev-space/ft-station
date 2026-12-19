@@ -49,6 +49,8 @@ const LATE_START: f64 = 0.75;
 /// PTT stays on this long, ms, past the end of the time to transmit, as WSJT-X's does: its
 /// end-of-transmission sequencer delay (`stopTx`, `ptt0Timer`, `stopTx2`).
 const PTT_TAIL_MS: f64 = 200.0;
+/// WSJT-X's "Halt Tx when SWR > 2.5".
+const SWR_LIMIT: f32 = 2.5;
 /// A Hound decodes up to here unless "Rx All Freqs": the Fox sends below it, the Hounds call
 /// above it (WSJT-X's `nfb=1000`).
 const HOUND_TOP_HZ: u32 = 1000;
@@ -3168,12 +3170,30 @@ impl State {
         // WSJT-X halts the transmission when CAT fails (`handle_transceiver_failure`): a
         // transceiver that did not take the Tx dial for split would transmit off the frequency.
         let failed = status.error.is_some() && status.error != self.rig_status.error;
+        // WSJT-X's "Halt Tx when SWR > 2.5" (`MainWindow::handle_transceiver_update`), as the SWR
+        // goes over it: PTT goes off, Test PTT's too.
+        let swr = |s: &RigStatus| {
+            let swr = s.meters.iter().find(|m| m.kind == MeterKind::Swr);
+            swr.and_then(|m| m.value).filter(|v| *v > SWR_LIMIT)
+        };
+        let halt_swr = self
+            .rig_test
+            .as_ref()
+            .unwrap_or(&self.settings.rig)
+            .halt_swr;
+        let high = swr(&status).filter(|_| halt_swr && swr(&self.rig_status).is_none());
         self.rig_status = status.clone();
         if failed && self.keyed() {
             self.operator(Command::Stop);
             self.halt();
             let error = status.error.as_deref().unwrap_or_default();
             self.notice(Level::Error, format!("{error}: transmission stopped"));
+        } else if let Some(swr) = high {
+            self.operator(Command::Stop);
+            self.halt();
+            let text =
+                format!("SWR {swr:.1} > {SWR_LIMIT}: transmission stopped, check the antenna");
+            self.notice(Level::Error, text);
         }
         self.events.send(EngineEvent::Rig(status));
         // Turned on the transceiver: the dial follows it.
@@ -6626,6 +6646,67 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 if n.text == "rigctld: I 14074500: RPRT -11: transmission stopped")
         });
         assert!(stopped);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Halt Tx when SWR > 2.5": the transmission halts as the SWR goes over it, once
+    /// while it stays over it; with the box off it goes on.
+    #[test]
+    fn a_high_swr_halts_the_transmission() {
+        let rig = settings::Rig {
+            meters: true,
+            halt_swr: true,
+            ..settings::Rig::default()
+        };
+        let s = Settings {
+            rig,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-swr", s);
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        let swr = |value: Option<f32>| RigStatus {
+            connected: true,
+            ptt: value.is_some(),
+            meters: vec![Meter {
+                kind: MeterKind::Swr,
+                value,
+            }],
+            ..RigStatus::default()
+        };
+        let transmit = |state: &mut State| {
+            state.command(EngineCommand::EnableTx);
+            state.tx = Some(keyed_run(period, 1500, 0));
+        };
+        let halted = |rx: &mpsc::Receiver<EngineEvent>| {
+            let text = "SWR 3.1 > 2.5: transmission stopped, check the antenna";
+            rx.try_iter()
+                .filter(|e| matches!(e, EngineEvent::Notice(n) if n.text == text))
+                .count()
+        };
+        transmit(&mut state);
+        state.rig_changed(swr(Some(2.5)));
+        assert!(state.tx.is_some() && state.qso.tx_enabled());
+        state.rig_changed(swr(Some(3.1)));
+        assert!(state.tx.is_none() && !state.qso.tx_enabled());
+        assert_eq!(halted(&ev_rx), 1);
+        state.rig_changed(swr(Some(3.1)));
+        assert_eq!(halted(&ev_rx), 0, "once");
+        state.rig_changed(swr(None));
+        transmit(&mut state);
+        state.rig_changed(swr(Some(3.1)));
+        assert_eq!(halted(&ev_rx), 1, "over it again");
+        state.rig_changed(swr(None));
+        let off = Settings {
+            rig: settings::Rig {
+                halt_swr: false,
+                ..state.settings.rig.clone()
+            },
+            ..state.settings.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(off)));
+        transmit(&mut state);
+        state.rig_changed(swr(Some(3.1)));
+        assert!(state.tx.is_some() && halted(&ev_rx) == 0);
         let _ = fs::remove_dir_all(&dir);
     }
 
