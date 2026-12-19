@@ -103,6 +103,8 @@ pub struct Settings {
     pub rr73: bool,
     /// WSJT-X's double-click on Tx1, which disables it: a QSO starts with the report (Tx2).
     pub skip_tx1: bool,
+    /// WSJT-X's "Tx Macros": the free texts Tx5 offers, as they go out, each once.
+    pub macros: Vec<String>,
     pub limits: Limits,
     /// WSJT-X's "Tx watchdog", minutes: this long with transmitting allowed and nothing from the
     /// operator or a partner, and the permission goes. 0 is off; WSJT-X's default is 6.
@@ -170,6 +172,8 @@ impl Default for Settings {
             ignore: Ignore::default(),
             rr73: true,
             skip_tx1: false,
+            // WSJT-X's.
+            macros: vec!["TNX 73 GL".into()],
             limits: Limits::default(),
             tx_watchdog: 6,
             tune_watchdog: 90,

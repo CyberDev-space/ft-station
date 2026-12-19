@@ -95,7 +95,7 @@ const EVENTS_PER_FRAME: usize = 2000;
 /// The settings window's page: its tabs fit across it in one row in either language, and its
 /// tallest tab, "Radio" with Hamlib on a serial port, in it. The window keeps its size from tab
 /// to tab, as WSJT-X's does, the screen allowing.
-const SETTINGS_WIDTH: f32 = 860.0;
+const SETTINGS_WIDTH: f32 = 940.0;
 const SETTINGS_HEIGHT: f32 = 640.0;
 /// The least the page is given on a low screen, where the window would not fit: it scrolls.
 const SETTINGS_MIN_HEIGHT: f32 = 200.0;
@@ -129,6 +129,7 @@ enum SettingsTab {
     General,
     Radio,
     Audio,
+    TxMacros,
     Reporting,
     Colors,
     Advanced,
@@ -169,6 +170,9 @@ struct Draft {
     names: String,
     /// "Time servers", as typed, the same way.
     servers: String,
+    /// "Tx Macros": the text to add, and the macro picked for "Delete".
+    new_macro: String,
+    picked_macro: Option<usize>,
     password: String,
     lang: Lang,
     /// WSJT-X's "Test CAT": the transceiver settings the engine runs with until the window
@@ -1053,6 +1057,8 @@ impl Station {
         let callers = q.callers.clone();
         let hound = self.view.settings.hound;
         let skip_tx1 = self.view.settings.skip_tx1 && !hound;
+        let macros = self.view.settings.macros.clone();
+        let mut macro_picked = None;
         // WSJT-X's double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73
         // or RRR, the standard 73 back. The first two are settings of the engine.
         let mut double = None;
@@ -1078,9 +1084,37 @@ impl Station {
                         let name = format!("Tx{}", n + 1);
                         // Tx1 skipped is greyed, as WSJT-X disables its box.
                         let written = &mut self.written[n];
+                        let message = &messages[n];
                         let (field, typed) = ui
                             .add_enabled_ui(!(tx == Tx::Tx1 && skip_tx1), |ui| {
-                                entry(ui, written, &messages[n], MESSAGE_WIDTH)
+                                if tx != Tx::Tx5 {
+                                    return entry(ui, written, message, MESSAGE_WIDTH);
+                                }
+                                // WSJT-X's Tx5 is a box with "Tx Macros" to drop down.
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    let arrow = ui.spacing().interact_size.y;
+                                    let width = MESSAGE_WIDTH - arrow - 2.0;
+                                    let got = entry(ui, written, message, width);
+                                    let list = egui::ComboBox::from_id_salt("macros")
+                                        .selected_text("")
+                                        .width(arrow)
+                                        .show_ui(ui, |ui| {
+                                            for text in &macros {
+                                                let line = RichText::new(text).monospace();
+                                                if ui.selectable_label(false, line).clicked() {
+                                                    macro_picked = Some(text.clone());
+                                                }
+                                            }
+                                        });
+                                    let id = list.response.id;
+                                    ui.ctx().accesskit_node_builder(id, |node| {
+                                        node.set_label(t.tx5_macros)
+                                    });
+                                    list.response.on_hover_text(t.free_text_tip);
+                                    got
+                                })
+                                .inner
                             })
                             .inner;
                         ui.ctx()
@@ -1089,6 +1123,11 @@ impl Station {
                             field.on_hover_text(t.free_text_tip);
                         }
                         if let Some(text) = typed {
+                            // Enter in Tx5 adds what is in it to "Tx Macros", as in WSJT-X.
+                            let enter = ui.input(|i| i.key_pressed(Key::Enter));
+                            if tx == Tx::Tx5 && enter {
+                                self.outbox.push(EngineCommand::AddMacro(text.clone()));
+                            }
                             self.outbox.push(EngineCommand::Message { tx, text });
                         }
                         let allowed = !hound || matches!(tx, Tx::Tx1 | Tx::Tx3);
@@ -1123,6 +1162,10 @@ impl Station {
             ui.separator();
             self.callers(ui, t, &callers, block);
         });
+        if let Some(text) = macro_picked {
+            self.outbox
+                .push(EngineCommand::Message { tx: Tx::Tx5, text });
+        }
         let s = &self.view.settings;
         match double {
             Some(Tx::Tx1) if !hound => {
@@ -1589,6 +1632,8 @@ impl Station {
             permanent: settings.ignore.permanent.calls().join("\n"),
             names: settings.web.names.join(" "),
             servers: settings.clock.servers.join(" "),
+            new_macro: String::new(),
+            picked_macro: None,
             settings,
             password: String::new(),
             lang: self.lang(),
@@ -1671,10 +1716,13 @@ impl Station {
             }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
+                // Twelve tabs in a row, as close as WSJT-X's.
+                ui.spacing_mut().item_spacing.x = 4.0;
                 for (tab, name) in [
                     (SettingsTab::General, t.general),
                     (SettingsTab::Radio, t.radio),
                     (SettingsTab::Audio, t.audio),
+                    (SettingsTab::TxMacros, t.tx_macros),
                     (SettingsTab::Reporting, t.reporting),
                     (SettingsTab::Colors, t.colors),
                     (SettingsTab::Advanced, t.advanced),
@@ -1684,7 +1732,10 @@ impl Station {
                     (SettingsTab::Qrz, "QRZ"),
                     (SettingsTab::Wsjtz, "WSJT-Z"),
                 ] {
-                    ui.selectable_value(&mut self.settings_tab, tab, name);
+                    let button = ui.selectable_value(&mut self.settings_tab, tab, name);
+                    if tab == SettingsTab::TxMacros {
+                        button.on_hover_text(t.tx_macros_tip);
+                    }
                 }
             });
             ui.separator();
@@ -1707,6 +1758,9 @@ impl Station {
                     }
                     SettingsTab::Audio => {
                         audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t)
+                    }
+                    SettingsTab::TxMacros => {
+                        macros_tab(ui, s, &mut d.new_macro, &mut d.picked_macro, t)
                     }
                     SettingsTab::Reporting => reporting_tab(ui, s, &mut d.names, t),
                     SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
@@ -3635,6 +3689,48 @@ fn audio_tab(
             .desired_width(2.0 * FIELD_WIDTH);
         ui.add(edit).labelled_by(label.id);
         ui.end_row();
+    });
+}
+
+/// WSJT-X's "Tx Macros": a text, "Add" and "Delete" in a row, and the list under them; the
+/// macro clicked is the one "Delete" takes.
+fn macros_tab(
+    ui: &mut egui::Ui,
+    s: &mut Settings,
+    new: &mut String,
+    picked: &mut Option<usize>,
+    t: &Text,
+) {
+    loose(ui, |ui| {
+        ui.horizontal(|ui| {
+            let edit = TextEdit::singleline(new).desired_width(2.0 * FIELD_WIDTH);
+            let field = ui.add(edit);
+            ui.ctx()
+                .accesskit_node_builder(field.id, |node| node.set_label(t.new_macro));
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if ui.button(t.add).clicked() || enter {
+                // Upper case, as WSJT-X makes it; the engine keeps it as it goes out.
+                let text = new.trim().to_ascii_uppercase();
+                if !text.is_empty() && !s.macros.contains(&text) {
+                    s.macros.push(text);
+                }
+                new.clear();
+            }
+            let delete = ui.add_enabled(picked.is_some(), egui::Button::new(t.delete));
+            if delete.clicked()
+                && let Some(i) = picked.take()
+                && i < s.macros.len()
+            {
+                s.macros.remove(i);
+            }
+        });
+        ui.add_space(4.0);
+        for (i, text) in s.macros.iter().enumerate() {
+            let line = RichText::new(text).monospace();
+            if ui.selectable_label(*picked == Some(i), line).clicked() {
+                *picked = Some(i);
+            }
+        }
     });
 }
 

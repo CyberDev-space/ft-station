@@ -88,10 +88,13 @@ const STRINGS = {
     next: 'Next', next_tip: 'Queue up the next Tx message', next_tx: 'Next %1',
     send_next_tip: 'Send this message in next Tx interval',
     now: 'Now', now_tip: 'Switch to this Tx message NOW',
-    free_text_tip: 'Enter a free text message (maximum 13 characters)',
+    free_text_tip: 'Enter a free text message (maximum 13 characters)\nor select a predefined macro from the dropdown list.\nPress ENTER to add the current text to the predefined\nlist. The list can be maintained in Settings (F2).',
     tx1_double_tip: 'Double click to toggle the use of the Tx1 message to start a QSO with a station',
     tx4_double_tip: 'Double-click to toggle between RRR and RR73 messages in Tx4\nRR73 messages should only be used when you are reasonably confident that no message repetitions will be required',
     tx5_double_tip: 'Double-click to reset to the standard 73 message',
+    tx_macros: 'Tx Macros', tx_macros_tip: 'Canned free text messages setup', new_macro: 'New macro',
+    tx5_macros: 'Tx5 macros',
+    add: 'Add', delete: 'Delete',
     country_filter: 'Country filter:', decodes_hidden: 'Decodes hidden:',
     qsos_sent: 'QSOs sent:', reset_counters: 'Reset counters', lookup: 'Lookup',
     open_hint: 'A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.',
@@ -351,7 +354,9 @@ const STRINGS = {
     tx1_double_tip: 'Подвійний клік вмикає або вимикає початок QSO з повідомлення Tx1',
     tx4_double_tip: 'Подвійний клік перемикає між RRR і RR73 у Tx4\nRR73 варто слати, лише коли ви досить певні, що повторів не знадобиться',
     tx5_double_tip: 'Подвійний клік повертає стандартне повідомлення 73',
-    free_text_tip: 'Введіть довільне повідомлення (не більше 13 символів)',
+    tx_macros: 'Макроси передачі', tx_macros_tip: 'Налаштування заготовлених повідомлень довільним текстом',
+    new_macro: 'Новий макрос', add: 'Додати', delete: 'Видалити', tx5_macros: 'Макроси Tx5',
+    free_text_tip: 'Введіть довільне повідомлення (не більше 13 символів)\nабо оберіть готовий макрос зі списку.\nENTER додає введене до списку макросів.\nСписок ведеться в налаштуваннях (F2).',
     country_filter: 'Фільтр країн:', decodes_hidden: 'Приховано декодів:',
     qsos_sent: 'Надіслано QSO:', reset_counters: 'Скинути лічильники', lookup: 'Пошук',
     open_hint: 'Тека з файлами «Зберегти все» WSJT-X або один файл .wav на машині, де працює програма.',
@@ -554,6 +559,7 @@ function translate() {
   for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   // A tip of several keys has them line by line.
   for (const el of document.querySelectorAll('[data-i18n-title]')) el.title = el.dataset.i18nTitle.split(' ').map(t).join('\n');
+  for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
   for (const row of txRows) row.radio.setAttribute('aria-label', t('next_tx', row.radio.value));
   if (items) renderHighlighting();
   if (lists) renderCountries();
@@ -1121,6 +1127,7 @@ function setIfIdle(input, value) {
 function renderSettings() {
   const s = view.settings;
   setLang(s.lang || browserLang);
+  $('tx5-macros').replaceChildren(new Option(''), ...(s.macros || []).map((m) => new Option(m)));
   const pick = (name, value) => {
     for (const r of document.querySelectorAll(`input[name=${name}]`)) r.checked = r.value === value;
   };
@@ -1562,7 +1569,26 @@ function buildTxRows() {
     text.autocomplete = 'off';
     text.spellcheck = false;
     text.setAttribute('aria-label', name);
-    if (i === 4) text.dataset.i18nTitle = 'free_text_tip';
+    // WSJT-X's Tx5 is a box with "Tx Macros" to drop down beside it, as in the window (a
+    // `datalist` would offer only those with what is in the box), and Enter adds what is in it.
+    let cell = text;
+    if (i === 4) {
+      text.dataset.i18nTitle = 'free_text_tip';
+      text.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && text.value.trim()) send({ add_macro: text.value });
+      });
+      const list = document.createElement('select');
+      list.id = 'tx5-macros';
+      list.dataset.i18nAria = 'tx5_macros';
+      list.dataset.i18nTitle = 'free_text_tip';
+      list.addEventListener('change', () => {
+        if (list.value) send({ message: { tx: name, text: list.value } });
+        list.selectedIndex = 0;
+      });
+      cell = document.createElement('div');
+      cell.className = 'tx5';
+      cell.append(text, list);
+    }
     entry(text, () => (view.qso ? view.qso.messages[i] : ''), (value) => send({ message: { tx: name, text: value } }));
     const radio = document.createElement('input');
     radio.type = 'radio';
@@ -1584,7 +1610,7 @@ function buildTxRows() {
       else if (i === 4) send({ message: { tx: name, text: '' } });
     };
     if (double) for (const el of [radio, now]) el.addEventListener('dblclick', doubleClick);
-    grid.append(text, radio, now);
+    grid.append(cell, radio, now);
     txRows.push({ text, radio, now });
   }
 }
@@ -2145,6 +2171,9 @@ function openSettings() {
   }
   renderSpecialOp();
   renderClockSync();
+  $('macros-list').replaceChildren(...(s.macros || []).map((m) => new Option(m)));
+  $('new-macro').value = '';
+  $('delete-macro').disabled = true;
   fillDevices();
   fillRigs(rigValue(s.rig), rigName(s.rig));
   $('poll-interval').value = Math.min(99, Math.max(0.1, s.rig.poll_ms / 1000)).toFixed(1);
@@ -2184,6 +2213,7 @@ function formSettings() {
     setPath(s, el.dataset.path, v);
   }
   readRig(s.rig);
+  s.macros = [...$('macros-list').options].map((o) => o.value);
   s.highlighting.items = items;
   Object.assign(s.filter, lists);
   return s;
@@ -2509,6 +2539,23 @@ function wire() {
   document.addEventListener('pointerdown', (e) => {
     if (!$('line-menu').contains(e.target)) closeMenu();
     if (opened && !opened.parentElement.contains(e.target)) closeDropdown();
+  });
+  // WSJT-X's "Tx Macros": "Add" (or Enter) puts the text at the bottom, in upper case and once;
+  // "Delete" takes those picked.
+  const addMacro = () => {
+    const text = $('new-macro').value.trim().toUpperCase();
+    const list = $('macros-list');
+    if (text && ![...list.options].some((o) => o.value === text)) list.add(new Option(text));
+    $('new-macro').value = '';
+  };
+  $('add-macro').addEventListener('click', addMacro);
+  $('new-macro').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addMacro(); }
+  });
+  $('macros-list').addEventListener('change', () => { $('delete-macro').disabled = $('macros-list').selectedIndex < 0; });
+  $('delete-macro').addEventListener('click', () => {
+    for (const o of [...$('macros-list').selectedOptions]) o.remove();
+    $('delete-macro').disabled = true;
   });
   // WSJT-X's keys, as the window has them: Esc halts Tx, F2 opens the settings, Ctrl+O the
   // recordings, Alt+1–6 send that message of tab "1" now and Ctrl+1–6 next. A dialog takes Esc for

@@ -1197,6 +1197,11 @@ impl State {
             EngineCommand::Select(tx) => self.operator(Command::Select(tx)),
             EngineCommand::Now(tx) => self.now(tx),
             EngineCommand::Message { tx, text } => self.message(tx, &text),
+            EngineCommand::AddMacro(text) => {
+                let mut s = self.settings.clone();
+                s.macros.push(text);
+                self.apply_settings(s);
+            }
             EngineCommand::GenerateMessages => self.operator(Command::Generate),
             EngineCommand::DxCall(call) => {
                 let call = call.trim().to_ascii_uppercase();
@@ -1310,6 +1315,14 @@ impl State {
         }
         new.waterfall.clamp();
         new.highlighting.tidy();
+        // Macros as they go out, each once (WSJT-X's Tx5 box takes no duplicate).
+        let mut macros: Vec<String> = Vec::new();
+        for text in new.macros.iter().map(|m| on_air(m)) {
+            if !text.is_empty() && !macros.contains(&text) {
+                macros.push(text);
+            }
+        }
+        new.macros = macros;
         if new == self.settings {
             return;
         }
@@ -4575,6 +4588,32 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert!(
             (280..320).contains(&way.azimuth) && (6500..7500).contains(&way.km),
             "{way:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Tx Macros": "TNX 73 GL" at first; Enter in Tx5 adds what is in it as it goes
+    /// out, once; the list kept as it goes out.
+    #[test]
+    fn enter_in_tx5_adds_a_macro() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-macros", Settings::default());
+        assert_eq!(state.settings.macros, ["TNX 73 GL"]);
+        state.command(EngineCommand::AddMacro(" tnx  fb qso ".into()));
+        state.command(EngineCommand::AddMacro("TNX FB QSO".into()));
+        state.command(EngineCommand::AddMacro("  ".into()));
+        assert_eq!(state.settings.macros, ["TNX 73 GL", "TNX FB QSO"]);
+        let told = ev_rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Settings(s) => Some(s.macros),
+            _ => None,
+        });
+        assert_eq!(told.last().unwrap(), ["TNX 73 GL", "TNX FB QSO"]);
+        let mut s = state.settings.clone();
+        s.macros = vec!["gl es 73".into(), "TNX 73 GL".into(), "GL ES 73".into()];
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert_eq!(state.settings.macros, ["GL ES 73", "TNX 73 GL"]);
+        assert_eq!(
+            settings::load(&dir).settings.macros,
+            ["GL ES 73", "TNX 73 GL"]
         );
         let _ = fs::remove_dir_all(&dir);
     }

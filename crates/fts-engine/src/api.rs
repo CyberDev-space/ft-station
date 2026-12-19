@@ -90,6 +90,8 @@ pub enum EngineCommand {
     /// text of its first 13 characters, and a notice says so; an empty one gives the standard
     /// message back. Tx1–Tx4 keep it for the partner, Tx5 until another callsign, Tx6 for good.
     Message { tx: Tx, text: String },
+    /// Enter in Tx5: what is in it joins "Tx Macros" (WSJT-X's Tx5 box, `InsertAtBottom`).
+    AddMacro(String),
     /// "Generate Std Msgs": Tx1–Tx4 are the standard messages again, and with a partner Tx1 goes
     /// next.
     GenerateMessages,

@@ -215,6 +215,9 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"dx_grid":null}"#,
         r#"{"report":-5}"#,
         r#"{"message":{"tx":"Tx5","text":"TNX 73 GL"}}"#,
+        // Enter in Tx5, and the settings' "Tx Macros".
+        r#"{"add_macro":"gl es 73"}"#,
+        r#"{"settings":{"macros":["GL ES 73","CQ DX"]}}"#,
         r#"{"select":"Tx3"}"#,
         r#"{"now":"Tx2"}"#,
         r#""generate_messages""#,
@@ -273,6 +276,11 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 tx: Tx::Tx5,
                 text: "TNX 73 GL".into()
             },
+            EngineCommand::AddMacro("gl es 73".into()),
+            EngineCommand::Settings(Box::new(Settings {
+                macros: vec!["GL ES 73".into(), "CQ DX".into()],
+                ..Settings::default()
+            })),
             EngineCommand::Select(Tx::Tx3),
             EngineCommand::Now(Tx::Tx2),
             EngineCommand::GenerateMessages,

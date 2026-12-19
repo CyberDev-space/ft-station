@@ -323,6 +323,7 @@
       <button type="button" role="tab" class="active" aria-selected="true" data-page="set-general" data-i18n="general">General</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-radio" data-i18n="radio">Radio</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-audio" data-i18n="audio">Audio</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-macros" data-i18n="tx_macros" data-i18n-title="tx_macros_tip">Tx Macros</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-reporting" data-i18n="reporting">Reporting</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-colors" data-i18n="colors">Colors</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-advanced" data-i18n="advanced">Advanced</button>
@@ -482,6 +483,17 @@
           <span class="legend" id="g-save_directory" data-i18n="save_directory">Save Directory</span>
           <label><span data-i18n="location">Location:</span> <input data-path="save.dir" name="save.dir" data-kind="path" id="save-dir" class="long" spellcheck="false"></label>
           <label><input type="checkbox" data-path="save.remove_after_30_days" name="save.remove_after_30_days"> <span data-i18n="remove_after_30_days">Remove saved files after 30 days</span></label>
+        </div>
+      </div>
+      <!-- WSJT-X's "Tx Macros": a text, "Add" and "Delete" in a row, the list under them. -->
+      <div class="settings-page" id="set-macros" role="tabpanel" hidden>
+        <div class="loose macros">
+          <div class="macro-row">
+            <input id="new-macro" size="20" spellcheck="false" autocomplete="off" data-i18n-aria="new_macro">
+            <button type="button" id="add-macro" data-i18n="add">Add</button>
+            <button type="button" id="delete-macro" data-i18n="delete" disabled>Delete</button>
+          </div>
+          <select id="macros-list" size="10" multiple data-i18n-aria="tx_macros"></select>
         </div>
       </div>
       <div class="settings-page" id="set-reporting" role="tabpanel" hidden>

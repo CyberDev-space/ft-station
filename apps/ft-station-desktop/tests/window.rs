@@ -49,6 +49,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Select(_) => "select",
         EngineCommand::Now(_) => "now",
         EngineCommand::Message { .. } => "message",
+        EngineCommand::AddMacro(_) => "add_macro",
         EngineCommand::GenerateMessages => "generate_messages",
         EngineCommand::DxCall(_) => "dx_call",
         EngineCommand::DxGrid(_) => "dx_grid",
@@ -75,7 +76,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 41] = [
+const FROM_THE_WINDOW: [&str; 42] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -100,6 +101,7 @@ const FROM_THE_WINDOW: [&str; 41] = [
     "select",
     "now",
     "message",
+    "add_macro",
     "generate_messages",
     "dx_call",
     "dx_grid",
@@ -654,6 +656,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     );
     all.extend(rest);
     all.extend(radio_tab_driven());
+    all.extend(tx_macros_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -1399,6 +1402,85 @@ fn the_colors_tab_is_wsjtxs() {
     assert_eq!(saved, Some(highlight::default_2()));
 }
 
+/// WSJT-X's "Tx Macros": a tab of settings after "Audio" with "Add", "Delete" and the list;
+/// beside Tx5 the list drops down, and Enter in Tx5 adds what is in it.
+#[test]
+fn tx_macros_are_kept_in_the_settings_and_offered_by_tx5() {
+    tx_macros_driven();
+}
+
+/// [`tx_macros_are_kept_in_the_settings_and_offered_by_tx5`], and what the window sent.
+fn tx_macros_driven() -> Vec<EngineCommand> {
+    let mut all = Vec::new();
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    // Beside Tx5: a macro picked goes into it.
+    h.get_by_label("Tx5 macros").click();
+    h.run();
+    h.get_by_label("TNX 73 GL").click();
+    h.run();
+    let mut tx5 = |sent: &Sent| {
+        let given = taken(sent);
+        all.extend(given.clone());
+        given
+            .into_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    EngineCommand::Message { .. } | EngineCommand::AddMacro(_)
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let message = |text: &str| EngineCommand::Message {
+        tx: Tx::Tx5,
+        text: text.into(),
+    };
+    assert_eq!(tx5(&sent), [message("TNX 73 GL")]);
+    // Enter in Tx5 adds what is in it.
+    h.get_by_label("Tx5").click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label("Tx5").type_text("GL ES 73");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(
+        tx5(&sent),
+        [
+            EngineCommand::AddMacro("GL ES 73".into()),
+            message("GL ES 73")
+        ]
+    );
+
+    // The tab: one added, the one there deleted.
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Tx Macros").click();
+    h.run();
+    h.get_by_label("New macro").click();
+    h.run();
+    h.get_by_label("New macro").type_text("cq dx");
+    h.run();
+    h.get_by_label("Add").click();
+    h.run();
+    assert!(h.get_by_label("Delete").accesskit_node().is_disabled());
+    h.get_all_by_label("TNX 73 GL").last().unwrap().click();
+    h.run();
+    h.get_by_label("Delete").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let given = taken(&sent);
+    let saved = given.iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.macros.clone()),
+        _ => None,
+    });
+    assert_eq!(saved, Some(vec!["CQ DX".to_string()]));
+    all.extend(given);
+    all
+}
+
 /// WSJT-X's "Az: … km" under DX Grid.
 #[test]
 fn the_way_to_the_partner_stands_under_dx_grid() {
@@ -1979,6 +2061,7 @@ fn the_settings_are_in_wsjtxs_tabs() {
         ("General", "Загальні", "My Call:"),
         ("Radio", "Трансивер", "Rig:"),
         ("Audio", "Звук", "Input:"),
+        ("Tx Macros", "Макроси передачі", "New macro"),
         ("Reporting", "Звітування", "UDP Server port number:"),
         ("Colors", "Кольори", "Highlight by Mode"),
         ("Advanced", "Додатково", "Fast phase:"),
@@ -2227,6 +2310,7 @@ fn the_settings_window_stands_still() {
         "General",
         "Radio",
         "Audio",
+        "Tx Macros",
         "Reporting",
         "Colors",
         "Advanced",
@@ -2240,6 +2324,7 @@ fn the_settings_window_stands_still() {
         "Загальні",
         "Трансивер",
         "Звук",
+        "Макроси передачі",
         "Звітування",
         "Кольори",
         "Додатково",
@@ -2915,6 +3000,7 @@ fn pictures_of_the_window() {
     for (tab, name) in [
         ("Radio", "settings-radio.png"),
         ("Audio", "settings-audio.png"),
+        ("Tx Macros", "settings-macros.png"),
         ("Reporting", "settings-reporting.png"),
         ("Colors", "settings-colors.png"),
         ("Advanced", "settings-advanced.png"),
