@@ -145,6 +145,12 @@ if ! cargo deny --locked check advisories >"$log" 2>&1; then
     fi
 fi
 
+# The tests that drive a transceiver through Hamlib pass by where the library is not found
+# (FTS_HAMLIB names one elsewhere); CI installs it. Said, so that green is not taken for more.
+if [[ -z ${FTS_HAMLIB:-} && $(ldconfig -p 2>/dev/null || true) != *libhamlib.so.4* ]]; then
+    echo "note  hamlib: no libhamlib.so.4 here, the tests that need it passed by"
+fi
+
 if [[ $mode != --ci ]]; then
     mkdir -p "$STAMPS"
     summary >"$STAMPS/summary"
