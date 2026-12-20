@@ -2146,11 +2146,16 @@ impl State {
             .into_iter()
             .map(|d| {
                 let message = d.fields.as_ref().and_then(Message::from_fields);
-                let marks = d
+                let mut marks = d
                     .fields
                     .as_ref()
                     .map(|f| marker.marks_of(f))
                     .unwrap_or_default();
+                if let Some(f) = &d.fields {
+                    let snr = d.snr_db.round() as i32;
+                    let verdict = marker.filtered(&s.filtering, f, snr);
+                    (marks.filtered, marks.preferred) = (verdict.filtered, verdict.preferred);
+                }
                 (d, message, marks)
             })
             .collect();
@@ -2162,6 +2167,7 @@ impl State {
         let dial = self.settings.dial_hz;
         let rx_hz = self.settings.rx_hz;
         let hound = self.settings.hound;
+        let filter_callers = self.settings.filtering.callers;
         let spot = self.settings.psk_reporter.enabled
             && !self.simulating
             && !matches!(self.source, Source::None);
@@ -2181,6 +2187,16 @@ impl State {
             // A doubt that holds keeps the station from PSK Reporter and goes to the programs on
             // UDP as WSJT-X's `?` does (`Verdict::lowConfidence` of JTDX_CONTEST's
             // `phantomdecodes.h`).
+            // WSJT-Z's filtering leaves the partner of the QSO under way be (`callsignFiltered`),
+            // and one who calls me unless "Apply filtering to stations calling us".
+            let from_partner = partner.as_deref().is_some_and(|partner| {
+                let from = message.as_ref().map(Message::from);
+                from.is_some_and(|from| same_station(from, partner))
+            });
+            let calls_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
+            if from_partner || (calls_me && !filter_callers) {
+                marks.filtered = false;
+            }
             let held = marks.held;
             let snr = d.snr_db.round() as i32;
             let freq = d.freq_hz.round().max(0.0) as u32;
@@ -2205,11 +2221,7 @@ impl State {
             // What a hunt or the continents hide is shown all the same when the partner sends
             // it: the operator took that station, and has to see its QSO. An excluded station
             // is nobody's partner.
-            let partners = !marks.excluded
-                && partner.as_deref().is_some_and(|partner| {
-                    let from = message.as_ref().map(Message::from);
-                    from.is_some_and(|from| same_station(from, partner))
-                });
+            let partners = !marks.excluded && from_partner;
             if marks.hidden && !partners {
                 self.hidden += 1;
             } else {
@@ -2221,9 +2233,10 @@ impl State {
                 // What WSJT-X colours as a CQ, which is what its "CQ only" keeps, and WSJT-Z's
                 // "Treat 73's as CQ".
                 let cq_like = cq || (also_73 && message.as_ref().is_some_and(Message::signs_off));
-                // WSJT-Z leaves an ignored station out of Band Activity unless it calls me, and
-                // keeps what calls me with "CQ only".
-                let band_activity = to_me || (!marks.ignored && (!cq_only || cq_like));
+                // WSJT-Z leaves an ignored station and one its filtering leaves out of Band
+                // Activity unless it calls me, and keeps what calls me with "CQ only".
+                let band_activity =
+                    to_me || (!marks.ignored && !marks.filtered && (!cq_only || cq_like));
                 let separator = separator
                     .clone()
                     .filter(|_| band_activity && self.separated != Some(period));
@@ -6514,6 +6527,57 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.command(EngineCommand::Settings(Box::new(s)));
         assert!(heard(&mut state).iter().all(|d| d.band_activity), "a Hound");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-Z's filtering: Band Activity leaves a station filtered out, and Auto Call does not
+    /// call it. The partner and one who calls me are let be, the latter unless "Apply filtering
+    /// to stations calling us".
+    #[test]
+    fn wsjt_z_filtering_leaves_stations_out() {
+        let mut s = Settings {
+            automation: Automation::AutoCall,
+            ..Settings::default()
+        };
+        s.filtering.min_db = -10;
+        let (mut state, ev_rx, _dir) = ur3pki("engine-filtering", s);
+        let told = |rx: &mpsc::Receiver<EngineEvent>| {
+            let decodes = rx.try_iter().filter_map(|e| match e {
+                EngineEvent::Decode(d) => Some((d.marks.filtered, d.band_activity)),
+                _ => None,
+            });
+            decodes.collect::<Vec<_>>()
+        };
+        state.command(EngineCommand::EnableTx);
+        let period = state.timing.period_at(now_ms() as i64);
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![
+                decode("CQ W9XYZ EN52", 900.0, -15.0),
+                decode("CQ DL1ABC JO62", 1200.0, -5.0),
+            ],
+        });
+        assert_eq!(told(&ev_rx), [(true, false), (false, true)]);
+        let partner = state.qso.partner().map(|p| p.call.clone());
+        assert_eq!(partner.as_deref(), Some("DL1ABC"), "W9XYZ is filtered");
+        let heard = |state: &mut State, p: i64| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period: p,
+                decodes: vec![
+                    decode("UR3PKI DL1ABC -12", 1200.0, -15.0),
+                    decode("UR3PKI W1AW FN31", 900.0, -15.0),
+                    decode("K1ABC W9XYZ -10", 600.0, -15.0),
+                ],
+            });
+        };
+        heard(&mut state, period + 2);
+        assert_eq!(told(&ev_rx), [(false, true), (false, true), (true, false)]);
+        let mut s = state.settings.clone();
+        s.filtering.callers = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        heard(&mut state, period + 4);
+        assert_eq!(told(&ev_rx), [(false, true), (true, true), (true, false)]);
     }
 
     /// WSJT-Z's ignore list: the permanent one to start with; a station put on it from a decode,

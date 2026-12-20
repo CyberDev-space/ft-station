@@ -212,6 +212,30 @@ pub struct Text {
     pub free_freq_after: &'static str,
     pub free_freq_wide: &'static str,
     pub free_freq_narrow: &'static str,
+    pub filtering: &'static str,
+    pub filtering_tip: &'static str,
+    pub prefixes_tab: &'static str,
+    pub new_on_band: &'static str,
+    pub new_on_band_tip: &'static str,
+    pub new_any: &'static str,
+    pub new_any_tip: &'static str,
+    /// "Call", "DXCC", "Continent", "Grid", "CQ zone", "ITU zone".
+    pub news: [&'static str; 6],
+    pub min_signal: &'static str,
+    pub min_signal_tip: &'static str,
+    pub prefix_filter: &'static str,
+    pub prefix_filter_tip: &'static str,
+    /// "Off", "Include", "Exclude", "Show only", "Prefer".
+    pub filter_modes: [&'static str; 5],
+    pub prefix_lines: &'static str,
+    pub prefix_lines_tip: &'static str,
+    pub cq_dx_from: &'static str,
+    pub cq_dx_from_tip: &'static str,
+    pub cq_targets: &'static str,
+    pub cq_targets_tip: &'static str,
+    pub cq_target_list_tip: &'static str,
+    pub filter_callers: &'static str,
+    pub filter_callers_tip: &'static str,
     pub auto_call_turn: &'static str,
     pub auto_cq_turn: &'static str,
     pub alternate: &'static str,
@@ -724,6 +748,39 @@ pub static EN: Text = Text {
     free_freq_after: "Find free freq after auto band/mode change",
     free_freq_wide: "Wide (200-3000)",
     free_freq_narrow: "Narrow (500-2000)",
+    filtering: "Filtering",
+    filtering_tip: "Leaves out of Band Activity and of Auto Call the stations that the tabs \
+        Filtering and Prefixes and Min Signal of the tab Others filter. A station calling us and \
+        the one in QSO are always shown.",
+    prefixes_tab: "Prefixes",
+    new_on_band: "New on band",
+    new_on_band_tip: "Only stations with new Call/DXCC/Continent... on band will be shown in the \
+        Band Activity window",
+    new_any: "New",
+    new_any_tip: "Only stations with new Call/DXCC/Continent... will be shown in the Band \
+        Activity window",
+    news: ["Call", "DXCC", "Continent", "Grid", "CQ zone", "ITU zone"],
+    min_signal: "Min Signal",
+    min_signal_tip: "Show only stations with signal stronger than... At -30 it is off.",
+    prefix_filter: "Prefix filter:",
+    prefix_filter_tip: "Control the prefix filtering\n- Off: Prefix filtering off\n- Exclude: \
+        Exclude listed prefixes\n- Include: Include listed prefixes only",
+    filter_modes: ["Off", "Include", "Exclude", "Show only", "Prefer"],
+    prefix_lines: "Prefixes by band:",
+    prefix_lines_tip: "List of prefixes and DXCC's to be included or excluded from the band \
+        activity window.\nPrefixes or DXCC names (prefixed with '+' sign) can be used here.\n\
+        Each row can contain entries for one band.\nExample:\n80m:SP,GB,DE\n\
+        40m:+poland,+england,+germany",
+    cq_dx_from: "Ignore CQ DX from:",
+    cq_dx_from_tip: "Use this option to ignore stations calling CQ DX from your continent.",
+    cq_targets: "CQ Targets",
+    cq_targets_tip: "You can include/exclude specific CQ targets here, i.e. CQ EU, CQ SP etc.\n\
+        When \"Show only\" is selected, only stations with matching CQ target are shown.\n\
+        When \"Prefer\" is selected, matching CQ targets are prioritized over other decodes.",
+    cq_target_list_tip: "Comma separated list of CQ targets.\nExample: NA,AS,JA,TEST,VK",
+    filter_callers: "Apply filtering to stations calling us",
+    filter_callers_tip: "When calling CQ, check if the station responding to us passed our \
+        filtering.\nIf not, the program will not respond to them automatically.",
     alternate_tip: "When Mode Switching is enabled, alternate TX even/odd at the start of each \
         AutoCQ cycle.",
     treat_73: "Treat 73's as CQ",
@@ -1286,6 +1343,45 @@ pub static UK: Text = Text {
     free_freq_after: "Шукати вільну частоту після автоматичної зміни діапазону чи режиму",
     free_freq_wide: "Широко (200–3000)",
     free_freq_narrow: "Вузько (500–2000)",
+    filtering: "Фільтрування",
+    filtering_tip: "Прибирає з «Активності діапазону» й з автовиклику станції, які відсіюють \
+        вкладки «Фільтрування» й «Префікси» та «Найменший сигнал» на вкладці «Інше». Станцію, що \
+        кличе нас, і ту, з якою QSO, видно завжди.",
+    prefixes_tab: "Префікси",
+    new_on_band: "Нові на діапазоні",
+    new_on_band_tip: "У вікні «Активність діапазону» буде видно лише станції з новим на цьому \
+        діапазоні позивним, DXCC, континентом…",
+    new_any: "Нові",
+    new_any_tip: "У вікні «Активність діапазону» буде видно лише станції з новим позивним, \
+        DXCC, континентом…",
+    news: [
+        "Позивний",
+        "DXCC",
+        "Континент",
+        "Локатор",
+        "Зона CQ",
+        "Зона ITU",
+    ],
+    min_signal: "Найменший сигнал",
+    min_signal_tip: "Показувати лише станції із сигналом, сильнішим за… На -30 вимкнено.",
+    prefix_filter: "Фільтр префіксів:",
+    prefix_filter_tip: "Фільтрування за префіксами\n- Вимк.: не фільтрувати\n- Виключити: \
+        прибрати перелічені префікси\n- Включити: лишити тільки перелічені префікси",
+    filter_modes: ["Вимк.", "Включити", "Виключити", "Лише", "Перевага"],
+    prefix_lines: "Префікси за діапазонами:",
+    prefix_lines_tip: "Префікси й країни DXCC, яких лишити чи прибрати з вікна «Активність \
+        діапазону».\nМожна писати префікси або назви країн, перед назвою — знак «+».\nОдин \
+        рядок — один діапазон.\nПриклад:\n80m:SP,GB,DE\n40m:+poland,+england,+germany",
+    cq_dx_from: "Ігнорувати CQ DX від:",
+    cq_dx_from_tip: "Так можна не бачити станцій вашого континенту, що кличуть CQ DX.",
+    cq_targets: "Цілі CQ",
+    cq_targets_tip: "Тут можна включити чи виключити окремі цілі CQ: CQ EU, CQ SP тощо.\n\
+        «Лише» показує тільки станції з такою ціллю CQ.\n«Перевага» ставить такі цілі CQ \
+        попереду інших декодів.",
+    cq_target_list_tip: "Цілі CQ через кому.\nПриклад: NA,AS,JA,TEST,VK",
+    filter_callers: "Застосовувати фільтри до тих, хто нас викликає",
+    filter_callers_tip: "Коли ми кличемо CQ, перевіряти, чи пройшла наші фільтри станція, що \
+        відповіла.\nЯкщо ні, програма сама їй не відповідатиме.",
     alternate_tip: "Коли перемикання режимів увімкнене, кожен цикл Авто-CQ передає в інші \
         періоди, ніж попередній.",
     treat_73: "Вважати 73 за CQ",

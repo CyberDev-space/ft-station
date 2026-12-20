@@ -282,6 +282,16 @@ dl.form dd { margin: 0; }
 #tab-ignore .row + .row, #tab-ignore textarea { margin-top: 6px; }
 #ignored { display: block; font-family: var(--mono); text-transform: uppercase; resize: vertical; }
 #tab-others > label, .turns { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+/* WSJT-Z's "Filtering", green while it is on, and its tabs "Filtering" and "Prefixes". */
+#filtering-box.on { background: #00aa00; color: #fff; border-radius: 3px; padding: 0 4px; }
+#tab-filtering:not([hidden]) { display: flex; gap: 10px; align-items: start; }
+.news { display: grid; grid-template-columns: auto auto; gap: 4px 14px; border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px 8px; }
+.news > .legend { grid-column: 1 / -1; color: var(--accent); }
+.news label { display: flex; align-items: center; gap: 6px; }
+#tab-prefixes > label { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+#tab-prefixes > label.stack { flex-direction: column; align-items: start; gap: 2px; }
+#prefix-lines { width: 220px; font-family: var(--mono); resize: vertical; }
+#cq-target-list { width: 14em; }
 .turns input[type=number] { width: 4.5em; }
 #tab-1 :disabled, #tab-ignore :disabled, #tab-others :disabled { opacity: 0.6; cursor: default; }
 /* A box that cannot be ticked now, a Hound's, dim with its words. */

@@ -169,12 +169,16 @@
       <label><input type="checkbox" id="auto-call"> <span data-i18n="auto_call">Auto Call</span></label>
       <label><input type="checkbox" id="auto-queue"> <span data-i18n="auto_queue">Auto Queue</span></label>
       <button type="button" id="mode-now" data-i18n="mode_now" data-i18n-title="mode_now_tip" hidden>Mode Now</button>
+      <!-- WSJT-Z's "Filtering", green while it is on. -->
+      <label id="filtering-box" data-i18n-title="filtering_tip"><input type="checkbox" id="filtering"> <span data-i18n="filtering">Filtering</span></label>
     </div>
     <div class="tabs">
       <nav>
         <button class="tab" data-tab="tab-1">1</button>
         <button class="tab" data-tab="tab-uaham">UaHam</button>
         <button class="tab" data-tab="tab-callinfo" data-i18n="call_info">Call info</button>
+        <button class="tab" data-tab="tab-filtering" data-i18n="filtering">Filtering</button>
+        <button class="tab" data-tab="tab-prefixes" data-i18n="prefixes_tab">Prefixes</button>
         <button class="tab" data-tab="tab-ignore" data-i18n="ignore_tab">Ignore</button>
         <button class="tab" data-tab="tab-others" data-i18n="others_tab">Others</button>
       </nav>
@@ -216,6 +220,50 @@
         </form>
         <div id="qrz"></div>
       </div>
+      <!-- WSJT-Z's tab "Filtering": a station is filtered when one of the boxes checked is worked
+           before, on this band or on any. Its continents are the tab UaHam's. -->
+      <div class="tab-page" id="tab-filtering" hidden>
+        <div class="news" role="group" aria-labelledby="news-on-band" data-news="new_on_band" data-i18n-title="new_on_band_tip">
+          <span class="legend" id="news-on-band" data-i18n="new_on_band">New on band</span>
+          <label><input type="checkbox" data-kind="call"> <span data-i18n="news_call">Call</span></label>
+          <label><input type="checkbox" data-kind="grid"> <span data-i18n="news_grid">Grid</span></label>
+          <label><input type="checkbox" data-kind="dxcc"> <span data-i18n="news_dxcc">DXCC</span></label>
+          <label><input type="checkbox" data-kind="cq_zone"> <span data-i18n="news_cq_zone">CQ zone</span></label>
+          <label><input type="checkbox" data-kind="continent"> <span data-i18n="news_continent">Continent</span></label>
+          <label><input type="checkbox" data-kind="itu_zone"> <span data-i18n="news_itu_zone">ITU zone</span></label>
+        </div>
+        <div class="news" role="group" aria-labelledby="news-any" data-news="new" data-i18n-title="new_any_tip">
+          <span class="legend" id="news-any" data-i18n="new_any">New</span>
+          <label><input type="checkbox" data-kind="call"> <span data-i18n="news_call">Call</span></label>
+          <label><input type="checkbox" data-kind="grid"> <span data-i18n="news_grid">Grid</span></label>
+          <label><input type="checkbox" data-kind="dxcc"> <span data-i18n="news_dxcc">DXCC</span></label>
+          <label><input type="checkbox" data-kind="cq_zone"> <span data-i18n="news_cq_zone">CQ zone</span></label>
+          <label><input type="checkbox" data-kind="continent"> <span data-i18n="news_continent">Continent</span></label>
+          <label><input type="checkbox" data-kind="itu_zone"> <span data-i18n="news_itu_zone">ITU zone</span></label>
+        </div>
+      </div>
+      <!-- WSJT-Z's tab "Prefixes": the prefixes of each band, "Ignore CQ DX from:" and the CQ targets. -->
+      <div class="tab-page" id="tab-prefixes" hidden>
+        <label data-i18n-title="prefix_filter_tip"><span data-i18n="prefix_filter">Prefix filter:</span>
+          <select id="prefix-filter">
+            <option value="off" data-i18n="mode_off">Off</option>
+            <option value="include" data-i18n="mode_include">Include</option>
+            <option value="exclude" data-i18n="mode_exclude">Exclude</option>
+          </select></label>
+        <label class="stack" data-i18n-title="prefix_lines_tip"><span data-i18n="prefix_lines">Prefixes by band:</span>
+          <textarea id="prefix-lines" rows="4" spellcheck="false" autocomplete="off"></textarea></label>
+        <label data-i18n-title="cq_dx_from_tip"><span data-i18n="cq_dx_from">Ignore CQ DX from:</span>
+          <select id="cq-dx-from"></select></label>
+        <label data-i18n-title="cq_targets_tip"><span data-i18n="cq_targets">CQ Targets</span>
+          <select id="cq-targets">
+            <option value="off" data-i18n="mode_off">Off</option>
+            <option value="include" data-i18n="mode_include">Include</option>
+            <option value="exclude" data-i18n="mode_exclude">Exclude</option>
+            <option value="show_only" data-i18n="mode_show_only">Show only</option>
+            <option value="prefer" data-i18n="mode_prefer">Prefer</option>
+          </select>
+          <input type="text" id="cq-target-list" spellcheck="false" autocomplete="off" data-i18n-title="cq_target_list_tip" data-i18n-aria="cq_targets"></label>
+      </div>
       <div class="tab-page" id="tab-ignore" hidden>
         <div class="row">
           <label for="ignored" data-i18n="ignored_stations">Ignored stations</label>
@@ -236,6 +284,7 @@
           <label data-i18n-title="alternate_tip"><input type="checkbox" id="ms-alternate"> <span data-i18n="alternate">AutoCQ alternate even/odd</span></label>
         </div>
         <label data-i18n-title="treat_73_tip"><input type="checkbox" id="treat-73"> <span data-i18n="treat_73">Treat 73's as CQ</span></label>
+        <label data-i18n-title="min_signal_tip"><span data-i18n="min_signal">Min Signal</span> <span class="field"><input type="number" id="min-signal" min="-30" max="30" step="1"> <span data-i18n="db">dB</span></span></label>
         <label data-i18n-title="priority_tip"><span data-i18n="priority">Priority:</span>
           <select id="priority">
             <option value="new_country" data-i18n="new_country_first">New country first</option>
@@ -698,11 +747,17 @@
           <label data-i18n-title="permanent_ignore_tip"><span data-i18n="permanent_ignore">Permanent Ignore list:</span> <textarea data-path="ignore.permanent" name="ignore.permanent" data-kind="list" rows="5" spellcheck="false"></textarea></label>
           <label><span data-i18n="reset_interval">List reset interval, minutes:</span> <span class="field"><input type="number" data-path="ignore.reset_minutes" name="ignore.reset_minutes" data-kind="number" min="0" max="999"> <span class="hint" data-i18n="watchdog_off">0 is off</span></span></label>
         </div>
+        <!-- WSJT-Z's "Apply filtering to stations calling us", of its tab "Misc". -->
+        <div class="loose">
+          <label class="wide" data-i18n-title="filter_callers_tip"><input type="checkbox" data-path="filtering.callers" name="filtering.callers"> <span data-i18n="filter_callers">Apply filtering to stations calling us</span></label>
+        </div>
         <!-- WSJT-Z's "Find free freq after auto band/mode change", where its "Auto" looks. -->
         <div class="group" role="group" aria-labelledby="g-free_freq">
-          <label id="g-free_freq"><input type="checkbox" data-path="free_freq.after_switch" name="free_freq.after_switch"> <span data-i18n="free_freq_after">Find free freq after auto band/mode change</span></label>
-          <label><input type="radio" data-path="free_freq.wide" name="free_freq.wide" data-kind="bool" value="true"> <span data-i18n="free_freq_wide">Wide (200-3000)</span></label>
-          <label><input type="radio" data-path="free_freq.wide" name="free_freq.wide" data-kind="bool" value="false"> <span data-i18n="free_freq_narrow">Narrow (500-2000)</span></label>
+          <label class="wide" id="g-free_freq"><input type="checkbox" data-path="free_freq.after_switch" name="free_freq.after_switch"> <span data-i18n="free_freq_after">Find free freq after auto band/mode change</span></label>
+          <div class="radios">
+            <label><input type="radio" data-path="free_freq.wide" name="free_freq.wide" data-kind="bool" value="true"> <span data-i18n="free_freq_wide">Wide (200-3000)</span></label>
+            <label><input type="radio" data-path="free_freq.wide" name="free_freq.wide" data-kind="bool" value="false"> <span data-i18n="free_freq_narrow">Narrow (500-2000)</span></label>
+          </div>
         </div>
       </div>
     </div>

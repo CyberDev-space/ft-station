@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use fts_core::Mode;
 /// A continent, for an interface that sets the country filter's.
 pub use fts_core::cty::Continent;
+/// WSJT-Z's filtering, for an interface that sets it.
+pub use fts_core::filtering::{CqTargets, Filtering, MIN_SIGNAL_OFF, News, Prefixes};
 use fts_core::grid::Grid;
 pub use fts_core::highlight::Highlighting;
 pub use fts_core::ignore::IgnoreList;
@@ -100,6 +102,9 @@ pub struct Settings {
     /// WSJT-Z's free Tx frequency: its "Auto" by "Tx", and its "Find free freq after auto
     /// band/mode change".
     pub free_freq: FreeFreq,
+    /// WSJT-Z's filtering of Band Activity: its "Filtering", "Min Signal", and its tabs
+    /// "Filtering" and "Prefixes".
+    pub filtering: Filtering,
     /// WSJT-Z's ignore list.
     pub ignore: Ignore,
     /// RR73 rather than RRR in Tx4: WSJT-X's double-click on Tx4.
@@ -173,6 +178,7 @@ impl Default for Settings {
             priority: Priority::default(),
             mode_switch: ModeSwitch::default(),
             free_freq: FreeFreq::default(),
+            filtering: Filtering::default(),
             ignore: Ignore::default(),
             rr73: true,
             skip_tx1: false,

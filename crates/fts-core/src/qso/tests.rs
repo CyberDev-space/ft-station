@@ -944,6 +944,45 @@ fn auto_call_can_go_by_wsjtzs_priority() {
     }
 }
 
+/// WSJT-Z's filtering: Auto Call calls no station filtered, and answers none that calls us when
+/// the engine leaves the mark on it ("Apply filtering to stations calling us"). With "Prefer" a CQ
+/// to a target listed goes before any other, by the priority among such.
+#[test]
+fn auto_call_calls_no_station_filtered_and_one_preferred_first() {
+    let filtered = Marks {
+        filtered: true,
+        new_entity: true,
+        ..Marks::default()
+    };
+    let other = || cq("W1AW", -20, Marks::default());
+    assert_eq!(
+        called(vec![cq("K1ABC", 10, filtered.clone()), other()]),
+        "W1AW"
+    );
+    let caller = Heard {
+        message: over_the_air("UR3PKI K1ABC FN42").unwrap(),
+        snr: 0,
+        marks: filtered,
+    };
+    assert_eq!(called(vec![caller, other()]), "W1AW");
+    let preferred = Marks {
+        preferred: true,
+        ..Marks::default()
+    };
+    let heard = || {
+        vec![
+            cq("K1ABC", 10, Marks::default()),
+            cq("JA1XYZ", -15, preferred.clone()),
+            cq("DL1ABC", -5, preferred.clone()),
+            other(),
+        ]
+    };
+    assert_eq!(called_by(Priority::Strongest, heard()), "DL1ABC");
+    assert_eq!(called_by(Priority::LastDecoded, heard()), "DL1ABC");
+    let none = vec![cq("K1ABC", 10, Marks::default()), other()];
+    assert_eq!(called_by(Priority::Strongest, none), "K1ABC");
+}
+
 /// WSJT-Z's ignore list: the automaton neither calls an ignored station nor answers it, but a
 /// QSO under way goes on when its partner is ignored after it started.
 #[test]

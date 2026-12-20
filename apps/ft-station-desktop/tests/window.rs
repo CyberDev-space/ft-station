@@ -15,7 +15,8 @@ use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
-    AllTxt, Continent, Depth, FreeFreq, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
+    AllTxt, Continent, CqTargets, Depth, FreeFreq, Prefixes, Priority, PttMethod, RigKind,
+    SavePeriods, Split, Waterfall,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
@@ -1648,6 +1649,88 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     );
     all.extend(saved);
     all
+}
+
+/// WSJT-Z's filtering: "Filtering" by the frequencies, its tabs "Filtering" and "Prefixes", "Min
+/// Signal" of "Others" and "Apply filtering to stations calling us" of the settings.
+#[test]
+fn wsjt_z_filtering_is_set_from_the_window() {
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    let last = |sent: &Sent| {
+        let all = taken(sent);
+        let mut settings = all.into_iter().filter_map(|c| match c {
+            EngineCommand::Settings(s) => Some(*s),
+            _ => None,
+        });
+        settings.next_back().expect("settings sent")
+    };
+    h.get(by().label("Filtering").role(Role::CheckBox)).click();
+    h.run();
+    assert!(!last(&sent).filtering.enabled);
+
+    h.get(by().label("Filtering").role(Role::Button)).click();
+    h.run();
+    h.get_all_by_label("Call").next().unwrap().click();
+    h.run();
+    assert!(last(&sent).filtering.new_on_band.call);
+    h.get_all_by_label("ITU zone").last().unwrap().click();
+    h.run();
+    assert!(last(&sent).filtering.new.itu_zone);
+
+    h.get_by_label("Prefixes").click();
+    h.run();
+    h.get_by_label("Prefix filter:").click();
+    h.run();
+    h.get_by_label("Exclude").click();
+    h.run();
+    assert_eq!(last(&sent).filtering.prefixes, Prefixes::Exclude);
+    h.get_by_label("Prefixes by band:").focus();
+    h.run();
+    h.get_by_label("Prefixes by band:")
+        .type_text("20m:K1,+germany\n\n40m:EA");
+    h.run();
+    // Set when the field is left; the engine sends no settings back here.
+    h.get_by_label("Ignore CQ DX from:").click();
+    h.run();
+    let lines = last(&sent).filtering.prefix_lines;
+    assert_eq!(lines, ["20m:K1,+germany", "40m:EA"]);
+    h.get_by_label("Europe").click();
+    h.run();
+    assert_eq!(last(&sent).filtering.cq_dx_from, Some(Continent::Europe));
+    let targets = || h.get_all_by_label("CQ Targets");
+    targets().next().unwrap().click();
+    h.run();
+    h.get_by_label("Prefer").click();
+    h.run();
+    assert_eq!(last(&sent).filtering.cq_targets, CqTargets::Prefer);
+    let mut h = h;
+    h.get_all_by_label("CQ Targets").last().unwrap().focus();
+    h.run();
+    h.get_all_by_label("CQ Targets")
+        .last()
+        .unwrap()
+        .type_text("na, pota");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(last(&sent).filtering.cq_target_list, ["NA", "POTA"]);
+
+    h.get_by_label("Others").click();
+    h.run();
+    h.get_by_label("Min Signal").set_value_accesskit(-12.0);
+    h.run();
+    assert_eq!(last(&sent).filtering.min_db, -12);
+
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("WSJT-Z").click();
+    h.run();
+    h.get_by_label("Apply filtering to stations calling us")
+        .click();
+    h.get_by_label("OK").click();
+    h.run();
+    assert!(last(&sent).filtering.callers);
 }
 
 /// WSJT-X's "Select" by "Save Directory", and the same by "Open recordings": the folders the
@@ -3312,6 +3395,12 @@ fn pictures_of_the_window() {
     h.get_by_label("UaHam").click();
     h.run();
     picture(&mut h, "uaham.png");
+    h.get(by().label("Filtering").role(Role::Button)).click();
+    h.run();
+    picture(&mut h, "filtering.png");
+    h.get_by_label("Prefixes").click();
+    h.run();
+    picture(&mut h, "prefixes.png");
     // The tab, not the number of the first line of "Band Activity".
     h.get(by().label("1").role(Role::Button)).click();
     h.run();

@@ -14,8 +14,8 @@ use fts_engine::api::{
     Tx, Wave,
 };
 use fts_engine::settings::{
-    AllTxt, Continent, Depth, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig,
-    RigKind, Save, SavePeriods, SerialParams, Web,
+    AllTxt, Continent, CqTargets, Depth, Filter, Filtering, Ignore, IgnoreList, ModeSwitch, News,
+    Prefixes, Priority, PttMethod, Rig, RigKind, Save, SavePeriods, SerialParams, Web,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
@@ -246,6 +246,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""clear_ignored""#,
         r#""keep_ignored""#,
         r#"{"settings":{"priority":"farthest","mode_switch":{"enabled":true,"auto_call":3},"ignore":{"permanent":["W1AW"],"auto":false,"reset_minutes":30}}}"#,
+        // What WSJT-Z's filtering sends: "Filtering", its tabs "Filtering" and "Prefixes".
+        r#"{"settings":{"filtering":{"enabled":false,"min_db":-12,"new_on_band":{"call":true},"prefixes":"exclude","prefix_lines":["20m:K1,+germany"],"cq_dx_from":"EU","cq_targets":"show_only","cq_target_list":["NA"],"callers":true}}}"#,
         // What the "UaHam" tab's switches and the settings' "UaHam Filter" send.
         r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
         // What the settings' "Web Interface" sends.
@@ -339,6 +341,24 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                     permanent: IgnoreList::new(["W1AW"]),
                     auto: false,
                     reset_minutes: 30,
+                },
+                ..Settings::default()
+            })),
+            EngineCommand::Settings(Box::new(Settings {
+                filtering: Filtering {
+                    enabled: false,
+                    min_db: -12,
+                    new_on_band: News {
+                        call: true,
+                        ..News::default()
+                    },
+                    prefixes: Prefixes::Exclude,
+                    prefix_lines: vec!["20m:K1,+germany".into()],
+                    cq_dx_from: Some(Continent::Europe),
+                    cq_targets: CqTargets::ShowOnly,
+                    cq_target_list: vec!["NA".into()],
+                    callers: true,
+                    ..Filtering::default()
                 },
                 ..Settings::default()
             })),

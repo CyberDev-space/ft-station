@@ -85,6 +85,24 @@ const STRINGS = {
     mode_now: 'Mode Now', mode_now_tip: 'Immediately switch from Auto CQ to AutoCall.',
     free_freq_auto: 'Auto', free_freq_tip: 'Automatically sets TX frequency by analysing the activity on the band.',
     free_freq_after: 'Find free freq after auto band/mode change', free_freq_wide: 'Wide (200-3000)', free_freq_narrow: 'Narrow (500-2000)',
+    filtering: 'Filtering',
+    filtering_tip: 'Leaves out of Band Activity and of Auto Call the stations that the tabs Filtering and Prefixes and Min Signal of the tab Others filter. A station calling us and the one in QSO are always shown.',
+    prefixes_tab: 'Prefixes', new_on_band: 'New on band', new_any: 'New',
+    new_on_band_tip: 'Only stations with new Call/DXCC/Continent... on band will be shown in the Band Activity window',
+    new_any_tip: 'Only stations with new Call/DXCC/Continent... will be shown in the Band Activity window',
+    news_call: 'Call', news_dxcc: 'DXCC', news_continent: 'Continent', news_grid: 'Grid', news_cq_zone: 'CQ zone', news_itu_zone: 'ITU zone',
+    min_signal: 'Min Signal', min_signal_tip: 'Show only stations with signal stronger than... At -30 it is off.',
+    prefix_filter: 'Prefix filter:',
+    prefix_filter_tip: 'Control the prefix filtering\n- Off: Prefix filtering off\n- Exclude: Exclude listed prefixes\n- Include: Include listed prefixes only',
+    mode_off: 'Off', mode_include: 'Include', mode_exclude: 'Exclude', mode_show_only: 'Show only', mode_prefer: 'Prefer',
+    prefix_lines: 'Prefixes by band:',
+    prefix_lines_tip: "List of prefixes and DXCC's to be included or excluded from the band activity window.\nPrefixes or DXCC names (prefixed with '+' sign) can be used here.\nEach row can contain entries for one band.\nExample:\n80m:SP,GB,DE\n40m:+poland,+england,+germany",
+    cq_dx_from: 'Ignore CQ DX from:', cq_dx_from_tip: 'Use this option to ignore stations calling CQ DX from your continent.',
+    cq_targets: 'CQ Targets',
+    cq_targets_tip: 'You can include/exclude specific CQ targets here, i.e. CQ EU, CQ SP etc.\nWhen "Show only" is selected, only stations with matching CQ target are shown.\nWhen "Prefer" is selected, matching CQ targets are prioritized over other decodes.',
+    cq_target_list_tip: 'Comma separated list of CQ targets.\nExample: NA,AS,JA,TEST,VK',
+    filter_callers: 'Apply filtering to stations calling us',
+    filter_callers_tip: 'When calling CQ, check if the station responding to us passed our filtering.\nIf not, the program will not respond to them automatically.',
     auto_call_turn: 'AutoCall #', auto_cq_turn: 'Auto CQ #',
     alternate: 'AutoCQ alternate even/odd',
     alternate_tip: 'When Mode Switching is enabled, alternate TX even/odd at the start of each AutoCQ cycle.',
@@ -363,6 +381,24 @@ const STRINGS = {
     mode_now: 'Режим зараз', mode_now_tip: 'Одразу перемкнути з авто-CQ на автовиклик.',
     free_freq_auto: 'Автоматично', free_freq_tip: 'Сама ставить частоту Tx, дивлячись на активність у діапазоні.',
     free_freq_after: 'Шукати вільну частоту після автоматичної зміни діапазону чи режиму', free_freq_wide: 'Широко (200–3000)', free_freq_narrow: 'Вузько (500–2000)',
+    filtering: 'Фільтрування',
+    filtering_tip: 'Прибирає з «Активності діапазону» й з автовиклику станції, які відсіюють вкладки «Фільтрування» й «Префікси» та «Найменший сигнал» на вкладці «Інше». Станцію, що кличе нас, і ту, з якою QSO, видно завжди.',
+    prefixes_tab: 'Префікси', new_on_band: 'Нові на діапазоні', new_any: 'Нові',
+    new_on_band_tip: 'У вікні «Активність діапазону» буде видно лише станції з новим на цьому діапазоні позивним, DXCC, континентом…',
+    new_any_tip: 'У вікні «Активність діапазону» буде видно лише станції з новим позивним, DXCC, континентом…',
+    news_call: 'Позивний', news_dxcc: 'DXCC', news_continent: 'Континент', news_grid: 'Локатор', news_cq_zone: 'Зона CQ', news_itu_zone: 'Зона ITU',
+    min_signal: 'Найменший сигнал', min_signal_tip: 'Показувати лише станції із сигналом, сильнішим за… На -30 вимкнено.',
+    prefix_filter: 'Фільтр префіксів:',
+    prefix_filter_tip: 'Фільтрування за префіксами\n- Вимк.: не фільтрувати\n- Виключити: прибрати перелічені префікси\n- Включити: лишити тільки перелічені префікси',
+    mode_off: 'Вимк.', mode_include: 'Включити', mode_exclude: 'Виключити', mode_show_only: 'Лише', mode_prefer: 'Перевага',
+    prefix_lines: 'Префікси за діапазонами:',
+    prefix_lines_tip: 'Префікси й країни DXCC, яких лишити чи прибрати з вікна «Активність діапазону».\nМожна писати префікси або назви країн, перед назвою — знак «+».\nОдин рядок — один діапазон.\nПриклад:\n80m:SP,GB,DE\n40m:+poland,+england,+germany',
+    cq_dx_from: 'Ігнорувати CQ DX від:', cq_dx_from_tip: 'Так можна не бачити станцій вашого континенту, що кличуть CQ DX.',
+    cq_targets: 'Цілі CQ',
+    cq_targets_tip: 'Тут можна включити чи виключити окремі цілі CQ: CQ EU, CQ SP тощо.\n«Лише» показує тільки станції з такою ціллю CQ.\n«Перевага» ставить такі цілі CQ попереду інших декодів.',
+    cq_target_list_tip: 'Цілі CQ через кому.\nПриклад: NA,AS,JA,TEST,VK',
+    filter_callers: 'Застосовувати фільтри до тих, хто нас викликає',
+    filter_callers_tip: 'Коли ми кличемо CQ, перевіряти, чи пройшла наші фільтри станція, що відповіла.\nЯкщо ні, програма сама їй не відповідатиме.',
     auto_call_turn: 'Автовиклик №', auto_cq_turn: 'Авто-CQ №',
     alternate: 'Авто-CQ чергувати парні/непарні',
     alternate_tip: 'Коли перемикання режимів увімкнене, кожен цикл Авто-CQ передає в інші періоди, ніж попередній.',
@@ -593,6 +629,7 @@ function translate() {
   for (const row of txRows) row.radio.setAttribute('aria-label', t('next_tx', row.radio.value));
   if (items) renderHighlighting();
   if (lists) renderCountries();
+  fillCqDxFrom();
   if (view) renderAll();
 }
 
@@ -1707,6 +1744,51 @@ function renderOthers() {
   $('treat-73').checked = s.treat_73;
   for (const id of ['ms-auto-call', 'ms-auto-cq', 'ms-alternate']) $(id).disabled = !ms.enabled;
   $('priority').value = s.priority;
+  renderFiltering();
+}
+
+// WSJT-Z's continents of "Ignore CQ DX from:", in its order after its blank, which is off.
+function fillCqDxFrom() {
+  const select = $('cq-dx-from');
+  const was = select.value;
+  const names = t('continents');
+  const options = [['', t('mode_off')]];
+  for (const code of ['AF', 'NA', 'SA', 'OC', 'EU', 'AS', 'AN']) options.push([code, names[CONTINENTS.indexOf(code)]]);
+  select.replaceChildren(...options.map(([value, name]) => new Option(name, value)));
+  select.value = was;
+}
+
+// WSJT-Z's filtering: "Filtering", its tabs "Filtering" and "Prefixes", "Min Signal".
+function renderFiltering() {
+  const f = view.settings.filtering;
+  $('filtering').checked = f.enabled;
+  $('filtering-box').classList.toggle('on', f.enabled);
+  for (const group of document.querySelectorAll('.news')) {
+    for (const box of group.querySelectorAll('input')) box.checked = f[group.dataset.news][box.dataset.kind];
+  }
+  $('prefix-filter').value = f.prefixes;
+  setIfIdle($('prefix-lines'), f.prefix_lines.join('\n'));
+  $('cq-dx-from').value = f.cq_dx_from || '';
+  $('cq-targets').value = f.cq_targets;
+  setIfIdle($('cq-target-list'), f.cq_target_list.join(','));
+  setIfIdle($('min-signal'), f.min_db);
+}
+
+function sendFiltering() {
+  const s = view.settings;
+  const f = structuredClone(s.filtering);
+  f.enabled = $('filtering').checked;
+  for (const group of document.querySelectorAll('.news')) {
+    for (const box of group.querySelectorAll('input')) f[group.dataset.news][box.dataset.kind] = box.checked;
+  }
+  f.prefixes = $('prefix-filter').value;
+  f.prefix_lines = $('prefix-lines').value.split('\n').map((l) => l.trim()).filter(Boolean);
+  f.cq_dx_from = $('cq-dx-from').value || null;
+  f.cq_targets = $('cq-targets').value;
+  f.cq_target_list = $('cq-target-list').value.split(/[\s,;]+/).filter(Boolean).map((x) => x.toUpperCase());
+  const db = Math.round(Number($('min-signal').value));
+  if (Number.isFinite(db)) f.min_db = Math.max(-30, Math.min(30, db));
+  send({ settings: { ...s, filtering: f } });
 }
 
 function sendOthers() {
@@ -2777,6 +2859,10 @@ function wire() {
       ignored.blur();
     }
   });
+  // WSJT-Z's filtering.
+  for (const el of document.querySelectorAll('#filtering, .news input, #tab-prefixes :is(select, input, textarea), #min-signal')) {
+    el.addEventListener('change', sendFiltering);
+  }
   // WSJT-Z's tab "Others".
   for (const id of ['ms-enabled', 'ms-auto-call', 'ms-auto-cq', 'ms-alternate', 'treat-73', 'priority']) {
     $(id).addEventListener('change', sendOthers);

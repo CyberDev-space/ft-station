@@ -110,6 +110,11 @@ pub struct Marks {
     pub note: Option<String>,
     /// Why the message is most likely one nobody sent, if it is.
     pub doubt: Option<Doubt>,
+    /// WSJT-Z's filtering leaves the sender out ([`crate::filtering`]): Band Activity shows it only
+    /// when it calls me, and Auto Call does not call it.
+    pub filtered: bool,
+    /// A CQ to a target WSJT-Z's "Prefer" puts first: Auto Call calls it before any other.
+    pub preferred: bool,
     /// The doubt holds: the automaton starts nothing with the sender on its own, and the station
     /// is not reported as heard. A doubtful square in a message the automaton reads holds until
     /// the callsign has sent it in two periods; a doubtful square, a callsign of no country and a
@@ -313,7 +318,7 @@ impl Marker<'_> {
     /// What is new about the station `call` at `grid` (`DisplayText::appendWorkedB4`), on any band
     /// and on this one: in this mode with "Highlight by Mode", else in any. An entity `cty.dat`
     /// does not know is not new, nor its continent and zones, nor a grid not given.
-    fn news(&self, call: &str, grid: Option<Grid>, place: Option<Place>) -> Vec<Kind> {
+    pub(crate) fn news(&self, call: &str, grid: Option<Grid>, place: Option<Place>) -> Vec<Kind> {
         let h = self.highlighting;
         let w = self.worked;
         let mode = h.by_mode.then(|| self.mode.name());
@@ -494,7 +499,7 @@ impl Doubts {
 /// (`K1ABC W9XYZ R EN37`, the RTTY Roundup's, Field Day's, the EU VHF contest's), of a standard
 /// message with a report no program sends (`K1ABC W9XYZ +184`), the callsign of WSPR's type
 /// (`W9XYZ EN37 37`).
-fn sender(fields: &Wsjt77Fields) -> Option<(String, Option<Grid>)> {
+pub(crate) fn sender(fields: &Wsjt77Fields) -> Option<(String, Option<Grid>)> {
     let (call, grid) = match fields {
         Wsjt77Fields::Standard {
             call2, exchange, ..
@@ -558,7 +563,7 @@ fn country_name(name: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cty::tests::EXCERPT;
     use crate::highlight::Rgb;
@@ -834,7 +839,7 @@ mod tests {
 
     /// `text` on the air, read by a receiver that has heard its callsigns in full, or with
     /// `heard` false by one that has heard in full none of those it sends as a hash.
-    fn on_air(text: &str, heard: bool) -> Wsjt77Fields {
+    pub(crate) fn on_air(text: &str, heard: bool) -> Wsjt77Fields {
         use mfsk_core::msg::CallsignHashTable;
         use mfsk_core::msg::wsjt77::{Pack77Options, pack77_message, unpack77_fields};
         let packed =

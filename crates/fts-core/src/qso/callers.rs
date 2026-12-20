@@ -127,6 +127,7 @@ impl QsoStateMachine {
             && !self.is_me(from)
             && !h.marks.hidden
             && !h.marks.ignored
+            && !h.marks.filtered
             && !h.marks.held
     }
 
@@ -204,11 +205,12 @@ impl QsoStateMachine {
     }
 
     /// The queue takes in a period's decodes: who calls us, and who of it calls another now. A
-    /// station of an excluded country never joins it (rule 13), nor one the filter hides or the
-    /// ignore list names.
+    /// station of an excluded country never joins it (rule 13), nor one the filter hides, the
+    /// ignore list names or WSJT-Z's filtering leaves out (which it does to one that calls us
+    /// only with "Apply filtering to stations calling us").
     pub(super) fn note_callers(&mut self, period: u64, heard: &[Heard]) {
         for h in heard {
-            if h.marks.excluded || h.marks.hidden || h.marks.ignored {
+            if h.marks.excluded || h.marks.hidden || h.marks.ignored || h.marks.filtered {
                 continue;
             }
             let Message::To { to, from, exchange } = &h.message else {

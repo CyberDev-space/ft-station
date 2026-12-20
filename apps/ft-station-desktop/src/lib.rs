@@ -29,9 +29,9 @@ use fts_engine::api::{
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
-    self as settings, AllTxt, AudioSource, Channel, Continent, ControlLine, DataBits, Depth,
-    Handshake, IgnoreList, List, Preset, Priority, PttMethod, RigKind, RigMode, SAVE_DIR,
-    SavePeriods, Split, StopBits, Waterfall as WideGraph,
+    self as settings, AllTxt, AudioSource, Channel, Continent, ControlLine, CqTargets, DataBits,
+    Depth, Handshake, IgnoreList, List, MIN_SIGNAL_OFF, News, Prefixes, Preset, Priority,
+    PttMethod, RigKind, RigMode, SAVE_DIR, SavePeriods, Split, StopBits, Waterfall as WideGraph,
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
@@ -45,6 +45,8 @@ const BG: Color32 = Color32::from_rgb(0x0e, 0x13, 0x1b);
 const PANEL: Color32 = Color32::from_rgb(0x15, 0x1c, 0x27);
 const PANEL2: Color32 = Color32::from_rgb(0x1b, 0x24, 0x31);
 const LINE: Color32 = Color32::from_rgb(0x2a, 0x35, 0x46);
+/// WSJT-Z's green of "Filtering" while it is on.
+const FILTERING_ON: Color32 = Color32::from_rgb(0x00, 0xaa, 0x00);
 const TEXT: Color32 = Color32::from_rgb(0xd8, 0xe0, 0xea);
 /// The quieter text: 9 to 1 against `BG`, where the owner found 6 to 1 hard to read.
 const DIM: Color32 = Color32::from_rgb(0xa9, 0xb6, 0xc6);
@@ -119,6 +121,8 @@ enum Tab {
     Tx,
     UaHam,
     CallInfo,
+    Filtering,
+    Prefixes,
     Ignore,
     Others,
 }
@@ -293,6 +297,10 @@ pub struct Station {
     ignored_edit: Option<String>,
     /// "AutoCall #" and "Auto CQ #" while they are dragged or typed into.
     turn_edit: [Option<u16>; 2],
+    /// WSJT-Z's "Min Signal", the prefixes by band and the CQ targets while they are written.
+    min_db_edit: Option<i32>,
+    prefix_edit: Option<String>,
+    targets_edit: Option<String>,
     lookup: String,
     draft: Option<Draft>,
     /// The settings window opens on the tab it was closed on, as WSJT-X's does.
@@ -354,6 +362,9 @@ impl Station {
             written: Default::default(),
             ignored_edit: None,
             turn_edit: [None; 2],
+            min_db_edit: None,
+            prefix_edit: None,
+            targets_edit: None,
             lookup: String::new(),
             draft: None,
             settings_tab: SettingsTab::General,
@@ -1120,6 +1131,20 @@ impl Station {
                     self.outbox.push(EngineCommand::ModeNow);
                 }
             }
+            // WSJT-Z's "Filtering", green while it is on.
+            let mut on = s.filtering.enabled;
+            let title = RichText::new(t.filtering);
+            let title = if on {
+                title.background_color(FILTERING_ON).color(Color32::WHITE)
+            } else {
+                title
+            };
+            let check = ui.checkbox(&mut on, title).on_hover_text(t.filtering_tip);
+            if check.changed() {
+                let mut s = s.clone();
+                s.filtering.enabled = on;
+                self.outbox.push(EngineCommand::Settings(Box::new(s)));
+            }
         });
     }
 
@@ -1130,6 +1155,8 @@ impl Station {
                 ui.selectable_value(&mut self.tab, Tab::Tx, "1");
                 ui.selectable_value(&mut self.tab, Tab::UaHam, "UaHam");
                 ui.selectable_value(&mut self.tab, Tab::CallInfo, t.call_info);
+                ui.selectable_value(&mut self.tab, Tab::Filtering, t.filtering);
+                ui.selectable_value(&mut self.tab, Tab::Prefixes, t.prefixes_tab);
                 ui.selectable_value(&mut self.tab, Tab::Ignore, t.ignore_tab);
                 ui.selectable_value(&mut self.tab, Tab::Others, t.others_tab);
             });
@@ -1138,6 +1165,8 @@ impl Station {
                 Tab::Tx => self.tab_tx(ui, t),
                 Tab::UaHam => self.tab_uaham(ui, t),
                 Tab::CallInfo => self.tab_call_info(ui, t),
+                Tab::Filtering => self.tab_filtering(ui, t),
+                Tab::Prefixes => self.tab_prefixes(ui, t),
                 Tab::Ignore => self.tab_ignore(ui, t),
                 Tab::Others => self.tab_others(ui, t),
             }
@@ -1545,6 +1574,108 @@ impl Station {
         }
     }
 
+    /// WSJT-Z's tab "Filtering": a station is filtered when one of the boxes checked is worked
+    /// before, on this band or on any. Its continents are the UaHam tab's.
+    fn tab_filtering(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let mut s = self.view.settings.clone();
+        let f = &mut s.filtering;
+        ui.horizontal_top(|ui| {
+            let groups = [
+                (
+                    "new-on-band",
+                    t.new_on_band,
+                    t.new_on_band_tip,
+                    &mut f.new_on_band,
+                ),
+                ("new", t.new_any, t.new_any_tip, &mut f.new),
+            ];
+            for (id, title, tip, news) in groups {
+                ui.group(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(title).strong()).on_hover_text(tip);
+                        news_boxes(ui, id, news, t);
+                    });
+                });
+            }
+        });
+        if s != self.view.settings {
+            self.outbox.push(EngineCommand::Settings(Box::new(s)));
+        }
+    }
+
+    /// WSJT-Z's tab "Prefixes": the prefixes of each band, "Ignore CQ DX from:" and the CQ
+    /// targets.
+    fn tab_prefixes(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let mut s = self.view.settings.clone();
+        let f = &mut s.filtering;
+        let [off, include, exclude, show_only, prefer] = t.filter_modes;
+        ui.horizontal(|ui| {
+            let label = ui.label(t.prefix_filter);
+            let options = [
+                (Prefixes::Off, off),
+                (Prefixes::Include, include),
+                (Prefixes::Exclude, exclude),
+            ];
+            let combo = choice(ui, "prefix-filter", &mut f.prefixes, &options);
+            combo
+                .labelled_by(label.id)
+                .on_hover_text(t.prefix_filter_tip);
+        });
+        let label = ui.label(t.prefix_lines);
+        let shown = f.prefix_lines.join("\n");
+        let lines = text_field(ui, &mut self.prefix_edit, &shown, true, label.id);
+        if let Some(text) = lines.inner {
+            f.prefix_lines = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from)
+                .collect();
+        }
+        lines.response.on_hover_text(t.prefix_lines_tip);
+        egui::Grid::new("cq-targets")
+            .num_columns(3)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                let label = ui.label(t.cq_dx_from).on_hover_text(t.cq_dx_from_tip);
+                // As WSJT-Z lists them, after its blank, which is off.
+                let codes = ["AF", "NA", "SA", "OC", "EU", "AS", "AN"];
+                let mut options = vec![(None, off)];
+                for code in codes {
+                    let c = Continent::from_code(code);
+                    let name = Continent::ALL.iter().position(|x| Some(*x) == c);
+                    options.push((c, name.map_or(code, |i| t.continents[i])));
+                }
+                let combo = choice(ui, "cq-dx-from", &mut f.cq_dx_from, &options);
+                combo.labelled_by(label.id).on_hover_text(t.cq_dx_from_tip);
+                ui.end_row();
+                let label = ui.label(t.cq_targets).on_hover_text(t.cq_targets_tip);
+                let options = [
+                    (CqTargets::Off, off),
+                    (CqTargets::Include, include),
+                    (CqTargets::Exclude, exclude),
+                    (CqTargets::ShowOnly, show_only),
+                    (CqTargets::Prefer, prefer),
+                ];
+                let combo = choice(ui, "cq-targets", &mut f.cq_targets, &options);
+                combo.labelled_by(label.id).on_hover_text(t.cq_targets_tip);
+                let shown = f.cq_target_list.join(",");
+                let list = text_field(ui, &mut self.targets_edit, &shown, false, label.id);
+                if let Some(text) = list.inner {
+                    f.cq_target_list = text
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .filter(|x| !x.is_empty())
+                        .map(str::to_ascii_uppercase)
+                        .collect();
+                }
+                list.response.on_hover_text(t.cq_target_list_tip);
+                ui.end_row();
+            });
+        if s != self.view.settings {
+            self.outbox.push(EngineCommand::Settings(Box::new(s)));
+        }
+    }
+
     /// WSJT-Z's "Others" tab: its mode switching between Auto Call and Auto CQ, "Treat 73's as
     /// CQ", and the priority of Auto Call.
     fn tab_others(&mut self, ui: &mut egui::Ui, t: &Text) {
@@ -1583,6 +1714,16 @@ impl Station {
         });
         let treat_73 = ui.checkbox(&mut s.treat_73, t.treat_73);
         treat_73.on_hover_text(t.treat_73_tip);
+        // WSJT-Z's "Min Signal".
+        ui.horizontal(|ui| {
+            let label = ui.label(t.min_signal).on_hover_text(t.min_signal_tip);
+            let current = s.filtering.min_db;
+            let range = MIN_SIGNAL_OFF..=30;
+            if let Some(db) = drag_field(ui, label.id, &mut self.min_db_edit, current, range, t.db)
+            {
+                s.filtering.min_db = db;
+            }
+        });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let label = ui.label(t.priority);
@@ -2908,6 +3049,70 @@ fn indicator(
         .inner_margin(egui::Margin::symmetric(6, 1))
         .show(ui, |ui| ui.label(RichText::new(text.into()).color(colour)))
         .inner
+}
+
+/// WSJT-Z's six boxes of "New" or "New on band", in its two columns.
+fn news_boxes(ui: &mut egui::Ui, id: &str, news: &mut News, t: &Text) {
+    let [call, dxcc, continent, grid, cq_zone, itu_zone] = t.news;
+    egui::Grid::new(id).num_columns(2).show(ui, |ui| {
+        ui.checkbox(&mut news.call, call);
+        ui.checkbox(&mut news.grid, grid);
+        ui.end_row();
+        ui.checkbox(&mut news.dxcc, dxcc);
+        ui.checkbox(&mut news.cq_zone, cq_zone);
+        ui.end_row();
+        ui.checkbox(&mut news.continent, continent);
+        ui.checkbox(&mut news.itu_zone, itu_zone);
+        ui.end_row();
+    });
+}
+
+/// One of `options` to pick, as a drop-down list.
+fn choice<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> egui::Response {
+    let current = options.iter().find(|(v, _)| v == value);
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(current.map_or("", |(_, n)| *n))
+        .show_ui(ui, |ui| {
+            for (v, name) in options {
+                ui.selectable_value(value, *v, *name);
+            }
+        })
+        .response
+}
+
+/// Text sent once written, as the boxes of tab "1": when the field is left. Esc leaves it as it
+/// was.
+fn text_field(
+    ui: &mut egui::Ui,
+    edit: &mut Option<String>,
+    shown: &str,
+    multiline: bool,
+    label: egui::Id,
+) -> egui::InnerResponse<Option<String>> {
+    let mut text = edit.clone().unwrap_or_else(|| shown.to_string());
+    let field = if multiline {
+        TextEdit::multiline(&mut text)
+            .font(FontId::monospace(14.0))
+            .desired_rows(4)
+    } else {
+        TextEdit::singleline(&mut text)
+    };
+    let response = ui.add(field.desired_width(FIELD_WIDTH)).labelled_by(label);
+    let mut set = None;
+    if response.has_focus() {
+        *edit = Some(text);
+    } else if edit.take().is_some() || response.changed() {
+        let escaped = ui.input(|i| i.key_pressed(Key::Escape));
+        if !escaped && text != shown {
+            set = Some(text);
+        }
+    }
+    egui::InnerResponse::new(set, response)
 }
 
 /// A number, as a frequency in the passband or the report, sent once set: at the end of a drag,
@@ -4574,6 +4779,9 @@ fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Te
         let reset = (t.reset_interval, t.minutes, 999);
         watchdog_row(ui, &mut s.ignore.reset_minutes, reset, t);
     });
+    // WSJT-Z's "Apply filtering to stations calling us", of its tab "Misc".
+    let callers = ui.checkbox(&mut s.filtering.callers, t.filter_callers);
+    callers.on_hover_text(t.filter_callers_tip);
     // WSJT-Z's "Find free freq after auto band/mode change", where its "Auto" looks.
     let free = &mut s.free_freq;
     ui.group(|ui| {

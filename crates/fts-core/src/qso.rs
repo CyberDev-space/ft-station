@@ -1447,10 +1447,15 @@ impl QsoStateMachine {
                 && !self.left(from)
                 && !h.marks.hidden
                 && !h.marks.ignored
+                && !h.marks.filtered
                 && !h.marks.held
                 && !h.marks.worked
                 && !h.marks.cq_elsewhere
         });
+        // WSJT-Z's "Prefer": a CQ to a target listed before any other.
+        let cqs: Vec<&Heard> = cqs.collect();
+        let preferred = cqs.iter().any(|h| h.marks.preferred);
+        let cqs = cqs.into_iter().filter(|h| h.marks.preferred || !preferred);
         by_priority(self.settings.priority, cqs).map(|h| (h.clone(), latest))
     }
 
