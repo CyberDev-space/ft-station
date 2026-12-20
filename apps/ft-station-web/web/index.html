@@ -650,6 +650,15 @@
           <label class="wide" data-i18n-title="only_fields_tip"><input type="checkbox" data-path="highlighting.only_fields" name="highlighting.only_fields"> <span data-i18n="only_fields">Only grid Fields sought</span></label>
           <label class="wide"><input type="checkbox" data-path="highlighting.wae" name="highlighting.wae"> <span data-i18n="wae">Include extra WAE entities</span></label>
           <label class="wide"><input type="checkbox" data-path="highlighting.also_73" name="highlighting.also_73"> <span data-i18n="also_73">Highlight also messages with 73 or RR73</span></label>
+          <!-- The fork's "Highlight orange:" and "Highlight blue:". -->
+          <div class="row" data-i18n-title="highlight_orange_tip">
+            <label><input type="checkbox" data-path="highlighting.orange" name="highlighting.orange"> <span data-i18n="highlight_orange">Highlight orange:</span></label>
+            <input type="text" class="long" data-path="highlighting.orange_list" name="highlighting.orange_list" spellcheck="false" autocomplete="off" data-i18n-aria="highlight_orange">
+          </div>
+          <div class="row" data-i18n-title="highlight_blue_tip">
+            <label><input type="checkbox" data-path="highlighting.blue" name="highlighting.blue"> <span data-i18n="highlight_blue">Highlight blue:</span></label>
+            <input type="text" class="long" data-path="highlighting.blue_list" name="highlighting.blue_list" spellcheck="false" autocomplete="off" data-i18n-aria="highlight_blue">
+          </div>
         </div>
         <!-- The menu of a line of the list, as WSJT-X's; inside the dialog, which leaves nothing
              outside it to click. -->

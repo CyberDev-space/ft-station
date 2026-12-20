@@ -477,6 +477,10 @@ pub struct Text {
     pub only_fields_tip: &'static str,
     pub wae: &'static str,
     pub also_73: &'static str,
+    pub highlight_orange: &'static str,
+    pub highlight_orange_tip: &'static str,
+    pub highlight_blue: &'static str,
+    pub highlight_blue_tip: &'static str,
     pub advanced: &'static str,
     pub decoding: &'static str,
     pub depth: &'static str,
@@ -1056,6 +1060,16 @@ pub static EN: Text = Text {
     only_fields_tip: "Check for grid highlighting to only apply to unworked grid fields",
     wae: "Include extra WAE entities",
     also_73: "Highlight also messages with 73 or RR73",
+    highlight_orange: "Highlight orange:",
+    highlight_orange_tip: "Highlight callsigns or grids with orange background color. Callsigns \
+        and/or grids must be separated by a comma, and there must be a comma after each \
+        callsign.\nA prefix of two or three characters ends with a semicolon (SP;), and a CQ \
+        target stands between commas (,EU,).",
+    highlight_blue: "Highlight blue:",
+    highlight_blue_tip: "Highlight callsigns or grids with blue background color. Callsigns \
+        and/or grids must be separated by a comma, and there must be a comma after each \
+        callsign.\nA prefix of two or three characters ends with a semicolon (SP;), and a CQ \
+        target stands between commas (,EU,).",
     advanced: "Advanced",
     decoding: "Decoding",
     depth: "Fast phase:",
@@ -1653,6 +1667,14 @@ pub static UK: Text = Text {
     only_fields_tip: "Позначте, щоб виділення локаторів діяло лише для неопрацьованих полів",
     wae: "Враховувати додаткові суб'єкти WAE",
     also_73: "Виділяти також повідомлення з 73 або RR73",
+    highlight_orange: "Виділяти помаранчевим:",
+    highlight_orange_tip: "Виділяти позивні чи локатори помаранчевим тлом. Позивні й локатори \
+        розділяйте комою, і після кожного позивного має стояти кома.\nПрефікс із двох чи трьох \
+        знаків закінчується крапкою з комою (SP;), а ціль CQ стоїть між комами (,EU,).",
+    highlight_blue: "Виділяти синім:",
+    highlight_blue_tip: "Виділяти позивні чи локатори синім тлом. Позивні й локатори \
+        розділяйте комою, і після кожного позивного має стояти кома.\nПрефікс із двох чи трьох \
+        знаків закінчується крапкою з комою (SP;), а ціль CQ стоїть між комами (,EU,).",
     advanced: "Додатково",
     decoding: "Декодування",
     depth: "Швидка фаза:",

@@ -1382,6 +1382,16 @@ fn the_colors_tab_is_wsjtxs() {
     assert!(top(&h, "Transmitted message [f/g unset]") < top(&h, "My Call in message [f/g unset]"));
     h.get_by_label("Highlight by Mode").click();
     h.run();
+    // The fork's "Highlight orange:": its list, written once it is checked.
+    h.get(by().label("Highlight orange:").role(Role::CheckBox))
+        .click();
+    h.run();
+    h.get(by().label("Highlight orange:").role(Role::TextInput))
+        .focus();
+    h.run();
+    h.get(by().label("Highlight orange:").role(Role::TextInput))
+        .type_text("K1ABC,SP;");
+    h.run();
     h.get_by_label("Rescan ADIF Log").click();
     h.run();
     let now = taken(&sent);
@@ -1401,6 +1411,8 @@ fn the_colors_tab_is_wsjtxs() {
     assert!(item(Kind::Grid).enabled && item(Kind::Dxcc).enabled);
     assert_eq!(item(Kind::Cq).background, None);
     assert!(saved.by_mode && saved.also_73 && !saved.wae && !saved.only_fields);
+    assert!(saved.orange && !saved.blue);
+    assert_eq!(saved.orange_list, "K1ABC,SP;");
 
     // Default 2, and the tab in Ukrainian.
     let (mut h, sent) = window(Lang::Uk, &[]);
@@ -3228,6 +3240,7 @@ fn a_recording_played_by_the_engine_fills_the_window() {
 #[test]
 #[ignore]
 fn pictures_of_the_window() {
+    use fts_engine::highlight::Wanted;
     let Some(dir) = std::env::var_os("FTS_PICTURES").map(PathBuf::from) else {
         return;
     };
@@ -3284,6 +3297,11 @@ fn pictures_of_the_window() {
     dxcc.marks.new_square = true;
     dxcc.marks.km = Some(2861.0);
     dxcc.marks.colours = lit([0xff, 0x00, 0xff]);
+    // The fork's "Highlight orange:" and "Highlight blue:".
+    dxcc.marks.wanted = vec![
+        ("EA1ABC".into(), Wanted::Orange),
+        ("IN53".into(), Wanted::Blue),
+    ];
     let mut plain = decode(7, "DL2XYZ EA1ABC -08");
     // A name longer than its column, and a flag of a part of a country.
     plain.marks.country = Some("Agalega & St. Brandon".into());

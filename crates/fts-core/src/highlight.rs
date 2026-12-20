@@ -69,6 +69,12 @@ pub struct Highlighting {
     pub also_73: bool,
     /// "Highlight by Mode": new in this mode, rather than in any.
     pub by_mode: bool,
+    /// The fork's "Highlight orange:" and "Highlight blue:" (from WSJT-X improved): their boxes
+    /// and lists ([`Wanted`]).
+    pub orange: bool,
+    pub orange_list: String,
+    pub blue: bool,
+    pub blue_list: String,
 }
 
 impl Default for Highlighting {
@@ -80,7 +86,75 @@ impl Default for Highlighting {
             wae: false,
             also_73: true,
             by_mode: false,
+            orange: false,
+            orange_list: String::new(),
+            blue: false,
+            blue_list: String::new(),
         }
+    }
+}
+
+/// A word of a message the fork's "Highlight orange:" or "Highlight blue:" paints, white on its
+/// colour (`MainWindow::readFromStdout` of WSJT-X improved): the sender's callsign, its square, or
+/// the target of a CQ. A list names a callsign with a comma after it (`K1ABC,`), a prefix of two or
+/// three characters with a semicolon (`SP;`, `HB9;`), a square by itself (`FN42`), and a CQ's
+/// target between commas (`,EU,`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wanted {
+    Orange,
+    Blue,
+}
+
+impl Wanted {
+    /// The colour of the word's background, with white on it.
+    pub fn background(self) -> Rgb {
+        match self {
+            Wanted::Orange => [225, 75, 0],
+            Wanted::Blue => [0, 100, 255],
+        }
+    }
+}
+
+impl Highlighting {
+    /// The words of a message from `call`, with `grid` and, for a CQ, `cq_to`, that the lists
+    /// paint. Blue over orange, as WSJT-X improved paints blue after it.
+    pub fn wanted(
+        &self,
+        call: &str,
+        grid: Option<&str>,
+        cq_to: Option<&str>,
+    ) -> Vec<(String, Wanted)> {
+        let mut words: Vec<(String, Wanted)> = Vec::new();
+        let lists = [
+            (self.orange, &self.orange_list, Wanted::Orange),
+            (self.blue, &self.blue_list, Wanted::Blue),
+        ];
+        for (on, list, colour) in lists {
+            if !on || list.trim().is_empty() {
+                continue;
+            }
+            let list = list.to_ascii_uppercase();
+            let mut paint = |word: &str| {
+                words.retain(|(w, _)| w != word);
+                words.push((word.to_string(), colour));
+            };
+            let prefix = |n: usize| {
+                call.get(..n)
+                    .is_some_and(|p| list.contains(&format!("{p};")))
+            };
+            if call.len() > 2 && (list.contains(&format!("{call},")) || prefix(3) || prefix(2)) {
+                paint(call);
+            }
+            if let Some(grid) = grid.filter(|g| g.len() > 3 && list.contains(*g)) {
+                paint(grid);
+            }
+            let between = format!(",{list}");
+            if let Some(to) = cq_to.filter(|to| between.contains(&format!(",{to},"))) {
+                paint(to);
+            }
+        }
+        words
     }
 }
 
@@ -187,6 +261,34 @@ impl Highlighting {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fork's "Highlight orange:" and "Highlight blue:", as WSJT-X improved reads its lists.
+    #[test]
+    fn the_lists_paint_callsigns_prefixes_squares_and_targets() {
+        let h = Highlighting {
+            orange: true,
+            orange_list: "k1abc,HB9;FN31,EU,".into(),
+            blue: true,
+            blue_list: "W9XYZ,EN52,K1ABC,".into(),
+            ..Highlighting::default()
+        };
+        use Wanted::*;
+        let w = |call, grid, to| h.wanted(call, grid, to);
+        assert_eq!(w("HB9ABC", Some("JN47"), None), [("HB9ABC".into(), Orange)]);
+        assert_eq!(w("W1AW", Some("FN31"), None), [("FN31".into(), Orange)]);
+        assert_eq!(w("DL1ABC", None, Some("EU")), [("EU".into(), Orange)]);
+        // Blue over orange.
+        assert_eq!(w("K1ABC", Some("FN42"), None), [("K1ABC".into(), Blue)]);
+        assert_eq!(w("W9XYZ", Some("EN52"), None).len(), 2);
+        // A callsign whole, with its comma: not one that begins with it.
+        assert!(w("K1ABCD", None, None).is_empty());
+        // A list unchecked paints nothing.
+        let off = Highlighting {
+            orange: false,
+            ..h.clone()
+        };
+        assert_eq!(off.wanted("HB9ABC", None, None), []);
+    }
 
     #[test]
     fn the_two_defaults_list_every_kind_once() {

@@ -16,7 +16,7 @@ use crate::cty::{Continent, Cty, Place};
 use crate::filter::CountryFilter;
 use crate::flags;
 use crate::grid::{Grid, path};
-use crate::highlight::{Colours, Highlighting, Kind};
+use crate::highlight::{Colours, Highlighting, Kind, Wanted};
 use crate::ignore::IgnoreList;
 use crate::message::{
     Exchange, Message, UNRESOLVED, base_call, callsign, is_callsign, same_station,
@@ -110,6 +110,9 @@ pub struct Marks {
     pub note: Option<String>,
     /// Why the message is most likely one nobody sent, if it is.
     pub doubt: Option<Doubt>,
+    /// The words the fork's "Highlight orange:" and "Highlight blue:" paint: the sender's
+    /// callsign, its square, a CQ's target.
+    pub wanted: Vec<(String, Wanted)>,
     /// WSJT-Z's filtering leaves the sender out ([`crate::filtering`]): Band Activity shows it only
     /// when it calls me, and Auto Call does not call it.
     pub filtered: bool,
@@ -176,6 +179,7 @@ impl Marker<'_> {
             cq_elsewhere: cq_to.is_some_and(|to| self.elsewhere(to, place.map(|p| p.continent))),
             colours,
             note,
+            wanted: (self.highlighting).wanted(call, grid.as_ref().map(Grid::square), cq_to),
             ..self.of_sender(call, grid, place)
         }
     }
@@ -220,6 +224,7 @@ impl Marker<'_> {
             hidden: excluded || self.filter.hides(station),
             excluded,
             ignored: self.ignored.contains(call),
+            wanted: (self.highlighting).wanted(call, grid.as_ref().map(Grid::square), None),
             entity,
             country,
             flag,
@@ -625,6 +630,38 @@ pub(crate) mod tests {
         }
         .marks(&over_the_air("CQ K1ABC FN42").unwrap());
         assert!(!m.worked && m.new_entity);
+    }
+
+    /// The fork's "Highlight orange:" marks the words it paints: the sender, its square, a CQ's
+    /// target.
+    #[test]
+    fn the_forks_lists_mark_the_words_they_paint() {
+        let cty = Cty::parse(EXCERPT).unwrap();
+        let (worked, filter) = (Worked::default(), CountryFilter::default());
+        let ignored = IgnoreList::default();
+        let highlighting = Highlighting {
+            orange: true,
+            orange_list: "K1ABC,EU,FN31".into(),
+            ..Highlighting::default()
+        };
+        let marker = Marker {
+            cty: &cty,
+            worked: &worked,
+            filter: &filter,
+            ignored: &ignored,
+            my_call: "UR3PKI",
+            my_grid: None,
+            band: "20m",
+            mode: Mode::Ft8,
+            highlighting: &highlighting,
+            principal_prefix: false,
+        };
+        let wanted = |text: &str| marker.marks(&over_the_air(text).unwrap()).wanted;
+        let orange = |word: &str| (word.to_string(), Wanted::Orange);
+        assert_eq!(wanted("CQ EU K1ABC FN42"), [orange("K1ABC"), orange("EU")]);
+        assert_eq!(wanted("UR3PKI K1ABC -10"), [orange("K1ABC")]);
+        assert_eq!(wanted("UR3PKI W1AW FN31"), [orange("FN31")]);
+        assert_eq!(wanted("CQ W9XYZ EN52"), []);
     }
 
     #[test]

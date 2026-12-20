@@ -2778,7 +2778,23 @@ fn line(
             job.append(&head, 0.0, format(fg));
             let message_at = job.text.chars().count();
             let message = if d.marks.worked { dim } else { fg };
-            job.append(&format!("{:<22}", d.text), 0.0, format(message));
+            // The words the fork's "Highlight orange:" and "Highlight blue:" paint, white on
+            // their colour.
+            let text = format!("{:<22}", d.text);
+            let mut rest = text.as_str();
+            while !rest.is_empty() {
+                let word = rest.split(' ').next().unwrap_or("");
+                let paint = d.marks.wanted.iter().find(|(w, _)| w == word);
+                let mut f = format(message);
+                if let Some((_, colour)) = paint {
+                    f = format(Color32::WHITE);
+                    f.background = fade(rgb(colour.background()));
+                }
+                let end = (word.len() + 1).min(rest.len());
+                job.append(word, 0.0, f);
+                job.append(&rest[word.len()..end], 0.0, format(message));
+                rest = &rest[end..];
+            }
             // WSJT-X's `?` for a message that fits the signal poorly, and for one that most
             // likely nobody sent, while that doubt holds; as WSJT-X prints it before the number:
             // `? a1`.
@@ -4384,6 +4400,30 @@ fn colors_tab(ui: &mut egui::Ui, h: &mut Highlighting, t: &Text) -> bool {
             .on_hover_text(t.only_fields_tip);
         ui.checkbox(&mut h.wae, t.wae);
         ui.checkbox(&mut h.also_73, t.also_73);
+        // The fork's "Highlight orange:" and "Highlight blue:".
+        let lists = [
+            (
+                &mut h.orange,
+                &mut h.orange_list,
+                t.highlight_orange,
+                t.highlight_orange_tip,
+            ),
+            (
+                &mut h.blue,
+                &mut h.blue_list,
+                t.highlight_blue,
+                t.highlight_blue_tip,
+            ),
+        ];
+        for (on, list, name, tip) in lists {
+            ui.horizontal(|ui| {
+                let check = ui.checkbox(on, name).on_hover_text(tip);
+                let field = TextEdit::singleline(list).desired_width(FIELD_WIDTH);
+                ui.add_enabled(*on, field)
+                    .labelled_by(check.id)
+                    .on_hover_text(tip);
+            });
+        }
     });
     rescan
 }

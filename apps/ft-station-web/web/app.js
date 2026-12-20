@@ -236,6 +236,9 @@ const STRINGS = {
     by_mode: 'Highlight by Mode', by_mode_tip: 'Check to indicate new DXCC entities, grid squares, and callsigns per mode.',
     only_fields: 'Only grid Fields sought', only_fields_tip: 'Check for grid highlighting to only apply to unworked grid fields',
     wae: 'Include extra WAE entities', also_73: 'Highlight also messages with 73 or RR73',
+    highlight_orange: 'Highlight orange:', highlight_blue: 'Highlight blue:',
+    highlight_orange_tip: 'Highlight callsigns or grids with orange background color. Callsigns and/or grids must be separated by a comma, and there must be a comma after each callsign.\nA prefix of two or three characters ends with a semicolon (SP;), and a CQ target stands between commas (,EU,).',
+    highlight_blue_tip: 'Highlight callsigns or grids with blue background color. Callsigns and/or grids must be separated by a comma, and there must be a comma after each callsign.\nA prefix of two or three characters ends with a semicolon (SP;), and a CQ target stands between commas (,EU,).',
     advanced: 'Advanced', decoding: 'Decoding', depth: 'Fast phase:', preset: 'Background:',
     fast: 'Fast', normal: 'Normal', deep: 'Deep',
     economy: 'Economy', recommended: 'Recommended', maximum: 'Maximum',
@@ -532,6 +535,9 @@ const STRINGS = {
     by_mode: 'Виділяти за режимом', by_mode_tip: 'Позначте, щоб нові країни, локатори та позивні визначалися окремо для кожного режиму.',
     only_fields: 'Лише потрібні поля локатора', only_fields_tip: 'Позначте, щоб виділення локаторів діяло лише для неопрацьованих полів',
     wae: 'Враховувати додаткові суб\'єкти WAE', also_73: 'Виділяти також повідомлення з 73 або RR73',
+    highlight_orange: 'Виділяти помаранчевим:', highlight_blue: 'Виділяти синім:',
+    highlight_orange_tip: 'Виділяти позивні чи локатори помаранчевим тлом. Позивні й локатори розділяйте комою, і після кожного позивного має стояти кома.\nПрефікс із двох чи трьох знаків закінчується крапкою з комою (SP;), а ціль CQ стоїть між комами (,EU,).',
+    highlight_blue_tip: 'Виділяти позивні чи локатори синім тлом. Позивні й локатори розділяйте комою, і після кожного позивного має стояти кома.\nПрефікс із двох чи трьох знаків закінчується крапкою з комою (SP;), а ціль CQ стоїть між комами (,EU,).',
     advanced: 'Додатково', decoding: 'Декодування', depth: 'Швидка фаза:', preset: 'Фонова фаза:',
     fast: 'Швидкий', normal: 'Звичайний', deep: 'Глибокий',
     economy: 'Економний', recommended: 'Рекомендований', maximum: 'Максимальний',
@@ -812,7 +818,13 @@ function decodeLine(d, numbered = false) {
   if (d.marks.worked) el.classList.add('worked');
   if (d.marks.cq_elsewhere) el.classList.add('dim');
 
-  const msg = cell(d.text, 'msg');
+  const msg = cell('', 'msg');
+  // The words the fork's "Highlight orange:" and "Highlight blue:" paint, white on their colour.
+  const wanted = new Map(d.marks.wanted || []);
+  d.text.split(' ').forEach((word, i) => {
+    if (i) msg.append(' ');
+    msg.append(wanted.has(word) ? cell(word, 'wanted ' + wanted.get(word)) : word);
+  });
   // WSJT-X's `?` for a message that fits the signal poorly, and for one that most likely nobody
   // sent, while that doubt holds; as WSJT-X prints it before the number: `? a1`.
   const guess = d.low_confidence || d.marks.held ? '?' : '';
