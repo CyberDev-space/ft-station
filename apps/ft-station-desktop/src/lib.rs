@@ -301,6 +301,8 @@ pub struct Station {
     open: Option<(String, bool)>,
     /// WSJT-X's "Confirm Delete" is up, for "Delete all *.wav && *.c2 files in SaveDir".
     confirm_delete: bool,
+    /// The folder dialog of "Select", over "Save Directory" or "Open recordings".
+    browse: Option<Browse>,
     /// The line of `CALL3.TXT` "Add" found the partner on, while WSJT-X's question whether to
     /// replace it is up.
     call3_has: Option<String>,
@@ -357,6 +359,7 @@ impl Station {
             settings_tab: SettingsTab::General,
             open: None,
             confirm_delete: false,
+            browse: None,
             call3_has: None,
             log: None,
         }
@@ -385,6 +388,13 @@ impl Station {
             }
             EngineEvent::PlaybackDone => self.said = Some(Said::PlaybackDone),
             EngineEvent::Call3Has(line) => self.call3_has = Some(line.clone()),
+            EngineEvent::Folder(f) => {
+                if let Some(b) = &mut self.browse {
+                    b.typed = f.path.display().to_string();
+                    b.picked = None;
+                    b.folder = Some(f.clone());
+                }
+            }
             EngineEvent::Transmit(t) if t.on => self.last_tx = Some(t.text.clone()),
             _ => {}
         }
@@ -456,6 +466,7 @@ impl Station {
         egui::CentralPanel::default().show(ui, |ui| self.windows(ui, t));
         self.settings_window(&ctx, t);
         self.open_window(&ctx, t);
+        self.browse_window(&ctx, t);
         self.delete_window(&ctx, t);
         self.call3_window(&ctx, t);
         self.log_window(&ctx, t);
@@ -538,6 +549,7 @@ impl Station {
         // A window on top takes Esc for itself, as WSJT-X's dialogs do.
         if self.draft.is_some()
             || self.open.is_some()
+            || self.browse.is_some()
             || self.log.is_some()
             || self.confirm_delete
             || self.call3_has.is_some()
@@ -1789,6 +1801,7 @@ impl Station {
         let default_save = self.view.config_dir.join(SAVE_DIR).display().to_string();
         let mut done = None;
         let mut rescan = false;
+        let mut browse = None;
         // The same size on every tab, so that nothing moves when another is shown: the buttons
         // stay where they were.
         let height = (ctx.content_rect().height() - SETTINGS_CHROME)
@@ -1845,7 +1858,11 @@ impl Station {
                         radio_tab(ui, &mut d, rigs.as_ref(), &rig_status, &mut radio, t)
                     }
                     SettingsTab::Audio => {
-                        audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t)
+                        if audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t) {
+                            let dir = d.save_dir.trim();
+                            let from = Some(dir).filter(|d| !d.is_empty()).map(PathBuf::from);
+                            browse = Some((Purpose::SaveDir, from));
+                        }
                     }
                     SettingsTab::TxMacros => {
                         macros_tab(ui, s, &mut d.new_macro, &mut d.picked_macro, t)
@@ -1887,6 +1904,9 @@ impl Station {
         });
         if rescan {
             self.outbox.push(EngineCommand::RescanLog);
+        }
+        if let Some((purpose, from)) = browse {
+            self.start_browse(purpose, from);
         }
         self.outbox.append(&mut radio);
         // The settings saved end "Test CAT" in the engine; closed without, it ends here.
@@ -1941,13 +1961,15 @@ impl Station {
         }
     }
 
-    /// WSJT-X's "File → Open", for a folder of "Save all" files or one of them. A path typed in:
-    /// a file dialog would need the system's GTK on Linux (rule 9).
+    /// WSJT-X's "File → Open", for a folder of "Save all" files or one of them: typed in, or
+    /// picked by "Select" in the folders the engine lists (the system's file dialog would need GTK
+    /// on Linux, rule 9, and could not serve the page).
     fn open_window(&mut self, ctx: &egui::Context, t: &Text) {
         let Some((mut path, mut realtime)) = self.open.take() else {
             return;
         };
         let mut done = None;
+        let mut select = false;
         let modal = egui::Modal::new(egui::Id::unique("open")).show(ctx, |ui| {
             ui.heading(t.open_recordings.trim_end_matches('…'));
             ui.label(RichText::new(t.open_hint).color(DIM));
@@ -1957,6 +1979,9 @@ impl Station {
                 let field = ui.add(edit).labelled_by(label.id);
                 if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     done = Some(true);
+                }
+                if ui.button(t.select).on_hover_text(t.select_tip).clicked() {
+                    select = true;
                 }
             });
             ui.checkbox(&mut realtime, t.realtime);
@@ -1982,9 +2007,162 @@ impl Station {
             }
             Some(false) => {}
             None if modal.should_close() => {}
-            None => self.open = Some((path, realtime)),
+            None => {
+                if select {
+                    // The folder of a file typed in, or the folder itself.
+                    let typed = PathBuf::from(path.trim());
+                    let from = if typed.is_file() {
+                        typed.parent().map(std::path::Path::to_path_buf)
+                    } else {
+                        Some(typed).filter(|p| !p.as_os_str().is_empty())
+                    };
+                    self.start_browse(Purpose::Recordings, from);
+                }
+                self.open = Some((path, realtime))
+            }
         }
     }
+
+    /// The folder dialog opened, and the engine asked for the folder.
+    fn start_browse(&mut self, purpose: Purpose, from: Option<PathBuf>) {
+        let wav = purpose == Purpose::Recordings;
+        self.browse = Some(Browse {
+            purpose,
+            folder: None,
+            typed: String::new(),
+            picked: None,
+        });
+        self.outbox.push(EngineCommand::Browse { dir: from, wav });
+    }
+
+    /// The folder dialog of "Select", as WSJT-X's file dialog: the places, "Up" and the folder
+    /// typed in on top, its folders (and for "Open" its `.wav` files) under them. A click picks
+    /// one, a double-click goes into a folder or takes a file; "Select" takes what is picked, or
+    /// the folder itself.
+    fn browse_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let Some(mut b) = self.browse.take() else {
+            return;
+        };
+        let wav = b.purpose == Purpose::Recordings;
+        let mut go: Option<PathBuf> = None;
+        let mut done: Option<Option<PathBuf>> = None;
+        let modal = egui::Modal::new(egui::Id::unique("browse")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.heading(match b.purpose {
+                Purpose::SaveDir => t.save_directory,
+                Purpose::Recordings => t.open_recordings.trim_end_matches('…'),
+            });
+            let folder = b.folder.clone();
+            ui.horizontal(|ui| {
+                let places = folder.as_ref().map_or(&[][..], |f| &f.places[..]);
+                ui.menu_button(t.places, |ui| {
+                    for place in places {
+                        if ui.button(place.display().to_string()).clicked() {
+                            go = Some(place.clone());
+                        }
+                    }
+                });
+                let parent = folder.as_ref().and_then(|f| f.parent.clone());
+                let up = ui.add_enabled(parent.is_some(), egui::Button::new(t.up));
+                if up.on_hover_text(t.up_tip).clicked() {
+                    go = parent;
+                }
+                let label = ui.label(t.look_in);
+                let edit = TextEdit::singleline(&mut b.typed).desired_width(f32::INFINITY);
+                let field = ui.add(edit).labelled_by(label.id);
+                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    go = Some(PathBuf::from(b.typed.trim()));
+                }
+            });
+            let list = egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .auto_shrink([false, false]);
+            egui::Frame::new()
+                .fill(ui.visuals().extreme_bg_color)
+                .inner_margin(4.0)
+                .show(ui, |ui| {
+                    list.show(ui, |ui| {
+                        let Some(f) = &folder else { return };
+                        let entries = f.folders.iter().map(|n| (n, true));
+                        for (name, is_folder) in entries.chain(f.wavs.iter().map(|n| (n, false))) {
+                            // A folder ends in the separator, as a listing shows it.
+                            let text = if is_folder {
+                                format!("{name}{}", std::path::MAIN_SEPARATOR)
+                            } else {
+                                name.clone()
+                            };
+                            let picked = b.picked.as_ref() == Some(name);
+                            let row = ui.selectable_label(picked, text);
+                            if row.clicked() {
+                                b.picked = Some(name.clone());
+                            }
+                            if row.double_clicked() {
+                                if is_folder {
+                                    go = Some(f.path.join(name));
+                                } else {
+                                    done = Some(Some(f.path.join(name)));
+                                }
+                            }
+                        }
+                    });
+                });
+            ui.horizontal(|ui| {
+                if ui.button(t.cancel).clicked() {
+                    done = Some(None);
+                }
+                let chosen = folder.as_ref().map(|f| match &b.picked {
+                    // For "Save Directory" a picked folder; for "Open" a file or a folder.
+                    Some(name) => f.path.join(name),
+                    None => f.path.clone(),
+                });
+                let select = ui.add_enabled(chosen.is_some(), egui::Button::new(t.select));
+                if select.clicked() {
+                    done = Some(chosen);
+                }
+            });
+        });
+        if let Some(dir) = go {
+            self.outbox.push(EngineCommand::Browse {
+                dir: Some(dir),
+                wav,
+            });
+        }
+        match done {
+            Some(Some(path)) => {
+                let path = path.display().to_string();
+                match b.purpose {
+                    Purpose::SaveDir => {
+                        if let Some(d) = &mut self.draft {
+                            d.save_dir = path;
+                        }
+                    }
+                    Purpose::Recordings => {
+                        if let Some(open) = &mut self.open {
+                            open.0 = path;
+                        }
+                    }
+                }
+            }
+            Some(None) => {}
+            None if modal.should_close() => {}
+            None => self.browse = Some(b),
+        }
+    }
+}
+
+/// What the folder dialog is for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Purpose {
+    SaveDir,
+    Recordings,
+}
+
+/// The folder dialog: the folder the engine last listed, the path in its field, the line picked.
+struct Browse {
+    purpose: Purpose,
+    folder: Option<fts_engine::api::Folder>,
+    typed: String,
+    picked: Option<String>,
 }
 
 impl Station {
@@ -3808,7 +3986,7 @@ fn line_combo(ui: &mut egui::Ui, name: &str, line: &mut ControlLine, enabled: bo
     });
 }
 
-/// WSJT-X's "Audio": "Soundcard" and "Save Directory".
+/// WSJT-X's "Audio": "Soundcard" and "Save Directory"; whether its "Select" was clicked.
 fn audio_tab(
     ui: &mut egui::Ui,
     s: &mut Settings,
@@ -3816,7 +3994,8 @@ fn audio_tab(
     default_save: &str,
     devices: &fts_engine::api::Devices,
     t: &Text,
-) {
+) -> bool {
+    let mut select = false;
     section(ui, t.soundcard, |ui| {
         let inputs = device_options(&devices.inputs, &s.audio.input, t);
         choice_row(ui, t.input, &mut s.audio.input, &inputs);
@@ -3832,12 +4011,16 @@ fn audio_tab(
     });
     section(ui, t.save_directory, |ui| {
         let label = ui.label(t.location);
-        let edit = TextEdit::singleline(save_dir)
-            .hint_text(default_save)
-            .desired_width(2.0 * FIELD_WIDTH);
-        ui.add(edit).labelled_by(label.id);
+        ui.horizontal(|ui| {
+            let edit = TextEdit::singleline(save_dir)
+                .hint_text(default_save)
+                .desired_width(2.0 * FIELD_WIDTH);
+            ui.add(edit).labelled_by(label.id);
+            select = ui.button(t.select).on_hover_text(t.select_tip).clicked();
+        });
         ui.end_row();
     });
+    select
 }
 
 /// WSJT-X's "Tx Macros": a text, "Add" and "Delete" in a row, and the list under them; the

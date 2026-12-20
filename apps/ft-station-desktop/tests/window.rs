@@ -53,6 +53,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::KeepTx5(_) => "keep_tx5",
         EngineCommand::DeleteSaved => "delete_saved",
         EngineCommand::LookupCall3 => "lookup_call3",
+        EngineCommand::Browse { .. } => "browse",
         EngineCommand::AddToCall3 { .. } => "add_to_call3",
         EngineCommand::GenerateMessages => "generate_messages",
         EngineCommand::DxCall(_) => "dx_call",
@@ -80,7 +81,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 46] = [
+const FROM_THE_WINDOW: [&str; 47] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -110,6 +111,7 @@ const FROM_THE_WINDOW: [&str; 46] = [
     "delete_saved",
     "lookup_call3",
     "add_to_call3",
+    "browse",
     "generate_messages",
     "dx_call",
     "dx_grid",
@@ -678,6 +680,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     all.extend(keep_tx5_driven());
     all.extend(delete_saved_driven());
     all.extend(call3_driven());
+    all.extend(browse_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -1572,6 +1575,102 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     double(&mut h, "Tx 1");
     assert_eq!(changed(&sent), None);
     assert!(!h.get_by_label("Tx1").accesskit_node().is_disabled());
+}
+
+/// WSJT-X's "Select" by "Save Directory", and the same by "Open recordings": the folders the
+/// engine lists, a double-click going into one or taking a file, "Select" taking the folder.
+#[test]
+fn select_picks_a_folder_or_a_recording() {
+    browse_driven();
+}
+
+fn browse_driven() -> Vec<EngineCommand> {
+    let (mut h, sent) = window(Lang::En, &[]);
+    let folder = |path: &str, folders: &[&str], wavs: &[&str]| {
+        let path = PathBuf::from(path);
+        EngineEvent::Folder(Folder {
+            parent: path.parent().map(PathBuf::from),
+            path,
+            folders: folders.iter().map(|s| s.to_string()).collect(),
+            wavs: wavs.iter().map(|s| s.to_string()).collect(),
+            places: vec!["/".into()],
+        })
+    };
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Audio").click();
+    h.run();
+    h.get_by_label("Select").click();
+    h.run();
+    // F2 asks for the devices and the transceivers too.
+    let mut all = taken(&sent);
+    assert_eq!(
+        all.last(),
+        Some(&EngineCommand::Browse {
+            dir: None,
+            wav: false
+        })
+    );
+    h.state_mut()
+        .apply(&folder("/data", &["logs", "save"], &[]));
+    h.run();
+    h.run_steps(30);
+    let row = h.get_by_label("save/");
+    row.click();
+    row.click();
+    h.run();
+    h.state_mut().apply(&folder("/data/save", &[], &[]));
+    h.run();
+    assert_eq!(
+        h.get_by_label("Look in:").value().as_deref(),
+        Some("/data/save")
+    );
+    // The dialog's "Select", over the settings.
+    h.get_all_by_label("Select").last().unwrap().click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let saved = taken(&sent);
+    let dir = saved.iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.save.dir.clone()),
+        _ => None,
+    });
+    assert_eq!(dir, Some(Some(PathBuf::from("/data/save"))));
+    all.extend(saved);
+
+    // "Open recordings": a file taken by a double-click, then played.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::O);
+    h.run();
+    h.get_by_label("Folder or file:")
+        .set_text_value_accesskit("");
+    h.run();
+    h.get_by_label("Select").click();
+    h.run();
+    h.state_mut()
+        .apply(&folder("/data/save", &[], &["261220_101500.wav"]));
+    h.run();
+    h.run_steps(30);
+    let row = h.get_by_label("261220_101500.wav");
+    row.click();
+    row.click();
+    h.run();
+    h.get_by_label("Play").click();
+    h.run();
+    let rest = taken(&sent);
+    assert_eq!(
+        rest.last(),
+        Some(&EngineCommand::Playback {
+            files: vec![PathBuf::from("/data/save/261220_101500.wav")],
+            realtime: false
+        })
+    );
+    assert!(rest.contains(&EngineCommand::Browse {
+        dir: None,
+        wav: true
+    }));
+    all.extend(rest);
+    all
 }
 
 /// WSJT-X's "Lookup" and "Add" under DX Grid, for `CALL3.TXT`: "Add" of a callsign there asks
@@ -3170,6 +3269,23 @@ fn pictures_of_the_window() {
         h.run_steps(5);
         picture(&mut h, name);
     }
+    // "Select" by "Save Directory": the folder dialog over the settings.
+    h.get_by_label("Audio").click();
+    h.run();
+    h.get_by_label("Select").click();
+    h.run();
+    h.state_mut().apply(&EngineEvent::Folder(Folder {
+        path: "/home/op/.config/ft-station".into(),
+        parent: Some("/home/op/.config".into()),
+        folders: vec!["save".into(), "logs".into()],
+        wavs: vec![],
+        places: vec!["/".into(), "/home/op".into()],
+    }));
+    h.run();
+    h.run_steps(5);
+    picture(&mut h, "select-folder.png");
+    h.key_press(Key::Escape);
+    h.run();
     h.key_press(Key::Escape);
     h.run();
     // WSJT-X's "Log QSO", in both languages.

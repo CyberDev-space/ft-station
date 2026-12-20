@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::all_txt;
 use crate::api::*;
+use crate::browse;
 use crate::call3;
 use crate::decoder::{self, Decoder, Job};
 use crate::hamlib::{self, Hamlib};
@@ -1213,6 +1214,17 @@ impl State {
             EngineCommand::KeepTx5(on) => self.operator(Command::KeepTx5(on)),
             EngineCommand::LookupCall3 => self.lookup_call3(),
             EngineCommand::AddToCall3 { replace } => self.add_to_call3(replace),
+            EngineCommand::Browse { dir, wav } => {
+                let dir = dir.unwrap_or_else(|| {
+                    Some(self.save_dir())
+                        .filter(|d| d.is_dir())
+                        .unwrap_or_else(|| self.dir.clone())
+                });
+                match browse::list(&dir, wav) {
+                    Ok(folder) => self.events.send(EngineEvent::Folder(folder)),
+                    Err(e) => self.notice(Level::Error, format!("{}: {e}", dir.display())),
+                }
+            }
             EngineCommand::DeleteSaved => {
                 let dir = self.save_dir();
                 let n = save::remove_all(&dir);
@@ -6974,6 +6986,40 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.command(EngineCommand::AddToCall3 { replace: true });
         let text = fs::read_to_string(dir.join(call3::FILE)).unwrap();
         assert!(text.starts_with("K1ABC,FN31,,,\n"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A folder looked into: the save folder first, the configuration folder while there is
+    /// none; one that is not there is told.
+    #[test]
+    fn browse_lists_a_folder() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-browse", Settings::default());
+        let folder = |rx: &mpsc::Receiver<EngineEvent>| {
+            rx.try_iter().find_map(|e| match e {
+                EngineEvent::Folder(f) => Some(f),
+                _ => None,
+            })
+        };
+        let _ = ev_rx.try_iter().count();
+        state.command(EngineCommand::Browse {
+            dir: None,
+            wav: true,
+        });
+        assert_eq!(folder(&ev_rx).map(|f| f.path), Some(dir.clone()));
+        fs::create_dir_all(dir.join(settings::SAVE_DIR)).unwrap();
+        fs::write(dir.join(settings::SAVE_DIR).join("261220_101500.wav"), b"").unwrap();
+        state.command(EngineCommand::Browse {
+            dir: None,
+            wav: true,
+        });
+        let f = folder(&ev_rx).unwrap();
+        assert_eq!(f.path, dir.join(settings::SAVE_DIR));
+        assert_eq!(f.wavs, ["261220_101500.wav"]);
+        state.command(EngineCommand::Browse {
+            dir: Some(dir.join("none")),
+            wav: false,
+        });
+        assert!(folder(&ev_rx).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

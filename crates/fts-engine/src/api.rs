@@ -101,6 +101,11 @@ pub enum EngineCommand {
     /// callsigns. A callsign there already is replaced only with `replace`; without it the engine
     /// answers [`EngineEvent::Call3Has`], for the operator to say.
     AddToCall3 { replace: bool },
+    /// Look into a folder of the machine the engine runs on, for WSJT-X's "Select" by "Save
+    /// Directory" and its "Open" file dialog; the engine answers [`EngineEvent::Folder`]. `None`
+    /// is the folder "Save" writes to, or the configuration folder while there is none; `wav`
+    /// lists its `.wav` files too.
+    Browse { dir: Option<PathBuf>, wav: bool },
     /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir", once the operator has said yes: the
     /// recordings "Save" made in its folder go, and a notice says how many.
     DeleteSaved,
@@ -233,6 +238,8 @@ pub enum EngineEvent {
     /// "Add" found the partner in `CALL3.TXT` already, on this line: WSJT-X asks whether to
     /// replace it ([`EngineCommand::AddToCall3`]).
     Call3Has(String),
+    /// A folder looked into ([`EngineCommand::Browse`]).
+    Folder(Folder),
     /// The recordings given to [`EngineCommand::Playback`] have all been decoded.
     PlaybackDone,
     /// Something the operator should know.
@@ -711,6 +718,20 @@ pub struct QrzRecord {
 pub enum QrzAnswer {
     Found(QrzRecord),
     Failed { call: String, reason: String },
+}
+
+/// A folder of the machine the engine runs on, as a file dialog shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub path: PathBuf,
+    /// The folder it is in; none at the root of a drive.
+    pub parent: Option<PathBuf>,
+    /// Its folders by name, the hidden ones left out.
+    pub folders: Vec<String>,
+    /// Its `.wav` files by name, when they were asked for.
+    pub wavs: Vec<String>,
+    /// Where else to go: the drives on Windows; the root and the home folder elsewhere.
+    pub places: Vec<PathBuf>,
 }
 
 /// The colours a program on UDP asks a callsign to be shown in (WSJT-X's "Highlight Callsign"

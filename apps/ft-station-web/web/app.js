@@ -13,6 +13,8 @@ const STRINGS = {
     offline: 'No connection to the program. Trying again…',
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
+    select: 'Select', select_tip: 'Pick it in the folders of the machine the program runs on.',
+    up: 'Up', up_tip: 'The folder this one is in', places: 'Places', look_in: 'Look in:',
     file: 'File', view_menu: 'View', decode_menu: 'Decode', settings_menu: 'Settings…',
     delete_saved: 'Delete all *.wav && *.c2 files in SaveDir', confirm_delete: 'Confirm Delete',
     delete_saved_ask: 'Are you sure you want to delete all *.wav and *.c2 files in "%1"?',
@@ -284,6 +286,8 @@ const STRINGS = {
     offline: 'Немає зв’язку з програмою. Пробую ще…',
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
+    select: 'Обрати', select_tip: 'Вибрати серед тек машини, на якій працює програма.',
+    up: 'Вгору', up_tip: 'Тека, в якій лежить ця', places: 'Місця', look_in: 'Шукати в:',
     file: 'Файл', view_menu: 'Вигляд', decode_menu: 'Декодування', settings_menu: 'Налаштування…',
     delete_saved: 'Видалити всі файли *.wav і *.c2 з каталогу збереження', confirm_delete: 'Підтвердіть видалення',
     delete_saved_ask: 'Ви впевнені, що хочете видалити всі файли *.wav і *.c2 з «%1»?',
@@ -706,6 +710,13 @@ function event(msg) {
       if (data !== 0) { view.rx_frequency = []; $('rx-frequency').replaceChildren(); }
       break;
     case 'playback_done': say(t('playback_done'), 'info'); break;
+    case 'folder':
+      if (browsing) {
+        browsing.folder = data;
+        browsing.picked = null;
+        renderFolder();
+      }
+      break;
     case 'call3_has':
       $('call3-ask').textContent = t('call3_replace', data);
       if (!$('call3-dialog').open) $('call3-dialog').showModal();
@@ -2501,6 +2512,92 @@ function closeDropdown() {
   opened = null;
 }
 
+// "Select", by "Save Directory" or in "Open recordings": the folder dialog of the window, from
+// the folders the engine lists (`browse`). A click picks a line, a double click goes into a folder
+// or takes a file; "Select" takes what is picked, or the folder itself.
+let browsing = null;
+function browse(purpose, dir) {
+  browsing = { purpose, folder: null, picked: null };
+  $('browse-title').textContent = t(purpose === 'save' ? 'save_directory' : 'open_recordings').replace(/…$/, '');
+  $('browse-list').replaceChildren();
+  $('browse-path').value = '';
+  $('browse-places').replaceChildren(new Option(t('places'), ''));
+  $('browse-dialog').showModal();
+  send({ browse: { dir: dir || null, wav: purpose === 'open' } });
+}
+
+function inFolder(name) {
+  const path = browsing.folder.path;
+  const sep = path.includes('\\') ? '\\' : '/';
+  return path + (path.endsWith(sep) ? '' : sep) + name;
+}
+
+function renderFolder() {
+  const f = browsing.folder;
+  $('browse-path').value = f.path;
+  $('browse-up').disabled = !f.parent;
+  $('browse-places').replaceChildren(new Option(t('places'), ''), ...f.places.map((p) => new Option(p, p)));
+  const sep = f.path.includes('\\') ? '\\' : '/';
+  const lines = [...f.folders.map((n) => [n, true]), ...f.wavs.map((n) => [n, false])].map(([name, folder]) => {
+    const li = document.createElement('li');
+    li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', String(browsing.picked === name));
+    li.textContent = folder ? name + sep : name;
+    li.dataset.name = name;
+    if (folder) li.dataset.folder = '';
+    return li;
+  });
+  $('browse-list').replaceChildren(...lines);
+}
+
+function browseChosen(path) {
+  const purpose = browsing.purpose;
+  browsing = null;
+  $('browse-dialog').close();
+  $(purpose === 'save' ? 'save-dir' : 'open-path').value = path;
+}
+
+function wireBrowse() {
+  $('save-dir-select').addEventListener('click', () => browse('save', $('save-dir').value.trim()));
+  $('open-select').addEventListener('click', () => {
+    // The folder of a file typed in, or the folder itself.
+    const typed = $('open-path').value.trim();
+    browse('open', /\.wav$/i.test(typed) ? typed.replace(/[\\/][^\\/]*$/, '') : typed);
+  });
+  const go = (dir) => {
+    if (browsing && dir) send({ browse: { dir, wav: browsing.purpose === 'open' } });
+  };
+  $('browse-up').addEventListener('click', () => go(browsing && browsing.folder && browsing.folder.parent));
+  $('browse-places').addEventListener('change', (e) => {
+    go(e.target.value);
+    e.target.value = '';
+  });
+  $('browse-path').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    go(e.target.value.trim());
+  });
+  const line = (e) => e.target.closest('#browse-list li');
+  $('browse-list').addEventListener('click', (e) => {
+    const li = line(e);
+    if (!li || !browsing) return;
+    browsing.picked = li.dataset.name;
+    for (const other of $('browse-list').children) other.setAttribute('aria-selected', String(other === li));
+  });
+  $('browse-list').addEventListener('dblclick', (e) => {
+    const li = line(e);
+    if (!li || !browsing || !browsing.folder) return;
+    if ('folder' in li.dataset) go(inFolder(li.dataset.name));
+    else browseChosen(inFolder(li.dataset.name));
+  });
+  $('browse-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!browsing || !browsing.folder) return;
+    browseChosen(browsing.picked ? inFolder(browsing.picked) : browsing.folder.path);
+  });
+  $('browse-dialog').addEventListener('close', () => { browsing = null; });
+}
+
 function openRecordings() {
   // What was opened last, here or in the window: the engine keeps it, as WSJT-X its "MRUdir".
   const r = view ? view.settings.recordings : { path: '', realtime: false };
@@ -2511,6 +2608,7 @@ function openRecordings() {
 
 function wire() {
   buildTxRows();
+  wireBrowse();
   // A narrow window's names of columns go sideways with its lines.
   for (const lines of document.querySelectorAll('.window .lines')) {
     const head = lines.previousElementSibling;

@@ -168,7 +168,10 @@ impl View {
                     push(&mut self.band_activity, d.clone(), BAND_ACTIVITY_LINES);
                 }
             }
-            EngineEvent::Spectrum(_) | EngineEvent::PlaybackDone | EngineEvent::Call3Has(_) => {}
+            EngineEvent::Spectrum(_)
+            | EngineEvent::PlaybackDone
+            | EngineEvent::Call3Has(_)
+            | EngineEvent::Folder(_) => {}
             EngineEvent::Level(l) => self.level = Some(*l),
             EngineEvent::Rig(r) => self.rig = r.clone(),
             EngineEvent::Qso(q) => self.qso = Some(q.clone()),
