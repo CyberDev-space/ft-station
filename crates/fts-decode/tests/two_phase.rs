@@ -228,6 +228,10 @@ fn stopping_the_background_leaves_the_session_whole() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test measures how long the decoder takes to stop"
+)]
 fn a_raised_flag_ends_the_background_long_before_it_is_done() {
     let audio = load(FIRST);
 

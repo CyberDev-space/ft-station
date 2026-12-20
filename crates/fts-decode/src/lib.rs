@@ -29,6 +29,8 @@
 //!
 //! The numbers in the comments were measured on recordings off the air.
 
+#![forbid(unsafe_code)]
+
 use std::collections::VecDeque;
 
 pub use mfsk_core::decoder::QsoProgress;
@@ -487,7 +489,7 @@ use unit::{Heard, Member, Unit, View};
 impl View {
     /// By how many bins of a transform over `len` samples a shift of `hz` moves the spectrum.
     fn bins(hz: f32, len: usize) -> i64 {
-        (hz as f64 * len as f64 / SAMPLE_RATE as f64).round() as i64
+        (f64::from(hz) * len as f64 / f64::from(SAMPLE_RATE)).round() as i64
     }
 
     /// `audio` as this view has it.
@@ -506,8 +508,10 @@ impl View {
                 let n = audio.len();
                 let bins = Self::bins(hz, n);
                 let mut planner = rustfft::FftPlanner::<f32>::new();
-                let mut x: Vec<Complex<f32>> =
-                    audio.iter().map(|&v| Complex::new(v as f32, 0.0)).collect();
+                let mut x: Vec<Complex<f32>> = audio
+                    .iter()
+                    .map(|&v| Complex::new(f32::from(v), 0.0))
+                    .collect();
                 planner.plan_fft_forward(n).process(&mut x);
                 let mut y = vec![Complex::new(0f32, 0.0); n];
                 for k in 1..n / 2 {
@@ -536,7 +540,7 @@ impl View {
                 row.decoded.dt_sec -= seconds;
             }
             View::Shift(hz) => {
-                let hz = (Self::bins(hz, len) as f64 * SAMPLE_RATE as f64 / len as f64) as f32;
+                let hz = (Self::bins(hz, len) as f64 * f64::from(SAMPLE_RATE) / len as f64) as f32;
                 row.native.freq_hz -= hz;
                 row.decoded.freq_hz -= hz;
             }
@@ -1385,8 +1389,10 @@ impl<P: Mode> Session<P> {
             // signal holds a callsign, not CQ, QRZ or DE.
             PASS_DX_RR73 | PASS_DX_RR73_SQUARE | PASS_DX_73 => {
                 let to = match fields {
-                    Some(Wsjt77Fields::Standard { call1, .. })
-                    | Some(Wsjt77Fields::Nonstandard { call1, .. }) => call1.as_str(),
+                    Some(
+                        Wsjt77Fields::Standard { call1, .. }
+                        | Wsjt77Fields::Nonstandard { call1, .. },
+                    ) => call1.as_str(),
                     _ => "",
                 };
                 hard_errors <= QSO_MAX_ERRORS
@@ -1800,17 +1806,14 @@ impl<P: Mode> Session<P> {
                 };
                 let band = self.decoder.params_mut().band_hz;
                 let moved;
-                let seen: &[i16] = match view {
-                    View::Part(from, to) => {
-                        let width = band.1 - band.0;
-                        self.decoder.params_mut().band_hz =
-                            (band.0 + from * width, band.0 + to * width);
-                        audio
-                    }
-                    _ => {
-                        moved = view.of(audio);
-                        &moved
-                    }
+                let seen: &[i16] = if let View::Part(from, to) = view {
+                    let width = band.1 - band.0;
+                    self.decoder.params_mut().band_hz =
+                        (band.0 + from * width, band.0 + to * width);
+                    audio
+                } else {
+                    moved = view.of(audio);
+                    &moved
                 };
                 let mut result = self
                     .decoder
@@ -2266,7 +2269,7 @@ mod tests {
         let mut added = 0;
         for _ in 0..2_000_000 {
             let mut payload = [0u8; 77];
-            for bit in payload.iter_mut() {
+            for bit in &mut payload {
                 x = x
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1_442_695_040_888_963_407);

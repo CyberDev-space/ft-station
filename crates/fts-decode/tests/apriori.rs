@@ -45,7 +45,8 @@ fn on_air(mode: CoreMode, text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
 
 /// [`on_air`] with the RR73 in the code `square` says.
 fn on_air_as(square: bool, mode: CoreMode, text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
-    let tx = encode_with(mode, text, &EncodeOptions::new().grid_rr73(square)).unwrap();
+    let options = EncodeOptions::new().grid_rr73(square);
+    let tx = encode_with(mode, text, &options).expect("a message that encodes");
     let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, 1500.0), amplitude);
     let samples = if mode == CoreMode::Ft8 {
         180_000

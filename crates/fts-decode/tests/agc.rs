@@ -46,7 +46,7 @@ fn on_air(mode: CoreMode, amplitude: i16, seed: u64) -> Vec<i16> {
     };
     let mut audio = noise_of(samples, seed);
     for (text, hz) in STATIONS {
-        let tx = encode_with(mode, text, &EncodeOptions::new()).unwrap();
+        let tx = encode_with(mode, text, &EncodeOptions::new()).expect("a message that encodes");
         let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, hz), amplitude);
         let start = tx.tx_buffer_start(SAMPLE_RATE);
         for (a, f) in audio[start..].iter_mut().zip(&frame) {

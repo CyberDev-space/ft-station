@@ -126,7 +126,7 @@ const FALSE_WHEN_REVERSED: &[(&str, &str)] = &[("websdr_test6", "CQ ND0KSH HC32"
 
 /// How many differences from the exact sets are let through: none where they were made.
 fn tolerated() -> usize {
-    if cfg!(target_arch = "x86_64") { 0 } else { 1 }
+    usize::from(cfg!(not(target_arch = "x86_64")))
 }
 
 fn reference() -> BTreeSet<(&'static str, &'static str)> {

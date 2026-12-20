@@ -41,7 +41,8 @@ fn on_air(frames: &[(&[f32], f32)], seed: u64) -> Vec<i16> {
 fn frame(text: &str, snr_db: f32) -> Vec<f32> {
     // 2500 / 6000 of the noise's power is in 2500 Hz.
     let amplitude = 1000.0 * (2.0 * 10f32.powf(snr_db / 10.0) * 2500.0 / 6000.0).sqrt();
-    let tones = encode(CoreMode::Ft4, text).unwrap().tones().to_vec();
+    let tx = encode(CoreMode::Ft4, text).expect("a message that encodes");
+    let tones = tx.tones().to_vec();
     synthesize::<Ft4>(&tones, SAMPLE_RATE, 1500.0, amplitude)
 }
 

@@ -44,7 +44,7 @@ fn on_air(text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
 }
 
 fn on_air_in(mode: CoreMode, text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
-    let tx = encode(mode, text).unwrap();
+    let tx = encode(mode, text).expect("a message that encodes");
     let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, 1500.0), amplitude);
     // 15 s and 7.5 s.
     let samples = if mode == CoreMode::Ft8 {
