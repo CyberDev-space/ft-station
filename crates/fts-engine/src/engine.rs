@@ -1204,6 +1204,14 @@ impl State {
             }
             EngineCommand::GenerateMessages => self.operator(Command::Generate),
             EngineCommand::KeepTx5(on) => self.operator(Command::KeepTx5(on)),
+            EngineCommand::DeleteSaved => {
+                let dir = self.save_dir();
+                let n = save::remove_all(&dir);
+                self.notice(
+                    Level::Info,
+                    format!("Saved files deleted in {}: {n}", dir.display()),
+                );
+            }
             EngineCommand::DxCall(call) => {
                 let call = call.trim().to_ascii_uppercase();
                 if !call.is_empty() && !is_callsign(&call) {
@@ -6819,6 +6827,26 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         );
         assert!(wait_until(|| saved.join("261204_101530.wav").exists()));
         assert!(!saved.join("261204_101515.wav").exists(), "nothing decoded");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": the recordings "Save" made go, the
+    /// rest of the folder stays, and the operator is told how many.
+    #[test]
+    fn delete_saved_takes_the_recordings_save_made() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-delete-saved", Settings::default());
+        let save = dir.join(settings::SAVE_DIR);
+        fs::create_dir_all(&save).unwrap();
+        fs::write(save.join("261220_101500.wav"), b"RIFF").unwrap();
+        fs::write(save.join("notes.wav"), b"kept").unwrap();
+        let _ = ev_rx.try_iter().count();
+        state.command(EngineCommand::DeleteSaved);
+        assert!(!save.join("261220_101500.wav").exists());
+        assert!(save.join("notes.wav").exists());
+        let told = ev_rx.try_iter().any(|e| {
+            matches!(e, EngineEvent::Notice(n) if n.text.starts_with("Saved files deleted in") && n.text.ends_with(": 1"))
+        });
+        assert!(told);
         let _ = fs::remove_dir_all(&dir);
     }
 

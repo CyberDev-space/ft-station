@@ -166,17 +166,28 @@ pub fn write(r: &Recording) -> Result<(), String> {
 /// `dir`, last changed before `before`; how many went. WSJT-X removes every file of the folder;
 /// here only the `.wav` files named as "Save" names them go, so nothing else kept there is lost.
 pub fn remove_old(dir: &Path, before: SystemTime) -> usize {
+    remove(dir, |e| {
+        e.metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < before)
+    })
+}
+
+/// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": the files "Save" makes in `dir`, old or
+/// new; how many went. As with [`remove_old`], other files kept there stay, `.c2` files too,
+/// which only WSJT-X's JT65 and WSPR make.
+pub fn remove_all(dir: &Path) -> usize {
+    remove(dir, |_| true)
+}
+
+fn remove(dir: &Path, goes: impl Fn(&fs::DirEntry) -> bool) -> usize {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
     let mut removed = 0;
     for e in entries.flatten() {
         let path = e.path();
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|t| t < before);
-        if old && is_saved(&path) && fs::remove_file(&path).is_ok() {
+        if goes(&e) && is_saved(&path) && fs::remove_file(&path).is_ok() {
             removed += 1;
         }
     }
@@ -319,6 +330,10 @@ mod tests {
         assert_eq!(remove_old(&dir.join("save"), later), 1);
         assert!(!old.path.exists() && other.exists() && named_more.exists());
         assert_eq!(remove_old(&dir.join("nowhere"), later), 0);
+        let new = recording(&dir.join("save"), 200);
+        write(&new).unwrap();
+        assert_eq!(remove_all(&dir.join("save")), 1);
+        assert!(!new.path.exists() && other.exists() && named_more.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

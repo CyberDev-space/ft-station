@@ -299,6 +299,8 @@ pub struct Station {
     settings_tab: SettingsTab,
     /// The path and "at the pace of the air" in the "Open recordings" window while it is open.
     open: Option<(String, bool)>,
+    /// WSJT-X's "Confirm Delete" is up, for "Delete all *.wav && *.c2 files in SaveDir".
+    confirm_delete: bool,
     log: Option<LogDraft>,
 }
 
@@ -351,6 +353,7 @@ impl Station {
             draft: None,
             settings_tab: SettingsTab::General,
             open: None,
+            confirm_delete: false,
             log: None,
         }
     }
@@ -448,6 +451,7 @@ impl Station {
         egui::CentralPanel::default().show(ui, |ui| self.windows(ui, t));
         self.settings_window(&ctx, t);
         self.open_window(&ctx, t);
+        self.delete_window(&ctx, t);
         self.log_window(&ctx, t);
 
         for c in std::mem::take(&mut self.outbox) {
@@ -562,6 +566,12 @@ impl Station {
                     self.open_recordings();
                     ui.close();
                 }
+                ui.separator();
+                if ui.button(t.delete_saved).clicked() {
+                    self.confirm_delete = true;
+                    ui.close();
+                }
+                ui.separator();
                 if ui
                     .add(egui::Button::new(t.settings_menu).shortcut_text("F2"))
                     .clicked()
@@ -1931,6 +1941,39 @@ impl Station {
 }
 
 impl Station {
+    /// WSJT-X's "Confirm Delete" (`on_actionDelete_all_wav_files_in_SaveDir_triggered`): the
+    /// folder named, "Yes" and "No".
+    fn delete_window(&mut self, ctx: &egui::Context, t: &Text) {
+        if !self.confirm_delete {
+            return;
+        }
+        let s = &self.view.settings.save;
+        let dir = s
+            .dir
+            .clone()
+            .unwrap_or_else(|| self.view.config_dir.join(SAVE_DIR));
+        let mut done = None;
+        let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).show(ctx, |ui| {
+            ui.heading(t.confirm_delete);
+            ui.label(fill(t.delete_saved_ask, &[&dir.display()]));
+            ui.label(RichText::new(t.delete_saved_note).color(DIM));
+            ui.horizontal(|ui| {
+                if ui.button(t.yes).clicked() {
+                    done = Some(true);
+                }
+                if ui.button(t.no).clicked() {
+                    done = Some(false);
+                }
+            });
+        });
+        if done == Some(true) {
+            self.outbox.push(EngineCommand::DeleteSaved);
+        }
+        if done.is_some() || modal.should_close() {
+            self.confirm_delete = false;
+        }
+    }
+
     /// WSJT-X's "Log QSO" window: its fields in its order, the QSOs of the session to pick from,
     /// and a line on how far the exchange went; "OK" while the fields make a QSO.
     fn log_window(&mut self, ctx: &egui::Context, t: &Text) {

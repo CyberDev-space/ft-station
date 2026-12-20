@@ -92,6 +92,9 @@ pub enum EngineCommand {
     Message { tx: Tx, text: String },
     /// Enter in Tx5: what is in it joins "Tx Macros" (WSJT-X's Tx5 box, `InsertAtBottom`).
     AddMacro(String),
+    /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir", once the operator has said yes: the
+    /// recordings "Save" made in its folder go, and a notice says how many.
+    DeleteSaved,
     /// WSJT-X's right-click on Tx5: its text stays when another station becomes the partner.
     /// Not kept over a restart, as WSJT-X's `keepTx5` is not.
     KeepTx5(bool),

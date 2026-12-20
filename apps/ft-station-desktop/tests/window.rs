@@ -51,6 +51,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Message { .. } => "message",
         EngineCommand::AddMacro(_) => "add_macro",
         EngineCommand::KeepTx5(_) => "keep_tx5",
+        EngineCommand::DeleteSaved => "delete_saved",
         EngineCommand::GenerateMessages => "generate_messages",
         EngineCommand::DxCall(_) => "dx_call",
         EngineCommand::DxGrid(_) => "dx_grid",
@@ -77,7 +78,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 43] = [
+const FROM_THE_WINDOW: [&str; 44] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -104,6 +105,7 @@ const FROM_THE_WINDOW: [&str; 43] = [
     "message",
     "add_macro",
     "keep_tx5",
+    "delete_saved",
     "generate_messages",
     "dx_call",
     "dx_grid",
@@ -669,6 +671,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     all.extend(radio_tab_driven());
     all.extend(tx_macros_driven());
     all.extend(keep_tx5_driven());
+    all.extend(delete_saved_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -1537,6 +1540,37 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     h.state_mut().apply(&EngineEvent::Settings(skipped));
     h.run();
     assert!(h.get_by_label("Tx1").accesskit_node().is_disabled());
+}
+
+/// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir" asks first, naming the folder: "No"
+/// deletes nothing, "Yes" tells the engine.
+#[test]
+fn delete_saved_asks_first() {
+    delete_saved_driven();
+}
+
+fn delete_saved_driven() -> Vec<EngineCommand> {
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    let ask = |h: &mut Harness<'static, Station>| {
+        h.get_by_label("File").click();
+        h.run();
+        h.get_by_label("Delete all *.wav && *.c2 files in SaveDir")
+            .click();
+        h.run();
+    };
+    ask(&mut h);
+    h.get_by_label_contains("delete all *.wav and *.c2 files in");
+    h.get_by_label("No").click();
+    h.run();
+    assert!(h.query_by_label("Confirm Delete").is_none());
+    assert!(!taken(&sent).contains(&EngineCommand::DeleteSaved));
+    ask(&mut h);
+    h.get_by_label("Yes").click();
+    h.run();
+    let all = taken(&sent);
+    assert!(all.contains(&EngineCommand::DeleteSaved), "{all:?}");
+    all
 }
 
 /// WSJT-X's right-click on Tx5 keeps its text, the box yellow; a double-click then leaves it.

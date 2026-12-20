@@ -20,6 +20,9 @@
     <button type="button" class="menu-title" id="m-file" aria-expanded="false" aria-controls="menu-file" data-i18n="file">File</button>
     <div class="dropdown" id="menu-file" role="group" aria-labelledby="m-file" hidden>
       <button type="button" id="open-button"><span data-i18n="open_recordings">Open recordings…</span> <kbd id="open-keys">Ctrl+O</kbd></button>
+      <hr>
+      <button type="button" id="delete-saved-button" data-i18n="delete_saved">Delete all *.wav &amp;&amp; *.c2 files in SaveDir</button>
+      <hr>
       <button type="button" id="settings-button"><span data-i18n="settings_menu">Settings…</span> <kbd>F2</kbd></button>
     </div>
   </div>
@@ -273,6 +276,19 @@
     <div class="dialog-buttons">
       <button type="button" class="cancel" data-i18n="cancel">Cancel</button>
       <button type="submit" data-i18n="play">Play</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- WSJT-X's "Confirm Delete" for "Delete all *.wav && *.c2 files in SaveDir". -->
+<dialog id="delete-dialog">
+  <form id="delete-form">
+    <h3 data-i18n="confirm_delete">Confirm Delete</h3>
+    <p id="delete-ask"></p>
+    <p class="hint" data-i18n="delete_saved_note">Only the recordings "Save" made go: other files there stay.</p>
+    <div class="dialog-buttons">
+      <button type="submit" data-i18n="yes">Yes</button>
+      <button type="button" class="cancel" data-i18n="no">No</button>
     </div>
   </form>
 </dialog>

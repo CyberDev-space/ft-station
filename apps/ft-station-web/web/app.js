@@ -14,6 +14,10 @@ const STRINGS = {
     mode: 'Mode', band: 'Band', mhz: 'MHz', hz: 'Hz',
     open_recordings: 'Open recordings…', settings: 'Settings',
     file: 'File', view_menu: 'View', decode_menu: 'Decode', settings_menu: 'Settings…',
+    delete_saved: 'Delete all *.wav && *.c2 files in SaveDir', confirm_delete: 'Confirm Delete',
+    delete_saved_ask: 'Are you sure you want to delete all *.wav and *.c2 files in "%1"?',
+    delete_saved_note: 'Only the recordings "Save" made go: other files there stay.',
+    yes: 'Yes', no: 'No',
     enable_ap: 'Enable AP',
     wide_graph: 'Wide Graph', wide_graph_tip: 'Shows the waterfall: View > Wide Graph in WSJT-X',
     agcc: 'AGCc',
@@ -278,6 +282,10 @@ const STRINGS = {
     mode: 'Режим', band: 'Діапазон', mhz: 'МГц', hz: 'Гц',
     open_recordings: 'Відкрити записи…', settings: 'Налаштування',
     file: 'Файл', view_menu: 'Вигляд', decode_menu: 'Декодування', settings_menu: 'Налаштування…',
+    delete_saved: 'Видалити всі файли *.wav і *.c2 з каталогу збереження', confirm_delete: 'Підтвердіть видалення',
+    delete_saved_ask: 'Ви впевнені, що хочете видалити всі файли *.wav і *.c2 з «%1»?',
+    delete_saved_note: 'Видаляються лише записи, які зробило «Збереження»: інші файли там лишаються.',
+    yes: 'Так', no: 'Ні',
     enable_ap: 'Апріорне декодування',
     wide_graph: 'Широкий графік', wide_graph_tip: 'Показує водоспад: «Вигляд» > «Широкий графік» у WSJT-X',
     agcc: 'AGCc',
@@ -2704,6 +2712,20 @@ function wire() {
   $('open-button').addEventListener('click', () => {
     closeDropdown();
     openRecordings();
+  });
+  // WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": "Confirm Delete" names the folder.
+  $('delete-saved-button').addEventListener('click', () => {
+    closeDropdown();
+    if (!view) return;
+    const sep = view.config_dir.includes('\\') ? '\\' : '/';
+    const dir = view.settings.save.dir || view.config_dir + sep + 'save';
+    $('delete-ask').textContent = t('delete_saved_ask', dir);
+    $('delete-dialog').showModal();
+  });
+  $('delete-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    send('delete_saved');
+    $('delete-dialog').close();
   });
   $('open-form').addEventListener('submit', (e) => {
     e.preventDefault();

@@ -220,6 +220,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"settings":{"macros":["GL ES 73","CQ DX"]}}"#,
         // A right-click on Tx5.
         r#"{"keep_tx5":true}"#,
+        // File → "Delete all *.wav && *.c2 files in SaveDir", "Yes".
+        r#""delete_saved""#,
         r#"{"select":"Tx3"}"#,
         r#"{"now":"Tx2"}"#,
         r#""generate_messages""#,
@@ -284,6 +286,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 ..Settings::default()
             })),
             EngineCommand::KeepTx5(true),
+            EngineCommand::DeleteSaved,
             EngineCommand::Select(Tx::Tx3),
             EngineCommand::Now(Tx::Tx2),
             EngineCommand::GenerateMessages,
