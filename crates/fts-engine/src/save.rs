@@ -17,11 +17,11 @@ use crate::rx::{RATE, Timing};
 use crate::settings::SavePeriods;
 
 /// How long WSJT-X's "Remove saved files after 30 days" keeps a file.
-pub const KEEP: Duration = Duration::from_secs(30 * 86_400);
+pub(crate) const KEEP: Duration = Duration::from_hours(30 * 24);
 
 /// A period to be written.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Recording {
+pub(crate) struct Recording {
     pub period: i64,
     pub path: PathBuf,
     /// The whole file.
@@ -30,7 +30,7 @@ pub struct Recording {
 
 /// What a file says of itself, in WSJT-X's INFO list.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Info {
+pub(crate) struct Info {
     /// `ISRC`: "callsign; grid".
     pub source: String,
     /// `ICMT`: "Mode=FT8; Freq=14.074000; DXCall=K1ABC; DXGrid=FN42".
@@ -42,7 +42,7 @@ pub struct Info {
 }
 
 /// The file of the period that starts at `start_ms`.
-pub fn file_name(start_ms: i64) -> String {
+pub(crate) fn file_name(start_ms: i64) -> String {
     let t = UtcTime::from_unix(start_ms.div_euclid(1000));
     format!(
         "{:02}{:02}{:02}_{:02}{:02}{:02}.wav",
@@ -57,7 +57,7 @@ pub fn file_name(start_ms: i64) -> String {
 
 /// The samples WSJT-X writes of a period: FT8's whole 15 s, silent after its decoding moment, and
 /// FT4's 6.048 s up to it (`samples=m_TRperiod*12000; if(m_mode=="FT4") samples=21*3456;`).
-pub fn samples_written(mode: Mode) -> usize {
+pub(crate) fn samples_written(mode: Mode) -> usize {
     let t = Timing::of(mode);
     match mode {
         Mode::Ft8 => t.period_samples(),
@@ -66,7 +66,7 @@ pub fn samples_written(mode: Mode) -> usize {
 }
 
 /// A moment as WSJT-X's `ICRD` has it: `yyyy-MM-ddTHH:mm:ss.zzzZ`.
-pub fn created(unix_ms: i64) -> String {
+pub(crate) fn created(unix_ms: i64) -> String {
     let t = UtcTime::from_unix(unix_ms.div_euclid(1000));
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
@@ -82,7 +82,7 @@ pub fn created(unix_ms: i64) -> String {
 
 /// The bytes of a file: the canonical 44-byte header, the samples, then the INFO list in
 /// WSJT-X's order. A reader that takes the header for 44 bytes, as `jt9` does, reads it too.
-pub fn wav(samples: &[i16], info: &Info) -> Vec<u8> {
+pub(crate) fn wav(samples: &[i16], info: &Info) -> Vec<u8> {
     let mut list = b"INFO".to_vec();
     for (id, text) in [
         (b"ICMT", &info.comment),
@@ -128,13 +128,13 @@ pub fn wav(samples: &[i16], info: &Info) -> Vec<u8> {
 /// Holds a period heard until it is known whether "Save decoded" writes it: until anything is
 /// decoded in it, or the next period comes.
 #[derive(Debug, Default)]
-pub struct Saver {
+pub(crate) struct Saver {
     held: Option<Recording>,
 }
 
 impl Saver {
     /// A period heard on the air: what is to be written now.
-    pub fn heard(&mut self, periods: SavePeriods, r: Recording) -> Option<Recording> {
+    pub(crate) fn heard(&mut self, periods: SavePeriods, r: Recording) -> Option<Recording> {
         self.held = None;
         match periods {
             SavePeriods::None => None,
@@ -147,14 +147,14 @@ impl Saver {
     }
 
     /// Something was decoded in `period`: its file, if it waits for that.
-    pub fn decoded(&mut self, period: i64) -> Option<Recording> {
+    pub(crate) fn decoded(&mut self, period: i64) -> Option<Recording> {
         self.held.take_if(|r| r.period == period)
     }
 }
 
 /// Write the file, its folder made if need be. One of the same name is replaced, as WSJT-X
 /// replaces it.
-pub fn write(r: &Recording) -> Result<(), String> {
+pub(crate) fn write(r: &Recording) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{}: {e}", r.path.display());
     if let Some(dir) = r.path.parent() {
         fs::create_dir_all(dir).map_err(failed)?;
@@ -165,7 +165,7 @@ pub fn write(r: &Recording) -> Result<(), String> {
 /// WSJT-X's "Remove saved files after 30 days" (`remove_old_files`): the files "Save" makes in
 /// `dir`, last changed before `before`; how many went. WSJT-X removes every file of the folder;
 /// here only the `.wav` files named as "Save" names them go, so nothing else kept there is lost.
-pub fn remove_old(dir: &Path, before: SystemTime) -> usize {
+pub(crate) fn remove_old(dir: &Path, before: SystemTime) -> usize {
     remove(dir, |e| {
         e.metadata()
             .and_then(|m| m.modified())
@@ -176,7 +176,7 @@ pub fn remove_old(dir: &Path, before: SystemTime) -> usize {
 /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": the files "Save" makes in `dir`, old or
 /// new; how many went. As with [`remove_old`], other files kept there stay, `.c2` files too,
 /// which only WSJT-X's JT65 and WSPR make.
-pub fn remove_all(dir: &Path) -> usize {
+pub(crate) fn remove_all(dir: &Path) -> usize {
     remove(dir, |_| true)
 }
 

@@ -196,7 +196,7 @@ async fn run(args: Args) -> Result<(), String> {
     };
     let result = tokio::select! {
         r = server => r.map_err(|e| e.to_string()),
-        _ = stop_signal() => Ok(()),
+        () = stop_signal() => Ok(()),
         _ = engine_ended => Err("the engine stopped".to_string()),
     };
     // Transmitting stopped, PTT released, the sound card closed: then the end.

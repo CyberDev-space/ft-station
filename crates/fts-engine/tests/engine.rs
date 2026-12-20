@@ -257,7 +257,7 @@ fn period_audio(text: Option<&str>, seed: u32) -> Vec<i16> {
             .into_iter()
             .enumerate()
         {
-            samples[start + i] += s as i32;
+            samples[start + i] += i32::from(s);
         }
     }
     let mut x = seed;
@@ -385,7 +385,7 @@ fn the_station_at_the_rx_frequency_is_decoded_first() {
             .into_iter()
             .enumerate()
         {
-            samples[start + i] += s as i32;
+            samples[start + i] += i32::from(s);
         }
     }
     write_wav(

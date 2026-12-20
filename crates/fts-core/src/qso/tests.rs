@@ -851,10 +851,7 @@ fn auto_call_goes_by_country_square_distance_signal() {
         "W1AW"
     );
     assert_eq!(
-        called(vec![
-            cq("K1ABC", 10, near.clone()),
-            cq("W1AW", -20, far.clone())
-        ]),
+        called(vec![cq("K1ABC", 10, near.clone()), cq("W1AW", -20, far)]),
         "W1AW"
     );
     assert_eq!(
@@ -1124,6 +1121,7 @@ fn a_station_in_doubt_is_called_by_the_operator_alone() {
 /// down. Nothing counts while transmitting is off.
 #[test]
 fn mode_switching_takes_turns() {
+    use Automation::{AutoCall, AutoCq};
     let turns = |alternate| ModeSwitch {
         enabled: true,
         auto_call: 3,
@@ -1131,7 +1129,7 @@ fn mode_switching_takes_turns() {
         alternate,
         smart: false,
     };
-    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
+    let mut a = Station::new("UR3PKI", "KN29", AutoCall, -12);
     a.machine
         .set_options(Priority::default(), turns(false), true, false);
     a.operator(Command::EnableTx);
@@ -1144,14 +1142,13 @@ fn mode_switching_takes_turns() {
     let cqs = [2, 4, 8, 10].map(|p| (p, "UR3PKI", cq));
     assert_eq!(air.said_from(0), cqs);
     let m = &air.stations[0].machine;
-    assert_eq!(m.settings().automation, Automation::AutoCall);
+    assert_eq!(m.settings().automation, AutoCall);
     assert_eq!(m.mode_switch(), Some((3, 3)));
     // Each turn is told, for the engine to set the Tx frequency first.
-    use Automation::{AutoCall, AutoCq};
     assert_eq!(air.stations[0].turns, [AutoCq, AutoCall, AutoCq, AutoCall]);
 
     // "AutoCQ alternate even/odd": the second Auto CQ turn takes the odd periods.
-    let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
+    let mut a = Station::new("UR3PKI", "KN29", AutoCall, -12);
     a.machine
         .set_options(Priority::default(), turns(true), true, false);
     a.operator(Command::EnableTx);
@@ -1165,7 +1162,7 @@ fn mode_switching_takes_turns() {
     let left = air.stations[0].machine.mode_switch();
     air.run(13..20, no_loss);
     assert_eq!(air.stations[0].machine.mode_switch(), left);
-    air.stations[0].operator(Command::Automation(Automation::AutoCq));
+    air.stations[0].operator(Command::Automation(AutoCq));
     assert_eq!(air.stations[0].machine.mode_switch(), Some((2, 2)));
     air.stations[0].operator(Command::Automation(Automation::Manual));
     assert_eq!(air.stations[0].machine.mode_switch(), None);
@@ -2389,7 +2386,7 @@ fn a_hound_pounces_on_whatever_the_fox_sends() {
         message: Message::DxPedition {
             rr73: "UR3PKI".into(),
             to: "W9XYZ".into(),
-            from: crate::message::UNRESOLVED.into(),
+            from: UNRESOLVED.into(),
             report: -10,
         },
         snr: -11,

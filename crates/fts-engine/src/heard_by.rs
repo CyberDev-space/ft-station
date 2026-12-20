@@ -145,10 +145,10 @@ pub fn sum_up(reports: &[HeardStation], now: i64) -> HeardBy {
                     (r.grid.clone(), r.km)
                 };
                 *s = HeardStation {
-                    snr,
-                    reports,
                     grid,
                     km,
+                    snr,
+                    reports,
                     ..r.clone()
                 };
             }

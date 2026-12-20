@@ -93,8 +93,8 @@ impl Table {
 /// A square as steps of two degrees east of 180° W and of one degree north of the South Pole.
 fn place(square: &str) -> Option<(i32, i32)> {
     let b = square.as_bytes();
-    let field = |c: u8| matches!(c, b'A'..=b'R').then(|| (c - b'A') as i32);
-    let digit = |c: u8| c.is_ascii_digit().then(|| (c - b'0') as i32);
+    let field = |c: u8| matches!(c, b'A'..=b'R').then(|| i32::from(c - b'A'));
+    let digit = |c: u8| c.is_ascii_digit().then(|| i32::from(c - b'0'));
     match *b {
         [e, n, e2, n2] => Some((field(e)? * 10 + digit(e2)?, field(n)? * 10 + digit(n2)?)),
         _ => None,

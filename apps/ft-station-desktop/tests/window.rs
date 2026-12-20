@@ -2311,7 +2311,7 @@ fn the_tx_frequency_is_held_while_transmitting_with_split() {
     let mut split = settings();
     split.rig.kind = RigKind::Rigctld;
     split.rig.split = Split::Rig;
-    h.state_mut().apply(&EngineEvent::Settings(split.clone()));
+    h.state_mut().apply(&EngineEvent::Settings(split));
     h.run();
     assert!(!disabled(&h, "Tx") && !disabled(&h, "Hold Tx Freq"));
     h.state_mut().apply(&EngineEvent::Transmit(Transmission {

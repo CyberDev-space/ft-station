@@ -345,9 +345,10 @@ fn run(
             Some(Request::Split(split.tx))
         } else {
             // A meter due is read at once, after what the engine asks.
-            let wait = match meters.due.is_empty() {
-                true => next_poll.saturating_duration_since(Instant::now()),
-                false => Duration::ZERO,
+            let wait = if meters.due.is_empty() {
+                next_poll.saturating_duration_since(Instant::now())
+            } else {
+                Duration::ZERO
             };
             match requests.recv_timeout(wait) {
                 Ok(r) => Some(r),
@@ -385,7 +386,7 @@ fn run(
                 Ok(())
             }
             (Some(r), Some(Request::Frequency(hz) | Request::FrequencyAfterPtt(hz))) => {
-                r.set_frequency(hz).map(|_| status.dial_hz = hz)
+                r.set_frequency(hz).map(|()| status.dial_hz = hz)
             }
             (Some(r), Some(Request::Split(tx))) => split.set(&mut **r, tx, &mut status),
             (Some(r), None) => {
@@ -555,9 +556,10 @@ struct Meters {
 impl Meters {
     fn new(settings: &Rig) -> Meters {
         let hamlib = matches!(settings.kind, RigKind::Rigctld | RigKind::Hamlib);
-        let wanted = match settings.meters && hamlib {
-            true => MeterKind::ALL.to_vec(),
-            false => Vec::new(),
+        let wanted = if settings.meters && hamlib {
+            MeterKind::ALL.to_vec()
+        } else {
+            Vec::new()
         };
         Meters {
             wanted,
@@ -582,9 +584,10 @@ impl Meters {
     /// What a poll reads: the meters' values while PTT is on, the meters not tried yet while it
     /// is off.
     fn poll(&mut self, status: &RigStatus) {
-        self.due = match status.ptt {
-            true => status.meters.iter().map(|m| m.kind).collect(),
-            false => self.untried.clone(),
+        self.due = if status.ptt {
+            status.meters.iter().map(|m| m.kind).collect()
+        } else {
+            self.untried.clone()
         };
     }
 
@@ -595,12 +598,11 @@ impl Meters {
         self.untried.retain(|k| *k != kind);
         match r.meter(kind) {
             Ok(value) => {
-                match status.meters.iter_mut().find(|m| m.kind == kind) {
-                    Some(m) => m.value = status.ptt.then_some(value),
-                    None => {
-                        status.meters.push(Meter { kind, value: None });
-                        status.meters.sort_by_key(|m| m.kind);
-                    }
+                if let Some(m) = status.meters.iter_mut().find(|m| m.kind == kind) {
+                    m.value = status.ptt.then_some(value);
+                } else {
+                    status.meters.push(Meter { kind, value: None });
+                    status.meters.sort_by_key(|m| m.kind);
                 }
                 Ok(())
             }
@@ -655,7 +657,7 @@ pub(crate) mod tests {
                     ["I", _] | ["X", "PKTUSB", _] | ["S", "0" | "1", _] if can_split => {
                         "RPRT 0\n".into()
                     }
-                    ["I", _] | ["X", ..] | ["S", ..] => "RPRT -11\n".into(),
+                    ["I", _] | ["X" | "S", ..] => "RPRT -11\n".into(),
                     _ => "RPRT -1\n".into(),
                 };
                 out.write_all(answer.as_bytes()).unwrap();
@@ -759,7 +761,7 @@ pub(crate) mod tests {
             read("l SWR"),
             1 + log[on..off].iter().filter(|c| *c == "l SWR").count()
         );
-        assert!(log[..on].iter().filter(|c| c.starts_with("l ")).count() == 3);
+        assert_eq!(log[..on].iter().filter(|c| c.starts_with("l ")).count(), 3);
     }
 
     /// With the settings' "Read and display PWR and SWR" off nothing is asked, and there are no
@@ -1090,7 +1092,7 @@ pub(crate) mod tests {
         let thread = std::thread::spawn(move || {
             run(settings, Ok(hamlib), r, move |s| {
                 let _ = tx.send(s);
-            })
+            });
         });
         wait_for(&rx, |s| s.connected);
         requests.send(Request::Frequency(14_074_000)).unwrap();

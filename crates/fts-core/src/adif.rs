@@ -33,12 +33,11 @@ impl Record {
 
     /// The band, in lower case: the `BAND` field, or the band of `FREQ` when there is none.
     pub fn band(&self) -> Option<String> {
-        match self.get("band").map(str::trim).filter(|b| !b.is_empty()) {
-            Some(b) => Some(b.to_ascii_lowercase()),
-            None => {
-                let mhz: f64 = self.get("freq")?.trim().parse().ok()?;
-                band_of((mhz * 1e6).round() as u64).map(str::to_string)
-            }
+        if let Some(b) = self.get("band").map(str::trim).filter(|b| !b.is_empty()) {
+            Some(b.to_ascii_lowercase())
+        } else {
+            let mhz: f64 = self.get("freq")?.trim().parse().ok()?;
+            band_of((mhz * 1e6).round() as u64).map(str::to_string)
         }
     }
 

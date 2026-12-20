@@ -524,7 +524,7 @@ impl Station {
                 self.said = Some(Said::Logged {
                     call: l.call.clone(),
                     simulated: l.simulated,
-                })
+                });
             }
             EngineEvent::PlaybackDone => self.said = Some(Said::PlaybackDone),
             EngineEvent::Call3Has(line) => self.call3_has = Some(line.clone()),
@@ -917,9 +917,10 @@ impl Station {
             // which a Hound does not have.
             let s = &self.view.settings;
             if !s.hound {
-                let (name, tip) = match s.highlighting.also_73 || s.treat_73 {
-                    true => (t.cq_73, t.cq_73_tip),
-                    false => (t.cq_only, t.cq_only_tip),
+                let (name, tip) = if s.highlighting.also_73 || s.treat_73 {
+                    (t.cq_73, t.cq_73_tip)
+                } else {
+                    (t.cq_only, t.cq_only_tip)
                 };
                 let mut on = s.cq_only;
                 if ui.checkbox(&mut on, name).on_hover_text(tip).changed() {
@@ -958,7 +959,7 @@ impl Station {
             // WSJT-X's "Decode": cyan while the decoder is busy, and not to be pressed then
             // (`decodeBusy`).
             let busy = self.view.decoding;
-            let mut name = egui::RichText::new(t.decode);
+            let mut name = RichText::new(t.decode);
             if busy {
                 name = name.color(Color32::BLACK);
             }
@@ -1061,9 +1062,10 @@ impl Station {
                 combo.response.labelled_by(label.id);
                 // WSJT-X's "H" by the dial, red while FT8's Hound is on, and white on it in
                 // either look.
-                let name: egui::WidgetText = match s.hound {
-                    true => RichText::new(t.hound_button).color(Color32::WHITE).into(),
-                    false => t.hound_button.into(),
+                let name: egui::WidgetText = if s.hound {
+                    RichText::new(t.hound_button).color(Color32::WHITE).into()
+                } else {
+                    t.hound_button.into()
                 };
                 let h = ui.add(lit(name, s.hound, ALARM, pal.tx));
                 if h.on_hover_text(t.hound_button_tip).clicked() {
@@ -1094,7 +1096,7 @@ impl Station {
                     let escaped = ui.input(|i| i.key_pressed(Key::Escape));
                     match dial_from_text(&text) {
                         Some(hz) if !escaped && hz != s.dial_hz => {
-                            self.outbox.push(EngineCommand::Dial(hz))
+                            self.outbox.push(EngineCommand::Dial(hz));
                         }
                         _ => {}
                     }
@@ -1421,7 +1423,7 @@ impl Station {
                                         });
                                     let id = list.response.id;
                                     ui.ctx().accesskit_node_builder(id, |node| {
-                                        node.set_label(t.tx5_macros)
+                                        node.set_label(t.tx5_macros);
                                     });
                                     list.response.on_hover_text(t.free_text_tip);
                                     got
@@ -1491,7 +1493,7 @@ impl Station {
                 self.outbox.push(EngineCommand::Settings(Box::new(Settings {
                     skip_tx1: !s.skip_tx1,
                     ..s.clone()
-                })))
+                })));
             }
             Some(Tx::Tx4) => self.outbox.push(EngineCommand::Settings(Box::new(Settings {
                 rr73: !s.rr73,
@@ -2282,7 +2284,7 @@ impl Station {
             start: time_text(now - now % period),
             end: time_text(now),
             mode: s.mode,
-            freq: format!("{:.6}", (s.dial_hz + s.tx_hz as u64) as f64 / 1e6),
+            freq: format!("{:.6}", (s.dial_hz + u64::from(s.tx_hz)) as f64 / 1e6),
             rst_sent: String::new(),
             rst_rcvd: String::new(),
             grid: String::new(),
@@ -2380,7 +2382,7 @@ impl Station {
                 match self.settings_tab {
                     SettingsTab::General => general_tab(ui, s, t),
                     SettingsTab::Radio => {
-                        radio_tab(ui, &mut d, rigs.as_ref(), &rig_status, &mut radio, t)
+                        radio_tab(ui, &mut d, rigs.as_ref(), &rig_status, &mut radio, t);
                     }
                     SettingsTab::Audio => {
                         if audio_tab(ui, s, &mut d.save_dir, &default_save, &devices, t) {
@@ -2390,7 +2392,7 @@ impl Station {
                         }
                     }
                     SettingsTab::TxMacros => {
-                        macros_tab(ui, s, &mut d.new_macro, &mut d.picked_macro, t)
+                        macros_tab(ui, s, &mut d.new_macro, &mut d.picked_macro, t);
                     }
                     SettingsTab::Reporting => reporting_tab(ui, s, &mut d.names, t),
                     SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
@@ -2398,14 +2400,14 @@ impl Station {
                     SettingsTab::Alerts => test_alert = alerts_tab(ui, &mut s.alerts, t),
                     SettingsTab::Filter => {
                         let shown = (&mut d.find, &mut d.listed);
-                        filter_tab(ui, s, &countries, shown, height, t)
+                        filter_tab(ui, s, &countries, shown, height, t);
                     }
                     SettingsTab::Site => site_tab(ui, s, t),
                     SettingsTab::Language => loose(ui, |ui| {
                         form(ui, "language", |ui| {
                             let options = [Lang::En, Lang::Uk].map(|l| (l, l.name().to_string()));
                             choice_row(ui, t.language, &mut d.lang, &options);
-                        })
+                        });
                     }),
                     SettingsTab::Qrz => qrz_tab(ui, s, &mut d.password, t),
                     SettingsTab::Wsjtz => wsjtz_tab(ui, s, &mut d.permanent, t),
@@ -2548,7 +2550,7 @@ impl Station {
                     };
                     self.start_browse(Purpose::Recordings, from);
                 }
-                self.open = Some((path, realtime))
+                self.open = Some((path, realtime));
             }
         }
     }
@@ -3803,9 +3805,10 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
         let x = bar.left() + i as f32 * (width + gap);
         let segment = Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height()));
         let middle = (i as f32 + 0.5) / SEGMENTS as f32;
-        let colour = match i < lit {
-            true => meter_colour(m.kind, middle),
-            false => pal.unlit,
+        let colour = if i < lit {
+            meter_colour(m.kind, middle)
+        } else {
+            pal.unlit
         };
         painter.rect_filled(segment, 1.0, colour);
     }
@@ -4081,12 +4084,11 @@ fn filter_does(filter: &settings::Filter, t: &Text) -> Option<String> {
 fn continent_buttons(ui: &mut egui::Ui, chosen: &mut Vec<Continent>, t: &Text, by_name: bool) {
     for (continent, name) in Continent::ALL.into_iter().zip(t.continents) {
         let on = chosen.contains(&continent);
-        let button = match by_name {
-            true => ui.add(egui::Button::new(name).selected(on)),
-            false => {
-                let button = ui.add(egui::Button::new(continent.code()).selected(on));
-                button.on_hover_text(name)
-            }
+        let button = if by_name {
+            ui.add(egui::Button::new(name).selected(on))
+        } else {
+            let button = ui.add(egui::Button::new(continent.code()).selected(on));
+            button.on_hover_text(name)
         };
         if button.clicked() {
             chosen.retain(|c| *c != continent);
@@ -4359,7 +4361,7 @@ fn radio_tab(
                 r.poll_ms = (seconds * 10.0).round() as u64 * 100;
             }
             ui.end_row();
-        })
+        });
     });
     ui.add_enabled_ui(port != CatPort::None, |ui| {
         group(ui, RichText::new(t.cat_control).strong(), |ui| {
@@ -5048,14 +5050,14 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
                 }
             };
             ui.menu_button(t.foreground_color, |ui| {
-                picker(ui, &mut item.foreground, Color32::BLACK)
+                picker(ui, &mut item.foreground, Color32::BLACK);
             });
             if ui.button(t.unset_foreground).clicked() {
                 item.foreground = None;
                 ui.close();
             }
             ui.menu_button(t.background_color, |ui| {
-                picker(ui, &mut item.background, Color32::WHITE)
+                picker(ui, &mut item.background, Color32::WHITE);
             });
             if ui.button(t.unset_background).clicked() {
                 item.background = None;
@@ -5078,7 +5080,7 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
 /// The fork's tab "Alerts" (WSJT-X improved): "Enable Audio Alerts", its boxes of what is new in
 /// two columns, on any band and on this one, a line, the others, "Test", and its notes. True when
 /// "Test" is clicked, which plays at once.
-fn alerts_tab(ui: &mut egui::Ui, a: &mut fts_engine::settings::Alerts, t: &Text) -> bool {
+fn alerts_tab(ui: &mut egui::Ui, a: &mut settings::Alerts, t: &Text) -> bool {
     let pal = palette(ui);
     // A button that stays down while they are on, as the fork's.
     let toggle = ui.add(egui::Button::new(t.enable_alerts).selected(a.enabled));
@@ -5364,7 +5366,7 @@ fn qrz_tab(ui: &mut egui::Ui, s: &mut Settings, password: &mut String, t: &Text)
                 .desired_width(FIELD_WIDTH);
             ui.add(edit).labelled_by(label.id);
             ui.end_row();
-        })
+        });
     });
 }
 

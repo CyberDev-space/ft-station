@@ -988,18 +988,12 @@ impl Filter {
 
     /// The countries excluded now: none with the exclusions switched off.
     pub fn excluding(&self) -> &[String] {
-        match self.exclude {
-            true => &self.excluded,
-            false => &[],
-        }
+        if self.exclude { &self.excluded } else { &[] }
     }
 
     /// The countries hunted now: none with the hunt switched off.
     pub fn hunting(&self) -> &[String] {
-        match self.hunt {
-            true => &self.wanted,
-            false => &[],
-        }
+        if self.hunt { &self.wanted } else { &[] }
     }
 
     /// No country twice on a list, and none on both: one found on both stays excluded. No
@@ -1273,7 +1267,7 @@ mod tests {
         assert_eq!(filter(&old("hide")), hidden);
         let off = Filter {
             exclude: false,
-            ..hidden.clone()
+            ..hidden
         };
         assert_eq!(filter(&old("off")), off);
         let only = Filter {

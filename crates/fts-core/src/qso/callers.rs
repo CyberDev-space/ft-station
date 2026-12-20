@@ -13,7 +13,7 @@ const KEPT: u64 = 8;
 
 /// How many times in a row one message goes to a partner that does not answer while another
 /// station calls us: then the partner waits its turn in the queue, and the other is answered.
-pub const REPEATS_WHILE_CALLED: u8 = 2;
+pub(super) const REPEATS_WHILE_CALLED: u8 = 2;
 
 /// What became of a station that called us.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,7 +255,7 @@ impl QsoStateMachine {
                     };
                 }
                 None => self.callers.push(Caller {
-                    call: from.to_string(),
+                    call: from.clone(),
                     heard: h.clone(),
                     last: period,
                     first: period,

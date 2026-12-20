@@ -488,7 +488,7 @@ pub(crate) mod tests {
         // in base 27.
         let cq_hqmg = 1003 + ((8 * 27 + 17) * 27 + 13) * 27 + 7_u32;
         for (i, bit) in bits[29..57].iter_mut().enumerate() {
-            *bit = (cq_hqmg >> (27 - i) & 1) as u8;
+            *bit = ((cq_hqmg >> (27 - i)) & 1) as u8;
         }
         let fields = unpack77_fields(&bits, &CallsignHashTable::new()).unwrap();
         assert_eq!(fields.to_string(), "UR3PKI CQ HQMG CM97");

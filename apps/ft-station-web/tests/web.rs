@@ -548,7 +548,7 @@ async fn the_page_is_served_as_far_as_it_is_open() {
     hub.set_reach(Reach::Machine);
     let end = tokio::time::timeout(Duration::from_secs(20), from_network.next()).await;
     match end.expect("the page closed in time") {
-        None | Some(Err(_)) | Some(Ok(Message::Close(_))) => {}
+        None | Some(Err(_) | Ok(Message::Close(_))) => {}
         Some(Ok(other)) => panic!("{other:?}"),
     }
     assert_eq!(status(near).await, 403);
@@ -682,7 +682,7 @@ async fn the_window_serves_its_page_while_the_setting_is_on() {
     );
     let end = tokio::time::timeout(Duration::from_secs(20), page.next()).await;
     match end.expect("the page closed in time") {
-        None | Some(Err(_)) | Some(Ok(Message::Close(_))) => {}
+        None | Some(Err(_) | Ok(Message::Close(_))) => {}
         Some(Ok(other)) => panic!("{other:?}"),
     }
     assert!(TcpStream::connect(own).await.is_err(), "served once off");

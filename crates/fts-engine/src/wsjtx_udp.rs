@@ -169,7 +169,7 @@ impl Writer {
         self
     }
     fn bool(&mut self, v: bool) -> &mut Self {
-        self.u8(v as u8)
+        self.u8(u8::from(v))
     }
     fn u32(&mut self, v: u32) -> &mut Self {
         self.0.extend_from_slice(&v.to_be_bytes());

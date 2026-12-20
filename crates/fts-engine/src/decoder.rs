@@ -13,7 +13,7 @@ use fts_decode::{Decode, FastDepth, Ft4Session, Ft8Session, Preset, QsoProgress}
 use crate::api::Mode;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Config {
+pub(crate) struct Config {
     pub mode: Mode,
     pub band: (f32, f32),
     pub depth: FastDepth,
@@ -27,7 +27,7 @@ pub struct Config {
 /// listens (`lapcqonly`), and JTDX its "AGCc" as well (`nagcc`). The station at Rx is decoded
 /// first, and a-priori decoding looks for the messages the QSO waits for.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Context {
+pub(crate) struct Context {
     pub rx_hz: u32,
     pub tx_hz: u32,
     pub my_call: String,
@@ -42,7 +42,7 @@ pub struct Context {
     pub agcc: bool,
 }
 
-pub enum Job {
+pub(crate) enum Job {
     /// A new session: a new mode, band or depth. What the old one remembered goes.
     Configure(Config),
     /// Decode a period: the fast phase until `fast_until`, then the background phase until
@@ -64,7 +64,7 @@ pub enum Job {
     Again { generation: u64, context: Context },
 }
 
-pub enum Output {
+pub(crate) enum Output {
     /// The fast phase of a period.
     Fast {
         generation: u64,
@@ -130,7 +130,7 @@ impl Session {
 }
 
 /// The decoder thread. Dropping it stops the work in hand and ends the thread.
-pub struct Decoder {
+pub(crate) struct Decoder {
     jobs: Option<mpsc::Sender<Job>>,
     pending: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
@@ -144,7 +144,7 @@ struct Background {
 }
 
 impl Decoder {
-    pub fn start(config: Config, out: impl Fn(Output) + Send + 'static) -> Decoder {
+    pub(crate) fn start(config: Config, out: impl Fn(Output) + Send + 'static) -> Decoder {
         let (tx, rx) = mpsc::channel::<Job>();
         let pending = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
@@ -161,7 +161,7 @@ impl Decoder {
         }
     }
 
-    pub fn send(&self, job: Job) {
+    pub(crate) fn send(&self, job: Job) {
         self.pending.fetch_add(1, Ordering::SeqCst);
         if let Some(jobs) = &self.jobs {
             let _ = jobs.send(job);
@@ -297,7 +297,7 @@ fn run(
             pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed) && before(until)
         };
         let finished = each!(&mut session, s => s.decode_background(&keep_going, &mut |decode| {
-            out(Output::Background { generation, period, decode })
+            out(Output::Background { generation, period, decode });
         }));
         if finished || !before(until) || stop.load(Ordering::Relaxed) {
             background = None;

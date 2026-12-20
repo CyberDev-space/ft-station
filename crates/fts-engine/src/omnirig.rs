@@ -46,20 +46,20 @@ const DTR: Member = Member("Dtr", 3);
 /// OmniRig's `RigParamX`: the bits of what a transceiver can set, and the values of its VFO, PTT
 /// and mode.
 mod pm {
-    pub const UNKNOWN: i32 = 0x1;
-    pub const FREQ: i32 = 0x2;
-    pub const FREQ_A: i32 = 0x4;
-    pub const FREQ_B: i32 = 0x8;
-    pub const VFO_BA: i32 = 0x200;
-    pub const VFO_BB: i32 = 0x400;
-    pub const VFO_A: i32 = 0x800;
-    pub const VFO_B: i32 = 0x1000;
-    pub const VFO_EQUAL: i32 = 0x2000;
-    pub const VFO_SWAP: i32 = 0x4000;
-    pub const RX: i32 = 0x20_0000;
-    pub const TX: i32 = 0x40_0000;
-    pub const SSB_U: i32 = 0x200_0000;
-    pub const DIG_U: i32 = 0x800_0000;
+    pub(super) const UNKNOWN: i32 = 0x1;
+    pub(super) const FREQ: i32 = 0x2;
+    pub(super) const FREQ_A: i32 = 0x4;
+    pub(super) const FREQ_B: i32 = 0x8;
+    pub(super) const VFO_BA: i32 = 0x200;
+    pub(super) const VFO_BB: i32 = 0x400;
+    pub(super) const VFO_A: i32 = 0x800;
+    pub(super) const VFO_B: i32 = 0x1000;
+    pub(super) const VFO_EQUAL: i32 = 0x2000;
+    pub(super) const VFO_SWAP: i32 = 0x4000;
+    pub(super) const RX: i32 = 0x20_0000;
+    pub(super) const TX: i32 = 0x40_0000;
+    pub(super) const SSB_U: i32 = 0x200_0000;
+    pub(super) const DIG_U: i32 = 0x800_0000;
 }
 
 /// OmniRig's `RigStatusX` for a transceiver that answers: `ST_ONLINE`.
@@ -84,7 +84,7 @@ pub(crate) trait Automation: Send {
 }
 
 /// The transceiver OmniRig keeps as its rig 1 or 2.
-pub struct OmniRig {
+pub(crate) struct OmniRig {
     /// DTR or RTS of another port, through Hamlib's "Dummy", as WSJT-X keys it there.
     ptt_rig: Option<Box<dyn RigController>>,
     /// OmniRig's `PortBits`, for DTR or RTS of the port OmniRig has open.

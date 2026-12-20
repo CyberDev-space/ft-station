@@ -308,16 +308,16 @@ fn known_models(api: &Api) -> Arc<Vec<RigModel>> {
 fn registered(api: &Api) -> Vec<Model> {
     extern "C" fn by_model(model: Model, numbers: *mut c_void) -> c_int {
         // SAFETY: `numbers` is the vector passed below, for the length of the call.
-        unsafe { &mut *(numbers as *mut Vec<Model>) }.push(model);
+        unsafe { &mut *numbers.cast::<Vec<Model>>() }.push(model);
         1
     }
     extern "C" fn by_caps(caps: *const c_void, numbers: *mut c_void) -> c_int {
         // SAFETY: `struct rig_caps` has begun with its `rig_model_t` in every Hamlib.
-        let model = unsafe { *(caps as *const Model) };
+        let model = unsafe { *caps.cast::<Model>() };
         by_model(model, numbers)
     }
     let mut numbers: Vec<Model> = Vec::new();
-    let data = &mut numbers as *mut Vec<Model> as *mut c_void;
+    let data = (&raw mut numbers).cast::<c_void>();
     // SAFETY: the callbacks take what Hamlib gives them, and `data` outlives the call.
     unsafe {
         match api.list_foreach_model {
@@ -647,7 +647,7 @@ impl RigController for HamlibRig {
     fn frequency(&mut self) -> io::Result<u64> {
         let mut hz: Freq = 0.0;
         // SAFETY: the handle is open; `hz` outlives the call.
-        let code = unsafe { (self.hamlib.api.get_freq)(self.handle, VFO_CURR, &mut hz) };
+        let code = unsafe { (self.hamlib.api.get_freq)(self.handle, VFO_CURR, &raw mut hz) };
         self.check(code, "getting current VFO frequency")?;
         Ok(hz.round().max(0.0) as u64)
     }
@@ -716,8 +716,9 @@ impl RigController for HamlibRig {
     fn meter(&mut self, kind: MeterKind) -> io::Result<f32> {
         let mut value = Value { _words: [0; 2] };
         // SAFETY: the handle is open; `value` outlives the call.
-        let code =
-            unsafe { (self.hamlib.api.get_level)(self.handle, VFO_CURR, level(kind), &mut value) };
+        let code = unsafe {
+            (self.hamlib.api.get_level)(self.handle, VFO_CURR, level(kind), &raw mut value)
+        };
         if code < 0 {
             let error = self.hamlib.error(code);
             return Err(io::Error::other(Refused(format!(

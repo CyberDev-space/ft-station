@@ -362,9 +362,12 @@ impl Marker<'_> {
             }
         };
         if let Some(p) = place {
-            let entity = |on: On| match h.wae {
-                true => w.listed(&p.listed.primary_prefix, on),
-                false => w.entity(&p.entity.primary_prefix, on),
+            let entity = |on: On| {
+                if h.wae {
+                    w.listed(&p.listed.primary_prefix, on)
+                } else {
+                    w.entity(&p.entity.primary_prefix, on)
+                }
             };
             check(&entity, Kind::Dxcc, Kind::DxccBand);
             check(
@@ -384,9 +387,12 @@ impl Marker<'_> {
             );
         }
         if let Some(g) = grid {
-            let grid = |on: On| match h.only_fields {
-                true => w.field(g, on),
-                false => w.square(g, on),
+            let grid = |on: On| {
+                if h.only_fields {
+                    w.field(g, on)
+                } else {
+                    w.square(g, on)
+                }
             };
             check(&grid, Kind::Grid, Kind::GridBand);
         }

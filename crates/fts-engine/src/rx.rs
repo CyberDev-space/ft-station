@@ -52,11 +52,11 @@ impl Timing {
 
     /// The samples of a whole period.
     pub fn period_samples(&self) -> usize {
-        (self.period_ms * RATE as i64 / 1000) as usize
+        (self.period_ms * i64::from(RATE) / 1000) as usize
     }
 
     pub fn decode_samples(&self) -> usize {
-        (self.decode_ms * RATE as i64 / 1000) as usize
+        (self.decode_ms * i64::from(RATE) / 1000) as usize
     }
 
     /// The period `unix_ms` falls in.
@@ -113,7 +113,7 @@ impl Assembler {
     /// hand out each period that reaches its decoding moment. The samples missing before these
     /// come back: audio that was lost, within a period.
     pub fn push(&mut self, t0_ms: f64, samples: &[i16], out: &mut Vec<Ready>) -> usize {
-        let per_ms = RATE as f64 / 1000.0;
+        let per_ms = f64::from(RATE) / 1000.0;
         let period_ms = self.timing.period_ms as f64;
         let mut lost = 0;
         let mut i = 0;
@@ -197,8 +197,8 @@ const FURTHEST: f64 = 0.02;
 impl TrueRate {
     pub fn new(nominal: u32) -> Self {
         TrueRate {
-            nominal: nominal as f64,
-            in_use: nominal as f64,
+            nominal: f64::from(nominal),
+            in_use: f64::from(nominal),
             frames: 0,
             since: None,
             last: None,
@@ -516,7 +516,7 @@ impl Spectrum {
 
     fn add(&mut self) {
         for (k, c) in self.scratch.iter_mut().enumerate() {
-            let s = self.ring[(self.at + k) % FFT_LEN] as f32 / 32768.0;
+            let s = f32::from(self.ring[(self.at + k) % FFT_LEN]) / 32768.0;
             *c = Complex::new(s * self.window[k], 0.0);
         }
         self.fft.process(&mut self.scratch);
@@ -790,7 +790,7 @@ mod tests {
         let (mut ready, mut seed) = (0.0, 1u32);
         for i in 0..(seconds * 100.0) as usize {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            let now = from + i as f64 * 0.01 + (seed >> 16) as f64 % 6.0 * 0.001;
+            let now = from + i as f64 * 0.01 + f64::from(seed >> 16) % 6.0 * 0.001;
             ready += rate / 100.0;
             while ready >= 480.0 {
                 ready -= 480.0;
@@ -853,7 +853,7 @@ mod tests {
         let clipped: Vec<f32> = tone.iter().map(|x| x.clamp(-0.3, 0.3) * 0.8).collect();
         assert!(level(&clipped).clipped > 0.2);
         // Full scale counts even without a flat top.
-        let mut full = tone.clone();
+        let mut full = tone;
         full[100] = 1.0;
         assert_eq!(level(&full).clipped, 1.0 / 12_000.0);
     }
@@ -880,7 +880,7 @@ mod tests {
         assert_eq!(row.bins[512], 255);
         // The noise sits a little above the floor.
         let mut noise = row.bins[300..400].to_vec();
-        noise.sort();
+        noise.sort_unstable();
         assert!((10..100).contains(&noise[50]), "{}", noise[50]);
     }
 
@@ -899,7 +899,7 @@ mod tests {
 
     fn middle(v: &[u8]) -> u8 {
         let mut v = v.to_vec();
-        v.sort();
+        v.sort_unstable();
         v[v.len() / 2]
     }
 
@@ -990,7 +990,7 @@ mod tests {
             .iter()
             .flat_map(|r| r.bins[bin - 30..bin + 30].to_vec())
             .collect();
-        v.sort();
+        v.sort_unstable();
         i32::from(v[v.len() * pct / 100])
     }
 
@@ -1056,9 +1056,9 @@ mod tests {
         let rows = |gain, zero, average| {
             lines(
                 Look {
+                    average,
                     gain,
                     zero,
-                    average,
                     ..look
                 },
                 &samples,
@@ -1088,7 +1088,7 @@ mod tests {
     fn a_polynomial_is_fitted_as_polyfit_fits_it() {
         let points: Vec<(f64, f64)> = (0..20)
             .map(|i| {
-                let x = i as f64 / 10.0 - 1.0;
+                let x = f64::from(i) / 10.0 - 1.0;
                 (x, 3.0 - 2.0 * x + 0.5 * x * x * x)
             })
             .collect();

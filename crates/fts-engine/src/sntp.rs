@@ -45,7 +45,7 @@ pub struct Measured {
 pub fn request(t1_ms: f64) -> [u8; 48] {
     let mut p = [0u8; 48];
     // LI 0, version 4, mode 3 (client).
-    p[0] = 4 << 3 | 3;
+    p[0] = (4 << 3) | 3;
     p[40..48].copy_from_slice(&timestamp(t1_ms));
     p
 }
@@ -58,7 +58,7 @@ pub fn reply(p: &[u8], sent: &[u8; 48], t4_ms: f64) -> Result<Sample, String> {
         return Err("a short answer".into());
     }
     let leap = p[0] >> 6;
-    let version = p[0] >> 3 & 7;
+    let version = (p[0] >> 3) & 7;
     let mode = p[0] & 7;
     let stratum = p[1];
     if mode != 4 || !(3..=4).contains(&version) {
@@ -194,7 +194,7 @@ fn timestamp(ms: f64) -> [u8; 8] {
     let fraction = ((s - whole) * ERA_S) as u64;
     let mut out = [0u8; 8];
     out[..4].copy_from_slice(&(whole as u32).to_be_bytes());
-    out[4..].copy_from_slice(&(fraction.min(u32::MAX as u64) as u32).to_be_bytes());
+    out[4..].copy_from_slice(&(fraction.min(u64::from(u32::MAX)) as u32).to_be_bytes());
     out
 }
 
@@ -204,7 +204,7 @@ fn from_timestamp(b: &[u8]) -> f64 {
     let whole = u32::from_be_bytes(b[..4].try_into().unwrap());
     let fraction = u32::from_be_bytes(b[4..8].try_into().unwrap());
     let era = if whole & 0x8000_0000 == 0 { ERA_S } else { 0.0 };
-    (era + whole as f64 + fraction as f64 / ERA_S - NTP_TO_UNIX_S) * 1000.0
+    (era + f64::from(whole) + f64::from(fraction) / ERA_S - NTP_TO_UNIX_S) * 1000.0
 }
 
 #[cfg(test)]
@@ -214,7 +214,7 @@ pub(crate) mod tests {
     /// A server's answer to `asked`: received at `t2_ms`, sent at `t3_ms`.
     fn answer(asked: &[u8; 48], t2_ms: f64, t3_ms: f64) -> [u8; 48] {
         let mut p = [0u8; 48];
-        p[0] = 4 << 3 | 4;
+        p[0] = (4 << 3) | 4;
         p[1] = 2;
         p[24..32].copy_from_slice(&asked[40..48]);
         p[32..40].copy_from_slice(&timestamp(t2_ms));
@@ -264,7 +264,7 @@ pub(crate) mod tests {
         unsynchronised[0] |= 3 << 6;
         assert!(reply(&unsynchronised, &asked, t1).is_err());
         let mut client = good;
-        client[0] = 4 << 3 | 3;
+        client[0] = (4 << 3) | 3;
         assert!(reply(&client, &asked, t1).is_err());
         assert!(reply(&good[..40], &asked, t1).is_err());
         assert!(reply(&good, &asked, t1).is_ok());

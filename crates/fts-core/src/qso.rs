@@ -714,13 +714,12 @@ impl QsoStateMachine {
     /// and the operator's texts in their place.
     pub fn messages(&self) -> [String; 6] {
         let s = &self.settings;
-        let mut m = match &self.partner {
-            Some(p) => standard_messages(&s.my_call, s.my_grid, &p.call, report_of(p), s.rr73),
-            None => {
-                let mut m: [String; 6] = Default::default();
-                m[5] = cq_message(&s.my_call, s.my_grid);
-                m
-            }
+        let mut m = if let Some(p) = &self.partner {
+            standard_messages(&s.my_call, s.my_grid, &p.call, report_of(p), s.rr73)
+        } else {
+            let mut m: [String; 6] = Default::default();
+            m[5] = cq_message(&s.my_call, s.my_grid);
+            m
         };
         for (m, text) in m.iter_mut().zip(&self.texts) {
             if let Some(text) = text {
@@ -1019,20 +1018,17 @@ impl QsoStateMachine {
         });
         self.given_up.remove(&base_call(&from).to_ascii_uppercase());
         self.tx_first = (period + 1).is_multiple_of(2) && !self.settings.hound;
-        match to_me {
-            Some(exchange) => {
-                // An acknowledgment of our report or of our roger goes on with a QSO.
-                let goes_on = matches!(
-                    exchange,
-                    Exchange::RogerReport(_) | Exchange::Rrr | Exchange::Rr73
-                );
-                self.set_partner(Partner::new(&from, grid, heard.snr), goes_on);
-                self.answer(exchange, heard.snr, period, out);
-            }
-            None => {
-                self.set_partner(Partner::new(&from, grid, heard.snr), false);
-                self.call_partner();
-            }
+        if let Some(exchange) = to_me {
+            // An acknowledgment of our report or of our roger goes on with a QSO.
+            let goes_on = matches!(
+                exchange,
+                Exchange::RogerReport(_) | Exchange::Rrr | Exchange::Rr73
+            );
+            self.set_partner(Partner::new(&from, grid, heard.snr), goes_on);
+            self.answer(exchange, heard.snr, period, out);
+        } else {
+            self.set_partner(Partner::new(&from, grid, heard.snr), false);
+            self.call_partner();
         }
     }
 

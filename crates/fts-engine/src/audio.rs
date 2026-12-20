@@ -22,7 +22,7 @@ use crate::rx::{Meter, TrueRate};
 use crate::settings::Channel;
 use crate::time::now_ms;
 
-pub fn devices() -> Devices {
+pub(crate) fn devices() -> Devices {
     let host = cpal::default_host();
     let id = |d: &cpal::Device| d.id().ok().map(|i| i.to_string());
     let default_in = host.default_input_device().as_ref().and_then(id);
@@ -124,7 +124,7 @@ fn keep<R: Send + 'static>(
 }
 
 /// The input, running until dropped.
-pub struct Capture {
+pub(crate) struct Capture {
     _kept: Kept,
 }
 
@@ -190,7 +190,7 @@ impl<A: FnMut(f64, Vec<i16>), L: FnMut(AudioLevel), R: FnMut(f64)> Input<A, L, R
             }
         }
         if produced > 0 {
-            let t0 = end_ms - produced as f64 * 1000.0 / crate::rx::RATE as f64;
+            let t0 = end_ms - produced as f64 * 1000.0 / f64::from(crate::rx::RATE);
             (self.on_audio)(t0, self.out[..produced].to_vec());
         }
     }
@@ -201,7 +201,7 @@ impl Capture {
     /// time of its first sample, milliseconds since 1970; `on_level` the level four times a
     /// second; `on_rate` the rate the card says it runs at and the one it is found to, when that
     /// is another; `on_error` what goes wrong after the start.
-    pub fn start(
+    pub(crate) fn start(
         id: Option<String>,
         channel: Channel,
         on_audio: impl FnMut(f64, Vec<i16>) + Send + 'static,
@@ -284,18 +284,17 @@ fn fill(play: &mut Play, out: &mut [f32], now_ms: f64, rate: f64) -> Option<u64>
     out.fill(0.0);
     let sig = play.signal.as_mut()?;
     let frames = out.len();
-    let (mut f, mut i) = match sig.pos {
-        Some(p) => (0, p),
-        None => {
-            let offset = ((now_ms - sig.start_ms) * rate / 1000.0).round() as i64;
-            if offset + frames as i64 <= 0 {
-                return None;
-            }
-            if offset < 0 {
-                ((-offset) as usize, 0)
-            } else {
-                (0, offset as usize)
-            }
+    let (mut f, mut i) = if let Some(p) = sig.pos {
+        (0, p)
+    } else {
+        let offset = ((now_ms - sig.start_ms) * rate / 1000.0).round() as i64;
+        if offset + frames as i64 <= 0 {
+            return None;
+        }
+        if offset < 0 {
+            ((-offset) as usize, 0)
+        } else {
+            (0, offset as usize)
         }
     };
     while f < frames && i < sig.samples.len() {
@@ -316,7 +315,7 @@ fn fill(play: &mut Play, out: &mut [f32], now_ms: f64, rate: f64) -> Option<u64>
 }
 
 /// The output, running until dropped, silent but for a transmission.
-pub struct Output {
+pub(crate) struct Output {
     _kept: Kept,
     play: Arc<Mutex<Play>>,
     /// The rate the card is found to run at, a whole number of hertz: its nominal rate until
@@ -328,7 +327,7 @@ impl Output {
     /// Open `id` (`None`: the system's default output). `on_done` hears the id of each signal as
     /// it ends; `on_rate` the rate the card says it runs at and the one it is found to, when
     /// that is another.
-    pub fn start(
+    pub(crate) fn start(
         id: Option<String>,
         on_done: impl FnMut(u64) + Send + 'static,
         on_rate: impl FnMut(u32, f64) + Send + 'static,
@@ -364,7 +363,7 @@ impl Output {
                         found.store(r.round() as u32, Ordering::Relaxed);
                         on_rate(rate, r);
                     }
-                    let rate = found.load(Ordering::Relaxed) as f64;
+                    let rate = f64::from(found.load(Ordering::Relaxed));
                     let done = fill(&mut play.lock().unwrap(), &mut mono, now_ms(), rate);
                     for (frame, &x) in data.chunks_mut(channels).zip(&mono) {
                         frame.fill(T::from_sample(x));
@@ -413,12 +412,12 @@ impl Output {
     }
 
     /// The samples the card takes in a second: what a signal for it is to be made at.
-    pub fn rate(&self) -> u32 {
+    pub(crate) fn rate(&self) -> u32 {
         self.rate.load(Ordering::Relaxed)
     }
 
     /// Play `samples` (at [`Output::rate`]) from `start_ms`, in place of anything playing.
-    pub fn play(&self, id: u64, samples: Vec<f32>, start_ms: f64) {
+    pub(crate) fn play(&self, id: u64, samples: Vec<f32>, start_ms: f64) {
         self.play.lock().unwrap().signal = Some(Signal {
             id,
             samples,
@@ -431,7 +430,7 @@ impl Output {
     /// Play `samples` over and over from `start_ms`, in place of anything playing, until
     /// silenced or replaced: Tune's tone. They should hold whole cycles of it. It never ends by
     /// itself, so no id comes back for it.
-    pub fn repeat(&self, samples: Vec<f32>, start_ms: f64) {
+    pub(crate) fn repeat(&self, samples: Vec<f32>, start_ms: f64) {
         self.play.lock().unwrap().signal = Some(Signal {
             id: u64::MAX,
             samples,
@@ -442,7 +441,7 @@ impl Output {
     }
 
     /// Silence, at once.
-    pub fn silence(&self) {
+    pub(crate) fn silence(&self) {
         self.play.lock().unwrap().signal = None;
     }
 }
@@ -451,7 +450,7 @@ impl Output {
 /// thread of its own that ends with them: the audio alerts. Never on the output that feeds the
 /// transceiver, `tx` (`None`: the default one), where the alert would go on the air by VOX: then
 /// it says why not, as it does when there is no output.
-pub fn alert(tones: Vec<(u32, u32)>, tx: Option<&str>) -> Result<(), String> {
+pub(crate) fn alert(tones: Vec<(u32, u32)>, tx: Option<&str>) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -523,7 +522,7 @@ fn play_alert(tones: &[(u32, u32)]) -> Result<(), String> {
 fn synthesize(tones: &[(u32, u32)], rate: u32) -> Vec<f32> {
     let mut out = Vec::new();
     for &(hz, ms) in tones {
-        let n = (rate as u64 * u64::from(ms) / 1000) as usize;
+        let n = (u64::from(rate) * u64::from(ms) / 1000) as usize;
         let fade = (rate as usize / 200).min(n / 2).max(1);
         for i in 0..n {
             if hz == 0 {

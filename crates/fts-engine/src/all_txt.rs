@@ -17,11 +17,11 @@ use fts_core::adif::UtcTime;
 
 use crate::settings::AllTxt;
 
-pub const FILE: &str = "ALL.TXT";
+pub(crate) const FILE: &str = "ALL.TXT";
 
 /// The file a line at `ms` goes to: `ALL.TXT`, or split by the year or the month of the line as
 /// WSJT-X splits it (`2026-ALL.TXT`, `2026-12-ALL.TXT`); none when writing is off.
-pub fn file(split: AllTxt, ms: i64) -> Option<String> {
+pub(crate) fn file(split: AllTxt, ms: i64) -> Option<String> {
     let t = UtcTime::from_unix(ms.div_euclid(1000));
     match split {
         AllTxt::One => Some(FILE.to_string()),
@@ -34,8 +34,8 @@ pub fn file(split: AllTxt, ms: i64) -> Option<String> {
 /// A decode: the period's start and the dial, then the message as WSJT-X's decoder prints it
 /// (`ft8_decoded` of `lib/decoder.f90`: `i4,f5.1,i5`, the message in 37 columns with `?` in the
 /// last of them, and the a-priori number), the spaces at the end cut off.
-#[allow(clippy::too_many_arguments)]
-pub fn rx(
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn rx(
     start_ms: i64,
     dial_hz: u64,
     mode: Mode,
@@ -60,7 +60,7 @@ pub fn rx(
 
 /// A transmission, at the second it began: the zeros WSJT-X writes for the SNR and DT, the Tx
 /// frequency and the message.
-pub fn tx(at_ms: i64, dial_hz: u64, mode: Mode, freq: u32, text: &str) -> String {
+pub(crate) fn tx(at_ms: i64, dial_hz: u64, mode: Mode, freq: u32, text: &str) -> String {
     let head = head(at_ms, dial_hz, "Tx", mode);
     format!("{head}   0  0.0{freq:5} {text}")
         .trim_end()
@@ -87,7 +87,7 @@ fn head(ms: i64, dial_hz: u64, what: &str, mode: Mode) -> String {
 }
 
 /// Put the lines at the end of `file` in `dir`.
-pub fn append(dir: &Path, file: &str, lines: &[String]) -> io::Result<()> {
+pub(crate) fn append(dir: &Path, file: &str, lines: &[String]) -> io::Result<()> {
     if lines.is_empty() {
         return Ok(());
     }

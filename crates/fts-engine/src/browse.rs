@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use crate::api::Folder;
 
 /// `dir`: its folders and, with `wav`, its `.wav` files, by name, without the hidden ones.
-pub fn list(dir: &Path, wav: bool) -> io::Result<Folder> {
+pub(crate) fn list(dir: &Path, wav: bool) -> io::Result<Folder> {
     let path = std::path::absolute(dir)?;
     let mut folders = Vec::new();
     let mut wavs = Vec::new();

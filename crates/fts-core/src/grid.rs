@@ -58,15 +58,15 @@ impl Grid {
     /// The centre, in degrees: latitude north positive, longitude east positive. A square of four
     /// characters is taken at its subsquare `mm`, as WSJT-X takes it.
     pub fn position(&self) -> (f64, f64) {
-        let c = |i: usize| self.chars[i] as f64;
+        let c = |i: usize| f64::from(self.chars[i]);
         let west = 180.0
-            - 20.0 * (c(0) - b'A' as f64)
-            - 2.0 * (c(2) - b'0' as f64)
-            - 5.0 * (c(4) - b'a' as f64 + 0.5) / 60.0;
+            - 20.0 * (c(0) - f64::from(b'A'))
+            - 2.0 * (c(2) - f64::from(b'0'))
+            - 5.0 * (c(4) - f64::from(b'a') + 0.5) / 60.0;
         let north = -90.0
-            + 10.0 * (c(1) - b'A' as f64)
-            + (c(3) - b'0' as f64)
-            + 2.5 * (c(5) - b'a' as f64 + 0.5) / 60.0;
+            + 10.0 * (c(1) - f64::from(b'A'))
+            + (c(3) - f64::from(b'0'))
+            + 2.5 * (c(5) - f64::from(b'a') + 0.5) / 60.0;
         (north, -west)
     }
 }

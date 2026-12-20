@@ -78,23 +78,24 @@ pub struct News {
 impl News {
     /// Each box with what it is about: on any band, or with `band` on this one.
     pub fn boxes(&self, band: bool) -> [(bool, Kind); 6] {
-        let kinds = match band {
-            false => [
-                Kind::Call,
-                Kind::Dxcc,
-                Kind::Continent,
-                Kind::Grid,
-                Kind::CqZone,
-                Kind::ItuZone,
-            ],
-            true => [
+        let kinds = if band {
+            [
                 Kind::CallBand,
                 Kind::DxccBand,
                 Kind::ContinentBand,
                 Kind::GridBand,
                 Kind::CqZoneBand,
                 Kind::ItuZoneBand,
-            ],
+            ]
+        } else {
+            [
+                Kind::Call,
+                Kind::Dxcc,
+                Kind::Continent,
+                Kind::Grid,
+                Kind::CqZone,
+                Kind::ItuZone,
+            ]
         };
         let on = [
             self.call,

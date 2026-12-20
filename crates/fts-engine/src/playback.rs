@@ -75,7 +75,7 @@ pub fn period_from_name(path: &Path, timing: Timing) -> Option<i64> {
     if b.len() < 13 || b[6] != b'_' || !b[..6].iter().chain(&b[7..13]).all(u8::is_ascii_digit) {
         return None;
     }
-    let n = |i: usize| (b[i] - b'0') as i64 * 10 + (b[i + 1] - b'0') as i64;
+    let n = |i: usize| i64::from(b[i] - b'0') * 10 + i64::from(b[i + 1] - b'0');
     let (year, month, day) = (2000 + n(0), n(2), n(4));
     let (hour, minute, second) = (n(7), n(9), n(11));
     if !(1..=12).contains(&month)
@@ -105,7 +105,7 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 /// 20 ms as the clock goes: the computer's clock, `offset_ms` ahead, the program's. Each file is
 /// cut or filled with silence to a whole period.
 pub fn spawn_realtime(
-    files: Vec<std::path::PathBuf>,
+    files: Vec<PathBuf>,
     timing: Timing,
     offset_ms: f64,
     stop: Arc<AtomicBool>,

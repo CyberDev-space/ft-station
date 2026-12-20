@@ -9,12 +9,12 @@ use std::path::Path;
 
 use fts_core::grid::Grid;
 
-pub const FILE: &str = "CALL3.TXT";
+pub(crate) const FILE: &str = "CALL3.TXT";
 /// What the file was before the last "Add", as WSJT-X keeps it.
-pub const OLD: &str = "CALL3.OLD";
+pub(crate) const OLD: &str = "CALL3.OLD";
 
 /// The locator of `call`: six characters, or four when a comma ends them (`lookup`).
-pub fn find(text: &str, call: &str) -> Option<Grid> {
+pub(crate) fn find(text: &str, call: &str) -> Option<Grid> {
     text.lines().find_map(|line| {
         let (first, rest) = line.split_once(',')?;
         if first != call {
@@ -31,7 +31,7 @@ pub fn find(text: &str, call: &str) -> Option<Grid> {
 
 /// What "Add" made of the file.
 #[derive(Debug, PartialEq)]
-pub enum Added {
+pub(crate) enum Added {
     /// The file with `CALL,GRID,,,` in its place among the callsigns.
     Text(String),
     /// The callsign is there already, on this line; with `replace` it would not be.
@@ -41,7 +41,7 @@ pub enum Added {
 /// `call` with its `grid` among the callsigns of `text`, before the first that sorts after it, as
 /// `on_addButton_clicked` puts it; a file with nothing yet starts with WSJT-X's `ZZZZZZ`. A line of
 /// the callsign already there is left, unless `replace`; comments stay where they are.
-pub fn add(text: &str, call: &str, grid: &str, replace: bool) -> Added {
+pub(crate) fn add(text: &str, call: &str, grid: &str, replace: bool) -> Added {
     let entry = format!("{call},{grid},,,");
     let text = if text.is_empty() { "ZZZZZZ\n" } else { text };
     let mut out = Vec::new();
@@ -75,7 +75,7 @@ pub fn add(text: &str, call: &str, grid: &str, replace: bool) -> Added {
 }
 
 /// The file in `dir`; empty when there is none.
-pub fn read(dir: &Path) -> io::Result<String> {
+pub(crate) fn read(dir: &Path) -> io::Result<String> {
     match fs::read_to_string(dir.join(FILE)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         other => other,
@@ -83,7 +83,7 @@ pub fn read(dir: &Path) -> io::Result<String> {
 }
 
 /// `text` as the file in `dir`, what was there kept as `CALL3.OLD`.
-pub fn write(dir: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write(dir: &Path, text: &str) -> io::Result<()> {
     let path = dir.join(FILE);
     if path.exists() {
         fs::copy(&path, dir.join(OLD))?;

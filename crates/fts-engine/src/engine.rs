@@ -975,24 +975,23 @@ impl State {
             });
         }
         let path = elsewhere.unwrap_or(own);
-        self.cty = match fs::read_to_string(&path) {
-            Ok(text) => match Cty::parse(&text) {
+        self.cty = if let Ok(text) = fs::read_to_string(&path) {
+            match Cty::parse(&text) {
                 Ok(cty) => cty,
                 Err(e) => {
                     self.notice(Level::Error, format!("{}: {e:?}", path.display()));
                     Cty::default()
                 }
-            },
-            Err(_) => {
-                self.notices.push(Notice {
-                    level: Level::Info,
-                    text: format!(
-                        "no {}: countries are not marked until a cty.dat is put there",
-                        path.display()
-                    ),
-                });
-                Cty::default()
             }
+        } else {
+            self.notices.push(Notice {
+                level: Level::Info,
+                text: format!(
+                    "no {}: countries are not marked until a cty.dat is put there",
+                    path.display()
+                ),
+            });
+            Cty::default()
         };
     }
 
@@ -1139,7 +1138,7 @@ impl State {
                 Level::Info,
                 format!(
                     "the sound {which} runs at {found:.0} Hz, not {nominal} ({:+.2} %): corrected for",
-                    (found / nominal as f64 - 1.0) * 100.0
+                    (found / f64::from(nominal) - 1.0) * 100.0
                 ),
             ),
             Input::Decoder(out) => self.decoded(out),
@@ -1227,7 +1226,7 @@ impl State {
                 if let Some(path) = files.first().cloned() {
                     self.change(|s| s.recordings = settings::Recordings { path, realtime });
                 }
-                self.start_playback(files, realtime)
+                self.start_playback(files, realtime);
             }
             EngineCommand::Mode(mode) => self.change(|s| s.mode = mode),
             EngineCommand::Dial(hz) => self.dial(hz),
@@ -1235,7 +1234,7 @@ impl State {
             EngineCommand::TxFrequency(hz) => self.tx_frequency(hz, false),
             EngineCommand::TxFrequencyNow(hz) => self.tx_frequency(hz, true),
             EngineCommand::TxLevel(db) => {
-                self.change(|s| s.audio.tx_level_db = db.clamp(-60.0, 0.0))
+                self.change(|s| s.audio.tx_level_db = db.clamp(-60.0, 0.0));
             }
             EngineCommand::Automation(a) => self.change(|s| s.automation = a),
             EngineCommand::Waterfall(w) => self.change(|s| s.waterfall = w),
@@ -1891,12 +1890,12 @@ impl State {
                 .map(|g| g.to_string())
                 .unwrap_or_default(),
             progress: match self.qso.next() {
-                qso::Tx::Tx1 => QsoProgress::Replying,
-                qso::Tx::Tx2 => QsoProgress::Report,
-                qso::Tx::Tx3 => QsoProgress::RogerReport,
-                qso::Tx::Tx4 => QsoProgress::Rogers,
-                qso::Tx::Tx5 => QsoProgress::Signoff,
-                qso::Tx::Tx6 => QsoProgress::Calling,
+                Tx::Tx1 => QsoProgress::Replying,
+                Tx::Tx2 => QsoProgress::Report,
+                Tx::Tx3 => QsoProgress::RogerReport,
+                Tx::Tx4 => QsoProgress::Rogers,
+                Tx::Tx5 => QsoProgress::Signoff,
+                Tx::Tx6 => QsoProgress::Calling,
             },
             ap: s.decoding.ap,
             cq_only: self.only_listens(),
@@ -2045,7 +2044,7 @@ impl State {
             }
             self.spectrum_period = Some(period);
             let t = UtcTime::from_unix(self.timing.start_ms(period).div_euclid(1000));
-            let band = adif::band_of(self.settings.dial_hz).unwrap_or("");
+            let band = band_of(self.settings.dial_hz).unwrap_or("");
             let stamp = format!("{:02}:{:02}:{:02}    {band}", t.hour, t.minute, t.second);
             self.spectrum.new_period(stamp);
         }
@@ -2064,7 +2063,7 @@ impl State {
                 Level::Error,
                 format!(
                     "sound: {:.1} s of received audio was lost",
-                    lost as f64 / crate::rx::RATE as f64
+                    lost as f64 / f64::from(crate::rx::RATE)
                 ),
             );
         }
@@ -2226,7 +2225,7 @@ impl State {
         let s = &self.settings;
         let my_call = s.call();
         let partner = self.qso.partner().map(|p| p.call.clone());
-        let band = adif::band_of(s.dial_hz).unwrap_or("");
+        let band = band_of(s.dial_hz).unwrap_or("");
         let marker = Marker {
             cty: &self.cty,
             worked: &self.worked,
@@ -2414,14 +2413,14 @@ impl State {
                     new: true,
                     time_ms: start.rem_euclid(86_400_000) as u32,
                     snr,
-                    dt: d.dt_sec as f64,
+                    dt: f64::from(d.dt_sec),
                     df: freq,
                     mode: match mode {
                         Mode::Ft8 => "~",
                         Mode::Ft4 => "+",
                     }
                     .into(),
-                    message: d.text.clone(),
+                    message: d.text,
                     low_confidence: low_confidence || held,
                     off_air: false,
                 };
@@ -2435,7 +2434,7 @@ impl State {
                     && !held
                     && let Some(m) = &message
                 {
-                    self.spot(m, snr, dial + freq as u64, mode, &my_call);
+                    self.spot(m, snr, dial + u64::from(freq), mode, &my_call);
                 }
                 if live
                     && !low_confidence
@@ -2669,7 +2668,7 @@ impl State {
                 self.heard_error = None;
                 self.asking.seq = seq.or(self.asking.seq);
                 for r in reports {
-                    let Some(band) = adif::band_of(r.frequency) else {
+                    let Some(band) = band_of(r.frequency) else {
                         continue;
                     };
                     let time_ms = r.time_s * 1000;
@@ -2707,7 +2706,7 @@ impl State {
         if !same_station(to, my_call) || same_station(from, my_call) || from == UNRESOLVED {
             return;
         }
-        let Some(band) = adif::band_of(self.settings.dial_hz) else {
+        let Some(band) = band_of(self.settings.dial_hz) else {
             return;
         };
         let mut line = heard_by::station(from, band, start_ms.div_euclid(1000), HeardVia::Air);
@@ -2837,9 +2836,10 @@ impl State {
     /// to know it.
     fn warn_filter(&self) {
         if self.filter.active() && self.cty.entities().next().is_none() {
-            let does = match self.filter.hides(None) {
-                true => "every station is hidden, and none is excluded",
-                false => "no station is excluded",
+            let does = if self.filter.hides(None) {
+                "every station is hidden, and none is excluded"
+            } else {
+                "no station is excluded"
             };
             self.notice(
                 Level::Warning,
@@ -2943,14 +2943,14 @@ impl State {
     }
 
     /// WSJT-X's "Now": the message goes in place of the transmission under way or decided on.
-    fn now(&mut self, tx: qso::Tx) {
+    fn now(&mut self, tx: Tx) {
         let under_way = self.tx.as_ref().map(|r| r.period as u64);
         self.operator(Command::Now { tx, under_way });
     }
 
     /// The operator wrote one of Tx1–Tx6. What is not a message goes as free text, cut as WSJT-X
     /// cuts it, and the operator is told.
-    fn message(&mut self, tx: qso::Tx, text: &str) {
+    fn message(&mut self, tx: Tx, text: &str) {
         let written = text
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -3166,7 +3166,7 @@ impl State {
     /// The half-minute the station transmits in: 0 for the even periods ("Tx even/1st"), 1 for
     /// the odd.
     fn tx_half(&self) -> usize {
-        if self.qso.tx_first() { 0 } else { 1 }
+        usize::from(!self.qso.tx_first())
     }
 
     /// The spectra of the half-minute the station transmits in, heard in the last
@@ -3352,7 +3352,7 @@ impl State {
         let start = t.start_ms(period) as f64;
         let audio_start = start + t.tx_delay_ms as f64;
         let end_ms = audio_start
-            + encoded.synth_len(crate::rx::RATE) as f64 * 1000.0 / crate::rx::RATE as f64;
+            + encoded.synth_len(crate::rx::RATE) as f64 * 1000.0 / f64::from(crate::rx::RATE);
         if matches!(self.source, Source::Files { .. }) {
             // A recording has no clock to keep: the transmission is over as soon as it is made.
             self.tx_periods.push_back(period);
@@ -3741,10 +3741,10 @@ impl State {
             grid: c.grid,
             mode: s.mode,
             rst_sent: c.rst_sent.clone(),
-            rst_rcvd: c.rst_rcvd.clone(),
+            rst_rcvd: c.rst_rcvd,
             start: UtcTime::from_unix(start_ms.div_euclid(1000)),
             end: UtcTime::from_unix(end_ms.div_euclid(1000)),
-            freq_hz: s.dial_hz + s.tx_hz as u64,
+            freq_hz: s.dial_hz + u64::from(s.tx_hz),
             my_call: s.call(),
             my_grid: s.grid(),
             tx_power: String::new(),
@@ -4157,7 +4157,7 @@ impl State {
                     background,
                     foreground,
                     period,
-                }))
+                }));
             }
             // Only a CQ, as a double-click on it: it never allows transmitting.
             Incoming::Reply {
@@ -4185,10 +4185,10 @@ impl State {
             // word, it restarts the Tx watchdog; it allows nothing.
             Incoming::FreeText { text, send } if accept => {
                 if !text.is_empty() || !send {
-                    self.message(qso::Tx::Tx5, &text);
+                    self.message(Tx::Tx5, &text);
                 }
                 if send {
-                    self.now(qso::Tx::Tx5);
+                    self.now(Tx::Tx5);
                 }
             }
             // WSJT-X's `remote_configure`: as if the operator had typed it, so a DX Call meets
@@ -4437,7 +4437,7 @@ impl State {
 }
 
 /// How often the time servers are asked while they answer, and while none does.
-const CLOCK_EVERY: Duration = Duration::from_secs(15 * 60);
+const CLOCK_EVERY: Duration = Duration::from_mins(15);
 const CLOCK_RETRY: Duration = Duration::from_secs(60);
 /// A jump of the computer's clock against a steady one past this, ms, is the clock set, or the
 /// computer back from sleep: no clock drifts so fast.
@@ -4897,7 +4897,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 _ => None,
             })
             .collect();
-        let band = adif::band_of(state.settings.dial_hz).unwrap();
+        let band = band_of(state.settings.dial_hz).unwrap();
         assert!(stamps.len() > 2, "{stamps:?}");
         assert_eq!(stamps[0], Some(format!("00:00:15    {band}")));
         assert!(stamps[1..].iter().all(Option::is_none), "{stamps:?}");
@@ -5071,7 +5071,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert!(
             state
                 .worked
-                .call("K1ABC", fts_core::adif::On::band_mode("20m", "FT8"))
+                .call("K1ABC", adif::On::band_mode("20m", "FT8"))
         );
         // UDP: heartbeat and status first, then QSO Logged and Logged ADIF.
         let mut kinds = Vec::new();
@@ -5419,7 +5419,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 background: Some([1, 2, 3]),
                 foreground: None,
                 last_only,
-            })
+            });
         };
         let before = state.timing.period_at(state.now_ms() as i64);
         ask(&mut state, false);
@@ -5470,7 +5470,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert!(ahead(&state).abs() < 1.0);
 
         // A server 2.5 s ahead of this computer.
-        let server = crate::sntp::tests::server(2500.0, 4);
+        let server = sntp::tests::server(2500.0, 4);
         let mut s = state.settings.clone();
         s.clock.sync = true;
         s.clock.servers = vec![server.clone()];
@@ -5559,7 +5559,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let start = 1000.0 * 15_000.0;
         // A second of audio in blocks of 10 ms, then a quarter of a second of it gone.
         for i in (0..100).chain(125..200) {
-            state.audio(start + i as f64 * 10.0, vec![0; 120]);
+            state.audio(start + f64::from(i) * 10.0, vec![0; 120]);
         }
         assert_eq!(
             told(&ev_rx),
@@ -5613,10 +5613,14 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         use mfsk_core::msg::wsjt77::{Pack77Options, pack77_message};
         let text = "K1ABC UR3PKI RR73";
         let mut bits = pack77_message(text, &Pack77Options::new()).unwrap().bits;
-        let field = |bits: &[u8; 77]| bits[59..74].iter().fold(0u32, |v, &b| v << 1 | b as u32);
+        let field = |bits: &[u8; 77]| {
+            bits[59..74]
+                .iter()
+                .fold(0u32, |v, &b| (v << 1) | u32::from(b))
+        };
         assert_eq!(field(&bits), 32_403);
         for (i, bit) in bits[59..74].iter_mut().enumerate() {
-            *bit = (32_373 >> (14 - i) & 1) as u8;
+            *bit = ((32_373 >> (14 - i)) & 1) as u8;
         }
         let ft8 = encoded(Mode::Ft8, text).unwrap();
         assert_eq!(ft8.tones(), message_to_tones::<mfsk_core::ft8::Ft8>(&bits));
@@ -5898,7 +5902,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 generation: state.generation,
                 period,
                 decodes,
-            })
+            });
         };
         let others = vec![
             decode("CQ W9XYZ EN37", 900.0, -5.0),
@@ -6376,7 +6380,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             dt: udp.dt,
             df: udp.df,
             mode: udp.mode.clone(),
-            message: udp.message.clone(),
+            message: udp.message,
             low_confidence: false,
             modifiers: 0,
         });
@@ -6753,7 +6757,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         );
         let plain = settings::Display {
             blank_line_time: false,
-            ..stamped.clone()
+            ..stamped
         };
         assert_eq!(
             separator(&plain, start, "40m", Mode::Ft4).as_deref(),
@@ -7567,7 +7571,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = ev_rx.try_iter().count();
         state.listened(35, busy.clone(), whole);
         assert_eq!(state.settings.tx_hz, 1500);
-        state.listened(36, busy.clone(), whole);
+        state.listened(36, busy, whole);
         assert!(moved(&state), "{}", state.settings.tx_hz);
         assert_eq!(
             choices(&ev_rx),
@@ -7896,7 +7900,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 generation: state.generation,
                 period,
                 decodes,
-            })
+            });
         };
         let others = decode("K1ABC RR73; W9XYZ <KH7Z> -10", 600.0, -11.0);
         fast(&mut state, period + 1, vec![others]);
@@ -7969,7 +7973,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             state.udp_request(Incoming::FreeText {
                 text: text.into(),
                 send,
-            })
+            });
         };
         free_text(&mut state, "QRT 73", false);
         assert_eq!(state.qso.messages()[4], "QRT 73");
@@ -8094,7 +8098,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 generation: state.generation,
                 period,
                 decodes,
-            })
+            });
         };
         state.heard_for_save(period + 1, &samples);
         fast(&mut state, period + 1, vec![]);
@@ -8223,7 +8227,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         for path in [&old, &new] {
             fs::write(path, b"RIFF").unwrap();
         }
-        let long_ago = SystemTime::now() - Duration::from_secs(40 * 86_400);
+        let long_ago = SystemTime::now() - Duration::from_hours(40 * 24);
         let file = fs::File::options().write(true).open(&old).unwrap();
         file.set_modified(long_ago).unwrap();
         drop(file);
@@ -8570,7 +8574,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 generation: state.generation,
                 period,
                 decodes: vec![decode("K1ABC RR73; W9XYZ <KH7Z> -10", 600.0, -11.0)],
-            })
+            });
         };
         fast(&mut state, period + 1);
         let run = state.tx.as_ref().unwrap();
@@ -8616,7 +8620,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let error = none.hamlib_error.unwrap();
         assert!(error.contains("/nowhere/libhamlib.so.4"), "{error}");
         let path = std::env::var("FTS_HAMLIB").unwrap_or_default();
-        let Some(loaded) = crate::hamlib::tests::hamlib() else {
+        let Some(loaded) = hamlib::tests::hamlib() else {
             return;
         };
         let rigs = rigs(&path);

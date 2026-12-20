@@ -577,7 +577,7 @@ async fn session(mut socket: WebSocket, hub: Arc<Hub>, peer: IpAddr) {
                         }
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                 Some(Ok(_)) => {}
             },
         }

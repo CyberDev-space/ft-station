@@ -904,7 +904,7 @@ pub fn working_frequencies() -> Vec<Frequency> {
     LIST.iter()
         .map(|&(mode, hz)| Frequency {
             mode,
-            band: fts_core::adif::band_of(hz).unwrap_or("").to_string(),
+            band: band_of(hz).unwrap_or("").to_string(),
             hz,
         })
         .collect()
