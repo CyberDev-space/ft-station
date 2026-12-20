@@ -6,6 +6,7 @@
 #   scripts/gate.sh --fix            formatting and the lints' own fixes first, then the gate
 #   scripts/gate.sh --ci             the gate without the Windows lint pass and without the stamp
 #   scripts/gate.sh --session-start  hook: remembers the state a session started from
+#   scripts/gate.sh --edited         hook: marks a session that has edited what the gate checks
 #   scripts/gate.sh --stop-hook      hook: runs nothing; says once that a changed tree has not passed
 #
 # It needs cargo-deny (`cargo install --locked cargo-deny`), Node.js with npx for the page's checks,
@@ -41,13 +42,31 @@ summary() {
 
 mode=${1:-}
 case $mode in
---session-start | --stop-hook)
-    session=$(jq -r '.session_id // empty' 2>/dev/null || true)
+--session-start | --edited | --stop-hook)
+    input=$(cat)
+    session=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)
     session=${session//[^A-Za-z0-9_-]/}
     session=${session:-none}
     mkdir -p "$STAMPS"
-    find "$STAMPS" \( -name '*.start' -o -name '*.told' \) -mtime +7 -delete 2>/dev/null || true
-    start=$STAMPS/$session.start told=$STAMPS/$session.told
+    start=$STAMPS/$session.start told=$STAMPS/$session.told edited=$STAMPS/$session.edited
+    if [[ $mode == --edited ]]; then
+        # After Edit and Write. Only a session that has itself edited what the gate checks answers
+        # at its stop for the state of the tree: another session's changes, or the owner's, are
+        # not its to answer for, still less to run --fix over.
+        file=$(jq -r '.tool_input.file_path // .tool_input.notebook_path // empty' <<<"$input" 2>/dev/null || true)
+        rel=${file#"$PWD"/}
+        if [[ $rel != "$file" ]]; then
+            for path in "${PATHS[@]}"; do
+                if [[ $rel == "$path" || $rel == "$path"/* ]]; then
+                    : >"$edited"
+                    break
+                fi
+            done
+        fi
+        exit 0
+    fi
+    find "$STAMPS" \( -name '*.start' -o -name '*.told' -o -name '*.edited' \) -mtime +7 -delete \
+        2>/dev/null || true
     now=$(state)
     # A session answers only for what changed while it ran: the state it started from is its own.
     [[ -f $start ]] || echo "$now" >"$start"
@@ -57,9 +76,13 @@ case $mode in
             echo "$now" >"$STAMPS/shown"
             jq -cn --arg m "gate: green ($(<"$STAMPS/summary"))" '{systemMessage: $m}'
         fi
+        # What the session did has passed: from here it answers for what it does next.
+        echo "$now" >"$start"
+        rm -f "$edited"
         exit 0
     fi
-    [[ $(<"$start") == "$now" ]] && exit 0
+    # Not this session's to answer for: a tree it has not edited, or has left as it found it.
+    [[ -f $edited && $(<"$start") != "$now" ]] || exit 0
     # Told once per state: a session that cannot make it green (another session's files, a question
     # to the owner, the bench running) is let go the second time, and the owner is told.
     if [[ -f $told && $(<"$told") == "$now" ]]; then
@@ -67,15 +90,17 @@ case $mode in
         exit 0
     fi
     echo "$now" >"$told"
-    echo "The tree changed in this session and scripts/gate.sh has not passed on it. Run" \
-        "scripts/gate.sh --fix and fix what it reports. If it cannot be run or made green now" \
-        "(the bench is running, a file of another session fails, you are asking the owner)," \
+    echo "This session edited the tree, and scripts/gate.sh has not passed on the state it is in" \
+        "now. Run scripts/gate.sh and fix what it reports. scripts/gate.sh --fix first lets the" \
+        "tools repair formatting and what the lints can fix, in every file of the workspace: not" \
+        "while another session is at work in this tree. If the gate cannot be run or made green" \
+        "now (the bench is running, a file of another session fails, you are asking the owner)," \
         "say so in one line and stop." >&2
     exit 2
     ;;
 "" | --fix | --ci) ;;
 *)
-    sed -n '2,13s/^# \{0,1\}//p' scripts/gate.sh >&2
+    sed -n '2,14s/^# \{0,1\}//p' scripts/gate.sh >&2
     exit 2
     ;;
 esac
@@ -87,11 +112,21 @@ for tool in cargo-deny node npx; do
     }
 done
 
+# The bench at work: its binary, or one of the examples its profiles run. What compiles or tests
+# here takes every core for minutes, and the bench must not share the machine: its timing is
+# measured, and the deadlines of the tests are real.
+bench() { pgrep -x 'decode-bench|ap_qso|ap_false|ap_hunt' >/dev/null; }
+busy() { # what was not done
+    echo "gate: the bench is running: $1. Run the gate again when it ends." >&2
+    exit 3
+}
+
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 export CARGO_TERM_COLOR=never
 
 if [[ $mode == --fix ]]; then
+    if bench; then busy "nothing fixed and nothing checked"; fi
     cargo fmt --all
     # `--fix` implies all targets; it applies only what the lints mark as safe to apply.
     cargo clippy --workspace --all-targets --locked --fix --allow-dirty --allow-staged >/dev/null 2>&1 || true
@@ -114,19 +149,19 @@ step() { # name, command...: one line when it passes, the end of its output when
     fi
 }
 
+# The state the checks are about to see. What is stamped green in the end is this one, and only
+# if the tree is still in it: a file changed while the gate ran has not been checked.
+checked=$(state)
+
+# What compiles nothing comes first, and runs beside the bench too.
 step fmt cargo fmt --all --check
-step clippy cargo clippy --workspace --all-targets --locked --message-format=short
 step dependencies cargo deny --locked check bans licenses sources
 step page-syntax node --check apps/ft-station-web/web/app.js
 step page-lint npx --yes "$BIOME" lint --error-on-warnings apps/ft-station-web/web
 
-# The cheap checks are done. The rest loads the machine for minutes, and a run of the bench must
-# not share it: its timing is measured, and the deadlines of the tests are real.
-if pgrep -x decode-bench >/dev/null; then
-    echo "gate: decode-bench is running: tests not run. Run the gate again when it ends." >&2
-    exit 3
-fi
+if bench; then busy "Clippy, the tests and the documentation not run"; fi
 
+step clippy cargo clippy --workspace --all-targets --locked --message-format=short
 if [[ $mode != --ci ]]; then
     # The code under cfg(windows), which no test here compiles.
     step clippy-windows cargo clippy --workspace --all-targets --locked --message-format=short \
@@ -151,9 +186,15 @@ if [[ -z ${FTS_HAMLIB:-} && $(ldconfig -p 2>/dev/null || true) != *libhamlib.so.
     echo "note  hamlib: no libhamlib.so.4 here, the tests that need it passed by"
 fi
 
+if [[ $(state) != "$checked" ]]; then
+    echo "gate: the tree changed while the gate ran: what it is now has not been checked." \
+        "Run the gate again." >&2
+    exit 1
+fi
+
 if [[ $mode != --ci ]]; then
     mkdir -p "$STAMPS"
     summary >"$STAMPS/summary"
-    state >"$STAMPS/green"
+    echo "$checked" >"$STAMPS/green"
 fi
 echo "gate: green ($(summary))"
