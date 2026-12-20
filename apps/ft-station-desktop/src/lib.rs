@@ -3800,11 +3800,38 @@ fn macros_tab(
             }
         });
         ui.add_space(4.0);
+        // Dragged, a macro moves, as in WSJT-X's list (`QAbstractItemView::InternalMove`), and the
+        // one picked stays picked.
+        let mut moved = None;
         for (i, text) in s.macros.iter().enumerate() {
             let line = RichText::new(text).monospace();
-            if ui.selectable_label(*picked == Some(i), line).clicked() {
+            let row = ui.selectable_label(*picked == Some(i), line);
+            let row = row.interact(Sense::click_and_drag());
+            if row.clicked() {
                 *picked = Some(i);
             }
+            row.dnd_set_drag_payload(i);
+            if let Some(from) = row.dnd_hover_payload::<usize>() {
+                let pointer = ui.input(|input| input.pointer.interact_pos());
+                let above = pointer.is_some_and(|p| p.y < row.rect.center().y);
+                let y = if above {
+                    row.rect.top()
+                } else {
+                    row.rect.bottom()
+                };
+                ui.painter()
+                    .hline(row.rect.x_range(), y, Stroke::new(2.0, ACCENT));
+                if row.dnd_release_payload::<usize>().is_some() {
+                    moved = Some((*from, if above { i } else { i + 1 }));
+                }
+            }
+        }
+        if let Some((from, to)) = moved
+            && from < s.macros.len()
+        {
+            let text = s.macros[from].clone();
+            move_item(&mut s.macros, from, to);
+            *picked = s.macros.iter().position(|m| *m == text);
         }
     });
 }
@@ -3910,7 +3937,7 @@ fn item_text(item: &Item, t: &Text) -> String {
 }
 
 /// Move the item at `from` to stand before the one at `to` (`to` the length: last).
-fn move_item(items: &mut Vec<Item>, from: usize, to: usize) {
+fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
     let item = items.remove(from);
     items.insert(if to > from { to - 1 } else { to }, item);
 }

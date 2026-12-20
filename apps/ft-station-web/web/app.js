@@ -2051,6 +2051,94 @@ function closeItemMenu() {
   $('item-menu').hidden = true;
 }
 
+// WSJT-X's "Tx Macros" as the settings dialog has them, until "OK": the texts, those picked, and
+// the one being dragged.
+let macros = { list: [], picked: new Set(), from: null };
+
+function renderMacros() {
+  $('macros-list').replaceChildren(...macros.list.map((text, i) => {
+    const li = document.createElement('li');
+    li.role = 'option';
+    li.draggable = true;
+    li.dataset.index = i;
+    li.textContent = text;
+    li.setAttribute('aria-selected', String(macros.picked.has(i)));
+    return li;
+  }));
+  $('delete-macro').disabled = macros.picked.size === 0;
+}
+
+// "Add" (or Enter) puts the text at the bottom, in upper case and once; "Delete" takes those
+// picked; a click picks one, Ctrl with it more; dragged, a macro moves, as in WSJT-X's list
+// (`QAbstractItemView::InternalMove`).
+function wireMacros() {
+  const list = $('macros-list');
+  const addMacro = () => {
+    const text = $('new-macro').value.trim().toUpperCase();
+    if (text && !macros.list.includes(text)) macros.list.push(text);
+    $('new-macro').value = '';
+    renderMacros();
+  };
+  $('add-macro').addEventListener('click', addMacro);
+  $('new-macro').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addMacro(); }
+  });
+  $('delete-macro').addEventListener('click', () => {
+    macros.list = macros.list.filter((_, i) => !macros.picked.has(i));
+    macros.picked.clear();
+    renderMacros();
+  });
+  list.addEventListener('click', (e) => {
+    const li = e.target.closest('li');
+    if (!li) return;
+    const i = Number(li.dataset.index);
+    if (e.ctrlKey || e.metaKey) {
+      if (!macros.picked.delete(i)) macros.picked.add(i);
+    } else {
+      macros.picked = new Set([i]);
+    }
+    renderMacros();
+  });
+  // Up and Down pick the one above or below, as in the list WSJT-X has.
+  list.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const now = Math.max(-1, ...macros.picked);
+    const next = Math.min(macros.list.length - 1, Math.max(0, now + (e.key === 'ArrowUp' ? -1 : 1)));
+    if (macros.list.length) macros.picked = new Set([next]);
+    renderMacros();
+  });
+  const unmark = () => { for (const li of list.children) li.classList.remove('above', 'below'); };
+  list.addEventListener('dragstart', (e) => {
+    const li = e.target.closest('li');
+    macros.from = Number(li.dataset.index);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', li.textContent);
+  });
+  list.addEventListener('dragover', (e) => {
+    const li = e.target.closest('li');
+    if (macros.from == null || !li) return;
+    e.preventDefault();
+    const above = dropAt(li, e) === Number(li.dataset.index);
+    unmark();
+    li.classList.add(above ? 'above' : 'below');
+  });
+  list.addEventListener('drop', (e) => {
+    const li = e.target.closest('li');
+    if (macros.from == null || !li) return;
+    e.preventDefault();
+    const from = macros.from;
+    const to = dropAt(li, e);
+    const [text] = macros.list.splice(from, 1);
+    const at = to > from ? to - 1 : to;
+    macros.list.splice(at, 0, text);
+    macros.picked = new Set([at]);
+    macros.from = null;
+    renderMacros();
+  });
+  list.addEventListener('dragend', () => { macros.from = null; unmark(); });
+}
+
 // Where a line dragged over `li` would go: before it in its upper half, after it in its lower.
 function dropAt(li, e) {
   const r = li.getBoundingClientRect();
@@ -2198,9 +2286,9 @@ function openSettings() {
   }
   renderSpecialOp();
   renderClockSync();
-  $('macros-list').replaceChildren(...(s.macros || []).map((m) => new Option(m)));
+  macros = { list: [...(s.macros || [])], picked: new Set(), from: null };
+  renderMacros();
   $('new-macro').value = '';
-  $('delete-macro').disabled = true;
   fillDevices();
   fillRigs(rigValue(s.rig), rigName(s.rig));
   $('poll-interval').value = Math.min(99, Math.max(0.1, s.rig.poll_ms / 1000)).toFixed(1);
@@ -2240,7 +2328,7 @@ function formSettings() {
     setPath(s, el.dataset.path, v);
   }
   readRig(s.rig);
-  s.macros = [...$('macros-list').options].map((o) => o.value);
+  s.macros = [...macros.list];
   s.highlighting.items = items;
   Object.assign(s.filter, lists);
   return s;
@@ -2573,23 +2661,7 @@ function wire() {
     if (!$('line-menu').contains(e.target)) closeMenu();
     if (opened && !opened.parentElement.contains(e.target)) closeDropdown();
   });
-  // WSJT-X's "Tx Macros": "Add" (or Enter) puts the text at the bottom, in upper case and once;
-  // "Delete" takes those picked.
-  const addMacro = () => {
-    const text = $('new-macro').value.trim().toUpperCase();
-    const list = $('macros-list');
-    if (text && ![...list.options].some((o) => o.value === text)) list.add(new Option(text));
-    $('new-macro').value = '';
-  };
-  $('add-macro').addEventListener('click', addMacro);
-  $('new-macro').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); addMacro(); }
-  });
-  $('macros-list').addEventListener('change', () => { $('delete-macro').disabled = $('macros-list').selectedIndex < 0; });
-  $('delete-macro').addEventListener('click', () => {
-    for (const o of [...$('macros-list').selectedOptions]) o.remove();
-    $('delete-macro').disabled = true;
-  });
+  wireMacros();
   // WSJT-X's keys, as the window has them: Esc halts Tx, F2 opens the settings, Ctrl+O the
   // recordings, Alt+1–6 send that message of tab "1" now and Ctrl+1–6 next. A dialog takes Esc for
   // itself, and an open menu is only closed by it. A browser may keep Ctrl or Alt with a digit

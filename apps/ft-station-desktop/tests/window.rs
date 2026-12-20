@@ -1480,7 +1480,24 @@ fn tx_macros_driven() -> Vec<EngineCommand> {
     h.run();
     h.get_by_label("Add").click();
     h.run();
+    h.get_by_label("New macro").click();
+    h.run();
+    h.get_by_label("New macro").type_text("qrz?");
+    h.run();
+    h.get_by_label("Add").click();
+    h.run();
     assert!(h.get_by_label("Delete").accesskit_node().is_disabled());
+    // "QRZ?" dragged above "TNX 73 GL", as WSJT-X's list moves its items.
+    let from = h.get_by_label("QRZ?").rect().center();
+    let to = h.get_all_by_label("TNX 73 GL").last().unwrap().rect();
+    h.drag_at(from);
+    h.run_steps(2);
+    for y in [from.y - 10.0, to.center().y, to.top() + 2.0] {
+        h.hover_at(egui::pos2(from.x, y));
+        h.run_steps(2);
+    }
+    h.drop_at(egui::pos2(from.x, to.top() + 2.0));
+    h.run_steps(2);
     h.get_all_by_label("TNX 73 GL").last().unwrap().click();
     h.run();
     h.get_by_label("Delete").click();
@@ -1492,7 +1509,8 @@ fn tx_macros_driven() -> Vec<EngineCommand> {
         EngineCommand::Settings(s) => Some(s.macros.clone()),
         _ => None,
     });
-    assert_eq!(saved, Some(vec!["CQ DX".to_string()]));
+    let saved = saved.unwrap();
+    assert_eq!(saved, ["QRZ?", "CQ DX"]);
     all.extend(given);
     all
 }
