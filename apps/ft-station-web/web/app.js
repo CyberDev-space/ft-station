@@ -719,7 +719,6 @@ function translate() {
 
 let view = null;     // the engine's View: the whole state on joining, then kept up by the events
 let socket = null;
-let message = null;  // the last word for the status bar: {text, level}
 
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
@@ -884,7 +883,6 @@ function freeChoiceText(c) {
 }
 
 function say(text, level) {
-  message = { text, level };
   const n = $('st-notice');
   n.textContent = text;
   n.title = text;
@@ -1083,7 +1081,7 @@ const waterfall = $('waterfall');
 const wctx = waterfall.getContext('2d');
 const spec2d = $('spec2d');
 let palettes = null; // name → 256 colours, r g b each, in WSJT-X's order
-let lines = [];      // the lines received, newest last, {bins, stamp}, to draw again when what is shown changes
+const lines = [];    // the lines received, newest last, {bins, stamp}, to draw again when what is shown changes
 let stamp = null;    // the stamp of the line that comes next, the first of a period
 let graph = null;    // the latest spectrum under the waterfall
 let hoverX = null;   // where the mouse is over the picture
@@ -1103,7 +1101,7 @@ async function loadPalettes() {
     const select = $('wf-palette');
     select.replaceChildren(...list.map(([name]) => new Option(name, name)));
     if (view) { drawn = null; setupWaterfall(); }
-  } catch (e) {
+  } catch {
     setTimeout(loadPalettes, 2000);
   }
 }
@@ -2519,7 +2517,7 @@ let dragFrom = null; // the line being dragged
 async function loadDefaults() {
   try {
     defaults = await (await fetch('/highlighting.json')).json();
-  } catch (e) {
+  } catch {
     setTimeout(loadDefaults, 2000);
   }
 }
@@ -2715,7 +2713,7 @@ function wireHighlighting() {
       picker.value = hex(item[act] || (act === 'foreground' ? [0, 0, 0] : [255, 255, 255]));
       picker.style.left = $('item-menu').style.left;
       picker.style.top = $('item-menu').style.top;
-      try { picker.showPicker(); } catch (err) { picker.click(); }
+      try { picker.showPicker(); } catch { picker.click(); }
       return;
     }
     if (act === 'unset-foreground') item.foreground = null;
@@ -3295,7 +3293,9 @@ function wire() {
   $('test-alert').addEventListener('click', () => send('test_alert'));
   // A browser plays nothing before the page is used: the first click lets it.
   document.addEventListener('pointerdown', () => {
-    if (!LOOPBACK) (sounds ??= new AudioContext()).resume();
+    if (LOOPBACK) return;
+    sounds ??= new AudioContext();
+    sounds.resume();
   });
   // WSJT-Z's tab "Others".
   for (const id of ['ms-enabled', 'ms-auto-call', 'ms-auto-cq', 'ms-alternate', 'treat-73', 'priority']) {

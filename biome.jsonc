@@ -4,7 +4,7 @@
   "files": { "includes": ["apps/ft-station-web/web/**/*.js"] },
   "linter": {
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
       "correctness": { "noUndeclaredVariables": "error", "noUnusedVariables": "error" },
       "style": { "useTemplate": "off" },
       "complexity": { "useOptionalChain": "off" },
