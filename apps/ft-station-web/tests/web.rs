@@ -16,7 +16,8 @@ use fts_engine::api::{
 use fts_engine::highlight::Highlighting;
 use fts_engine::settings::{
     Alerts, AllTxt, Continent, CqTargets, Depth, Filter, Filtering, Ignore, IgnoreList, ModeSwitch,
-    News, Prefixes, Priority, PttMethod, Rig, RigKind, Save, SavePeriods, SerialParams, Sound, Web,
+    News, Prefixes, Priority, PskReporter, PttMethod, Rig, RigKind, Save, SavePeriods,
+    SerialParams, Sound, Web,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
@@ -270,6 +271,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         // What the settings' "Alerts" and WSJT-Z's tab "Alerts" send, and "Test".
         r#"{"settings":{"alerts":{"enabled":true,"sounds":["my_call","dxcc_band","wanted"],"new":{"dxcc":true},"custom":["SP","FVE"]}}}"#,
         r#""test_alert""#,
+        // The box of the tab "Heard by".
+        r#"{"settings":{"psk_reporter":{"enabled":false,"antenna":"","heard_by":true}}}"#,
         // What the "UaHam" tab's switches and the settings' "UaHam Filter" send.
         r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
         // What the settings' "Web Interface" sends.
@@ -406,6 +409,13 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 ..Settings::default()
             })),
             EngineCommand::TestAlert,
+            EngineCommand::Settings(Box::new(Settings {
+                psk_reporter: PskReporter {
+                    heard_by: true,
+                    ..PskReporter::default()
+                },
+                ..Settings::default()
+            })),
             EngineCommand::Settings(Box::new(Settings {
                 filter: Filter {
                     exclude: true,

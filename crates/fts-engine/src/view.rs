@@ -71,6 +71,9 @@ pub struct View {
     #[serde(default)]
     pub clock: ClockStatus,
     pub qrz: Option<QrzAnswer>,
+    /// The panel "Heard by".
+    #[serde(default)]
+    pub heard_by: HeardBy,
     /// The callsigns the programs on UDP asked to be coloured.
     pub highlights: Vec<Highlight>,
     pub band_activity: VecDeque<DecodeEvent>,
@@ -95,6 +98,7 @@ impl Default for View {
             devices: None,
             rigs: None,
             listening: Listening::Off,
+            heard_by: HeardBy::default(),
             period: None,
             decoding: false,
             level: None,
@@ -204,6 +208,7 @@ impl View {
             EngineEvent::Site(s) => self.site = s.clone(),
             EngineEvent::Clock(c) => self.clock = c.clone(),
             EngineEvent::Qrz(a) => self.qrz = Some(a.clone()),
+            EngineEvent::HeardBy(h) => self.heard_by = h.clone(),
             // WSJT-X's `DisplayText::highlight_callsign`: a callsign's colours replace those it
             // had for the same decodes, and none take them away; "CLEARALL!" takes all away.
             EngineEvent::Highlight(h) if h.call == "CLEARALL!" => self.highlights.clear(),

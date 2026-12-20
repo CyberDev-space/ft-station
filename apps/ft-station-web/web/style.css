@@ -316,6 +316,13 @@ dl.form dd { margin: 0; }
 /* A box that cannot be ticked now, a Hound's, dim with its words. */
 #controls label:has(> input:disabled), #settings-form label:has(> input:disabled) { opacity: 0.6; }
 #qrz .call { font-weight: 700; color: var(--accent); }
+#heard-by { display: grid; grid-template-columns: max-content var(--flag-width) repeat(8, max-content); gap: 2px 14px; margin-top: 6px; overflow-y: auto; align-content: start; font-variant-numeric: tabular-nums; }
+#heard-by .head { color: var(--dim); }
+#heard-by .num { text-align: right; }
+#heard-by .call { font-family: var(--mono, monospace); }
+#heard-by .partner { font-weight: 700; color: #fff; }
+#heard-by .dim, #heard-by-asked, #heard-by-summary.dim { color: var(--dim); }
+#heard-by-asked.warning { color: var(--warning, #f0b429); }
 #qrz a { color: var(--new-square); }
 
 /* ---- the status bar ---- */

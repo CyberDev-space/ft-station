@@ -24,6 +24,7 @@ mod call3;
 mod decoder;
 mod engine;
 pub mod hamlib;
+pub mod heard_by;
 mod omnirig;
 pub mod palette;
 pub mod playback;

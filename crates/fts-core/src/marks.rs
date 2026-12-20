@@ -554,7 +554,7 @@ fn below_30_mhz(band: &str) -> bool {
 
 /// A country as WSJT-X writes it after a message (`DisplayText::appendWorkedB4`): `cty.dat`'s
 /// name with WSJT-X's "obvious abbreviations", in its order.
-fn country_name(name: &str) -> String {
+pub fn country_name(name: &str) -> String {
     const SHORTER: [(&str, &str); 19] = [
         ("Islands", "Is."),
         ("Island", "Is."),

@@ -23,8 +23,8 @@ use eframe::egui::{
 };
 use fts_engine::api::{
     AudioLevel, Automation, CatPort, ClockStatus, Country, DecodeEvent, Device, Doubt, Grid,
-    Highlight, Level, Listening, Meter, MeterKind, Mode, Notice, Partner, QrzAnswer, QsoEntry,
-    RigModel, RigStatus, Rigs, Transmission, Tx, UtcTime, Wave, band_of, is_callsign,
+    HeardVia, Highlight, Level, Listening, Meter, MeterKind, Mode, Notice, Partner, QrzAnswer,
+    QsoEntry, RigModel, RigStatus, Rigs, Transmission, Tx, UtcTime, Wave, band_of, is_callsign,
 };
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
@@ -122,6 +122,7 @@ enum Tab {
     Tx,
     UaHam,
     CallInfo,
+    HeardBy,
     Filtering,
     Prefixes,
     Ignore,
@@ -1158,9 +1159,13 @@ impl Station {
         ui.vertical(|ui| {
             ui.set_min_height(self.tabs_height);
             ui.horizontal(|ui| {
+                // Nine tabs in a row in Ukrainian too.
+                ui.spacing_mut().item_spacing.x = 3.0;
+                ui.spacing_mut().button_padding.x = 3.0;
                 ui.selectable_value(&mut self.tab, Tab::Tx, "1");
                 ui.selectable_value(&mut self.tab, Tab::UaHam, "UaHam");
                 ui.selectable_value(&mut self.tab, Tab::CallInfo, t.call_info);
+                ui.selectable_value(&mut self.tab, Tab::HeardBy, t.heard_by_tab);
                 ui.selectable_value(&mut self.tab, Tab::Filtering, t.filtering);
                 ui.selectable_value(&mut self.tab, Tab::Prefixes, t.prefixes_tab);
                 ui.selectable_value(&mut self.tab, Tab::Ignore, t.ignore_tab);
@@ -1172,6 +1177,7 @@ impl Station {
                 Tab::Tx => self.tab_tx(ui, t),
                 Tab::UaHam => self.tab_uaham(ui, t),
                 Tab::CallInfo => self.tab_call_info(ui, t),
+                Tab::HeardBy => self.tab_heard_by(ui, t),
                 Tab::Filtering => self.tab_filtering(ui, t),
                 Tab::Prefixes => self.tab_prefixes(ui, t),
                 Tab::Ignore => self.tab_ignore(ui, t),
@@ -1524,6 +1530,86 @@ impl Station {
                 ui.hyperlink_to(t.open_qrz, url);
             }
         }
+    }
+
+    /// The program's own "Heard by": who hears this station, the last half hour. The stations
+    /// that answered it on the air come in always, PSK Reporter's reports of its callsign with
+    /// the box ticked. The partner of the QSO stands out.
+    fn tab_heard_by(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let mut s = self.view.settings.clone();
+        let h = &self.view.heard_by;
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut s.psk_reporter.heard_by, t.heard_by_ask)
+                .on_hover_text(t.heard_by_ask_tip);
+            match (&h.error, h.asked_s) {
+                (Some(e), _) => {
+                    ui.label(RichText::new(e).color(WARNING));
+                }
+                (None, Some(at)) => {
+                    ui.label(RichText::new(fill(t.heard_by_asked, &[&hhmm(at)])).color(DIM));
+                }
+                _ => {}
+            }
+        });
+        if s != self.view.settings {
+            self.outbox.push(EngineCommand::Settings(Box::new(s)));
+        }
+        let h = &self.view.heard_by;
+        if h.stations.is_empty() {
+            ui.label(RichText::new(t.heard_by_none).color(DIM));
+            return;
+        }
+        let mut summary = fill(t.heard_by_summary, &[&h.stations.len(), &h.countries]);
+        if let Some((call, km)) = &h.farthest {
+            summary += &fill(t.heard_by_farthest, &[call, km]);
+        }
+        ui.label(summary);
+        let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
+        let partner = partner.map(|p| p.call.as_str());
+        let flags = self.flags.as_ref().map(|f| f.id());
+        egui::ScrollArea::vertical()
+            .id_salt("heard-by")
+            .max_height(ui.available_height().max(120.0))
+            .show(ui, |ui| {
+                egui::Grid::new("heard-by")
+                    .num_columns(10)
+                    .spacing([12.0, 2.0])
+                    .striped(true)
+                    .show(ui, |ui| {
+                        let [utc, call, country, grid, km, db, band, tx, via] = t.heard_by_columns;
+                        for name in [utc, "", call, country, grid, km, db, band, tx, via] {
+                            ui.label(RichText::new(name).color(DIM));
+                        }
+                        ui.end_row();
+                        for st in &h.stations {
+                            let mono = |text: String| RichText::new(text).monospace();
+                            ui.label(mono(hhmmss_of(st.time_s)));
+                            flag_place(ui, flags, st.flag.as_deref());
+                            let mut name = mono(st.call.clone());
+                            if Some(st.call.as_str()) == partner {
+                                name = name.strong().color(Color32::WHITE);
+                            }
+                            ui.label(name);
+                            ui.label(st.country.clone().unwrap_or_default());
+                            ui.label(mono(st.grid.clone()));
+                            ui.label(mono(st.km.map(|k| k.to_string()).unwrap_or_default()));
+                            ui.label(mono(st.snr.map(|s| format!("{s:+03}")).unwrap_or_default()));
+                            ui.label(mono(st.band.clone()));
+                            ui.label(mono(st.tx_hz.map(|f| f.to_string()).unwrap_or_default()));
+                            let via = match st.via {
+                                HeardVia::PskReporter => "PSK Reporter",
+                                HeardVia::Air => t.heard_by_air,
+                            };
+                            let via = if st.reports > 1 {
+                                format!("{via} ×{}", st.reports)
+                            } else {
+                                via.to_string()
+                            };
+                            ui.label(RichText::new(via).color(DIM));
+                            ui.end_row();
+                        }
+                    });
+            });
     }
 
     /// WSJT-Z's "Ignore" tab: the ignore list, one callsign a line, written in or added to.
@@ -3508,6 +3594,18 @@ fn now_ms(v: &View) -> u64 {
     (ms + v.clock.offset_ms).max(0.0) as u64
 }
 
+/// A moment, seconds since 1970, as hh:mm UTC.
+fn hhmm(s: i64) -> String {
+    let s = s.rem_euclid(86_400);
+    format!("{:02}:{:02}", s / 3600, s / 60 % 60)
+}
+
+/// A moment, seconds since 1970, as hh:mm:ss UTC.
+fn hhmmss_of(s: i64) -> String {
+    let s = s.rem_euclid(86_400);
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
 /// A moment as the "Log QSO" window writes it, UTC.
 fn time_text(ms: i64) -> String {
     UtcTime::from_unix(ms.div_euclid(1000)).text()
@@ -4422,6 +4520,7 @@ fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, names: &mut String, t: &Te
     section(ui, t.network_services, |ui| {
         check_row(ui, &mut s.psk_reporter.enabled, t.psk);
         text_row(ui, t.antenna, &mut s.psk_reporter.antenna);
+        check_row(ui, &mut s.psk_reporter.heard_by, t.heard_by_setting);
     });
     ui.group(|ui| {
         ui.set_width(ui.available_width());

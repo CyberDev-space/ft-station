@@ -1667,6 +1667,81 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     all
 }
 
+/// Who hears this station, the last half hour (the program's own tab "Heard by").
+fn heard_by() -> HeardBy {
+    let line =
+        |call: &str, country: &str, flag: &str, grid: &str, km: u32, snr: i32| HeardStation {
+            call: call.into(),
+            grid: grid.into(),
+            country: Some(country.into()),
+            flag: Some(flag.into()),
+            km: Some(km),
+            snr: Some(snr),
+            band: "20m".into(),
+            tx_hz: Some(1883),
+            time_s: 1_797_772_140,
+            reports: 2,
+            via: HeardVia::PskReporter,
+        };
+    let mut air = line("K1ABC", "U.S.A.", "us", "FN42", 7_280, -17);
+    air.via = HeardVia::Air;
+    air.reports = 1;
+    HeardBy {
+        stations: vec![
+            air,
+            line("DL1XYZ", "Germany", "de", "JO62qm", 883, -12),
+            line("EA8XYZ", "Canary Is.", "ic", "IL27HX", 4_320, -21),
+        ],
+        countries: 3,
+        farthest: Some(("K1ABC".into(), 7_280)),
+        asked_s: Some(1_797_772_200),
+        error: None,
+    }
+}
+
+/// The tab "Heard by": who heard this station, with how far and how well; its box asks
+/// PSK Reporter, in the engine's settings, and so does the box of the settings' "Reporting".
+#[test]
+fn the_heard_by_tab_shows_who_hears_this_station() {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::HeardBy(heard_by())]);
+    h.run();
+    h.get(by().label("Heard by").role(Role::Button)).click();
+    h.run();
+    for name in [
+        "K1ABC",
+        "DL1XYZ",
+        "Germany",
+        "JO62qm",
+        "883",
+        "-12",
+        "on the air",
+        "Stations: 3, countries: 3 in the last 30 minutes; the farthest K1ABC, 7280 km",
+        "asked at 13:10 UTC",
+    ] {
+        h.get_by_label(name);
+    }
+    assert_eq!(h.get_all_by_label("PSK Reporter ×2").count(), 2);
+    h.get_by_label("Ask PSK Reporter").click();
+    h.run();
+    let set: Vec<bool> = taken(&sent)
+        .into_iter()
+        .filter_map(|c| match c {
+            EngineCommand::Settings(s) => Some(s.psk_reporter.heard_by),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(set, [true]);
+
+    let (mut h, _) = window(Lang::Uk, &[EngineEvent::HeardBy(HeardBy::default())]);
+    h.run();
+    h.get(by().label("Мене чують").role(Role::Button)).click();
+    h.run();
+    h.get_by_label("Питати PSK Reporter");
+    h.get_by_label(
+        "За останні пів години нікого. Тут з'являються станції, що відповідають вам в ефірі, а з прапорцем — ще й звіти PSK Reporter про вас.",
+    );
+}
+
 /// The fork's settings tab "Alerts": its toggle, its boxes, "Test" at once; WSJT-Z's main tab:
 /// its boxes, "Custom Alerts" and its log.
 #[test]
@@ -3546,6 +3621,10 @@ fn pictures_of_the_window() {
     h.get(by().label("Alerts").role(Role::Button)).click();
     h.run();
     picture(&mut h, "alerts.png");
+    h.state_mut().apply(&EngineEvent::HeardBy(heard_by()));
+    h.get(by().label("Heard by").role(Role::Button)).click();
+    h.run();
+    picture(&mut h, "heard-by.png");
     // The tab, not the number of the first line of "Band Activity".
     h.get(by().label("1").role(Role::Button)).click();
     h.run();

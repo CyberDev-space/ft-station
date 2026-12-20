@@ -255,6 +255,8 @@ pub enum EngineEvent {
     /// Lines for WSJT-Z's "Alerts log": `[20m] 2026-12-20 10:15:30` before the first alert of a
     /// period, then a callsign in 12 characters and its country.
     AlertLog(Vec<String>),
+    /// Who hears this station: the panel "Heard by" as it is now.
+    HeardBy(HeardBy),
     /// The recordings given to [`EngineCommand::Playback`] have all been decoded.
     PlaybackDone,
     /// Something the operator should know.
@@ -740,6 +742,51 @@ pub struct QrzRecord {
 pub enum QrzAnswer {
     Found(QrzRecord),
     Failed { call: String, reason: String },
+}
+
+/// Who hears this station, the last half hour: PSK Reporter's reports of its callsign and the
+/// stations that answered it on the air, a line a station and band, the newest first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HeardBy {
+    pub stations: Vec<HeardStation>,
+    /// The countries among them.
+    pub countries: u32,
+    /// The one farthest away, and how far, km.
+    pub farthest: Option<(String, u32)>,
+    /// When PSK Reporter was last asked, seconds since 1970, and what went wrong then.
+    pub asked_s: Option<i64>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HeardStation {
+    pub call: String,
+    /// Its locator, when PSK Reporter or its message gave one.
+    pub grid: String,
+    pub country: Option<String>,
+    pub flag: Option<String>,
+    pub km: Option<u32>,
+    /// How it heard this station, dB: the last report that said.
+    pub snr: Option<i32>,
+    pub band: String,
+    /// This station's audio frequency in the transmission heard, Hz.
+    pub tx_hz: Option<u32>,
+    /// The last report, seconds since 1970.
+    pub time_s: i64,
+    /// Its reports in the half hour.
+    pub reports: u32,
+    /// Where the last report came from.
+    pub via: HeardVia,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeardVia {
+    /// A reception report of PSK Reporter.
+    #[default]
+    PskReporter,
+    /// It answered on the air: called this station, or gave it a report.
+    Air,
 }
 
 /// Audio alerts played.

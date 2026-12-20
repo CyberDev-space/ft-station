@@ -77,6 +77,12 @@ const STRINGS = {
     hound: 'Hound', hound_tip: 'FT8 DXpedition mode: Hound operator calling the DX.',
     hound_watchdog_label: 'HWD:%1m', special_activity: 'Special operating activity',
     call_info: 'Call info',
+    heard_by_tab: 'Heard by', heard_by_ask: 'Ask PSK Reporter',
+    heard_by_ask_tip: 'Every five minutes while you transmit, and for ten minutes after, ask pskreporter.info who heard your callsign. Only your callsign goes out. The stations that answer you on the air come here without it.',
+    heard_by_setting: 'Ask PSK Reporter who hears me (tab "Heard by")', heard_by_asked: 'asked at %1 UTC',
+    heard_by_none: "Nobody in the last half hour. The stations that answer you on the air come here, and with the box ticked PSK Reporter's reports of you.",
+    heard_by_summary: 'Stations: %1, countries: %2 in the last 30 minutes', heard_by_farthest: '; the farthest %1, %2 km',
+    heard_by_columns: 'UTC|Call|Country|Grid|km|dB|Band|Tx Hz|Via', heard_by_air: 'on the air',
     ignore_tab: 'Ignore', ignored_stations: 'Ignored stations',
     ignored_tip: 'A callsign on this list, put there by Auto ignore or by hand, does not appear in Band Activity unless it calls you, and the automaton neither answers nor calls it. One callsign per row.',
     auto_ignore: 'Auto ignore',
@@ -400,6 +406,12 @@ const STRINGS = {
     hound: 'Мисливець', hound_tip: 'Режим експедиції FT8: мисливець, який викликає експедицію.',
     hound_watchdog_label: 'HWD:%1m', special_activity: 'Особлива активність',
     call_info: 'Дані позивного',
+    heard_by_tab: 'Мене чують', heard_by_ask: 'Питати PSK Reporter',
+    heard_by_ask_tip: "Кожні п'ять хвилин, поки ви передаєте, і ще десять хвилин після, питати pskreporter.info, хто почув ваш позивний. Іде лише позивний. Станції, що відповідають вам в ефірі, з'являються тут і без цього.",
+    heard_by_setting: 'Питати PSK Reporter, хто мене чує (вкладка «Мене чують»)', heard_by_asked: 'запитано о %1 UTC',
+    heard_by_none: "За останні пів години нікого. Тут з'являються станції, що відповідають вам в ефірі, а з прапорцем — ще й звіти PSK Reporter про вас.",
+    heard_by_summary: 'Станцій: %1, країн: %2 за останні 30 хвилин', heard_by_farthest: '; найдальша %1, %2 км',
+    heard_by_columns: 'UTC|Позивний|Країна|Квадрат|км|дБ|Діапазон|Tx Гц|Звідки', heard_by_air: 'в ефірі',
     ignore_tab: 'Ігнорувати', ignored_stations: 'Ігноровані станції',
     ignored_tip: 'Позивного з цього списку, доданого вручну чи «Ігнорувати автоматично», немає в «Активності на діапазоні», хіба що він кличе вас; автомат йому не відповідає й не кличе його. Один позивний у рядку.',
     auto_ignore: 'Ігнорувати автоматично',
@@ -746,7 +758,7 @@ function event(msg) {
       view.rx_frequency = [];
       renderAll();
       break;
-    case 'settings': view.settings = data; renderSettings(); renderRig(); renderPwr(); break;
+    case 'settings': view.settings = data; renderSettings(); renderRig(); renderPwr(); renderHeardBy(); break;
     case 'devices': view.devices = data; fillDevices(); break;
     case 'listening': view.listening = data; renderListening(); break;
     case 'period': view.period = data; break;
@@ -797,6 +809,7 @@ function event(msg) {
     case 'site': view.site = data; renderUaham(); break;
     case 'clock': view.clock = data; renderClock(); break;
     case 'qrz': view.qrz = data; renderQrz(); break;
+    case 'heard_by': view.heard_by = data; renderHeardBy(); break;
     // As `View::apply`: the colours of a callsign for the same decodes replace those it had;
     // "CLEARALL!" takes all away, and those of a period alone go when it is long gone.
     case 'highlight':
@@ -1372,6 +1385,7 @@ function renderAll() {
   renderUaham();
   renderClock();
   renderQrz();
+  renderHeardBy();
   renderIgnored();
   renderAlertLog();
   fillDevices();
@@ -2146,6 +2160,56 @@ function renderClock() {
     el.classList.toggle('error', level === 'error');
     el.classList.toggle('warning', level === 'warning');
   }
+}
+
+// The program's own tab "Heard by": who hears this station, the last half hour, the partner of
+// the QSO standing out, as in the window.
+function hhmmOf(s, seconds) {
+  const d = ((s % 86400) + 86400) % 86400;
+  const two = (n) => String(n).padStart(2, '0');
+  const text = `${two(Math.floor(d / 3600))}:${two(Math.floor(d / 60) % 60)}`;
+  return seconds ? `${text}:${two(d % 60)}` : text;
+}
+
+function renderHeardBy() {
+  if (!view) return;
+  const h = view.heard_by || { stations: [] };
+  $('heard-by-ask').checked = !!view.settings.psk_reporter.heard_by;
+  const asked = $('heard-by-asked');
+  asked.textContent = h.error || (h.asked_s != null ? t('heard_by_asked', hhmmOf(h.asked_s)) : '');
+  asked.classList.toggle('warning', !!h.error);
+  const summary = $('heard-by-summary');
+  const box = $('heard-by');
+  if (!h.stations.length) {
+    summary.textContent = t('heard_by_none');
+    summary.classList.add('dim');
+    box.replaceChildren();
+    return;
+  }
+  summary.classList.remove('dim');
+  let text = t('heard_by_summary', h.stations.length, h.countries);
+  if (h.farthest) text += t('heard_by_farthest', h.farthest[0], h.farthest[1]);
+  summary.textContent = text;
+  const partner = view.qso && view.qso.partner && view.qso.partner.call;
+  const [utc, call, country, grid, km, db, band, tx, via] = t('heard_by_columns').split('|');
+  const head = [utc, '', call, country, grid, km, db, band, tx, via].map((name) => cell(name, 'head'));
+  const rows = h.stations.flatMap((s) => {
+    const name = cell(s.call, s.call === partner ? 'call partner' : 'call');
+    const source = s.via === 'air' ? t('heard_by_air') : 'PSK Reporter';
+    return [
+      cell(hhmmOf(s.time_s, true)),
+      cell('', s.flag ? `flag flag-${s.flag}` : ''),
+      name,
+      cell(s.country || ''),
+      cell(s.grid),
+      cell(s.km != null ? String(s.km) : '', 'num'),
+      cell(s.snr != null ? signed(s.snr) : '', 'num'),
+      cell(s.band),
+      cell(s.tx_hz != null ? String(s.tx_hz) : '', 'num'),
+      cell(s.reports > 1 ? `${source} ×${s.reports}` : source, 'dim'),
+    ];
+  });
+  box.replaceChildren(...head, ...rows);
 }
 
 function renderQrz() {
@@ -3178,6 +3242,10 @@ function wire() {
     e.preventDefault();
     send({ add_to_call3: { replace: true } });
     $('call3-dialog').close();
+  });
+  $('heard-by-ask').addEventListener('change', (e) => {
+    const s = view.settings;
+    send({ settings: { ...s, psk_reporter: { ...s.psk_reporter, heard_by: e.target.checked } } });
   });
   $('lookup-form').addEventListener('submit', (e) => {
     e.preventDefault();

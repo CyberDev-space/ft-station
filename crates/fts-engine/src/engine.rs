@@ -16,9 +16,12 @@ use fts_core::adif::{self, Qso, UtcTime, Worked};
 use fts_core::alerts;
 use fts_core::cty::Cty;
 use fts_core::filter::CountryFilter;
+use fts_core::grid::Grid;
 use fts_core::ignore::IgnoreList;
 use fts_core::marks::{Doubts, Marker};
-use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, same_station};
+use fts_core::message::{
+    Exchange, Message, UNRESOLVED, is_callsign, on_air, report_text, same_station,
+};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
 use fts_core::slots;
 use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
@@ -30,6 +33,7 @@ use crate::browse;
 use crate::call3;
 use crate::decoder::{self, Decoder, Job};
 use crate::hamlib::{self, Hamlib};
+use crate::heard_by;
 use crate::pskreporter;
 use crate::qrz::Qrz;
 use crate::rig::RigThread;
@@ -229,6 +233,8 @@ enum Input {
     Udp(wsjtx_udp::Incoming),
     Site(usize),
     Qrz(QrzAnswer),
+    /// PSK Reporter's answer to the panel "Heard by".
+    HeardBy(heard_by::Answer),
     TxDone(u64),
     PlaybackEnd(u64),
     SaveFailed(String),
@@ -423,6 +429,16 @@ struct State {
     simulating: bool,
     /// The period the spectrum's means are of.
     spectrum_period: Option<i64>,
+    /// The panel "Heard by": the reports of the last half hour, when to ask PSK Reporter, the
+    /// thread that asks, when it last did and what went wrong then.
+    heard: Vec<HeardStation>,
+    asking: heard_by::Asking,
+    fetcher: Option<heard_by::Fetcher>,
+    heard_asked: Option<i64>,
+    heard_error: Option<String>,
+    /// This station's transmissions of the last hour: when each began, ms, the dial and the
+    /// audio frequency, for what a report of it heard.
+    our_tx: VecDeque<(i64, u64, u32)>,
     /// The audio alerts are played on the computer's default output ([`Options::speaker`]).
     speaker: bool,
     /// What the audio alerts of the latest period have played.
@@ -769,6 +785,12 @@ impl State {
             source_id: 0,
             simulating: false,
             spectrum_period: None,
+            heard: Vec::new(),
+            asking: heard_by::Asking::default(),
+            fetcher: None,
+            heard_asked: None,
+            heard_error: None,
+            our_tx: VecDeque::new(),
             speaker: false,
             alerting: Alerting::default(),
             alert_refused: false,
@@ -1028,6 +1050,10 @@ impl State {
                 ended = true;
             }
         }
+        if let Some((period, _, freq, false)) = &started {
+            self.transmitted(*period, *freq);
+        }
+        self.ask_heard_by();
         if let Some((period, text, freq, simulated)) = started {
             if !simulated && let Some(rig) = &self.rig {
                 // PTT held past the last transmission is this one's now.
@@ -1114,6 +1140,7 @@ impl State {
                     .send(EngineEvent::Site(self.site_status.clone()));
             }
             Input::Qrz(a) => self.events.send(EngineEvent::Qrz(a)),
+            Input::HeardBy(answer) => self.psk_heard(answer),
             Input::TxDone(id) => {
                 if self.tx.as_ref().is_some_and(|r| r.id == id) {
                     self.end_tx();
@@ -2218,15 +2245,15 @@ impl State {
         let rx_hz = self.settings.rx_hz;
         let hound = self.settings.hound;
         let filter_callers = self.settings.filtering.callers;
-        let spot = self.settings.psk_reporter.enabled
-            && !self.simulating
-            && !matches!(self.source, Source::None);
+        let live = !self.simulating && !matches!(self.source, Source::None);
+        let spot = self.settings.psk_reporter.enabled && live;
         let mut heard = Vec::new();
         let mut all_txt = Vec::new();
         let hidden_before = self.hidden;
         let mut sounds = BTreeSet::new();
         let mut alert_lines = Vec::new();
         for (d, message, mut marks, news) in marked {
+            let (excluded, km) = (marks.excluded, marks.km);
             // A decode that was given its sender's callsign is no hearing of the station: a7, a9,
             // the hypotheses of a QSO past its first call (a3 to a6, a8) and the search for DX
             // Call (a10).
@@ -2377,6 +2404,14 @@ impl State {
                     && let Some(m) = &message
                 {
                     self.spot(m, snr, dial + freq as u64, mode, &my_call);
+                }
+                if live
+                    && !low_confidence
+                    && !held
+                    && !excluded
+                    && let Some(m) = &message
+                {
+                    self.heard_on_air(m, start, km, &my_call);
                 }
                 self.recent.push_back(Recent {
                     event,
@@ -2545,6 +2580,151 @@ impl State {
             tx: Some(tx),
             thread,
         }
+    }
+
+    // ---- "Heard by" ----
+
+    /// A transmission of this station begun: what reports of it heard, and the panel asks
+    /// PSK Reporter five minutes on.
+    fn transmitted(&mut self, period: i64, freq: u32) {
+        let start = self.timing.start_ms(period);
+        self.our_tx.push_back((start, self.settings.dial_hz, freq));
+        while self
+            .our_tx
+            .front()
+            .is_some_and(|(t, ..)| start - t > 2 * heard_by::KEEP_S * 1000)
+        {
+            self.our_tx.pop_front();
+        }
+        self.asking.transmitted(self.now_s() as i64);
+    }
+
+    /// The transmission of this station a report at `time_ms` heard: the last that began before
+    /// it, no more than two periods before.
+    fn our_tx_at(&self, time_ms: i64) -> Option<(u64, u32)> {
+        let span = 2 * self.timing.period_ms;
+        self.our_tx
+            .iter()
+            .rev()
+            .find(|(t, ..)| *t <= time_ms && time_ms - t <= span)
+            .map(|&(_, dial, freq)| (dial, freq))
+    }
+
+    /// Ask PSK Reporter who hears this station, when the panel asks and it is time.
+    fn ask_heard_by(&mut self) {
+        let now = self.now_s() as i64;
+        let call = self.settings.call();
+        if !self.settings.psk_reporter.heard_by || call.is_empty() || !self.asking.due(now) {
+            return;
+        }
+        self.asking.asked(now);
+        self.heard_asked = Some(now);
+        let inputs = self.inputs.clone();
+        let fetcher = self.fetcher.get_or_insert_with(|| {
+            heard_by::Fetcher::start(move |a| {
+                let _ = inputs.send(Input::HeardBy(a));
+            })
+        });
+        fetcher.ask(&call, self.asking.seq);
+    }
+
+    /// PSK Reporter's answer: its reports join the panel, an excluded country's left out
+    /// (rule 13).
+    fn psk_heard(&mut self, answer: heard_by::Answer) {
+        match answer {
+            Err(e) => self.heard_error = Some(e),
+            Ok((seq, reports)) => {
+                self.heard_error = None;
+                self.asking.seq = seq.or(self.asking.seq);
+                for r in reports {
+                    let Some(band) = adif::band_of(r.frequency) else {
+                        continue;
+                    };
+                    let time_ms = r.time_s * 1000;
+                    let tx_hz = self
+                        .our_tx_at(time_ms)
+                        .filter(|(dial, freq)| r.frequency.abs_diff(dial + u64::from(*freq)) <= 100)
+                        .map(|(_, freq)| freq);
+                    let grid = r.locator.get(..6).or(r.locator.get(..4)).unwrap_or("");
+                    let mut line =
+                        heard_by::station(&r.receiver, band, r.time_s, HeardVia::PskReporter);
+                    line.snr = r.snr;
+                    line.tx_hz = tx_hz;
+                    if !self.place(&mut line, grid) {
+                        continue;
+                    }
+                    if !self.heard.iter().any(|h| {
+                        h.via == HeardVia::PskReporter
+                            && h.call == line.call
+                            && h.time_s == line.time_s
+                    }) {
+                        self.heard.push(line);
+                    }
+                }
+            }
+        }
+        self.tell_heard_by();
+    }
+
+    /// A station answered this station on the air: it heard it, and with a report it said how
+    /// well.
+    fn heard_on_air(&mut self, m: &Message, start_ms: i64, km: Option<f64>, my_call: &str) {
+        let Message::To { to, from, exchange } = m else {
+            return;
+        };
+        if !same_station(to, my_call) || same_station(from, my_call) || from == UNRESOLVED {
+            return;
+        }
+        let Some(band) = adif::band_of(self.settings.dial_hz) else {
+            return;
+        };
+        let mut line = heard_by::station(from, band, start_ms.div_euclid(1000), HeardVia::Air);
+        line.snr = match exchange {
+            Exchange::Report(r) | Exchange::RogerReport(r) => Some(i32::from(*r)),
+            _ => None,
+        };
+        line.tx_hz = self.our_tx_at(start_ms).map(|(_, freq)| freq);
+        let grid = match exchange {
+            Exchange::Call(Some(g)) => g.to_string(),
+            _ => String::new(),
+        };
+        if !self.place(&mut line, &grid) {
+            return;
+        }
+        if line.km.is_none() {
+            line.km = km.map(|km| km.round() as u32);
+        }
+        self.heard.push(line);
+        self.tell_heard_by();
+    }
+
+    /// Where a station of the panel is: its country, flag and distance. `false` for a station of
+    /// an excluded country.
+    fn place(&self, line: &mut HeardStation, grid: &str) -> bool {
+        if self.filter.excluded_entity(&self.cty, &line.call).is_some() {
+            return false;
+        }
+        if let Some(p) = self.cty.lookup(&line.call) {
+            line.country = Some(fts_core::marks::country_name(&p.entity.name));
+            line.flag = fts_core::flags::flag(&p.entity.primary_prefix).map(str::to_string);
+        }
+        if let Some(theirs) = Grid::parse(grid) {
+            line.grid = grid.to_string();
+            line.km = self
+                .settings
+                .grid()
+                .map(|mine| fts_core::grid::path(mine, theirs).km.round() as u32);
+        }
+        true
+    }
+
+    fn tell_heard_by(&mut self) {
+        let now = self.now_s() as i64;
+        self.heard.retain(|h| now - h.time_s < heard_by::KEEP_S);
+        let mut h = heard_by::sum_up(&self.heard, now);
+        h.asked_s = self.heard_asked;
+        h.error = self.heard_error.clone();
+        self.events.send(EngineEvent::HeardBy(h));
     }
 
     // ---- the QSO ----
@@ -6749,6 +6929,113 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     /// The audio alerts: the fork's sounds once each a period, none for an ignored station;
     /// WSJT-Z's beep and the head of its log once a period, its lines for each CQ it takes; the
     /// fork's "Test" at once. Nothing is played on the speaker of the computer the tests run on.
+    /// The panel "Heard by": PSK Reporter's reports of this station, with the transmission each
+    /// heard, and the stations that answered it on the air; an excluded country's in neither
+    /// (rule 13). PSK Reporter is asked only with the box ticked, and not before five
+    /// minutes after a transmission.
+    #[test]
+    fn the_panel_heard_by_shows_who_hears_this_station() {
+        let (mut state, ev_rx, dir) = filtering(
+            "engine-heard-by",
+            excluding(true, &["UA"]),
+            Settings {
+                dial_hz: 14_074_000,
+                ..Settings::default()
+            },
+        );
+        let period = state.timing.period_at(now_ms() as i64);
+        let start = state.timing.start_ms(period);
+        state.transmitted(period, 1500);
+        state.ask_heard_by();
+        assert!(state.fetcher.is_none(), "the box is not ticked");
+        state.settings.psk_reporter.heard_by = true;
+        state.ask_heard_by();
+        assert!(state.fetcher.is_none(), "not before five minutes on");
+
+        let report = |call: &str, grid: &str, hz: u64, snr: i32| {
+            format!(
+                r#"<receptionReport receiverCallsign="{call}" receiverLocator="{grid}" frequency="{hz}" flowStartSeconds="{}" mode="FT8" sNR="{snr}" />"#,
+                start / 1000 + 14
+            )
+        };
+        let xml = format!(
+            "<receptionReports>\n<lastSequenceNumber value=\"9\"/>\n{}\n{}\n{}\n</receptionReports>",
+            report("DL1ABC", "JO62qm", 14_075_503, -12),
+            report("UA3XYZ", "KO85", 14_075_501, -3),
+            report("K1ABC", "FN42", 7_075_500, -20),
+        );
+        state.psk_heard(heard_by::read(&xml));
+        assert_eq!(state.asking.seq, Some(9));
+        let air = |text: &str| Message::parse(text).unwrap();
+        state.heard_on_air(&air("UR3PKI W1XYZ R-07"), start + 15_000, None, "UR3PKI");
+        state.heard_on_air(&air("UR3PKI UA3XYZ -05"), start + 15_000, None, "UR3PKI");
+        let last = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::HeardBy(h) => Some(h),
+                _ => None,
+            })
+            .last()
+            .unwrap();
+        let mut lines: Vec<_> = last
+            .stations
+            .iter()
+            .map(|s| {
+                (
+                    s.call.as_str(),
+                    s.band.as_str(),
+                    s.snr,
+                    s.tx_hz,
+                    s.via,
+                    s.country.as_deref(),
+                )
+            })
+            .collect();
+        lines.sort_by_key(|l| l.0);
+        assert_eq!(
+            lines,
+            [
+                (
+                    "DL1ABC",
+                    "20m",
+                    Some(-12),
+                    Some(1500),
+                    HeardVia::PskReporter,
+                    Some("Germany")
+                ),
+                (
+                    "K1ABC",
+                    "40m",
+                    Some(-20),
+                    None,
+                    HeardVia::PskReporter,
+                    Some("U.S.A.")
+                ),
+                (
+                    "W1XYZ",
+                    "20m",
+                    Some(-7),
+                    Some(1500),
+                    HeardVia::Air,
+                    Some("U.S.A.")
+                ),
+            ]
+        );
+        let dl = &last.stations.iter().find(|s| s.call == "DL1ABC").unwrap();
+        assert_eq!(
+            (dl.grid.as_str(), dl.flag.as_deref()),
+            ("JO62qm", Some("de"))
+        );
+        assert!(
+            dl.km.is_some_and(|km| (850..900).contains(&km)),
+            "{:?}",
+            dl.km
+        );
+        assert_eq!(last.countries, 2);
+        assert_eq!(last.farthest.as_ref().map(|f| f.0.as_str()), Some("K1ABC"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn audio_alerts_sound_once_a_period() {
         let mut s = Settings::default();

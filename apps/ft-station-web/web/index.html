@@ -204,6 +204,7 @@
         <button class="tab" data-tab="tab-1">1</button>
         <button class="tab" data-tab="tab-uaham">UaHam</button>
         <button class="tab" data-tab="tab-callinfo" data-i18n="call_info">Call info</button>
+        <button class="tab" data-tab="tab-heardby" data-i18n="heard_by_tab">Heard by</button>
         <button class="tab" data-tab="tab-filtering" data-i18n="filtering">Filtering</button>
         <button class="tab" data-tab="tab-prefixes" data-i18n="prefixes_tab">Prefixes</button>
         <button class="tab" data-tab="tab-ignore" data-i18n="ignore_tab">Ignore</button>
@@ -247,6 +248,15 @@
           <button type="submit" data-i18n="qrz_lookup">Look up on QRZ.com</button>
         </form>
         <div id="qrz"></div>
+      </div>
+      <!-- The program's own tab "Heard by": who hears this station, the last half hour. -->
+      <div class="tab-page" id="tab-heardby" hidden>
+        <div class="row">
+          <label data-i18n-title="heard_by_ask_tip"><input type="checkbox" id="heard-by-ask"> <span data-i18n="heard_by_ask">Ask PSK Reporter</span></label>
+          <span id="heard-by-asked" class="dim"></span>
+        </div>
+        <div id="heard-by-summary"></div>
+        <div id="heard-by" role="table"></div>
       </div>
       <!-- WSJT-Z's tab "Filtering": a station is filtered when one of the boxes checked is worked
            before, on this band or on any. Its continents are the tab UaHam's. -->
@@ -666,6 +676,7 @@
           <span class="legend" id="g-network_services" data-i18n="network_services">Network Services</span>
           <label><input type="checkbox" data-path="psk_reporter.enabled" name="psk_reporter.enabled"> <span data-i18n="psk">Enable PSK Reporter Spotting</span></label>
           <label><span data-i18n="antenna">Antenna:</span> <input data-path="psk_reporter.antenna" name="psk_reporter.antenna" size="20"></label>
+          <label><input type="checkbox" data-path="psk_reporter.heard_by" name="psk_reporter.heard_by"> <span data-i18n="heard_by_setting">Ask PSK Reporter who hears me (tab "Heard by")</span></label>
         </div>
         <!-- The UDP server is turned on and off by its group's box, where WSJT-X has an empty name for off. -->
         <div class="group" role="group" aria-labelledby="g-udp_group">

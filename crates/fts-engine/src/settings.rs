@@ -880,6 +880,9 @@ pub struct PskReporter {
     pub enabled: bool,
     /// What the antenna is, for pskreporter.info's map.
     pub antenna: String,
+    /// The panel "Heard by" asks PSK Reporter who hears this station: its callsign goes to
+    /// retrieve.pskreporter.info every five minutes while it transmits.
+    pub heard_by: bool,
 }
 
 /// The WebSocket endpoint uahamaward.com's log pages connect to.
