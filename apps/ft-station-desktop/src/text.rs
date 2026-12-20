@@ -225,6 +225,7 @@ pub struct Text {
     pub tx1_double_tip: &'static str,
     pub tx4_double_tip: &'static str,
     pub tx5_double_tip: &'static str,
+    pub tx5_right_tip: &'static str,
     /// WSJT-X's "Tx Macros" tab, and the list beside Tx5, for a screen reader.
     pub tx_macros: &'static str,
     pub tx_macros_tip: &'static str,
@@ -698,6 +699,7 @@ pub static EN: Text = Text {
     tx1_double_tip: "Double click to toggle the use of the Tx1 message to start a QSO with a station",
     tx4_double_tip: "Double-click to toggle between RRR and RR73 messages in Tx4\nRR73 messages should only be used when you are reasonably confident that no message repetitions will be required",
     tx5_double_tip: "Double-click to reset to the standard 73 message",
+    tx5_right_tip: "Right-click to retain Tx5 free text",
     tx_macros: "Tx Macros",
     tx_macros_tip: "Canned free text messages setup",
     new_macro: "New macro",
@@ -1227,6 +1229,7 @@ pub static UK: Text = Text {
     tx1_double_tip: "Подвійний клік вмикає або вимикає початок QSO з повідомлення Tx1",
     tx4_double_tip: "Подвійний клік перемикає між RRR і RR73 у Tx4\nRR73 варто слати, лише коли ви досить певні, що повторів не знадобиться",
     tx5_double_tip: "Подвійний клік повертає стандартне повідомлення 73",
+    tx5_right_tip: "Правий клік утримує вільний текст Tx5",
     tx_macros: "Макроси передачі",
     tx_macros_tip: "Налаштування заготовлених повідомлень довільним текстом",
     new_macro: "Новий макрос",

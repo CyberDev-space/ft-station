@@ -92,6 +92,7 @@ const STRINGS = {
     tx1_double_tip: 'Double click to toggle the use of the Tx1 message to start a QSO with a station',
     tx4_double_tip: 'Double-click to toggle between RRR and RR73 messages in Tx4\nRR73 messages should only be used when you are reasonably confident that no message repetitions will be required',
     tx5_double_tip: 'Double-click to reset to the standard 73 message',
+    tx5_right_tip: 'Right-click to retain Tx5 free text',
     tx_macros: 'Tx Macros', tx_macros_tip: 'Canned free text messages setup', new_macro: 'New macro',
     tx5_macros: 'Tx5 macros',
     add: 'Add', delete: 'Delete',
@@ -354,6 +355,7 @@ const STRINGS = {
     tx1_double_tip: 'Подвійний клік вмикає або вимикає початок QSO з повідомлення Tx1',
     tx4_double_tip: 'Подвійний клік перемикає між RRR і RR73 у Tx4\nRR73 варто слати, лише коли ви досить певні, що повторів не знадобиться',
     tx5_double_tip: 'Подвійний клік повертає стандартне повідомлення 73',
+    tx5_right_tip: 'Правий клік утримує вільний текст Tx5',
     tx_macros: 'Макроси передачі', tx_macros_tip: 'Налаштування заготовлених повідомлень довільним текстом',
     new_macro: 'Новий макрос', add: 'Додати', delete: 'Видалити', tx5_macros: 'Макроси Tx5',
     free_text_tip: 'Введіть довільне повідомлення (не більше 13 символів)\nабо оберіть готовий макрос зі списку.\nENTER додає введене до списку макросів.\nСписок ведеться в налаштуваннях (F2).',
@@ -1554,6 +1556,7 @@ function renderQso() {
     setIfIdle(row.text, text);
     row.radio.checked = q.next === `Tx${i + 1}`;
   });
+  txRows[4].text.classList.toggle('kept', !!q.keep_tx5);
   renderCallers();
 }
 
@@ -1596,7 +1599,7 @@ function buildTxRows() {
     radio.value = name;
     // WSJT-X's double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73
     // or RRR, the standard 73 back. The first two are settings of the engine.
-    const double = { 0: 'tx1_double_tip', 3: 'tx4_double_tip', 4: 'tx5_double_tip' }[i];
+    const double = { 0: 'tx1_double_tip', 3: 'tx4_double_tip', 4: 'tx5_double_tip tx5_right_tip' }[i];
     radio.dataset.i18nTitle = double ? `send_next_tip ${double}` : 'send_next_tip';
     radio.addEventListener('change', () => send({ select: name }));
     const now = document.createElement('button');
@@ -1607,9 +1610,19 @@ function buildTxRows() {
       const s = view.settings;
       if (i === 0 && !s.hound) send({ settings: { ...s, skip_tx1: !s.skip_tx1 } });
       else if (i === 3) send({ settings: { ...s, rr73: !s.rr73 } });
-      else if (i === 4) send({ message: { tx: name, text: '' } });
+      // A kept text stays, as WSJT-X's `genStdMsgs` leaves it.
+      else if (i === 4 && !view.qso?.keep_tx5) send({ message: { tx: name, text: '' } });
     };
     if (double) for (const el of [radio, now]) el.addEventListener('dblclick', doubleClick);
+    // WSJT-X's right-click on Tx5 keeps its text for the next station, or lets it go.
+    if (i === 4) {
+      for (const el of [radio, now]) {
+        el.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          send({ keep_tx5: !view.qso?.keep_tx5 });
+        });
+      }
+    }
     grid.append(cell, radio, now);
     txRows.push({ text, radio, now });
   }

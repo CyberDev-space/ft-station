@@ -33,6 +33,7 @@ const FREE_TEXT: u32 = 9;
 const LOCATION: u32 = 11;
 const LOGGED_ADIF: u32 = 12;
 const HIGHLIGHT_CALLSIGN: u32 = 13;
+const CONFIGURE: u32 = 15;
 
 /// What the program is doing, sent whenever any of it changes.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -142,6 +143,16 @@ pub enum Incoming {
         background: Option<[u8; 3]>,
         foreground: Option<[u8; 3]>,
         last_only: bool,
+    },
+    /// Set the mode, the Rx frequency, DX Call and DX Grid, and press "Generate Std Msgs": an
+    /// empty text or a missing frequency changes nothing. Frequency tolerance, submode, fast
+    /// mode and T/R period, which FT8 and FT4 do not have here, are read and dropped.
+    Configure {
+        mode: String,
+        rx_df: Option<u32>,
+        dx_call: String,
+        dx_grid: String,
+        generate_messages: bool,
     },
 }
 
@@ -380,6 +391,22 @@ pub fn parse(datagram: &[u8]) -> Option<Incoming> {
             foreground: r.color()?,
             last_only: r.bool().unwrap_or(false),
         },
+        // `MessageClient::impl::parse_message`: the maximum quint32 means "no change".
+        CONFIGURE => {
+            let mode = r.utf8()?;
+            let _frequency_tolerance = r.u32()?;
+            let _submode = r.utf8()?;
+            let _fast_mode = r.bool()?;
+            let _tr_period = r.u32()?;
+            let rx_df = r.u32()?;
+            Incoming::Configure {
+                mode,
+                rx_df: (rx_df != u32::MAX).then_some(rx_df),
+                dx_call: r.utf8()?,
+                dx_grid: r.utf8()?,
+                generate_messages: r.bool()?,
+            }
+        }
         _ => return None,
     })
 }
@@ -593,6 +620,30 @@ mod tests {
                 last_only: true,
             })
         );
+        let configure = |rx_df| {
+            let mut w = Writer::new(CONFIGURE, 3, "JTAlert");
+            w.utf8("FT4")
+                .u32(u32::MAX)
+                .utf8("")
+                .bool(false)
+                .u32(u32::MAX);
+            w.u32(rx_df).utf8("K1ABC").utf8("FN42").bool(true);
+            parse(&w.0)
+        };
+        assert_eq!(
+            configure(1200),
+            Some(Incoming::Configure {
+                mode: "FT4".into(),
+                rx_df: Some(1200),
+                dx_call: "K1ABC".into(),
+                dx_grid: "FN42".into(),
+                generate_messages: true,
+            })
+        );
+        assert!(matches!(
+            configure(u32::MAX),
+            Some(Incoming::Configure { rx_df: None, .. })
+        ));
         assert_eq!(parse(b"not a message"), None);
     }
 

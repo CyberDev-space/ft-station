@@ -92,6 +92,9 @@ pub enum EngineCommand {
     Message { tx: Tx, text: String },
     /// Enter in Tx5: what is in it joins "Tx Macros" (WSJT-X's Tx5 box, `InsertAtBottom`).
     AddMacro(String),
+    /// WSJT-X's right-click on Tx5: its text stays when another station becomes the partner.
+    /// Not kept over a restart, as WSJT-X's `keepTx5` is not.
+    KeepTx5(bool),
     /// "Generate Std Msgs": Tx1–Tx4 are the standard messages again, and with a partner Tx1 goes
     /// next.
     GenerateMessages,
@@ -501,6 +504,9 @@ pub struct QsoStatus {
     pub report: i8,
     /// WSJT-Z's "Pounce" waits for the station in DX Call.
     pub pounce: bool,
+    /// Tx5's text stays for the next station ([`EngineCommand::KeepTx5`]).
+    #[serde(default)]
+    pub keep_tx5: bool,
     /// WSJT-X's "WD:Nm": whole minutes left on the Tx watchdog; none while it is off. They run
     /// only while transmitting is allowed.
     pub watchdog_minutes: Option<u32>,

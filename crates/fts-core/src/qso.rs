@@ -303,6 +303,9 @@ pub enum Command {
     /// to another station ([`QsoStateMachine::pounces_on`]), the engine calls it with
     /// [`Command::Call`], as a double-click would. Auto CQ and auto-call end it.
     Pounce(bool),
+    /// WSJT-X's right-click on Tx5 (`keepTx5`): the text in Tx5 stays when another station
+    /// becomes the partner. Like WSJT-X's, it is not kept over a restart.
+    KeepTx5(bool),
     /// Transmit in the even periods (`true`, WSJT-X's "Tx even/1st") or in the odd ones.
     TxFirst(bool),
     Automation(Automation),
@@ -464,8 +467,10 @@ pub struct QsoStateMachine {
     last_sent: Option<String>,
     /// The operator's texts for Tx1–Tx6, in place of the standard ones ([`Command::Message`]).
     texts: [Option<String>; 6],
-    /// The base callsign of the latest partner: Tx5's text goes when another comes.
+    /// The base callsign of the latest partner: Tx5's text goes when another comes, unless it is
+    /// kept.
     last_call: Option<String>,
+    keep_tx5: bool,
     /// WSJT-X's "Report" with no partner: what a callsign typed into DX Call starts with. Like
     /// WSJT-X's box, it keeps the last partner's.
     report: i8,
@@ -507,6 +512,7 @@ impl QsoStateMachine {
             last_sent: None,
             texts: Default::default(),
             last_call: None,
+            keep_tx5: false,
             // WSJT-X's `rptSpinBox` starts at -15.
             report: -15,
             pounce: false,
@@ -719,6 +725,11 @@ impl QsoStateMachine {
         self.pounce
     }
 
+    /// Tx5's text stays when another station becomes the partner ([`Command::KeepTx5`]).
+    pub fn keep_tx5(&self) -> bool {
+        self.keep_tx5
+    }
+
     /// Whether `heard` ends Pounce's wait: transmitting is allowed, and the partner calls CQ or
     /// signs off to another station (WSJT-Z's `callsignFiltered`: "CQ or 73"). The engine then
     /// calls it as a double-click on the decode would ([`Command::Call`]). Without the
@@ -823,6 +834,7 @@ impl QsoStateMachine {
                 self.texts[..4].fill(None);
             }
             Command::Pounce(on) => self.pounce = on,
+            Command::KeepTx5(on) => self.keep_tx5 = on,
             Command::TxFirst(first) => self.tx_first = first && !hound,
             Command::Automation(_) if hound => {}
             Command::Automation(automation) => {
@@ -939,7 +951,9 @@ impl QsoStateMachine {
         self.try_gone(&p.call);
         let call = base_call(&p.call).to_ascii_uppercase();
         if self.last_call.as_ref() != Some(&call) {
-            self.texts[4] = None;
+            if !self.keep_tx5 {
+                self.texts[4] = None;
+            }
             self.last_call = Some(call);
         }
         self.partner = Some(p);

@@ -246,6 +246,8 @@ output { min-height: 1.35em; }
 /* Tx5 and the arrow of "Tx Macros" beside it, as wide as the other boxes. */
 #tx-grid .tx5 { display: flex; gap: 2px; min-width: 0; }
 #tx-grid .tx5 .tx-text { flex: 1 1 auto; min-width: 0; }
+/* Tx5 kept by a right-click: WSJT-X's stylesheet. */
+#tx-grid .tx5 .tx-text.kept { background: #ffff00; color: #000; }
 #tx5-macros { flex: 0 0 1.9em; width: 1.9em; padding: 0; font-family: var(--mono); }
 #tx-grid input[type="radio"] { justify-self: center; margin: 0; }
 /* The queue of a pile-up: the partner, those waiting in the order they are taken (numbered), then

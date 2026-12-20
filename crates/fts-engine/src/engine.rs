@@ -1203,6 +1203,7 @@ impl State {
                 self.apply_settings(s);
             }
             EngineCommand::GenerateMessages => self.operator(Command::Generate),
+            EngineCommand::KeepTx5(on) => self.operator(Command::KeepTx5(on)),
             EngineCommand::DxCall(call) => {
                 let call = call.trim().to_ascii_uppercase();
                 if !call.is_empty() && !is_callsign(&call) {
@@ -3007,6 +3008,7 @@ impl State {
                 .collect(),
             report: q.report(),
             pounce: q.pounce(),
+            keep_tx5: q.keep_tx5(),
             watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),
             watchdog_tripped: q.watchdog_tripped(),
             mode_switch: q.mode_switch(),
@@ -3489,6 +3491,38 @@ impl State {
                 }
                 if send {
                     self.now(qso::Tx::Tx5);
+                }
+            }
+            // WSJT-X's `remote_configure`: as if the operator had typed it, so a DX Call meets
+            // the same refusal (rule 13). A mode this program does not have is ignored, and a
+            // frequency held to the Rx box's 0-5000 Hz, as `QSpinBox::setValue` holds it. It
+            // allows nothing.
+            Incoming::Configure {
+                mode,
+                rx_df,
+                dx_call,
+                dx_grid,
+                generate_messages,
+            } if accept => {
+                let mode = match mode.to_ascii_uppercase().as_str() {
+                    "FT8" => Some(Mode::Ft8),
+                    "FT4" => Some(Mode::Ft4),
+                    _ => None,
+                };
+                if let Some(mode) = mode.filter(|&m| m != self.settings.mode) {
+                    self.command(EngineCommand::Mode(mode));
+                }
+                if let Some(hz) = rx_df {
+                    self.command(EngineCommand::RxFrequency(hz.min(5000)));
+                }
+                if !dx_call.is_empty() {
+                    self.command(EngineCommand::DxCall(dx_call));
+                }
+                if let Some(grid) = Grid::parse(&dx_grid) {
+                    self.command(EngineCommand::DxGrid(Some(grid)));
+                }
+                if generate_messages {
+                    self.command(EngineCommand::GenerateMessages);
                 }
             }
             _ => {}
@@ -4563,6 +4597,28 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let told = told.expect("the interfaces told");
         assert_eq!(told.messages[3], "K1ABC UR3PKI RRR");
         assert_eq!(told.next, Tx::Tx2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's right-click on Tx5: the interfaces are told, and the text stays with the next
+    /// station.
+    #[test]
+    fn a_kept_tx5_is_told_and_stays() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-keep-tx5", Settings::default());
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::Message {
+            tx: Tx::Tx5,
+            text: "TNX 73 GL".into(),
+        });
+        state.command(EngineCommand::KeepTx5(true));
+        state.command(EngineCommand::DxCall("W9XYZ".into()));
+        let told = ev_rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Qso(q) => Some(q),
+            _ => None,
+        });
+        let told = told.last().expect("the interfaces told");
+        assert!(told.keep_tx5);
+        assert_eq!(told.messages[4], "TNX 73 GL");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -6612,6 +6668,66 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         free_text(&mut state, "", false);
         assert_eq!(state.qso.messages()[4], "");
         assert_eq!(state.qso.next(), Tx::Tx6);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// UDP Configure as WSJT-X takes it: the mode, Rx, DX Call and DX Grid as the operator types
+    /// them, and "Generate Std Msgs"; only with requests accepted, and never a station the
+    /// filter excludes.
+    #[test]
+    fn udp_configure_sets_what_the_operator_would() {
+        use wsjtx_udp::Incoming;
+        let configure = |mode: &str, rx_df, call: &str, grid: &str| Incoming::Configure {
+            mode: mode.into(),
+            rx_df,
+            dx_call: call.into(),
+            dx_grid: grid.into(),
+            generate_messages: false,
+        };
+        let (mut state, _ev_rx, dir) = filtering(
+            "engine-udp-configure",
+            excluding(true, &["UA"]),
+            Settings::default(),
+        );
+        state.udp_request(configure("FT4", Some(800), "K1ABC", "FN42"));
+        assert_eq!(state.settings.mode, Mode::Ft8);
+        assert!(state.qso.partner().is_none());
+        let mut s = state.settings.clone();
+        s.udp.accept_requests = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        state.udp_request(configure("FT4", Some(800), "k1abc", "FN42"));
+        assert_eq!(
+            (state.settings.mode, state.settings.rx_hz),
+            (Mode::Ft4, 800)
+        );
+        let partner = state.qso.partner().unwrap();
+        assert_eq!(
+            (partner.call.as_str(), partner.grid),
+            ("K1ABC", Grid::parse("FN42"))
+        );
+        // Empty fields and "no change" leave everything; JT65 is not a mode here.
+        state.udp_request(configure("JT65", None, "", ""));
+        assert_eq!(
+            (state.settings.mode, state.settings.rx_hz),
+            (Mode::Ft4, 800)
+        );
+        assert_eq!(state.qso.partner().unwrap().call, "K1ABC");
+        state.udp_request(configure("", Some(9000), "RA3XYZ", ""));
+        assert_eq!(state.settings.rx_hz, 5000);
+        assert_eq!(state.qso.partner().unwrap().call, "K1ABC");
+        state.command(EngineCommand::Message {
+            tx: Tx::Tx1,
+            text: "K1ABC UR3PKI -10".into(),
+        });
+        state.udp_request(Incoming::Configure {
+            mode: String::new(),
+            rx_df: None,
+            dx_call: String::new(),
+            dx_grid: String::new(),
+            generate_messages: true,
+        });
+        assert_eq!(state.qso.messages()[0], "K1ABC UR3PKI KN29");
+        assert!(!state.qso.tx_enabled());
         let _ = fs::remove_dir_all(&dir);
     }
 

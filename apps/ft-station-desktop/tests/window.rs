@@ -50,6 +50,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Now(_) => "now",
         EngineCommand::Message { .. } => "message",
         EngineCommand::AddMacro(_) => "add_macro",
+        EngineCommand::KeepTx5(_) => "keep_tx5",
         EngineCommand::GenerateMessages => "generate_messages",
         EngineCommand::DxCall(_) => "dx_call",
         EngineCommand::DxGrid(_) => "dx_grid",
@@ -76,7 +77,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 42] = [
+const FROM_THE_WINDOW: [&str; 43] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -102,6 +103,7 @@ const FROM_THE_WINDOW: [&str; 42] = [
     "now",
     "message",
     "add_macro",
+    "keep_tx5",
     "generate_messages",
     "dx_call",
     "dx_grid",
@@ -190,6 +192,7 @@ fn qso() -> QsoStatus {
         log: vec![k1abc()],
         report: -10,
         pounce: false,
+        keep_tx5: false,
         watchdog_minutes: Some(6),
         watchdog_tripped: false,
         hound_minutes: None,
@@ -657,6 +660,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     all.extend(rest);
     all.extend(radio_tab_driven());
     all.extend(tx_macros_driven());
+    all.extend(keep_tx5_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -1525,6 +1529,40 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     h.state_mut().apply(&EngineEvent::Settings(skipped));
     h.run();
     assert!(h.get_by_label("Tx1").accesskit_node().is_disabled());
+}
+
+/// WSJT-X's right-click on Tx5 keeps its text, the box yellow; a double-click then leaves it.
+#[test]
+fn a_right_click_on_tx5_keeps_its_text() {
+    keep_tx5_driven();
+}
+
+fn keep_tx5_driven() -> Vec<EngineCommand> {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    h.get_by_label("Tx 5").click_secondary();
+    h.run();
+    let all = taken(&sent);
+    assert!(all.contains(&EngineCommand::KeepTx5(true)), "{all:?}");
+    let mut kept = qso();
+    kept.keep_tx5 = true;
+    h.state_mut().apply(&EngineEvent::Qso(kept));
+    h.run();
+    h.run_steps(30);
+    let button = h.get_by_label("Tx 5");
+    button.click();
+    button.click();
+    h.run();
+    let rest = taken(&sent);
+    let reset = rest
+        .iter()
+        .any(|c| matches!(c, EngineCommand::Message { tx: Tx::Tx5, .. }));
+    assert!(!reset, "a kept text stays: {rest:?}");
+    h.get_by_label("Tx 5").click_secondary();
+    h.run();
+    let off = taken(&sent);
+    assert!(off.contains(&EngineCommand::KeepTx5(false)), "{off:?}");
+    all
 }
 
 /// WSJT-X's Alt+1–6 ("Now") and Ctrl+1–6 ("Next") on tab "1"; a Hound's keys, as its buttons,

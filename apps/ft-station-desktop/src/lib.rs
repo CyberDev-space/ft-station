@@ -54,6 +54,8 @@ const TX: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
 const CQ: Color32 = Color32::from_rgb(0x17, 0x39, 0x1f);
 const NEW_ENTITY: Color32 = Color32::from_rgb(0xe2, 0x7b, 0xf0);
 const NEW_SQUARE: Color32 = Color32::from_rgb(0x5f, 0xd0, 0xe6);
+/// Tx5 kept by a right-click: WSJT-X's `background-color: #ffff00`.
+const KEPT: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
 const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
 /// WSJT-X's line between periods in its dark style.
 const SEPARATOR: Color32 = Color32::from_rgb(0xa2, 0xa2, 0xa2);
@@ -1057,6 +1059,7 @@ impl Station {
         let callers = q.callers.clone();
         let hound = self.view.settings.hound;
         let skip_tx1 = self.view.settings.skip_tx1 && !hound;
+        let keep_tx5 = q.keep_tx5;
         let macros = self.view.settings.macros.clone();
         let mut macro_picked = None;
         // WSJT-X's double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73
@@ -1095,7 +1098,17 @@ impl Station {
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     let arrow = ui.spacing().interact_size.y;
                                     let width = MESSAGE_WIDTH - arrow - 2.0;
-                                    let got = entry(ui, written, message, width);
+                                    // Kept, the box is yellow, as WSJT-X's stylesheet has it.
+                                    let got = ui
+                                        .scope(|ui| {
+                                            if keep_tx5 {
+                                                let v = ui.visuals_mut();
+                                                v.extreme_bg_color = KEPT;
+                                                v.override_text_color = Some(Color32::BLACK);
+                                            }
+                                            entry(ui, written, message, width)
+                                        })
+                                        .inner;
                                     let list = egui::ComboBox::from_id_salt("macros")
                                         .selected_text("")
                                         .width(arrow)
@@ -1138,7 +1151,9 @@ impl Station {
                         let tip = |first: &str| match tx {
                             Tx::Tx1 => format!("{first}\n{}", t.tx1_double_tip),
                             Tx::Tx4 => format!("{first}\n{}", t.tx4_double_tip),
-                            Tx::Tx5 => format!("{first}\n{}", t.tx5_double_tip),
+                            Tx::Tx5 => {
+                                format!("{first}\n{}\n{}", t.tx5_double_tip, t.tx5_right_tip)
+                            }
                             _ => first.to_string(),
                         };
                         let radio = radio.on_hover_text(tip(t.send_next_tip));
@@ -1152,6 +1167,10 @@ impl Station {
                         }
                         if radio.double_clicked() || now.double_clicked() {
                             double = Some(tx);
+                        }
+                        // WSJT-X's right-click on Tx5 keeps its text, or lets it go.
+                        if tx == Tx::Tx5 && (radio.secondary_clicked() || now.secondary_clicked()) {
+                            self.outbox.push(EngineCommand::KeepTx5(!keep_tx5));
                         }
                         ui.end_row();
                     }
@@ -1178,7 +1197,8 @@ impl Station {
                 rr73: !s.rr73,
                 ..s.clone()
             }))),
-            Some(Tx::Tx5) => self.outbox.push(EngineCommand::Message {
+            // A kept text stays, as WSJT-X's `genStdMsgs` leaves it.
+            Some(Tx::Tx5) if !keep_tx5 => self.outbox.push(EngineCommand::Message {
                 tx: Tx::Tx5,
                 text: String::new(),
             }),

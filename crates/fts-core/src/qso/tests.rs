@@ -1967,6 +1967,21 @@ fn written_texts_stay_as_long_as_wsjtx_keeps_them() {
     assert_eq!(m.messages()[5], "CQ UR3PKI KN29");
 }
 
+/// WSJT-X's right-click on Tx5 keeps its text for the next station too, until it is let go.
+#[test]
+fn a_kept_tx5_stays_with_another_station() {
+    let mut m = ur3pki();
+    operator(&mut m, Command::DxCall("K1ABC".into()));
+    write(&mut m, Tx::Tx5, "TNX 73 GL");
+    operator(&mut m, Command::KeepTx5(true));
+    assert!(m.keep_tx5());
+    operator(&mut m, Command::DxCall("W9XYZ".into()));
+    assert_eq!(m.messages()[4], "TNX 73 GL");
+    operator(&mut m, Command::KeepTx5(false));
+    operator(&mut m, Command::DxCall("K1ABC".into()));
+    assert_eq!(m.messages()[4], "K1ABC UR3PKI 73");
+}
+
 /// WSJT-Z's "Pounce": nothing goes out while it waits, and the watchdog rests. The partner's CQ,
 /// or its sign-off to another station, is what the engine calls it on.
 #[test]
