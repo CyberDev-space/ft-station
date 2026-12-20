@@ -1,0 +1,47 @@
+# What a dependency may be. `cargo deny check bans licenses sources` is part of the gate;
+# `cargo deny check advisories` needs the network and is reported, not enforced, there.
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+allow = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+    "Zlib", "0BSD", "Unlicense", "Unicode-3.0", "MPL-2.0", "CDLA-Permissive-2.0",
+    "OFL-1.1", "Ubuntu-font-1.0", "GPL-3.0-only",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    { crate = "openssl-sys", reason = "rule 9: TLS is rustls, nothing links a system library" },
+    { crate = "native-tls", reason = "rule 9" },
+    { crate = "cmake", reason = "rule 9: no C build system" },
+    { crate = "bindgen", reason = "rule 9" },
+    { crate = "vcpkg", reason = "rule 9" },
+    { crate = "system-deps", reason = "rule 9" },
+    { crate = "cc", wrappers = ["embed-resource", "ring", "vswhom-sys", "wayland-backend"], reason = "rule 9: a new crate that compiles C is the owner's decision" },
+    { crate = "pkg-config", wrappers = ["alsa-sys", "wayland-sys", "x11-dl"], reason = "rule 9: a new crate that links a system library is the owner's decision" },
+    { crate = "cpal", wrappers = ["fts-engine"], reason = "rule 10: only the engine opens the sound card" },
+    { crate = "mfsk-core", wrappers = ["fts-decode", "fts-core", "fts-engine", "decode-bench"], reason = "rule 10: an interface does not reach the decoder" },
+    { crate = "fts-decode", wrappers = ["fts-engine", "decode-bench"], reason = "rule 10" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "rev"
+allow-git = ["https://github.com/CyberDev-space/mfsk-core"]

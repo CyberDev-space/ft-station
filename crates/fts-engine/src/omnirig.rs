@@ -292,6 +292,10 @@ fn refused(text: String) -> io::Error {
 
 /// On Windows: OmniRig's objects through `IDispatch`.
 #[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "COM is reached through Microsoft's bindings, whose functions are unsafe"
+)]
 mod com {
     use std::io;
     use std::ptr::null_mut;

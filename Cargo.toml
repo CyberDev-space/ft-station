@@ -31,6 +31,104 @@ fts-core = { path = "crates/fts-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
+# The lints of every member but decode-bench (`[lints] workspace = true` in each). All of them are
+# `warn`: a plain or a cross build never fails on a lint. `scripts/gate.sh` and CI run with
+# CARGO_BUILD_WARNINGS=deny, where every warning is an error.
+[workspace.lints.rust]
+# Only the two FFI modules of the engine (hamlib.rs, omnirig.rs) say
+# `#![expect(unsafe_code, reason = "…")]`; fts-core, fts-decode and both applications say
+# `#![forbid(unsafe_code)]` in their roots.
+unsafe_code = "deny"
+unreachable_pub = "warn"             # a `pub` nobody outside can reach is `pub(crate)`
+unused_qualifications = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+trivial_numeric_casts = "warn"
+ambiguous_negative_literals = "warn"
+non_ascii_idents = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
+# Pedantic lints that are noise in this code, with the count in program code when the set was chosen.
+cast_possible_truncation = "allow"   # 111: the DSP narrows on purpose
+cast_precision_loss = "allow"        # 130
+cast_sign_loss = "allow"             # 71
+cast_possible_wrap = "allow"         # 13
+float_cmp = "allow"                  # an exact comparison is deliberate; float_cmp_const stays on
+manual_midpoint = "allow"            # rule 1: arithmetic stays as written
+must_use_candidate = "allow"         # 173 attributes of no use inside one application
+return_self_not_must_use = "allow"
+doc_markdown = "allow"               # 111: callsigns, modes and WSJT-X's names are not code
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+too_many_lines = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"     # the DSP's i, j, k, n
+items_after_statements = "allow"
+struct_excessive_bools = "allow"     # settings are switches
+struct_field_names = "allow"
+match_same_arms = "allow"            # the automaton names every state
+map_unwrap_or = "allow"
+if_not_else = "allow"
+unreadable_literal = "allow"         # 14074000 reads as a frequency
+assigning_clones = "allow"
+# Seen when the lints' own fixes were applied: what these four ask for reads worse than what was there.
+assert_is_empty = "allow"            # `assert_eq!(v, [] as [T; 0])`, and not always one that compiles
+redundant_closure_for_method_calls = "allow" # the method's path is longer than the closure
+wildcard_imports = "allow"           # `use super::*` in a file that continues its parent's `impl`
+enum_glob_use = "allow"              # a function's table of every variant
+
+# What must not reach a commit.
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"                # the engine speaks through its events; a binary's main.rs allows it
+print_stderr = "warn"
+
+# A suppression is seen and has its reason: #[expect(lint, reason = "…")], never a bare #[allow].
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+# A panic or an exit in the engine can leave the transmitter keyed: it is `Drop` that releases PTT.
+unwrap_used = "warn"                 # `expect("what holds")` stays, for an invariant the code itself made
+exit = "warn"
+mem_forget = "warn"
+fallible_impl_from = "warn"
+
+# Rule 2, determinism.
+iter_over_hash_type = "warn"
+
+# Code the tests do not see.
+cfg_not_test = "warn"
+debug_assert_with_mut_call = "warn"
+
+# FFI.
+undocumented_unsafe_blocks = "warn"
+unnecessary_safety_comment = "warn"
+fn_to_numeric_cast_any = "warn"
+as_ptr_cast_mut = "warn"
+non_send_fields_in_send_ty = "warn"
+
+# Mistakes, not style.
+float_cmp_const = "warn"
+lossy_float_literal = "warn"
+suspicious_xor_used_as_pow = "warn"
+precedence_bits = "warn"
+rc_mutex = "warn"
+
+# Waste a model leaves behind; none of these changes what the code does.
+redundant_clone = "warn"
+needless_collect = "warn"
+collection_is_never_read = "warn"
+needless_pass_by_ref_mut = "warn"
+unused_peekable = "warn"
+unused_rounding = "warn"
+path_buf_push_overwrite = "warn"
+read_zero_byte_vec = "warn"
+
 # The decoder is unusably slow unoptimised: a debug `cargo test` would spend minutes on one period.
 [profile.dev.package."*"]
 opt-level = 3

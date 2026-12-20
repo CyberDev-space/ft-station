@@ -14,3 +14,6 @@ rustfft.workspace = true
 [dev-dependencies]
 hound.workspace = true
 rayon.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,4 @@
+# The crates are internal: a lint may ask to change a `pub` signature.
+avoid-breaking-exported-api = false
+allow-unwrap-in-tests = true
+allow-print-in-tests = true

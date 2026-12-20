@@ -17,3 +17,6 @@ rustfft.workspace = true
 fts-core.workspace = true
 # The example `ap_hunt` tells a standard callsign from another as the library packs it.
 mfsk-core.workspace = true
+
+# A tool outside the release: Clippy's defaults, not the lints of the workspace.
+[lints]

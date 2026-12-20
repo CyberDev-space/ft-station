@@ -1,0 +1,8 @@
+# One compiler and one Clippy for the owner, the agent and CI: rustup reads this file and installs
+# what it names. A new version is a commit of its own, with whatever its new lints ask for.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+# The lab's Windows build, and the gate's pass over the code under cfg(windows).
+targets = ["x86_64-pc-windows-gnu"]

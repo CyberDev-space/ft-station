@@ -1,0 +1,15 @@
+{
+  // The page's script alone. The engine decides and the page shows, so what goes wrong in it is a
+  // name that is not declared or a variable nobody reads. Its HTML and CSS are not linted.
+  "files": { "includes": ["apps/ft-station-web/web/**/*.js"] },
+  "linter": {
+    "rules": {
+      "recommended": true,
+      "correctness": { "noUndeclaredVariables": "error", "noUnusedVariables": "error" },
+      "style": { "useTemplate": "off" },
+      "complexity": { "useOptionalChain": "off" },
+      // app.js is a classic script (`<script defer>`), not a module: its 'use strict' is needed.
+      "suspicious": { "noRedundantUseStrict": "off" }
+    }
+  }
+}

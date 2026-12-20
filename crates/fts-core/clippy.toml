@@ -1,0 +1,23 @@
+# For crates/fts-core and crates/fts-decode: no I/O and no clock here.
+# Time and data come as arguments; the engine does the reading.
+# A crate's clippy.toml replaces the workspace's one, so the shared keys are repeated.
+avoid-breaking-exported-api = false
+allow-unwrap-in-tests = true
+allow-print-in-tests = true
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "no clock in this crate: the caller passes the time" },
+    { path = "std::time::SystemTime::now", reason = "no clock in this crate: the caller passes the time" },
+    { path = "std::fs::read", reason = "no I/O in this crate: the engine reads files" },
+    { path = "std::fs::read_to_string", reason = "no I/O in this crate: the engine reads files" },
+    { path = "std::fs::write", reason = "no I/O in this crate: the engine writes files" },
+    { path = "std::fs::File::open", reason = "no I/O in this crate: the engine reads files" },
+    { path = "std::fs::File::create", reason = "no I/O in this crate: the engine writes files" },
+    { path = "std::fs::OpenOptions::new", reason = "no I/O in this crate: the engine writes files" },
+    { path = "std::env::var", reason = "no environment in this crate: settings come as arguments" },
+]
+disallowed-types = [
+    { path = "std::net::TcpStream", reason = "no I/O in this crate" },
+    { path = "std::net::TcpListener", reason = "no I/O in this crate" },
+    { path = "std::net::UdpSocket", reason = "no I/O in this crate" },
+    { path = "std::process::Command", reason = "no I/O in this crate" },
+]

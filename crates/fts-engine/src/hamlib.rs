@@ -10,6 +10,11 @@
 //! is set up by Hamlib's own configuration names (`rig_token_lookup`, `rig_set_conf`), and what a
 //! model can do is asked one thing at a time (`rig_get_caps_int`, Hamlib 4.2 on).
 
+#![expect(
+    unsafe_code,
+    reason = "Hamlib is a C library loaded at run time: every call into it is unsafe"
+)]
+
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
 use std::io;
 use std::mem::ManuallyDrop;
