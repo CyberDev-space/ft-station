@@ -15,7 +15,7 @@ use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
-    Continent, Depth, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
+    AllTxt, Continent, Depth, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
@@ -528,7 +528,11 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
 
     // The menu "Save".
-    for item in ["Save all", "Remove saved files after 30 days"] {
+    for item in [
+        "Save all",
+        "Remove saved files after 30 days",
+        "Split ALL.TXT monthly",
+    ] {
         h.get_by_label("Save").click();
         h.run();
         h.get_by_label(item).click();
@@ -650,6 +654,10 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         "{menu:?}"
     );
     assert!(menu.iter().any(|s| s.remove_after_30_days), "{menu:?}");
+    assert!(
+        menu.iter().any(|s| s.all_txt == AllTxt::Monthly),
+        "{menu:?}"
+    );
     let dir = rest.iter().rev().find_map(saving).and_then(|s| s.dir);
     assert_eq!(dir, Some(PathBuf::from("/data/save")));
     let saved = rest.last();

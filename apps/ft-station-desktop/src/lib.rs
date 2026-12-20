@@ -29,9 +29,9 @@ use fts_engine::api::{
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
-    self as settings, AudioSource, Channel, Continent, ControlLine, DataBits, Depth, Handshake,
-    IgnoreList, List, Preset, Priority, PttMethod, RigKind, RigMode, SAVE_DIR, SavePeriods, Split,
-    StopBits, Waterfall as WideGraph,
+    self as settings, AllTxt, AudioSource, Channel, Continent, ControlLine, DataBits, Depth,
+    Handshake, IgnoreList, List, Preset, Priority, PttMethod, RigKind, RigMode, SAVE_DIR,
+    SavePeriods, Split, StopBits, Waterfall as WideGraph,
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
@@ -643,6 +643,17 @@ impl Station {
                     }
                 }
                 ui.checkbox(&mut save.remove_after_30_days, t.remove_after_30_days);
+                ui.separator();
+                for (all_txt, name) in [
+                    (AllTxt::One, t.all_txt_one),
+                    (AllTxt::Yearly, t.all_txt_yearly),
+                    (AllTxt::Monthly, t.all_txt_monthly),
+                    (AllTxt::Off, t.all_txt_off),
+                ] {
+                    if ui.radio(save.all_txt == all_txt, name).clicked() {
+                        save.all_txt = all_txt;
+                    }
+                }
                 if save != s.save {
                     let settings = Settings { save, ..s.clone() };
                     self.outbox

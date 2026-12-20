@@ -476,6 +476,24 @@ pub struct Save {
     pub dir: Option<PathBuf>,
     /// WSJT-X's "Remove saved files after 30 days".
     pub remove_after_30_days: bool,
+    /// The four items of the same menu after it: one `ALL.TXT`, one a year or a month, or none.
+    pub all_txt: AllTxt,
+}
+
+/// WSJT-X's "Don't split ALL.TXT", "Split ALL.TXT yearly", "Split ALL.TXT monthly" and "Disable
+/// writing of ALL.TXT" (`MainWindow::write_all`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AllTxt {
+    /// "Don't split ALL.TXT", WSJT-X's default.
+    #[default]
+    One,
+    /// `2026-ALL.TXT`.
+    Yearly,
+    /// `2026-12-ALL.TXT`.
+    Monthly,
+    /// Nothing is written.
+    Off,
 }
 
 /// Which periods "Save" writes. Those of recordings played are never written: they are files
@@ -1056,6 +1074,7 @@ mod tests {
             periods: SavePeriods::Decoded,
             dir: Some(PathBuf::from("/data/save")),
             remove_after_30_days: true,
+            all_txt: AllTxt::Monthly,
         };
         s.priority = Priority::Farthest;
         s.mode_switch.enabled = true;

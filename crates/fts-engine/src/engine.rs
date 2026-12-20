@@ -2228,19 +2228,22 @@ impl State {
         if self.hidden != hidden_before {
             self.events.send(EngineEvent::Hidden(self.hidden));
         }
-        self.all_txt(&all_txt);
+        self.all_txt(start, &all_txt);
         heard
     }
 
-    /// Lines at the end of `ALL.TXT`. A file that cannot be written to is told of once, until it
-    /// can be again.
-    fn all_txt(&mut self, lines: &[String]) {
-        match all_txt::append(&self.dir, lines) {
+    /// Lines at `ms` at the end of `ALL.TXT`, or of the year's or the month's, unless writing it
+    /// is off. A file that cannot be written to is told of once, until it can be again.
+    fn all_txt(&mut self, ms: i64, lines: &[String]) {
+        let Some(file) = all_txt::file(self.settings.save.all_txt, ms) else {
+            return;
+        };
+        match all_txt::append(&self.dir, &file, lines) {
             Ok(()) => self.all_txt_failed = false,
             Err(e) => {
                 if !self.all_txt_failed {
                     self.all_txt_failed = true;
-                    let path = self.dir.join(all_txt::FILE);
+                    let path = self.dir.join(file);
                     self.notice(Level::Error, format!("{}: {e}", path.display()));
                 }
             }
@@ -2252,7 +2255,7 @@ impl State {
         if !self.simulating {
             let s = &self.settings;
             let line = all_txt::tx(at_ms as i64, s.dial_hz, s.mode, freq, text);
-            self.all_txt(&[line]);
+            self.all_txt(at_ms as i64, &[line]);
         }
     }
 
@@ -5455,6 +5458,27 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             decodes: vec![decode("CQ DL1ABC JO62", 900.0, -3.0)],
         });
         assert_eq!(lines(&dir).len(), 3, "a recording adds nothing");
+        state.simulating = false;
+        // WSJT-X's "Split ALL.TXT monthly", then "Disable writing of ALL.TXT".
+        let mut s = state.settings.clone();
+        s.save.all_txt = settings::AllTxt::Monthly;
+        state.command(EngineCommand::Settings(Box::new(s.clone())));
+        let later = |generation, period| decoder::Output::Fast {
+            generation,
+            period,
+            decodes: vec![decode("CQ DL1ABC JO62", 900.0, -3.0)],
+        };
+        state.decoded(later(state.generation, period + 2));
+        let month = all_txt::file(s.save.all_txt, start).unwrap();
+        assert!(month.ends_with("-ALL.TXT") && month.len() == 15, "{month}");
+        let text = fs::read_to_string(dir.join(&month)).unwrap();
+        assert!(text.ends_with("CQ DL1ABC JO62\n"), "{text}");
+        assert_eq!(lines(&dir).len(), 3, "ALL.TXT itself is left");
+        s.save.all_txt = settings::AllTxt::Off;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        state.decoded(later(state.generation, period + 3));
+        let after = fs::read_to_string(dir.join(&month)).unwrap();
+        assert_eq!(after, text, "nothing is written");
         let _ = fs::remove_dir_all(&dir);
     }
 

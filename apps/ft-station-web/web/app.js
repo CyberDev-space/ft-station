@@ -20,6 +20,8 @@ const STRINGS = {
     agcc_tip: "AGC compensation: evens out the receiver's gain at the start of each period. For a receiver with its AGC on.",
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
     remove_after_30_days: 'Remove saved files after 30 days',
+    all_txt_one: "Don't split ALL.TXT", all_txt_yearly: 'Split ALL.TXT yearly',
+    all_txt_monthly: 'Split ALL.TXT monthly', all_txt_off: 'Disable writing of ALL.TXT',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency', number: '#', message: 'Message',
     controls: 'Controls', start: 'Start', start_tip: 'Frequency at left edge of waterfall',
     bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Compression factor for frequency scale',
@@ -282,6 +284,8 @@ const STRINGS = {
     agcc_tip: 'Компенсація АРУ: вирівнює підсилення приймача на початку кожного періоду. Для приймача з увімкненою АРУ.',
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
     remove_after_30_days: 'Видаляти збережені файли через 30 днів',
+    all_txt_one: 'Не розділяти ALL.TXT', all_txt_yearly: 'Розділяти ALL.TXT щороку',
+    all_txt_monthly: 'Розділяти ALL.TXT щомісяця', all_txt_off: 'Не вести ALL.TXT',
     band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому', number: '№', message: 'Повідомлення',
     controls: 'Керування', start: 'Початок', start_tip: 'Частота на лівому краю водоспаду',
     bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Коефіцієнт стиснення шкали частот',
@@ -1153,6 +1157,7 @@ function renderSettings() {
   renderCqOnly();
   pick('menu-save', s.save.periods);
   $('save-remove').checked = s.save.remove_after_30_days;
+  pick('menu-all-txt', s.save.all_txt);
   pick('menu-depth', s.decoding.depth);
   // WSJT-X has "Enable AP" for FT8 alone: its FT4 decoder tries what the QSO allows anyway.
   $('ap').checked = s.decoding.ap;
@@ -2429,6 +2434,12 @@ function wire() {
     const save = { ...view.settings.save, remove_after_30_days: e.target.checked };
     send({ settings: { ...view.settings, save } });
   });
+  for (const r of document.querySelectorAll('input[name=menu-all-txt]')) {
+    r.addEventListener('change', () => {
+      const save = { ...view.settings.save, all_txt: r.value };
+      send({ settings: { ...view.settings, save } });
+    });
+  }
   $('band').addEventListener('change', (e) => { if (e.target.value) send({ dial: Number(e.target.value) }); });
   $('dial').addEventListener('change', (e) => {
     const hz = dialFromText(e.target.value);

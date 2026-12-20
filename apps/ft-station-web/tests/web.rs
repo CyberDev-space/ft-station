@@ -14,8 +14,8 @@ use fts_engine::api::{
     Tx, Wave,
 };
 use fts_engine::settings::{
-    Continent, Depth, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig, RigKind,
-    Save, SavePeriods, SerialParams, Web,
+    AllTxt, Continent, Depth, Filter, Ignore, IgnoreList, ModeSwitch, Priority, PttMethod, Rig,
+    RigKind, Save, SavePeriods, SerialParams, Web,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 use futures_util::{SinkExt, StreamExt};
@@ -225,7 +225,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""generate_messages""#,
         r#"{"pounce":true}"#,
         // What the menu "Save" and the settings' "Save Directory" send.
-        r#"{"settings":{"save":{"periods":"decoded","dir":"/data/save","remove_after_30_days":true}}}"#,
+        r#"{"settings":{"save":{"periods":"decoded","dir":"/data/save","remove_after_30_days":true,"all_txt":"yearly"}}}"#,
         // What WSJT-Z's tabs "Ignore" and "Others", a decode's menu and the settings' "Ignore
         // List" send.
         r#""ignore_dx_call""#,
@@ -293,6 +293,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                     periods: SavePeriods::Decoded,
                     dir: Some("/data/save".into()),
                     remove_after_30_days: true,
+                    all_txt: AllTxt::Yearly,
                 },
                 ..Settings::default()
             })),

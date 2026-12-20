@@ -15,7 +15,21 @@ use std::path::Path;
 use fts_core::Mode;
 use fts_core::adif::UtcTime;
 
+use crate::settings::AllTxt;
+
 pub const FILE: &str = "ALL.TXT";
+
+/// The file a line at `ms` goes to: `ALL.TXT`, or split by the year or the month of the line as
+/// WSJT-X splits it (`2026-ALL.TXT`, `2026-12-ALL.TXT`); none when writing is off.
+pub fn file(split: AllTxt, ms: i64) -> Option<String> {
+    let t = UtcTime::from_unix(ms.div_euclid(1000));
+    match split {
+        AllTxt::One => Some(FILE.to_string()),
+        AllTxt::Yearly => Some(format!("{:04}-{FILE}", t.year)),
+        AllTxt::Monthly => Some(format!("{:04}-{:02}-{FILE}", t.year, t.month)),
+        AllTxt::Off => None,
+    }
+}
 
 /// A decode: the period's start and the dial, then the message as WSJT-X's decoder prints it
 /// (`ft8_decoded` of `lib/decoder.f90`: `i4,f5.1,i5`, the message in 37 columns with `?` in the
@@ -72,8 +86,8 @@ fn head(ms: i64, dial_hz: u64, what: &str, mode: Mode) -> String {
     )
 }
 
-/// Put the lines at the end of `ALL.TXT` in `dir`.
-pub fn append(dir: &Path, lines: &[String]) -> io::Result<()> {
+/// Put the lines at the end of `file` in `dir`.
+pub fn append(dir: &Path, file: &str, lines: &[String]) -> io::Result<()> {
     if lines.is_empty() {
         return Ok(());
     }
@@ -81,7 +95,7 @@ pub fn append(dir: &Path, lines: &[String]) -> io::Result<()> {
     let mut f = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(FILE))?;
+        .open(dir.join(file))?;
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     f.write_all(text.as_bytes())
 }
@@ -173,5 +187,22 @@ mod tests {
             ),
             "261204_185703     7.074 Tx FT8      0  0.0 2541 JF3VAX UR3PKI KO21"
         );
+    }
+
+    /// WSJT-X's names: `yyyy-ALL.TXT` and `yyyy-MM-ALL.TXT` by the time of the line.
+    #[test]
+    fn the_file_is_split_by_the_year_or_the_month() {
+        let at = ms(2026, 1, 31, 23, 59, 59);
+        assert_eq!(file(AllTxt::One, at).as_deref(), Some("ALL.TXT"));
+        assert_eq!(file(AllTxt::Yearly, at).as_deref(), Some("2026-ALL.TXT"));
+        assert_eq!(
+            file(AllTxt::Monthly, at).as_deref(),
+            Some("2026-01-ALL.TXT")
+        );
+        assert_eq!(
+            file(AllTxt::Monthly, at + 1000).as_deref(),
+            Some("2026-02-ALL.TXT")
+        );
+        assert_eq!(file(AllTxt::Off, at), None);
     }
 }
