@@ -74,6 +74,17 @@ struct Palette {
     /// is half.
     disabled: f32,
     faded: f32,
+    /// The frequency scale over the waterfall: WSJT-X's is black in its dark style and white
+    /// with black ticks without it.
+    scale_bg: Color32,
+    tick: Color32,
+    tick_text: Color32,
+    /// A meter's face, and a segment of it not lit.
+    meter_bg: Color32,
+    unlit: Color32,
+    /// How far a zone's colour of a meter goes towards black when it is written as text: the
+    /// bright zones do not read on a light panel.
+    zone_dark: f32,
 }
 
 const DARK: Palette = Palette {
@@ -99,6 +110,12 @@ const DARK: Palette = Palette {
     error: Color32::from_rgb(0xff, 0x8a, 0x80),
     disabled: 0.6,
     faded: 0.7,
+    scale_bg: Color32::from_rgb(0x0b, 0x10, 0x18),
+    tick: Color32::from_rgb(0x6d, 0x7b, 0x8f),
+    tick_text: Color32::from_rgb(0xaa, 0xb6, 0xc6),
+    meter_bg: Color32::from_rgb(0x0a, 0x0e, 0x14),
+    unlit: Color32::from_rgb(0x1c, 0x24, 0x30),
+    zone_dark: 0.0,
 };
 
 /// Dark text fades into a light background faster than light text into a dark one: what is
@@ -125,6 +142,12 @@ const LIGHT: Palette = Palette {
     error: Color32::from_rgb(0xb3, 0x26, 0x1e),
     disabled: 0.7,
     faded: 0.8,
+    scale_bg: Color32::from_rgb(0xff, 0xff, 0xff),
+    tick: Color32::from_rgb(0x3a, 0x45, 0x54),
+    tick_text: Color32::from_rgb(0x14, 0x1c, 0x27),
+    meter_bg: Color32::from_rgb(0xff, 0xff, 0xff),
+    unlit: Color32::from_rgb(0xd3, 0xda, 0xe3),
+    zone_dark: 0.55,
 };
 
 /// The colours of the look `ui` is drawn in.
@@ -133,6 +156,13 @@ fn palette(ui: &egui::Ui) -> &'static Palette {
         &DARK
     } else {
         &LIGHT
+    }
+}
+
+impl Palette {
+    /// A zone's colour of a meter, written as text on the panel.
+    fn zone_text(&self, colour: Color32) -> Color32 {
+        colour.lerp_to_gamma(Color32::BLACK, self.zone_dark)
     }
 }
 
@@ -153,10 +183,6 @@ const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
 const DECODING: Color32 = Color32::from_rgb(0x00, 0xff, 0xff);
 /// The Tx watchdog's alarm, the web page's.
 const ALARM: Color32 = Color32::from_rgb(0xc6, 0x28, 0x28);
-/// A meter's face, dark in either look, as an instrument's.
-const METER_BG: Color32 = Color32::from_rgb(0x0a, 0x0e, 0x14);
-/// A segment of a meter not lit.
-const UNLIT: Color32 = Color32::from_rgb(0x1c, 0x24, 0x30);
 
 /// WSJT-X's heading over the decodes, its last word translated as WSJT-X translates it.
 const HEADING: &str = "UTC     dB   DT Freq    ";
@@ -2881,6 +2907,12 @@ impl Station {
 }
 
 impl eframe::App for Station {
+    /// What no panel covers, as the waterfall's rows of controls: the panels' colour of the
+    /// look, where eframe's own is all but black.
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
@@ -3676,24 +3708,19 @@ fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &T
             let colour = if i < lit {
                 level_colour((i as f32 + 0.5) * step)
             } else if held == Some(i) {
-                DARK.text
+                pal.text
             } else {
-                UNLIT
+                pal.unlit
             };
             painter.rect_filled(segment, 1.0, colour);
         }
         ui.vertical(|ui| {
             match reading {
-                // On a light panel the zone's colour is read off the meter's dark face.
                 Some(db) => ui.label(
                     RichText::new(format!("{} {}", db.round(), t.db))
                         .monospace()
                         .size(14.0)
-                        .color(level_colour(db))
-                        .background_color(match ui.visuals().dark_mode {
-                            true => Color32::TRANSPARENT,
-                            false => METER_BG,
-                        }),
+                        .color(pal.zone_text(level_colour(db))),
                 ),
                 None => ui.label(RichText::new("—").color(pal.dim)),
             };
@@ -3726,7 +3753,7 @@ fn level_colour(db: f32) -> Color32 {
 fn rig_meters(ui: &mut egui::Ui, meters: &[Meter], t: &Text) {
     let pal = palette(ui);
     egui::Frame::NONE
-        .fill(METER_BG)
+        .fill(pal.meter_bg)
         .stroke(Stroke::new(1.0, pal.line))
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(6, 4))
@@ -3740,6 +3767,7 @@ fn rig_meters(ui: &mut egui::Ui, meters: &[Meter], t: &Text) {
 
 /// One meter of [`rig_meters`].
 fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
+    let pal = palette(ui);
     const SEGMENTS: usize = 20;
     const NAME: f32 = 30.0;
     const VALUE: f32 = 42.0;
@@ -3764,7 +3792,7 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
         egui::Align2::LEFT_CENTER,
         name,
         FontId::proportional(11.0),
-        DARK.dim,
+        pal.dim,
     );
     let lit = m.value.map_or(0, |v| {
         (meter_place(m.kind, v) * SEGMENTS as f32).round() as usize
@@ -3777,7 +3805,7 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
         let middle = (i as f32 + 0.5) / SEGMENTS as f32;
         let colour = match i < lit {
             true => meter_colour(m.kind, middle),
-            false => UNLIT,
+            false => pal.unlit,
         };
         painter.rect_filled(segment, 1.0, colour);
     }
@@ -3791,14 +3819,14 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
         };
         let x = bar.left() + at * bar.width();
         let font = FontId::proportional(8.0);
-        painter.text(pos2(x, bar.bottom() + 1.0), align, text, font, DARK.dim);
+        painter.text(pos2(x, bar.bottom() + 1.0), align, text, font, pal.dim);
     }
     let colour = match (m.kind, m.value) {
         (MeterKind::Swr, Some(v)) if reading.is_some() => {
-            meter_colour(m.kind, meter_place(m.kind, v))
+            pal.zone_text(meter_colour(m.kind, meter_place(m.kind, v)))
         }
-        (_, Some(_)) => DARK.text,
-        _ => DARK.dim,
+        (_, Some(_)) => pal.text,
+        _ => pal.dim,
     };
     painter.text(
         pos2(rect.right(), bar.center().y + 2.0),
@@ -5452,6 +5480,11 @@ mod tests {
                 assert!(contrast(pal.text, fill) >= 4.5, "{fill:?}");
             }
             assert!(contrast(pal.tx_on_text, pal.tx_on) >= 4.5);
+            assert!(contrast(pal.tick_text, pal.scale_bg) >= 4.5);
+            for db in [20.0, 50.0, 85.0, 95.0] {
+                let c = pal.zone_text(level_colour(db));
+                assert!(contrast(c, pal.panel) >= 4.5, "{db} dB: {c:?}");
+            }
         }
         for (fg, bg) in [
             (Color32::BLACK, rgb([0x66, 0xff, 0x66])),

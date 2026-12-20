@@ -1334,7 +1334,7 @@ function drawScale() {
   c.height = Math.round(h * dpr);
   const ctx = c.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#0b1018';
+  ctx.fillStyle = css('--scale-bg');
   ctx.fillRect(0, 0, w, h);
   if (!view) return;
   const sp = span();
@@ -1346,8 +1346,8 @@ function drawScale() {
   ctx.fillRect(x(view.settings.rx_hz), h - 7, Math.max(2, x(view.settings.rx_hz + width) - x(view.settings.rx_hz)), 3);
   ctx.fillStyle = '#ff5a4f';
   ctx.fillRect(x(view.settings.tx_hz), h - 4, Math.max(2, x(view.settings.tx_hz + width) - x(view.settings.tx_hz)), 3);
-  ctx.strokeStyle = '#6d7b8f';
-  ctx.fillStyle = '#aab6c6';
+  ctx.strokeStyle = css('--tick');
+  ctx.fillStyle = css('--tick-text');
   ctx.font = '11px system-ui, sans-serif';
   ctx.textAlign = 'center';
   const [tick, number] = ticks(sp.hpp);
@@ -1438,6 +1438,7 @@ function renderSettings() {
   $('dark-style').checked = !light;
   if (document.documentElement.classList.contains('light') !== light) {
     document.documentElement.classList.toggle('light', light);
+    drawScale();
     drawPwrScale();
     renderLevel();
   }
@@ -1617,6 +1618,14 @@ function canvasOf(c, w, h) {
 const FULL_SCALE_DB = 90.3;
 let levelSeen = []; // [ms, dB] of the last 0.8 s
 
+// A zone's colour of a meter, written as text on the panel: towards black by the look's
+// --zone-dark, as the bright zones do not read on a light panel (the window's `zone_text`).
+function zoneText(colour) {
+  const f = Number(css('--zone-dark')) || 0;
+  const c = [1, 3, 5].map((i) => parseInt(colour.slice(i, i + 2), 16));
+  return rgb(c.map((x) => Math.round(x * (1 - f))));
+}
+
 function levelColour(db) {
   if (db < 30) return '#ffb400';
   if (db < 80) return '#3fd46b';
@@ -1671,12 +1680,11 @@ function renderLevel() {
   const held = peak == null || place(peak) <= lit ? -1 : place(peak) - 1;
   for (let i = 0; i < segments; i++) {
     const low = bottom - i * pitch;
-    ctx.fillStyle = i < lit ? levelColour((i + 0.5) * step) : i === held ? '#d8e0ea' : '#1c2430';
+    ctx.fillStyle = i < lit ? levelColour((i + 0.5) * step) : i === held ? css('--text') : css('--unlit');
     ctx.fillRect(bar.left, low - pitch + gap, bar.width, pitch - gap);
   }
   text.textContent = db == null ? '—' : `${Math.round(db)} ${t('db')}`;
-  text.style.color = db == null ? '' : levelColour(db);
-  text.classList.toggle('reading', db != null);
+  text.style.color = db == null ? '' : zoneText(levelColour(db));
   const clipped = !!l && l.clipped > 0;
   clip.hidden = !clipped;
   clip.textContent = clipped ? t('clipping', (l.clipped * 100).toFixed(2)) : '';
@@ -1786,7 +1794,7 @@ function renderMeters() {
     const value = row.querySelector('.value');
     value.textContent = reading ?? '—';
     value.classList.toggle('none', reading == null);
-    value.style.color = m.kind === 'swr' && reading != null ? meterColour('swr', meterPlace('swr', v)) : '';
+    value.style.color = m.kind === 'swr' && reading != null ? zoneText(meterColour('swr', meterPlace('swr', v))) : '';
   });
 }
 

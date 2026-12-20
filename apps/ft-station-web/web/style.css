@@ -28,6 +28,15 @@
   /* Turned off: as faint as still reads (the window's `disabled`). */
   --disabled: 0.6;
   --faded: 0.7;
+  /* The frequency scale over the waterfall: WSJT-X's is black in its dark style and white with
+     black ticks without it. A meter's face, a segment of it not lit, and how far a zone's colour
+     goes towards black when it is written as text. */
+  --scale-bg: #0b1018;
+  --tick: #6d7b8f;
+  --tick-text: #aab6c6;
+  --meter-bg: #0a0e14;
+  --unlit: #1c2430;
+  --zone-dark: 0;
   --mono: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   /* A flag as a line shows it: half the size flags.png has it. */
   --flag-width: 16px;
@@ -59,6 +68,12 @@
   --error: #b3261e;
   --disabled: 0.7;
   --faded: 0.8;
+  --scale-bg: #ffffff;
+  --tick: #3a4554;
+  --tick-text: #141c27;
+  --meter-bg: #ffffff;
+  --unlit: #d3dae3;
+  --zone-dark: 0.55;
   color-scheme: light;
 }
 
@@ -251,8 +266,6 @@ label { white-space: nowrap; }
 .level-bar canvas, .pwr-scale canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .level-read { display: flex; flex-direction: column; gap: 4px; }
 #level-text { font-family: var(--mono); font-size: 14px; }
-/* On a light panel the zone's colour is read off the meter's dark face. */
-:root.light #level-text.reading { background: #0a0e14; padding: 0 3px; border-radius: 3px; }
 #level-clip { padding: 0 4px; border-radius: 3px; background: var(--tx-on); color: var(--tx-on-ink); }
 .dx-column { width: 16em; }
 .dx { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; align-self: stretch; }
@@ -272,14 +285,12 @@ output { min-height: 1.35em; }
    under it and the reading beside it. Only those it reads. */
 .meters {
   display: grid; gap: 3px; align-self: stretch; margin-top: 4px; padding: 4px 6px;
-  background: #0a0e14; border: 1px solid var(--line); border-radius: 3px;
-  /* A dark face in either look, as an instrument's. */
-  --text: #d8e0ea; --dim: #a9b6c6; color: var(--text);
+  background: var(--meter-bg); border: 1px solid var(--line); border-radius: 3px;
 }
 .meter { display: grid; grid-template-columns: 30px 1fr 46px; align-items: center; }
 .meter .name { font-size: 11px; color: var(--dim); }
 .meter .bar { display: grid; grid-template-columns: repeat(20, 1fr); gap: 1.5px; height: 7px; }
-.meter .bar span { border-radius: 1px; background: #1c2430; }
+.meter .bar span { border-radius: 1px; background: var(--unlit); }
 .meter .scale { position: relative; grid-column: 2; height: 10px; font-size: 9px; line-height: 10px; color: var(--dim); }
 .meter .scale span { position: absolute; top: 0; transform: translateX(-50%); }
 .meter .scale span.first { transform: none; }

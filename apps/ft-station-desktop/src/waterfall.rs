@@ -31,9 +31,6 @@ pub const SCALE: f32 = 22.0;
 /// Crisp bins, and no blending across the seam of the ring.
 const OPTIONS: TextureOptions = TextureOptions::NEAREST;
 
-const SCALE_BG: Color32 = Color32::from_rgb(0x0b, 0x10, 0x18);
-const TICK: Color32 = Color32::from_rgb(0x6d, 0x7b, 0x8f);
-const TICK_TEXT: Color32 = Color32::from_rgb(0xaa, 0xb6, 0xc6);
 const RX_MARK: Color32 = Color32::from_rgb(0x2f, 0xbf, 0x5c);
 const TX_MARK: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
 /// WSJT-X's colours of the spectrum: green, and yellow for "Linear Avg".
@@ -240,7 +237,8 @@ impl Waterfall {
         let (hz0, hz1) = (span.start_hz, span.end_hz());
         let x = |hz: f32| rect.left() + (hz - hz0) / (hz1 - hz0) * width;
 
-        painter.rect_filled(scale, 0.0, SCALE_BG);
+        let pal = crate::palette(ui);
+        painter.rect_filled(scale, 0.0, pal.scale_bg);
         let (tick, number) = ticks(span.hz_per_pixel);
         let mut f = (hz0 / tick as f32).ceil() as u32 * tick;
         while f as f32 <= hz1 {
@@ -249,7 +247,7 @@ impl Waterfall {
             painter.vline(
                 x(f as f32),
                 top..=scale.bottom() - 8.0,
-                Stroke::new(1.0, TICK),
+                Stroke::new(1.0, pal.tick),
             );
             if big {
                 painter.text(
@@ -257,7 +255,7 @@ impl Waterfall {
                     Align2::CENTER_TOP,
                     format!("{f}"),
                     FontId::proportional(11.0),
-                    TICK_TEXT,
+                    pal.tick_text,
                 );
             }
             f += tick;
