@@ -222,6 +222,10 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"keep_tx5":true}"#,
         // File → "Delete all *.wav && *.c2 files in SaveDir", "Yes".
         r#""delete_saved""#,
+        // "Lookup", "Add", and "Yes" to replace a line of CALL3.TXT.
+        r#""lookup_call3""#,
+        r#"{"add_to_call3":{"replace":false}}"#,
+        r#"{"add_to_call3":{"replace":true}}"#,
         r#"{"select":"Tx3"}"#,
         r#"{"now":"Tx2"}"#,
         r#""generate_messages""#,
@@ -287,6 +291,9 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             })),
             EngineCommand::KeepTx5(true),
             EngineCommand::DeleteSaved,
+            EngineCommand::LookupCall3,
+            EngineCommand::AddToCall3 { replace: false },
+            EngineCommand::AddToCall3 { replace: true },
             EngineCommand::Select(Tx::Tx3),
             EngineCommand::Now(Tx::Tx2),
             EngineCommand::GenerateMessages,

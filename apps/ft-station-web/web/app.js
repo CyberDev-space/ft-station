@@ -45,6 +45,9 @@ const STRINGS = {
     dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
     // WSJT-X's line under DX Grid, untranslated there.
     bearing: 'Az: %1   %2 km',
+    lookup_tip: 'Search for callsign in database.\nRight-click searches for callsign on QRZ.com.',
+    add_tip: 'Add callsign and locator to database.\nRight-click searches for callsign on hamqth.com.',
+    add_to_call3: 'Add to CALL3.TXT', call3_replace: '%1\nis already in CALL3.TXT, do you wish to replace it?',
     dx_call_tip: 'Callsign of station to be worked', dx_grid_tip: 'Locator of station to be worked',
     report: 'Report', db: 'dB',
     report_tip: 'Signal report: Signal-to-noise ratio in 2500 Hz reference bandwidth (dB).',
@@ -103,7 +106,7 @@ const STRINGS = {
     tx5_macros: 'Tx5 macros',
     add: 'Add', delete: 'Delete',
     country_filter: 'Country filter:', decodes_hidden: 'Decodes hidden:',
-    qsos_sent: 'QSOs sent:', reset_counters: 'Reset counters', lookup: 'Lookup',
+    qsos_sent: 'QSOs sent:', reset_counters: 'Reset counters', lookup: 'Lookup', qrz_lookup: 'Look up on QRZ.com',
     open_hint: 'A folder of WSJT-X “Save all” files, or one .wav file, on the machine the program runs on.',
     realtime: 'At the pace of the air, waterfall and all',
     cancel: 'Cancel', play: 'Play', ok: 'OK',
@@ -286,6 +289,9 @@ const STRINGS = {
     delete_saved_ask: 'Ви впевнені, що хочете видалити всі файли *.wav і *.c2 з «%1»?',
     delete_saved_note: 'Видаляються лише записи, які зробило «Збереження»: інші файли там лишаються.',
     yes: 'Так', no: 'Ні',
+    lookup_tip: 'Шукати позивний у базі.\nПравий клік шукає позивний на QRZ.com.',
+    add_tip: 'Додати позивний і локатор до бази.\nПравий клік шукає позивний на hamqth.com.',
+    add_to_call3: 'Додати до CALL3.TXT', call3_replace: '%1\nвже є в CALL3.TXT; замінити?',
     enable_ap: 'Апріорне декодування',
     wide_graph: 'Широкий графік', wide_graph_tip: 'Показує водоспад: «Вигляд» > «Широкий графік» у WSJT-X',
     agcc: 'AGCc',
@@ -372,7 +378,7 @@ const STRINGS = {
     new_macro: 'Новий макрос', add: 'Додати', delete: 'Видалити', tx5_macros: 'Макроси Tx5',
     free_text_tip: 'Введіть довільне повідомлення (не більше 13 символів)\nабо оберіть готовий макрос зі списку.\nENTER додає введене до списку макросів.\nСписок ведеться в налаштуваннях (F2).',
     country_filter: 'Фільтр країн:', decodes_hidden: 'Приховано декодів:',
-    qsos_sent: 'Надіслано QSO:', reset_counters: 'Скинути лічильники', lookup: 'Пошук',
+    qsos_sent: 'Надіслано QSO:', reset_counters: 'Скинути лічильники', lookup: 'Пошук', qrz_lookup: 'Шукати на QRZ.com',
     open_hint: 'Тека з файлами «Зберегти все» WSJT-X або один файл .wav на машині, де працює програма.',
     realtime: 'У темпі ефіру, з водоспадом',
     cancel: 'Скасувати', play: 'Відтворити', ok: 'Гаразд',
@@ -700,6 +706,10 @@ function event(msg) {
       if (data !== 0) { view.rx_frequency = []; $('rx-frequency').replaceChildren(); }
       break;
     case 'playback_done': say(t('playback_done'), 'info'); break;
+    case 'call3_has':
+      $('call3-ask').textContent = t('call3_replace', data);
+      if (!$('call3-dialog').open) $('call3-dialog').showModal();
+      break;
     case 'notice':
       view.notices.push(data);
       say(data.text, data.level);
@@ -1552,6 +1562,8 @@ function renderQso() {
   renderWatchdog();
   renderModeSwitch();
   $('add-ignore').disabled = !q.partner;
+  $('lookup-call3').disabled = !q.partner;
+  $('add-call3').disabled = !q.partner;
   renderTx();
   $('enable-tx').classList.toggle('on', q.tx_enabled);
   $('tx-first').checked = q.tx_first;
@@ -2663,7 +2675,8 @@ function wire() {
   });
   wireMacros();
   // WSJT-X's keys, as the window has them: Esc halts Tx, F2 opens the settings, Ctrl+O the
-  // recordings, Alt+1–6 send that message of tab "1" now and Ctrl+1–6 next. A dialog takes Esc for
+  // recordings, Ctrl+L looks the partner up in CALL3.TXT and makes the messages again, Alt+1–6
+  // send that message of tab "1" now and Ctrl+1–6 next. A dialog takes Esc for
   // itself, and an open menu is only closed by it. A browser may keep Ctrl or Alt with a digit
   // for its own tabs, and the page then never hears them.
   document.addEventListener('keydown', (e) => {
@@ -2679,6 +2692,11 @@ function wire() {
     } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
       e.preventDefault();
       openRecordings();
+    } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+      if (!view || !view.qso || !view.qso.partner) return;
+      e.preventDefault();
+      send('lookup_call3');
+      send('generate_messages');
     } else if (/^Digit[1-6]$/.test(e.code) && !e.shiftKey && e.altKey !== (e.ctrlKey || e.metaKey)) {
       const row = txRows[Number(e.code.slice(5)) - 1];
       // As the buttons: none without the automaton's state, a Hound's Tx1 and Tx3 alone.
@@ -2688,6 +2706,23 @@ function wire() {
     }
   });
   for (const box of [$('band-activity'), $('rx-frequency')]) box.addEventListener('scroll', closeMenu);
+  // WSJT-X's "Lookup" and "Add" for CALL3.TXT. A right-click looks the callsign up on QRZ.com or
+  // HamQTH, and so does a double-click on "Lookup" on QRZ.com.
+  const site = (url) => (e) => {
+    e.preventDefault();
+    const p = view && view.qso && view.qso.partner;
+    if (p) window.open(url + encodeURIComponent(p.call), '_blank', 'noopener');
+  };
+  $('lookup-call3').addEventListener('click', () => send('lookup_call3'));
+  $('lookup-call3').addEventListener('dblclick', site('https://www.qrz.com/db/'));
+  $('lookup-call3').addEventListener('contextmenu', site('https://www.qrz.com/db/'));
+  $('add-call3').addEventListener('click', () => send({ add_to_call3: { replace: false } }));
+  $('add-call3').addEventListener('contextmenu', site('https://www.hamqth.com/'));
+  $('call3-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    send({ add_to_call3: { replace: true } });
+    $('call3-dialog').close();
+  });
   $('lookup-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const call = $('lookup-call').value.trim().toUpperCase();

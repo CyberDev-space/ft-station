@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::all_txt;
 use crate::api::*;
+use crate::call3;
 use crate::decoder::{self, Decoder, Job};
 use crate::hamlib::{self, Hamlib};
 use crate::pskreporter;
@@ -414,6 +415,9 @@ struct State {
     simulating: bool,
     /// `ALL.TXT` could not be written to: the operator was told once.
     all_txt_failed: bool,
+    /// `CALL3.TXT` as last read, and the partner last looked up in it.
+    call3: String,
+    call3_looked: Option<String>,
     #[cfg(feature = "audio")]
     output: Option<crate::audio::Output>,
     tx: Option<TxRun>,
@@ -737,6 +741,8 @@ impl State {
             source_id: 0,
             simulating: false,
             all_txt_failed: false,
+            call3: String::new(),
+            call3_looked: None,
             #[cfg(feature = "audio")]
             output: None,
             tx: None,
@@ -787,6 +793,7 @@ impl State {
         };
         state.load_cty();
         state.load_worked();
+        state.call3 = call3::read(&state.dir).unwrap_or_default();
         state
     }
 
@@ -1204,6 +1211,8 @@ impl State {
             }
             EngineCommand::GenerateMessages => self.operator(Command::Generate),
             EngineCommand::KeepTx5(on) => self.operator(Command::KeepTx5(on)),
+            EngineCommand::LookupCall3 => self.lookup_call3(),
+            EngineCommand::AddToCall3 { replace } => self.add_to_call3(replace),
             EngineCommand::DeleteSaved => {
                 let dir = self.save_dir();
                 let n = save::remove_all(&dir);
@@ -2977,6 +2986,7 @@ impl State {
     }
 
     fn qso_status(&mut self) {
+        self.call3_for_partner();
         let q = &self.qso;
         let t = self.timing;
         let unsent = &self.site_unsent;
@@ -3042,6 +3052,91 @@ impl State {
             self.events.send(EngineEvent::Qso(status.clone()));
             self.last_qso = Some(status);
             self.udp_status();
+        }
+    }
+
+    /// Another partner: its locator from `CALL3.TXT`, as WSJT-X's `lookup` after a double-click,
+    /// once for each partner.
+    fn call3_for_partner(&mut self) {
+        let call = self.qso.partner().map(|p| p.call.clone());
+        if call == self.call3_looked {
+            return;
+        }
+        self.call3_looked = call;
+        self.fill_grid_from_call3();
+    }
+
+    /// WSJT-X's `lookup`: the locator `CALL3.TXT` has for the partner, into DX Grid when that is
+    /// empty or names the same square; whether the callsign was there.
+    fn fill_grid_from_call3(&mut self) -> bool {
+        let Some(p) = self.qso.partner() else {
+            return false;
+        };
+        let Some(grid) = call3::find(&self.call3, &p.call) else {
+            return false;
+        };
+        let same_square = |g: Grid| g.square() == grid.square();
+        if p.grid.is_none_or(same_square) && p.grid != Some(grid) {
+            self.qso.set_partner_grid(grid);
+        }
+        true
+    }
+
+    /// "Lookup", as WSJT-X's button: the file read again, so one just copied in counts.
+    fn lookup_call3(&mut self) {
+        let Some(call) = self.qso.partner().map(|p| p.call.clone()) else {
+            return;
+        };
+        match call3::read(&self.dir) {
+            Ok(text) => self.call3 = text,
+            Err(e) => {
+                let path = self.dir.join(call3::FILE);
+                self.notice(Level::Error, format!("{}: {e}", path.display()));
+                return;
+            }
+        }
+        if !self.fill_grid_from_call3() {
+            let path = self.dir.join(call3::FILE);
+            self.notice(Level::Info, format!("{call}: not in {}", path.display()));
+        }
+        self.qso_status();
+    }
+
+    /// "Add", as WSJT-X's button: the partner and DX Grid into `CALL3.TXT`, the file before kept
+    /// as `CALL3.OLD`.
+    fn add_to_call3(&mut self, replace: bool) {
+        let Some(p) = self.qso.partner() else {
+            return;
+        };
+        let Some(grid) = p.grid else {
+            self.notice(Level::Warning, "Please enter a valid grid locator");
+            return;
+        };
+        let call = p.call.clone();
+        let text = match call3::read(&self.dir) {
+            Ok(text) => text,
+            Err(e) => {
+                let path = self.dir.join(call3::FILE);
+                self.notice(Level::Error, format!("{}: {e}", path.display()));
+                return;
+            }
+        };
+        match call3::add(&text, &call, &grid.to_string(), replace) {
+            call3::Added::There(line) => self.events.send(EngineEvent::Call3Has(line)),
+            call3::Added::Text(text) => match call3::write(&self.dir, &text) {
+                Ok(()) => {
+                    self.call3 = text;
+                    let path = self.dir.join(call3::FILE);
+                    self.notice(
+                        Level::Info,
+                        format!("{call} {grid}: added to {}", path.display()),
+                    );
+                }
+                Err(e) => {
+                    let path = self.dir.join(call3::FILE);
+                    self.notice(Level::Error, format!("{}: {e}", path.display()));
+                }
+            },
         }
     }
 
@@ -6839,6 +6934,46 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         );
         assert!(wait_until(|| saved.join("261204_101530.wav").exists()));
         assert!(!saved.join("261204_101515.wav").exists(), "nothing decoded");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-X's `CALL3.TXT`: a new partner's locator comes from it by itself, "Lookup" reads it
+    /// again, "Add" puts the partner in its place and asks before it replaces a line.
+    #[test]
+    fn call3_gives_locators_and_takes_new_ones() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-call3", Settings::default());
+        fs::write(dir.join(call3::FILE), "K1ABC,FN42MN,,,\nZZZZZZ\n").unwrap();
+        state.call3 = call3::read(&dir).unwrap();
+        let grid = |state: &State| state.qso.partner().and_then(|p| p.grid);
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        assert_eq!(grid(&state), Grid::parse("FN42MN"), "by itself");
+        // Another square typed in stays; the file read again by "Lookup".
+        state.command(EngineCommand::DxGrid(Grid::parse("FN31")));
+        state.command(EngineCommand::LookupCall3);
+        assert_eq!(grid(&state), Grid::parse("FN31"));
+        // "Add": W9XYZ without a locator is refused, with one it goes in its place.
+        state.command(EngineCommand::DxCall("W9XYZ".into()));
+        let _ = ev_rx.try_iter().count();
+        state.command(EngineCommand::AddToCall3 { replace: false });
+        assert_eq!(warnings(&ev_rx), ["Please enter a valid grid locator"]);
+        state.command(EngineCommand::DxGrid(Grid::parse("EN52")));
+        state.command(EngineCommand::AddToCall3 { replace: false });
+        let text = fs::read_to_string(dir.join(call3::FILE)).unwrap();
+        assert_eq!(text, "K1ABC,FN42MN,,,\nW9XYZ,EN52,,,\nZZZZZZ\n");
+        assert!(dir.join(call3::OLD).exists());
+        // There already: the engine asks, and replaces only when told to.
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        state.command(EngineCommand::DxGrid(Grid::parse("FN31")));
+        let _ = ev_rx.try_iter().count();
+        state.command(EngineCommand::AddToCall3 { replace: false });
+        let asked = ev_rx.try_iter().find_map(|e| match e {
+            EngineEvent::Call3Has(line) => Some(line),
+            _ => None,
+        });
+        assert_eq!(asked.as_deref(), Some("K1ABC,FN42MN,,,"));
+        state.command(EngineCommand::AddToCall3 { replace: true });
+        let text = fs::read_to_string(dir.join(call3::FILE)).unwrap();
+        assert!(text.starts_with("K1ABC,FN31,,,\n"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 

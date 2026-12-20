@@ -19,6 +19,7 @@ mod all_txt;
 pub mod api;
 #[cfg(feature = "audio")]
 mod audio;
+mod call3;
 mod decoder;
 mod engine;
 pub mod hamlib;

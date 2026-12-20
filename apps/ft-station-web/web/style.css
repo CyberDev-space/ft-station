@@ -205,6 +205,8 @@ label { white-space: nowrap; }
 .dx input { width: 100%; min-width: 0; }
 /* WSJT-X's "Az: … km", its blanks kept. */
 #bearing { white-space: pre; }
+.dx-lookup { display: flex; gap: 4px; }
+#call3-ask { white-space: pre-line; }
 #dx-call, #dx-grid { font-family: var(--mono); font-size: 15px; text-transform: uppercase; }
 #dx-call { color: var(--accent); font-weight: 700; }
 output { min-height: 1.35em; }

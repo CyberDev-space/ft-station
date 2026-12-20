@@ -733,6 +733,14 @@ impl QsoStateMachine {
         self.pounce
     }
 
+    /// The partner's locator from a list of them, as WSJT-X's `lookup` fills DX Grid from
+    /// `CALL3.TXT`: the operator's word it is not, so the Tx watchdog runs on.
+    pub fn set_partner_grid(&mut self, grid: Grid) {
+        if let Some(p) = &mut self.partner {
+            p.grid = Some(grid);
+        }
+    }
+
     /// Tx5's text stays when another station becomes the partner ([`Command::KeepTx5`]).
     pub fn keep_tx5(&self) -> bool {
         self.keep_tx5

@@ -301,6 +301,9 @@ pub struct Station {
     open: Option<(String, bool)>,
     /// WSJT-X's "Confirm Delete" is up, for "Delete all *.wav && *.c2 files in SaveDir".
     confirm_delete: bool,
+    /// The line of `CALL3.TXT` "Add" found the partner on, while WSJT-X's question whether to
+    /// replace it is up.
+    call3_has: Option<String>,
     log: Option<LogDraft>,
 }
 
@@ -354,6 +357,7 @@ impl Station {
             settings_tab: SettingsTab::General,
             open: None,
             confirm_delete: false,
+            call3_has: None,
             log: None,
         }
     }
@@ -380,6 +384,7 @@ impl Station {
                 })
             }
             EngineEvent::PlaybackDone => self.said = Some(Said::PlaybackDone),
+            EngineEvent::Call3Has(line) => self.call3_has = Some(line.clone()),
             EngineEvent::Transmit(t) if t.on => self.last_tx = Some(t.text.clone()),
             _ => {}
         }
@@ -452,6 +457,7 @@ impl Station {
         self.settings_window(&ctx, t);
         self.open_window(&ctx, t);
         self.delete_window(&ctx, t);
+        self.call3_window(&ctx, t);
         self.log_window(&ctx, t);
 
         for c in std::mem::take(&mut self.outbox) {
@@ -496,7 +502,7 @@ impl Station {
     }
 
     /// WSJT-X's keys: Esc halts Tx, F2 opens the settings; and Ctrl+O the recordings, as WSJT-X's
-    /// "Open". Alt+1–6 send that message of tab "1" now, Ctrl+1–6 next (WSJT-X's shortcuts of
+    /// "Open", and Ctrl+L looks the partner up in `CALL3.TXT`. Alt+1–6 send that message of tab "1" now, Ctrl+1–6 next (WSJT-X's shortcuts of
     /// its "Now" buttons and "Next" radio buttons).
     fn keys(&mut self, ctx: &egui::Context) {
         let open = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -508,7 +514,8 @@ impl Station {
             Key::Num5,
             Key::Num6,
         ];
-        let (esc, f2, ctrl_o, now, next) = ctx.input_mut(|i| {
+        let lookup = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
+        let (esc, f2, ctrl_o, ctrl_l, now, next) = ctx.input_mut(|i| {
             let mut digit = |modifiers| {
                 let mut found = None;
                 for (n, &key) in digits.iter().enumerate() {
@@ -523,12 +530,18 @@ impl Station {
                 i.key_pressed(Key::Escape),
                 i.key_pressed(Key::F2),
                 i.consume_shortcut(&open),
+                i.consume_shortcut(&lookup),
                 now,
                 next,
             )
         });
         // A window on top takes Esc for itself, as WSJT-X's dialogs do.
-        if self.draft.is_some() || self.open.is_some() || self.log.is_some() {
+        if self.draft.is_some()
+            || self.open.is_some()
+            || self.log.is_some()
+            || self.confirm_delete
+            || self.call3_has.is_some()
+        {
             return;
         }
         if esc {
@@ -539,6 +552,11 @@ impl Station {
         }
         if ctrl_o {
             self.open_recordings();
+        }
+        // WSJT-X's Ctrl+L: "Lookup", and the standard messages made again.
+        if ctrl_l && self.view.qso.as_ref().is_some_and(|q| q.partner.is_some()) {
+            self.outbox.push(EngineCommand::LookupCall3);
+            self.outbox.push(EngineCommand::GenerateMessages);
         }
         // As the buttons: a Hound sends only Tx1 and Tx3.
         let hound = self.view.settings.hound;
@@ -958,6 +976,34 @@ impl Station {
                 let (az, km) = (b.azimuth.to_string(), b.km.to_string());
                 ui.label(fill(t.bearing, &[&az, &km]));
             }
+            // WSJT-X's "Lookup" and "Add" under them, for `CALL3.TXT`. A right-click looks the
+            // callsign up on QRZ.com or HamQTH, and so does a double-click on "Lookup" on QRZ.com.
+            let call = partner.map(|p| p.call.clone());
+            ui.horizontal(|ui| {
+                let some = call.is_some();
+                let lookup = ui.add_enabled(some, egui::Button::new(t.lookup));
+                let lookup = lookup.on_hover_text(t.lookup_tip);
+                if lookup.clicked() {
+                    self.outbox.push(EngineCommand::LookupCall3);
+                }
+                let add = ui.add_enabled(some, egui::Button::new(t.add));
+                let add = add.on_hover_text(t.add_tip);
+                if add.clicked() {
+                    self.outbox
+                        .push(EngineCommand::AddToCall3 { replace: false });
+                }
+                let site = if lookup.double_clicked() || lookup.secondary_clicked() {
+                    Some("https://www.qrz.com/db/")
+                } else if add.secondary_clicked() {
+                    Some("https://www.hamqth.com/")
+                } else {
+                    None
+                };
+                if let (Some(site), Some(call)) = (site, &call) {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(format!("{site}{call}")));
+                }
+            });
             ui.add_space(6.0);
             ui.label(RichText::new(t.reports).color(DIM));
             if let Some(p) = partner {
@@ -1360,7 +1406,7 @@ impl Station {
                 .char_limit(16);
             let field = ui.add(edit).labelled_by(label.id);
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if ui.button(t.lookup).clicked() || enter {
+            if ui.button(t.qrz_lookup).clicked() || enter {
                 let call = self.lookup.trim().to_ascii_uppercase();
                 if !call.is_empty() {
                     self.outbox.push(EngineCommand::Lookup(call));
@@ -1942,6 +1988,33 @@ impl Station {
 }
 
 impl Station {
+    /// WSJT-X's "Add to CALL3.TXT" question: the line there, "Yes" replaces it.
+    fn call3_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let Some(line) = self.call3_has.take() else {
+            return;
+        };
+        let mut done = None;
+        let modal = egui::Modal::new(egui::Id::unique("call3")).show(ctx, |ui| {
+            ui.heading(t.add_to_call3);
+            ui.label(fill(t.call3_replace, &[&line]));
+            ui.horizontal(|ui| {
+                if ui.button(t.yes).clicked() {
+                    done = Some(true);
+                }
+                if ui.button(t.no).clicked() {
+                    done = Some(false);
+                }
+            });
+        });
+        if done == Some(true) {
+            self.outbox
+                .push(EngineCommand::AddToCall3 { replace: true });
+        }
+        if done.is_none() && !modal.should_close() {
+            self.call3_has = Some(line);
+        }
+    }
+
     /// WSJT-X's "Confirm Delete" (`on_actionDelete_all_wav_files_in_SaveDir_triggered`): the
     /// folder named, "Yes" and "No".
     fn delete_window(&mut self, ctx: &egui::Context, t: &Text) {

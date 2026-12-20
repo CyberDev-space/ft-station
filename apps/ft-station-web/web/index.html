@@ -143,6 +143,11 @@
         <input id="dx-grid" size="6" autocomplete="off" spellcheck="false" data-i18n-title="dx_grid_tip">
       </div>
       <output id="bearing"></output>
+      <!-- WSJT-X's "Lookup" and "Add", for CALL3.TXT. -->
+      <div class="dx-lookup">
+        <button id="lookup-call3" data-i18n="lookup" data-i18n-title="lookup_tip">Lookup</button>
+        <button id="add-call3" data-i18n="add" data-i18n-title="add_tip">Add</button>
+      </div>
       <span class="label" data-i18n="reports">Reports</span>
       <output id="reports"></output>
       <div id="meters" class="meters" hidden></div>
@@ -206,7 +211,7 @@
       <div class="tab-page" id="tab-callinfo" hidden>
         <form id="lookup-form" class="lookup">
           <input id="lookup-call" size="12" autocomplete="off" spellcheck="false">
-          <button type="submit" data-i18n="lookup">Lookup</button>
+          <button type="submit" data-i18n="qrz_lookup">Look up on QRZ.com</button>
         </form>
         <div id="qrz"></div>
       </div>
@@ -281,6 +286,17 @@
 </dialog>
 
 <!-- WSJT-X's "Confirm Delete" for "Delete all *.wav && *.c2 files in SaveDir". -->
+<dialog id="call3-dialog">
+  <form id="call3-form">
+    <h3 data-i18n="add_to_call3">Add to CALL3.TXT</h3>
+    <p id="call3-ask"></p>
+    <div class="dialog-buttons">
+      <button type="submit" data-i18n="yes">Yes</button>
+      <button type="button" class="cancel" data-i18n="no">No</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="delete-dialog">
   <form id="delete-form">
     <h3 data-i18n="confirm_delete">Confirm Delete</h3>

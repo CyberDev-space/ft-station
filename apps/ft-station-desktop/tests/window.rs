@@ -52,6 +52,8 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::AddMacro(_) => "add_macro",
         EngineCommand::KeepTx5(_) => "keep_tx5",
         EngineCommand::DeleteSaved => "delete_saved",
+        EngineCommand::LookupCall3 => "lookup_call3",
+        EngineCommand::AddToCall3 { .. } => "add_to_call3",
         EngineCommand::GenerateMessages => "generate_messages",
         EngineCommand::DxCall(_) => "dx_call",
         EngineCommand::DxGrid(_) => "dx_grid",
@@ -78,7 +80,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 44] = [
+const FROM_THE_WINDOW: [&str; 46] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -106,6 +108,8 @@ const FROM_THE_WINDOW: [&str; 44] = [
     "add_macro",
     "keep_tx5",
     "delete_saved",
+    "lookup_call3",
+    "add_to_call3",
     "generate_messages",
     "dx_call",
     "dx_grid",
@@ -490,7 +494,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.get_by_label("Callsign:")
         .set_text_value_accesskit("k1abc");
     h.run();
-    h.get_by_label("Lookup").click();
+    h.get_by_label("Look up on QRZ.com").click();
     h.run();
 
     // WSJT-Z's tab "Ignore".
@@ -673,6 +677,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     all.extend(tx_macros_driven());
     all.extend(keep_tx5_driven());
     all.extend(delete_saved_driven());
+    all.extend(call3_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -1478,13 +1483,14 @@ fn tx_macros_driven() -> Vec<EngineCommand> {
     h.run();
     h.get_by_label("New macro").type_text("cq dx");
     h.run();
-    h.get_by_label("Add").click();
+    // The last "Add": the settings' window stands over DX Grid's.
+    h.get_all_by_label("Add").last().unwrap().click();
     h.run();
     h.get_by_label("New macro").click();
     h.run();
     h.get_by_label("New macro").type_text("qrz?");
     h.run();
-    h.get_by_label("Add").click();
+    h.get_all_by_label("Add").last().unwrap().click();
     h.run();
     assert!(h.get_by_label("Delete").accesskit_node().is_disabled());
     // "QRZ?" dragged above "TNX 73 GL", as WSJT-X's list moves its items.
@@ -1566,6 +1572,49 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     double(&mut h, "Tx 1");
     assert_eq!(changed(&sent), None);
     assert!(!h.get_by_label("Tx1").accesskit_node().is_disabled());
+}
+
+/// WSJT-X's "Lookup" and "Add" under DX Grid, for `CALL3.TXT`: "Add" of a callsign there asks
+/// whether to replace it; Ctrl+L looks up and makes the messages again.
+#[test]
+fn lookup_and_add_go_to_call3() {
+    call3_driven();
+}
+
+fn call3_driven() -> Vec<EngineCommand> {
+    let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
+    h.run();
+    h.get_by_label("Lookup").click();
+    h.run();
+    h.get_by_label("Add").click();
+    h.run();
+    let mut all = taken(&sent);
+    assert_eq!(
+        all,
+        [
+            EngineCommand::LookupCall3,
+            EngineCommand::AddToCall3 { replace: false }
+        ]
+    );
+    h.state_mut()
+        .apply(&EngineEvent::Call3Has("K1ABC,FN42,,,".into()));
+    h.run();
+    h.get_by_label_contains("is already in CALL3.TXT");
+    h.get_by_label("Yes").click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.run();
+    let rest = taken(&sent);
+    assert_eq!(
+        rest,
+        [
+            EngineCommand::AddToCall3 { replace: true },
+            EngineCommand::LookupCall3,
+            EngineCommand::GenerateMessages
+        ]
+    );
+    all.extend(rest);
+    all
 }
 
 /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir" asks first, naming the folder: "No"

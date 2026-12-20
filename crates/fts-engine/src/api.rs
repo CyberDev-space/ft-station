@@ -92,6 +92,15 @@ pub enum EngineCommand {
     Message { tx: Tx, text: String },
     /// Enter in Tx5: what is in it joins "Tx Macros" (WSJT-X's Tx5 box, `InsertAtBottom`).
     AddMacro(String),
+    /// WSJT-X's "Lookup" (Ctrl+L): the partner's locator from `CALL3.TXT` in the configuration
+    /// folder, into DX Grid when it is empty or names the same square. It is looked up there by
+    /// itself too whenever another station becomes the partner, as WSJT-X looks it up when a
+    /// decode is double-clicked.
+    LookupCall3,
+    /// WSJT-X's "Add": the partner and its locator into `CALL3.TXT`, in the order of the
+    /// callsigns. A callsign there already is replaced only with `replace`; without it the engine
+    /// answers [`EngineEvent::Call3Has`], for the operator to say.
+    AddToCall3 { replace: bool },
     /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir", once the operator has said yes: the
     /// recordings "Save" made in its folder go, and a notice says how many.
     DeleteSaved,
@@ -221,6 +230,9 @@ pub enum EngineEvent {
     Highlight(Highlight),
     /// The decodes shown so far are to go: 0 the band activity, 1 the Rx frequency, 2 both.
     Cleared(u8),
+    /// "Add" found the partner in `CALL3.TXT` already, on this line: WSJT-X asks whether to
+    /// replace it ([`EngineCommand::AddToCall3`]).
+    Call3Has(String),
     /// The recordings given to [`EngineCommand::Playback`] have all been decoded.
     PlaybackDone,
     /// Something the operator should know.
