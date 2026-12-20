@@ -510,6 +510,11 @@ pub struct QsoStatus {
     /// Tx5's text stays for the next station ([`EngineCommand::KeepTx5`]).
     #[serde(default)]
     pub keep_tx5: bool,
+    /// Whether a QSO starts with the report, Tx1 skipped (the setting `skip_tx1`); `None` where
+    /// WSJT-X does not let Tx1 be skipped: a Hound, and my callsign other than a plain standard
+    /// one (`elide_tx1_not_allowed`). A double-click on Tx1 does nothing then.
+    #[serde(default)]
+    pub tx1_skipped: Option<bool>,
     /// WSJT-X's "WD:Nm": whole minutes left on the Tx watchdog; none while it is off. They run
     /// only while transmitting is allowed.
     pub watchdog_minutes: Option<u32>,

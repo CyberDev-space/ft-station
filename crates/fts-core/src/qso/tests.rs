@@ -1240,6 +1240,17 @@ fn the_double_clicks_on_tx1_and_tx4_leave_the_qso_going() {
     };
     hound.operator(Command::DxCall("K1ABC".into()));
     assert_eq!(hound.machine.next(), Tx::Tx1);
+    assert_eq!(hound.machine.tx1_skipped(), None);
+
+    // WSJT-X's `elide_tx1_not_allowed`: my callsign other than a plain standard one goes in full
+    // only in Tx1, which is not skipped then.
+    for call in ["UR3PKI/P", "PJ4/UR3PKI"] {
+        let mut settings = Settings::new(call, Grid::parse("KN29"));
+        settings.skip_tx1 = true;
+        let mut m = QsoStateMachine::new(settings);
+        m.handle(Event::Operator(Command::DxCall("K1ABC".into())));
+        assert_eq!((m.next(), m.tx1_skipped()), (Tx::Tx1, None), "{call}");
+    }
 }
 
 #[test]

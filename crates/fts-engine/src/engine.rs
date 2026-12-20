@@ -3020,6 +3020,7 @@ impl State {
             report: q.report(),
             pounce: q.pounce(),
             keep_tx5: q.keep_tx5(),
+            tx1_skipped: q.tx1_skipped(),
             watchdog_minutes: q.watchdog_left().map(|n| watchdog_minutes(n, self.timing)),
             watchdog_tripped: q.watchdog_tripped(),
             mode_switch: q.mode_switch(),
@@ -4607,7 +4608,18 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         });
         let told = told.expect("the interfaces told");
         assert_eq!(told.messages[3], "K1ABC UR3PKI RRR");
-        assert_eq!(told.next, Tx::Tx2);
+        assert_eq!((told.next, told.tx1_skipped), (Tx::Tx2, Some(true)));
+        // My callsign compound, WSJT-X does not let Tx1 be skipped.
+        let mut s = state.settings.clone();
+        s.my_call = "UR3PKI/P".into();
+        state.command(EngineCommand::Settings(Box::new(s)));
+        state.command(EngineCommand::DxCall("W9XYZ".into()));
+        assert_eq!(state.qso.next(), Tx::Tx1);
+        let last = ev_rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Qso(q) => Some(q),
+            _ => None,
+        });
+        assert_eq!(last.last().unwrap().tx1_skipped, None);
         let _ = fs::remove_dir_all(&dir);
     }
 

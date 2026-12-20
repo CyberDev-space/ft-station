@@ -262,6 +262,12 @@ pub fn base_call(call: &str) -> &str {
     }
 }
 
+/// A standard callsign with nothing after a slash, as WSJT-X's `strict_standard_callsign_re`
+/// (`Radio.cpp`): `K1ABC`, not `K1ABC/P` nor `PJ4/K1ABC`.
+pub fn is_plain_callsign(call: &str) -> bool {
+    is_standard_callsign(call) && !call.contains('/')
+}
+
 /// Whether two callsigns name one station: `PJ4/K1ABC` and `K1ABC` do.
 pub fn same_station(a: &str, b: &str) -> bool {
     base_call(a).eq_ignore_ascii_case(base_call(b))

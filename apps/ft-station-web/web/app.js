@@ -1519,8 +1519,6 @@ function renderHound() {
     row.radio.disabled = off;
     row.now.disabled = off;
   });
-  // Tx1 skipped (a double-click on it) is greyed, as WSJT-X disables its box.
-  txRows[0].text.disabled = s.skip_tx1 && !hound;
 }
 
 // WSJT-X's "WD:Nm": yellow in the last minute while transmitting is allowed, red when it has
@@ -1570,6 +1568,8 @@ function renderQso() {
     row.radio.checked = q.next === `Tx${i + 1}`;
   });
   txRows[4].text.classList.toggle('kept', !!q.keep_tx5);
+  // Tx1 skipped (a double-click on it) is greyed, as WSJT-X disables its box.
+  txRows[0].text.disabled = q.tx1_skipped === true;
   renderCallers();
 }
 
@@ -1621,7 +1621,8 @@ function buildTxRows() {
     now.addEventListener('click', () => send({ now: name }));
     const doubleClick = () => {
       const s = view.settings;
-      if (i === 0 && !s.hound) send({ settings: { ...s, skip_tx1: !s.skip_tx1 } });
+      // Not where WSJT-X does not let Tx1 be skipped (`elide_tx1_not_allowed`).
+      if (i === 0) { if (view.qso?.tx1_skipped != null) send({ settings: { ...s, skip_tx1: !s.skip_tx1 } }); }
       else if (i === 3) send({ settings: { ...s, rr73: !s.rr73 } });
       // A kept text stays, as WSJT-X's `genStdMsgs` leaves it.
       else if (i === 4 && !view.qso?.keep_tx5) send({ message: { tx: name, text: '' } });

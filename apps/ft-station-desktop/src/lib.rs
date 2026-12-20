@@ -1079,7 +1079,7 @@ impl Station {
         let (next, messages) = (q.next, q.messages.clone());
         let callers = q.callers.clone();
         let hound = self.view.settings.hound;
-        let skip_tx1 = self.view.settings.skip_tx1 && !hound;
+        let tx1_skipped = q.tx1_skipped;
         let keep_tx5 = q.keep_tx5;
         let macros = self.view.settings.macros.clone();
         let mut macro_picked = None;
@@ -1110,7 +1110,7 @@ impl Station {
                         let written = &mut self.written[n];
                         let message = &messages[n];
                         let (field, typed) = ui
-                            .add_enabled_ui(!(tx == Tx::Tx1 && skip_tx1), |ui| {
+                            .add_enabled_ui(!(tx == Tx::Tx1 && tx1_skipped == Some(true)), |ui| {
                                 if tx != Tx::Tx5 {
                                     return entry(ui, written, message, MESSAGE_WIDTH);
                                 }
@@ -1208,7 +1208,8 @@ impl Station {
         }
         let s = &self.view.settings;
         match double {
-            Some(Tx::Tx1) if !hound => {
+            // Not where WSJT-X does not let Tx1 be skipped (`elide_tx1_not_allowed`).
+            Some(Tx::Tx1) if tx1_skipped.is_some() => {
                 self.outbox.push(EngineCommand::Settings(Box::new(Settings {
                     skip_tx1: !s.skip_tx1,
                     ..s.clone()

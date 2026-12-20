@@ -195,6 +195,7 @@ fn qso() -> QsoStatus {
         report: -10,
         pounce: false,
         keep_tx5: false,
+        tx1_skipped: Some(false),
         watchdog_minutes: Some(6),
         watchdog_tripped: false,
         hound_minutes: None,
@@ -1535,11 +1536,18 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     assert_eq!(changed(&sent), Some((false, false)), "Tx5 back to 73");
 
     assert!(!h.get_by_label("Tx1").accesskit_node().is_disabled());
-    let mut skipped = settings();
-    skipped.skip_tx1 = true;
-    h.state_mut().apply(&EngineEvent::Settings(skipped));
+    let mut skipped = qso();
+    skipped.tx1_skipped = Some(true);
+    h.state_mut().apply(&EngineEvent::Qso(skipped));
     h.run();
     assert!(h.get_by_label("Tx1").accesskit_node().is_disabled());
+    // Where WSJT-X does not let Tx1 be skipped, a double-click on it does nothing.
+    let mut not_allowed = qso();
+    not_allowed.tx1_skipped = None;
+    h.state_mut().apply(&EngineEvent::Qso(not_allowed));
+    double(&mut h, "Tx 1");
+    assert_eq!(changed(&sent), None);
+    assert!(!h.get_by_label("Tx1").accesskit_node().is_disabled());
 }
 
 /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir" asks first, naming the folder: "No"

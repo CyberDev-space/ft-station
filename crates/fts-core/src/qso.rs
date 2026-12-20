@@ -81,8 +81,8 @@ use serde::{Deserialize, Serialize};
 use crate::grid::Grid;
 use crate::marks::Marks;
 use crate::message::{
-    Exchange, Message, UNRESOLVED, base_call, cq_message, is_callsign, on_air, report_text,
-    same_station, standard_messages,
+    Exchange, Message, UNRESOLVED, base_call, cq_message, is_callsign, is_plain_callsign, on_air,
+    report_text, same_station, standard_messages,
 };
 
 /// One of the six messages of WSJT-X's "1" tab.
@@ -538,11 +538,19 @@ impl QsoStateMachine {
 
     /// The message a QSO starts with: Tx1, or Tx2 with Tx1 skipped.
     fn first(&self) -> Tx {
-        if self.settings.skip_tx1 && !self.settings.hound {
+        if self.tx1_skipped() == Some(true) {
             Tx::Tx2
         } else {
             Tx::Tx1
         }
+    }
+
+    /// Whether a QSO starts with the report, Tx1 skipped; `None` where WSJT-X does not let Tx1 be
+    /// skipped (`elide_tx1_not_allowed`): a Hound, and my callsign other than a plain standard
+    /// one, which only Tx1 carries in full.
+    pub fn tx1_skipped(&self) -> Option<bool> {
+        let s = &self.settings;
+        (!s.hound && is_plain_callsign(&s.my_call)).then_some(s.skip_tx1)
     }
 
     /// The partner just set is called: with Tx1, or with Tx2 when Tx1 is skipped, and the QSO
@@ -1249,7 +1257,7 @@ impl QsoStateMachine {
                 Tx::Tx1 if hound => None,
                 Tx::Tx1 => Some(self.settings.limits.calls),
                 // With Tx1 skipped, Tx2 is the call until the partner answers.
-                Tx::Tx2 if self.settings.skip_tx1 && p.heard.is_none() => {
+                Tx::Tx2 if self.tx1_skipped() == Some(true) && p.heard.is_none() => {
                     Some(self.settings.limits.calls)
                 }
                 // One gone to another has its one call while another station calls us.
