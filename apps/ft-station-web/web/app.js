@@ -80,8 +80,11 @@ const STRINGS = {
     add_to_perm_ignore_tip: 'Add the current ignore list to the permanent one in the settings (merge-only, never removes).',
     clear: 'Clear', clear_ignore_tip: 'Clear the Ignored stations list: the permanent one is all it holds again.',
     ignore_station: 'Ignore station', ignore_station_tip: 'Add station to the temporary ignore list.',
-    others_tab: 'Others', mode_switching: 'Mode switching',
-    mode_switching_tip: 'Auto Call for so many periods with nobody to call, then Auto CQ for so many CQs nobody answers, and over again.',
+    others_tab: 'Others', mode_switching: 'Mode switching', smart_mode_switching: 'Smart Mode Switching',
+    mode_switching_smart_tip: 'Auto Call for so many periods with nobody to call, then Auto CQ for so many CQs nobody answers, and over again.\n\nLeft-click toggles mode switching.\nRight-click enables Smart Mode Switching.\nSmart mode disables Hold Tx Freq during the Auto Call cycle and runs Auto Slot Finder before the first Auto CQ.',
+    mode_now: 'Mode Now', mode_now_tip: 'Immediately switch from Auto CQ to AutoCall.',
+    free_freq_auto: 'Auto', free_freq_tip: 'Automatically sets TX frequency by analysing the activity on the band.',
+    free_freq_after: 'Find free freq after auto band/mode change', free_freq_wide: 'Wide (200-3000)', free_freq_narrow: 'Narrow (500-2000)',
     auto_call_turn: 'AutoCall #', auto_cq_turn: 'Auto CQ #',
     alternate: 'AutoCQ alternate even/odd',
     alternate_tip: 'When Mode Switching is enabled, alternate TX even/odd at the start of each AutoCQ cycle.',
@@ -355,8 +358,11 @@ const STRINGS = {
     add_to_perm_ignore_tip: 'Додати поточний список до постійного в налаштуваннях (лише додає, нічого не видаляє).',
     clear: 'Очистити', clear_ignore_tip: 'Очистити список ігнорованих: у ньому знову лише постійний список.',
     ignore_station: 'Ігнорувати станцію', ignore_station_tip: 'Додати станцію до тимчасового списку ігнорованих.',
-    others_tab: 'Інше', mode_switching: 'Перемикання режимів',
-    mode_switching_tip: 'Автовиклик стільки періодів, скільки в ньому нема кого кликати, потім Авто-CQ стільки CQ, на які ніхто не відповів, і знову.',
+    others_tab: 'Інше', mode_switching: 'Перемикання режимів', smart_mode_switching: 'Розумне перемикання режимів',
+    mode_switching_smart_tip: 'Автовиклик стільки періодів, скільки в ньому нема кого кликати, потім Авто-CQ стільки CQ, на які ніхто не відповів, і знову.\n\nЛівий клік вмикає й вимикає перемикання режимів.\nПравий клік вмикає розумне перемикання.\nУ ньому автовиклик не тримає частоту Tx, а перед першим авто-CQ програма шукає вільну частоту.',
+    mode_now: 'Режим зараз', mode_now_tip: 'Одразу перемкнути з авто-CQ на автовиклик.',
+    free_freq_auto: 'Автоматично', free_freq_tip: 'Сама ставить частоту Tx, дивлячись на активність у діапазоні.',
+    free_freq_after: 'Шукати вільну частоту після автоматичної зміни діапазону чи режиму', free_freq_wide: 'Широко (200–3000)', free_freq_narrow: 'Вузько (500–2000)',
     auto_call_turn: 'Автовиклик №', auto_cq_turn: 'Авто-CQ №',
     alternate: 'Авто-CQ чергувати парні/непарні',
     alternate_tip: 'Коли перемикання режимів увімкнене, кожен цикл Авто-CQ передає в інші періоди, ніж попередній.',
@@ -1195,6 +1201,8 @@ function renderSettings() {
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
   $('auto-queue').checked = s.automation === 'auto_queue';
+  // WSJT-Z's "Mode Now", there while mode switching is on.
+  $('mode-now').hidden = !s.mode_switch.enabled || s.hound;
   renderHound();
   renderOthers();
   setupWaterfall();
@@ -1251,6 +1259,7 @@ function renderTxHeld() {
   const onAir = [view.transmitting, view.tuning].some((on) => on && !on.simulated);
   const held = onAir && s.rig.kind !== 'none' && s.rig.split !== 'none' && !s.tx_qsy_allowed;
   $('tx-hz').disabled = held;
+  $('free-freq').disabled = held || s.hound;
   $('hold-tx').disabled = held || s.hound;
 }
 
@@ -1691,6 +1700,7 @@ function renderOthers() {
   const ms = s.mode_switch;
   $('auto-ignore').checked = s.ignore.auto;
   $('ms-enabled').checked = ms.enabled;
+  $('ms-title').textContent = t(ms.smart ? 'smart_mode_switching' : 'mode_switching');
   setIfIdle($('ms-auto-call'), ms.auto_call);
   setIfIdle($('ms-auto-cq'), ms.auto_cq);
   $('ms-alternate').checked = ms.alternate;
@@ -1706,6 +1716,7 @@ function sendOthers() {
     return Number.isFinite(n) ? Math.max(0, Math.min(999, n)) : was;
   };
   const mode_switch = {
+    ...s.mode_switch,
     enabled: $('ms-enabled').checked,
     auto_call: turn('ms-auto-call', s.mode_switch.auto_call),
     auto_cq: turn('ms-auto-cq', s.mode_switch.auto_cq),
@@ -2303,7 +2314,7 @@ function openSettings() {
   for (const el of $('settings-form').querySelectorAll('[data-path]')) {
     const v = getPath(s, el.dataset.path);
     if (el.type === 'checkbox') el.checked = !!v;
-    else if (el.type === 'radio') el.checked = el.value === v;
+    else if (el.type === 'radio') el.checked = el.value === String(v);
     else if (el.dataset.kind === 'list' || el.dataset.kind === 'names') el.value = (v || []).join(el.tagName === 'TEXTAREA' ? '\n' : ' ');
     else el.value = v ?? '';
   }
@@ -2340,7 +2351,7 @@ function formSettings() {
     let v;
     if (el.type === 'radio') {
       if (!el.checked) continue;
-      v = el.value;
+      v = el.dataset.kind === 'bool' ? el.value === 'true' : el.value;
     } else if (el.type === 'checkbox') v = el.checked;
     else if (el.dataset.kind === 'number') v = Number(el.value);
     else if (el.dataset.kind === 'device') v = el.value || null;
@@ -2655,6 +2666,14 @@ function wire() {
   });
   $('rx-hz').addEventListener('change', (e) => send({ rx_frequency: Number(e.target.value) }));
   $('tx-hz').addEventListener('change', (e) => send({ tx_frequency: Number(e.target.value) }));
+  $('free-freq').addEventListener('click', () => send('free_frequency'));
+  $('mode-now').addEventListener('click', () => send('mode_now'));
+  // A right-click on "Mode switching" makes it WSJT-Z's "Smart Mode Switching", or plain again.
+  $('ms-label').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const s = view.settings;
+    send({ settings: { ...s, mode_switch: { ...s.mode_switch, smart: !s.mode_switch.smart } } });
+  });
   $('hold-tx').addEventListener('change', (e) => send({ settings: { ...view.settings, hold_tx: e.target.checked } }));
   $('cq-only').addEventListener('change', (e) => send({ settings: { ...view.settings, cq_only: e.target.checked } }));
   $('hound').addEventListener('click', () => send({ settings: { ...view.settings, hound: !view.settings.hound } }));

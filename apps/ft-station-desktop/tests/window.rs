@@ -15,7 +15,7 @@ use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
 use ft_station_desktop::{Lang, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
-    AllTxt, Continent, Depth, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
+    AllTxt, Continent, Depth, FreeFreq, Priority, PttMethod, RigKind, SavePeriods, Split, Waterfall,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
@@ -54,6 +54,8 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::DeleteSaved => "delete_saved",
         EngineCommand::LookupCall3 => "lookup_call3",
         EngineCommand::Browse { .. } => "browse",
+        EngineCommand::ModeNow => "mode_now",
+        EngineCommand::FreeFrequency => "free_frequency",
         EngineCommand::AddToCall3 { .. } => "add_to_call3",
         EngineCommand::GenerateMessages => "generate_messages",
         EngineCommand::DxCall(_) => "dx_call",
@@ -81,7 +83,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 47] = [
+const FROM_THE_WINDOW: [&str; 49] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -112,6 +114,8 @@ const FROM_THE_WINDOW: [&str; 47] = [
     "lookup_call3",
     "add_to_call3",
     "browse",
+    "mode_now",
+    "free_frequency",
     "generate_messages",
     "dx_call",
     "dx_grid",
@@ -681,6 +685,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     all.extend(delete_saved_driven());
     all.extend(call3_driven());
     all.extend(browse_driven());
+    all.extend(wsjtz_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -1575,6 +1580,74 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     double(&mut h, "Tx 1");
     assert_eq!(changed(&sent), None);
     assert!(!h.get_by_label("Tx1").accesskit_node().is_disabled());
+}
+
+/// WSJT-Z's "Auto" by "Tx", its "Mode Now" while mode switching is on, and its right-click on
+/// "Mode switching" for "Smart Mode Switching".
+#[test]
+fn auto_mode_now_and_smart_mode_switching() {
+    wsjtz_driven();
+}
+
+fn wsjtz_driven() -> Vec<EngineCommand> {
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    assert!(
+        h.query_by_label("Mode Now").is_none(),
+        "with mode switching off"
+    );
+    let mut s = settings();
+    s.mode_switch.enabled = true;
+    s.automation = Automation::AutoCq;
+    h.state_mut().apply(&EngineEvent::Settings(s.clone()));
+    h.run();
+    h.get_by_label("Auto").click();
+    h.run();
+    h.get_by_label("Mode Now").click();
+    h.run();
+    h.get_by_label("Others").click();
+    h.run();
+    h.get_by_label("Mode switching").click_secondary();
+    h.run();
+    let all = taken(&sent);
+    assert_eq!(
+        all[..2],
+        [EngineCommand::FreeFrequency, EngineCommand::ModeNow]
+    );
+    let smart = all[2..].iter().any(
+        |c| matches!(c, EngineCommand::Settings(s) if s.mode_switch.smart && s.mode_switch.enabled),
+    );
+    assert!(smart, "{all:?}");
+    s.mode_switch.smart = true;
+    h.state_mut().apply(&EngineEvent::Settings(s));
+    h.run();
+    h.get_by_label("Smart Mode Switching");
+    // The settings' tab "WSJT-Z": where "Auto" looks, and whether Auto CQ's turn starts there.
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("WSJT-Z").click();
+    h.run();
+    h.get_by_label("Find free freq after auto band/mode change")
+        .click();
+    h.get_by_label("Narrow (500-2000)").click();
+    h.run();
+    h.get_by_label("OK").click();
+    h.run();
+    let mut all = all;
+    let saved = taken(&sent);
+    let free = saved.iter().find_map(|c| match c {
+        EngineCommand::Settings(s) => Some(s.free_freq),
+        _ => None,
+    });
+    assert_eq!(
+        free,
+        Some(FreeFreq {
+            after_switch: true,
+            wide: false
+        })
+    );
+    all.extend(saved);
+    all
 }
 
 /// WSJT-X's "Select" by "Save Directory", and the same by "Open recordings": the folders the

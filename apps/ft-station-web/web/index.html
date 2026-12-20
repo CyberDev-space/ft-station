@@ -159,7 +159,7 @@
       <label><input type="checkbox" id="hold-tx"> <span data-i18n="hold_tx">Hold Tx Freq</span></label>
       <div class="freqs">
         <label for="tx-hz">Tx</label>
-        <span class="field"><input type="number" id="tx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></span>
+        <span class="field"><input type="number" id="tx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span> <button type="button" id="free-freq" data-i18n="free_freq_auto" data-i18n-title="free_freq_tip">Auto</button></span>
         <label for="rx-hz">Rx</label>
         <span class="field"><input type="number" id="rx-hz" min="0" max="5000" step="1"> <span data-i18n="hz">Hz</span></span>
         <label for="report" data-i18n="report" data-i18n-title="report_tip">Report</label>
@@ -168,6 +168,7 @@
       <label><input type="checkbox" id="auto-cq"> <span data-i18n="auto_cq">Auto CQ</span></label>
       <label><input type="checkbox" id="auto-call"> <span data-i18n="auto_call">Auto Call</span></label>
       <label><input type="checkbox" id="auto-queue"> <span data-i18n="auto_queue">Auto Queue</span></label>
+      <button type="button" id="mode-now" data-i18n="mode_now" data-i18n-title="mode_now_tip" hidden>Mode Now</button>
     </div>
     <div class="tabs">
       <nav>
@@ -228,7 +229,7 @@
         <textarea id="ignored" rows="4" cols="14" spellcheck="false" autocomplete="off" data-i18n-title="ignored_tip"></textarea>
       </div>
       <div class="tab-page" id="tab-others" hidden>
-        <label data-i18n-title="mode_switching_tip"><input type="checkbox" id="ms-enabled"> <span data-i18n="mode_switching">Mode switching</span></label>
+        <label id="ms-label" data-i18n-title="mode_switching_smart_tip"><input type="checkbox" id="ms-enabled"> <span id="ms-title" data-i18n="mode_switching">Mode switching</span></label>
         <div class="turns">
           <label><span data-i18n="auto_call_turn">AutoCall #</span> <input type="number" id="ms-auto-call" min="0" max="999" step="1"></label>
           <label><span data-i18n="auto_cq_turn">Auto CQ #</span> <input type="number" id="ms-auto-cq" min="0" max="999" step="1"></label>
@@ -696,6 +697,12 @@
           <span class="legend" id="g-ignore_list" data-i18n="ignore_list">Ignore List</span>
           <label data-i18n-title="permanent_ignore_tip"><span data-i18n="permanent_ignore">Permanent Ignore list:</span> <textarea data-path="ignore.permanent" name="ignore.permanent" data-kind="list" rows="5" spellcheck="false"></textarea></label>
           <label><span data-i18n="reset_interval">List reset interval, minutes:</span> <span class="field"><input type="number" data-path="ignore.reset_minutes" name="ignore.reset_minutes" data-kind="number" min="0" max="999"> <span class="hint" data-i18n="watchdog_off">0 is off</span></span></label>
+        </div>
+        <!-- WSJT-Z's "Find free freq after auto band/mode change", where its "Auto" looks. -->
+        <div class="group" role="group" aria-labelledby="g-free_freq">
+          <label id="g-free_freq"><input type="checkbox" data-path="free_freq.after_switch" name="free_freq.after_switch"> <span data-i18n="free_freq_after">Find free freq after auto band/mode change</span></label>
+          <label><input type="radio" data-path="free_freq.wide" name="free_freq.wide" data-kind="bool" value="true"> <span data-i18n="free_freq_wide">Wide (200-3000)</span></label>
+          <label><input type="radio" data-path="free_freq.wide" name="free_freq.wide" data-kind="bool" value="false"> <span data-i18n="free_freq_narrow">Narrow (500-2000)</span></label>
         </div>
       </div>
     </div>

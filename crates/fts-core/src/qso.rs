@@ -152,6 +152,11 @@ pub struct ModeSwitch {
     pub auto_cq: u16,
     /// "AutoCQ alternate even/odd": each Auto CQ turn transmits in the other periods than the last.
     pub alternate: bool,
+    /// WSJT-Z's "Smart Mode Switching", its right-click on the group: auto-call's turn lets the
+    /// Tx frequency go where the station called is, Auto CQ's holds it, after a free one is found
+    /// (`on_cb_autoModeSwitch_customContextMenuRequested`). The engine does that on
+    /// [`Action::Turn`].
+    pub smart: bool,
 }
 
 impl Default for ModeSwitch {
@@ -162,6 +167,7 @@ impl Default for ModeSwitch {
             auto_call: 5,
             auto_cq: 5,
             alternate: false,
+            smart: false,
         }
     }
 }
@@ -347,6 +353,8 @@ pub enum Action {
     Log(Contact),
     /// Put the station on the ignore list: WSJT-Z's "Auto ignore".
     Ignore(String),
+    /// Mode switching gave the other mode its turn, before anything of the turn goes out.
+    Turn(Automation),
 }
 
 /// A complete QSO.
@@ -1324,7 +1332,7 @@ impl QsoStateMachine {
         if self.start_heard(period, out) || self.send_own(period, out) {
             return;
         }
-        if self.turn_over(period) && !self.start_heard(period, out) {
+        if self.turn_over(period, out) && !self.start_heard(period, out) {
             self.send_own(period, out);
         }
     }
@@ -1365,7 +1373,7 @@ impl QsoStateMachine {
     /// counts against the mode's turn, and when the turn is over the other mode takes its turn,
     /// from this period on; then this is true. Auto CQ's turn transmits at once, or with "AutoCQ
     /// alternate even/odd" in the other periods than the last Auto CQ did.
-    fn turn_over(&mut self, period: u64) -> bool {
+    fn turn_over(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
         let ms = self.settings.mode_switch;
         let other = match self.settings.automation {
             Automation::AutoCall => Automation::AutoCq,
@@ -1381,6 +1389,7 @@ impl QsoStateMachine {
         }
         self.settings.automation = other;
         self.turn_left = self.turn();
+        out.push(Action::Turn(other));
         if other == Automation::AutoCq {
             self.tx_first = match self.cq_first {
                 Some(last) if ms.alternate => !last,

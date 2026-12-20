@@ -19,6 +19,7 @@ use fts_core::ignore::IgnoreList;
 use fts_core::marks::{Doubts, Marker};
 use fts_core::message::{Exchange, Message, is_callsign, on_air, report_text, same_station};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
+use fts_core::slots;
 use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
 use serde::{Deserialize, Serialize};
 
@@ -423,6 +424,9 @@ struct State {
     output: Option<crate::audio::Output>,
     tx: Option<TxRun>,
     tx_periods: VecDeque<i64>,
+    /// The frequencies of the decodes of the last three periods, by period: where WSJT-Z's "Auto"
+    /// finds a Tx frequency nobody is near (`busySlots`).
+    busy: VecDeque<(i64, Vec<u32>)>,
     next_tx_id: u64,
     tune: Option<TuneRun>,
     /// The program's clock (`Settings::clock`): what it is ahead of the computer's by, ms.
@@ -748,6 +752,7 @@ impl State {
             output: None,
             tx: None,
             tx_periods: VecDeque::new(),
+            busy: VecDeque::new(),
             next_tx_id: 0,
             tune: None,
             clock_offset_ms: 0.0,
@@ -1214,6 +1219,26 @@ impl State {
             EngineCommand::KeepTx5(on) => self.operator(Command::KeepTx5(on)),
             EngineCommand::LookupCall3 => self.lookup_call3(),
             EngineCommand::AddToCall3 { replace } => self.add_to_call3(replace),
+            EngineCommand::ModeNow => {
+                let next = match self.settings.automation {
+                    Automation::AutoCq => Automation::AutoCall,
+                    _ => Automation::AutoCq,
+                };
+                self.command(EngineCommand::Automation(next));
+            }
+            EngineCommand::FreeFrequency => {
+                let s = &self.settings;
+                match self.free_frequency(s) {
+                    Some(hz) => self.tx_frequency(hz, false),
+                    None => {
+                        let (min, max) = slots::range(s.free_freq.wide);
+                        self.notice(
+                            Level::Warning,
+                            format!("No free Tx frequency between {min} and {max} Hz"),
+                        );
+                    }
+                }
+            }
             EngineCommand::Browse { dir, wav } => {
                 let dir = dir.unwrap_or_else(|| {
                     Some(self.save_dir())
@@ -1342,6 +1367,29 @@ impl State {
         // frequency of the QSO that ends.
         if new.treat_73 && !self.settings.treat_73 {
             new.hold_tx = true;
+        }
+        // WSJT-Z's "Smart Mode Switching" turns mode switching on, which holds the Tx frequency
+        // but for auto-call under it (`on_cb_autoModeSwitch_customContextMenuRequested`,
+        // `on_cb_autoModeSwitch_toggled`); under it Auto CQ picked holds the Tx frequency and
+        // auto-call lets it go (`on_cbAutoCQ_toggled`, `on_cbAutoCall_toggled`).
+        let (was, ms) = (self.settings.mode_switch, &mut new.mode_switch);
+        if ms.smart && !was.smart {
+            ms.enabled = true;
+        }
+        let smart_call = ms.smart && new.automation == Automation::AutoCall;
+        if ms.enabled && !was.enabled && !smart_call {
+            new.hold_tx = true;
+        }
+        let picked = new.automation != self.settings.automation || (ms.smart && !was.smart);
+        if ms.enabled && ms.smart && picked {
+            match new.automation {
+                Automation::AutoCq => new.hold_tx = true,
+                Automation::AutoCall => new.hold_tx = false,
+                Automation::Manual | Automation::AutoQueue => {}
+            }
+        }
+        if new.dial_hz != self.settings.dial_hz || new.mode != self.settings.mode {
+            self.busy.clear();
         }
         new.waterfall.clamp();
         new.highlighting.tidy();
@@ -2233,6 +2281,7 @@ impl State {
                     off_air: false,
                 };
                 self.events.send(EngineEvent::Decode(event.clone()));
+                self.heard_at(period, freq);
                 if let Some(u) = &mut self.udp {
                     u.client.decode(&udp);
                 }
@@ -2655,6 +2704,7 @@ impl State {
                 Action::Transmit { period, text } => self.transmit(period as i64, text),
                 Action::Halt => self.halt(),
                 Action::Log(contact) => self.log(contact),
+                Action::Turn(automation) => self.turn(automation),
                 Action::Ignore(call) => {
                     self.notice(
                         Level::Info,
@@ -2667,6 +2717,55 @@ impl State {
                 }
             }
         }
+    }
+
+    /// WSJT-Z's mode switching gave the other mode its turn (`ZProcess`), and nothing of the
+    /// turn has gone out yet: the settings follow. Under "Smart Mode Switching" Auto CQ holds
+    /// the Tx frequency and auto-call lets it go; with "Find free freq after auto band/mode
+    /// change" Auto CQ's turn starts on a free frequency, or where it was when none is free.
+    fn turn(&mut self, automation: Automation) {
+        let mut s = self.settings.clone();
+        s.automation = automation;
+        if s.mode_switch.smart {
+            s.hold_tx = automation == Automation::AutoCq;
+        }
+        if automation == Automation::AutoCq
+            && s.free_freq.after_switch
+            && self.qsy_allowed()
+            && let Some(hz) = self.free_frequency(&s)
+        {
+            s.tx_hz = hz;
+        }
+        // The automaton's own word: it is not told it again, which would start its turn afresh.
+        self.settings.automation = automation;
+        if s == self.settings {
+            self.save();
+            self.events
+                .send(EngineEvent::Settings(self.settings.clone()));
+        } else {
+            self.apply_settings(s);
+        }
+    }
+
+    /// WSJT-Z's free Tx frequency for these settings, from the decodes of the last three periods.
+    fn free_frequency(&self, s: &Settings) -> Option<u32> {
+        let busy: Vec<u32> = self
+            .busy
+            .iter()
+            .flat_map(|(_, f)| f.iter().copied())
+            .collect();
+        slots::free(&busy, s.tx_hz, s.mode, s.free_freq.wide)
+    }
+
+    /// A decode of `period` heard at `hz`, for WSJT-Z's "Auto"; the periods before the last three
+    /// are forgotten.
+    fn heard_at(&mut self, period: i64, hz: u32) {
+        match self.busy.iter_mut().find(|(p, _)| *p == period) {
+            Some((_, f)) => f.push(hz),
+            None => self.busy.push_back((period, vec![hz])),
+        }
+        let newest = self.busy.iter().map(|(p, _)| *p).max().unwrap_or(period);
+        self.busy.retain(|(p, _)| *p > newest - 3);
     }
 
     /// WSJT-Z's ignore list takes a station, unless it is there already or it is this one.
@@ -3925,6 +4024,7 @@ fn psk_thread(receiver: pskreporter::Receiver, rx: mpsc::Receiver<PskMessage>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::FreeFreq;
     use crate::tests::temp_dir;
     use fts_core::grid::Grid;
     use fts_core::qso::ModeSwitch;
@@ -6522,6 +6622,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             auto_call: 1,
             auto_cq: 3,
             alternate: false,
+            smart: false,
         };
         let (mut state, ev_rx, dir) = ur3pki("engine-mode-switch", s);
         state.command(EngineCommand::EnableTx);
@@ -6543,6 +6644,106 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(ms, Some(Some((3, 3))));
         let saved = settings::load(&dir).settings.automation;
         assert_eq!(saved, Automation::AutoCq);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-Z's "Mode Now": Auto CQ gives its turn to auto-call, anything else to Auto CQ.
+    #[test]
+    fn mode_now_gives_the_other_mode_its_turn() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-mode-now", Settings::default());
+        for (from, to) in [
+            (Automation::Manual, Automation::AutoCq),
+            (Automation::AutoCq, Automation::AutoCall),
+            (Automation::AutoCall, Automation::AutoCq),
+        ] {
+            state.command(EngineCommand::Automation(from));
+            state.command(EngineCommand::ModeNow);
+            assert_eq!(state.settings.automation, to, "from {from:?}");
+            assert_eq!(state.qso.settings().automation, to);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-Z's "Auto" by "Tx": the nearest frequency no decode of the last three periods is
+    /// near, within 200-3000 Hz or 500-2000 Hz; none free is told.
+    #[test]
+    fn auto_finds_a_free_tx_frequency() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-free-freq", Settings::default());
+        state.command(EngineCommand::TxFrequency(1500));
+        state.heard_at(10, 1500);
+        state.heard_at(11, 1460);
+        state.command(EngineCommand::FreeFrequency);
+        assert_eq!(state.settings.tx_hz, 1560);
+        // Three periods on, the first is forgotten.
+        state.heard_at(13, 1700);
+        state.command(EngineCommand::TxFrequency(1500));
+        state.command(EngineCommand::FreeFrequency);
+        assert_eq!(state.settings.tx_hz, 1520);
+        let _ = ev_rx.try_iter().count();
+        for (p, hz) in (500..=2000).step_by(50).enumerate() {
+            state.heard_at(13, hz + p as u32 % 2);
+        }
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            free_freq: FreeFreq {
+                after_switch: false,
+                wide: false,
+            },
+            ..state.settings.clone()
+        })));
+        state.command(EngineCommand::FreeFrequency);
+        assert_eq!(
+            warnings(&ev_rx),
+            ["No free Tx frequency between 500 and 2000 Hz"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// WSJT-Z's "Smart Mode Switching": it turns mode switching on; auto-call lets the Tx
+    /// frequency go and Auto CQ holds it, picked by the operator or by the turn; and with "Find
+    /// free freq after auto band/mode change" Auto CQ's turn starts on a free frequency.
+    #[test]
+    fn smart_mode_switching_holds_the_tx_frequency_for_auto_cq() {
+        let s = Settings {
+            automation: Automation::AutoCall,
+            tx_hz: 1500,
+            free_freq: FreeFreq {
+                after_switch: true,
+                wide: true,
+            },
+            ..Settings::default()
+        };
+        let (mut state, _ev_rx, dir) = ur3pki("engine-smart", s);
+        let smart = |state: &State, on: bool| Settings {
+            mode_switch: ModeSwitch {
+                smart: on,
+                auto_call: 1,
+                ..state.settings.mode_switch
+            },
+            hold_tx: true,
+            ..state.settings.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(smart(&state, true))));
+        assert!(state.settings.mode_switch.enabled, "turned on with it");
+        assert!(!state.settings.hold_tx, "auto-call lets it go");
+        state.command(EngineCommand::Automation(Automation::AutoCq));
+        assert!(state.settings.hold_tx);
+        state.command(EngineCommand::Automation(Automation::AutoCall));
+        assert!(!state.settings.hold_tx);
+        // Auto-call's turn of one period runs out with nobody to call: Auto CQ off 1500 Hz,
+        // where a station is.
+        let period = state.timing.period_at(now_ms() as i64) + 1;
+        state.heard_at(period - 1, 1510);
+        state.command(EngineCommand::EnableTx);
+        state.slot(period);
+        assert_eq!(state.settings.automation, Automation::AutoCq);
+        assert!(state.settings.hold_tx);
+        assert_eq!(state.settings.tx_hz, 1450);
+        assert_eq!(
+            state.tx.as_ref().map(|r| r.text.as_str()),
+            Some("CQ UR3PKI KN29")
+        );
+        let saved = settings::load(&dir).settings;
+        assert_eq!((saved.automation, saved.tx_hz), (Automation::AutoCq, 1450));
         let _ = fs::remove_dir_all(&dir);
     }
 

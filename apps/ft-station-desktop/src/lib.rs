@@ -1069,10 +1069,21 @@ impl Station {
             egui::Grid::new("tx-rx").num_columns(2).show(ui, |ui| {
                 let label = ui.label("Tx");
                 let field = ui.add_enabled_ui(!held, |ui| {
-                    drag_field(ui, label.id, &mut self.tx_edit, s.tx_hz, 0..=5000, t.hz)
+                    ui.horizontal(|ui| {
+                        let hz =
+                            drag_field(ui, label.id, &mut self.tx_edit, s.tx_hz, 0..=5000, t.hz);
+                        // WSJT-Z's "Auto" by it: a free Tx frequency.
+                        let auto = ui.add_enabled(!hound, egui::Button::new(t.free_freq_auto));
+                        (hz, auto.on_hover_text(t.free_freq_tip).clicked())
+                    })
+                    .inner
                 });
-                if let Some(hz) = field.inner {
+                let (hz, auto) = field.inner;
+                if let Some(hz) = hz {
                     self.outbox.push(EngineCommand::TxFrequency(hz));
+                }
+                if auto {
+                    self.outbox.push(EngineCommand::FreeFrequency);
                 }
                 ui.end_row();
                 let label = ui.label("Rx");
@@ -1100,6 +1111,13 @@ impl Station {
                 if ui.add_enabled(!hound, check).changed() {
                     let next = if on { mode } else { Automation::Manual };
                     self.outbox.push(EngineCommand::Automation(next));
+                }
+            }
+            // WSJT-Z's "Mode Now", there while mode switching is on.
+            if s.mode_switch.enabled && !hound {
+                let now = ui.button(t.mode_now).on_hover_text(t.mode_now_tip);
+                if now.clicked() {
+                    self.outbox.push(EngineCommand::ModeNow);
                 }
             }
         });
@@ -1531,8 +1549,17 @@ impl Station {
     /// CQ", and the priority of Auto Call.
     fn tab_others(&mut self, ui: &mut egui::Ui, t: &Text) {
         let mut s = self.view.settings.clone();
-        let check = ui.checkbox(&mut s.mode_switch.enabled, t.mode_switching);
-        check.on_hover_text(t.mode_switching_tip);
+        // A right-click makes it WSJT-Z's "Smart Mode Switching", or plain again.
+        let title = if s.mode_switch.smart {
+            t.smart_mode_switching
+        } else {
+            t.mode_switching
+        };
+        let check = ui.checkbox(&mut s.mode_switch.enabled, title);
+        let check = check.on_hover_text(format!("{}\n\n{}", t.mode_switching_tip, t.smart_tip));
+        if check.secondary_clicked() {
+            s.mode_switch.smart = !s.mode_switch.smart;
+        }
         ui.add_enabled_ui(s.mode_switch.enabled, |ui| {
             egui::Grid::new("mode-switching")
                 .num_columns(2)
@@ -4546,6 +4573,16 @@ fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Te
         ui.end_row();
         let reset = (t.reset_interval, t.minutes, 999);
         watchdog_row(ui, &mut s.ignore.reset_minutes, reset, t);
+    });
+    // WSJT-Z's "Find free freq after auto band/mode change", where its "Auto" looks.
+    let free = &mut s.free_freq;
+    ui.group(|ui| {
+        ui.set_width(ui.available_width());
+        ui.checkbox(&mut free.after_switch, t.free_freq_after);
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut free.wide, true, t.free_freq_wide);
+            ui.radio_value(&mut free.wide, false, t.free_freq_narrow);
+        });
     });
 }
 

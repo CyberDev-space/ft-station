@@ -101,6 +101,12 @@ pub enum EngineCommand {
     /// callsigns. A callsign there already is replaced only with `replace`; without it the engine
     /// answers [`EngineEvent::Call3Has`], for the operator to say.
     AddToCall3 { replace: bool },
+    /// WSJT-Z's "Mode Now" (`on_pb_ModeChangeNow_clicked`): Auto CQ gives its turn to auto-call
+    /// at once, and any other mode to Auto CQ.
+    ModeNow,
+    /// WSJT-Z's "Auto" by "Tx" (`on_pb_FreeFreq_clicked`): the Tx frequency nearest the one set
+    /// that no station heard in the last three periods is near ([`fts_core::slots`]).
+    FreeFrequency,
     /// Look into a folder of the machine the engine runs on, for WSJT-X's "Select" by "Save
     /// Directory" and its "Open" file dialog; the engine answers [`EngineEvent::Folder`]. `None`
     /// is the folder "Save" writes to, or the configuration folder while there is none; `wav`

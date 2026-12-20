@@ -226,6 +226,9 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""lookup_call3""#,
         r#"{"add_to_call3":{"replace":false}}"#,
         r#"{"add_to_call3":{"replace":true}}"#,
+        // WSJT-Z's "Auto" by "Tx" and "Mode Now".
+        r#""free_frequency""#,
+        r#""mode_now""#,
         // "Select" by "Save Directory" and in "Open recordings", and a folder gone into.
         r#"{"browse":{"dir":null,"wav":false}}"#,
         r#"{"browse":{"dir":"/data/save","wav":true}}"#,
@@ -297,6 +300,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             EngineCommand::LookupCall3,
             EngineCommand::AddToCall3 { replace: false },
             EngineCommand::AddToCall3 { replace: true },
+            EngineCommand::FreeFrequency,
+            EngineCommand::ModeNow,
             EngineCommand::Browse {
                 dir: None,
                 wav: false

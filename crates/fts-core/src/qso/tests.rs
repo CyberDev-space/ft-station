@@ -24,6 +24,8 @@ struct Station {
     ignored: IgnoreList,
     log: Vec<Contact>,
     halts: usize,
+    /// The turns mode switching gave.
+    turns: Vec<Automation>,
     /// The signal of everyone else here, dB.
     hears_at: i32,
 }
@@ -39,6 +41,7 @@ impl Station {
             ignored: IgnoreList::default(),
             log: Vec::new(),
             halts: 0,
+            turns: Vec::new(),
             hears_at,
         }
     }
@@ -69,6 +72,7 @@ impl Station {
                 Action::Ignore(call) => {
                     self.ignored.add(&call);
                 }
+                Action::Turn(automation) => self.turns.push(automation),
             }
         }
         text
@@ -559,7 +563,7 @@ fn answers(automation: Automation, heard: &Heard) -> (Vec<String>, QsoStateMachi
             match action {
                 Action::Transmit { text, .. } => out.push(text),
                 Action::Log(contact) => out.push(format!("logged {}", contact.call)),
-                Action::Halt | Action::Ignore(_) => {}
+                Action::Halt | Action::Ignore(_) | Action::Turn(_) => {}
             }
         }
     }
@@ -1048,6 +1052,7 @@ fn mode_switching_takes_turns() {
         auto_call: 3,
         auto_cq: 2,
         alternate,
+        smart: false,
     };
     let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
     a.machine
@@ -1064,6 +1069,9 @@ fn mode_switching_takes_turns() {
     let m = &air.stations[0].machine;
     assert_eq!(m.settings().automation, Automation::AutoCall);
     assert_eq!(m.mode_switch(), Some((3, 3)));
+    // Each turn is told, for the engine to set the Tx frequency first.
+    use Automation::{AutoCall, AutoCq};
+    assert_eq!(air.stations[0].turns, [AutoCq, AutoCall, AutoCq, AutoCall]);
 
     // "AutoCQ alternate even/odd": the second Auto CQ turn takes the odd periods.
     let mut a = Station::new("UR3PKI", "KN29", Automation::AutoCall, -12);
@@ -1272,6 +1280,7 @@ fn a_reply_the_background_wave_finds_moves_the_qso_on() {
                 Action::Log(c) => format!("log {}", c.call),
                 Action::Halt => "halt".into(),
                 Action::Ignore(call) => format!("ignore {call}"),
+                Action::Turn(a) => format!("turn {a:?}"),
             })
             .collect()
     };

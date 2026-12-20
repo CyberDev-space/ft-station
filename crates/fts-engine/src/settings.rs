@@ -97,6 +97,9 @@ pub struct Settings {
     pub priority: Priority,
     /// WSJT-Z's "Mode switching" between auto-call and Auto CQ.
     pub mode_switch: ModeSwitch,
+    /// WSJT-Z's free Tx frequency: its "Auto" by "Tx", and its "Find free freq after auto
+    /// band/mode change".
+    pub free_freq: FreeFreq,
     /// WSJT-Z's ignore list.
     pub ignore: Ignore,
     /// RR73 rather than RRR in Tx4: WSJT-X's double-click on Tx4.
@@ -169,6 +172,7 @@ impl Default for Settings {
             automation: Automation::Manual,
             priority: Priority::default(),
             mode_switch: ModeSwitch::default(),
+            free_freq: FreeFreq::default(),
             ignore: Ignore::default(),
             rr73: true,
             skip_tx1: false,
@@ -255,6 +259,28 @@ impl Settings {
     /// The callsign as it is sent: upper case, no blanks.
     pub fn call(&self) -> String {
         self.my_call.trim().to_ascii_uppercase()
+    }
+}
+
+/// WSJT-Z's free Tx frequency (`Configuration.cpp`: `autoTXFreq`, `autoFreqWide`): where its
+/// "Auto" by "Tx" looks ([`fts_core::slots`]), and whether mode switching's Auto CQ starts there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FreeFreq {
+    /// "Find free freq after auto band/mode change": Auto CQ's turn under mode switching starts
+    /// on a free frequency.
+    pub after_switch: bool,
+    /// "Wide (200-3000)", else "Narrow (500-2000)".
+    pub wide: bool,
+}
+
+impl Default for FreeFreq {
+    /// WSJT-Z's: not after a switch, wide.
+    fn default() -> Self {
+        FreeFreq {
+            after_switch: false,
+            wide: true,
+        }
     }
 }
 

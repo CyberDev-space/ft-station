@@ -12,6 +12,7 @@ pub mod ignore;
 pub mod marks;
 pub mod message;
 pub mod qso;
+pub mod slots;
 pub mod squares;
 
 /// The two modes the station works.
