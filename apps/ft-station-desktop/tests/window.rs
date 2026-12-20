@@ -16,7 +16,7 @@ use ft_station_desktop::{Lang, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
     AllTxt, Continent, CqTargets, Depth, FreeFreq, Prefixes, Priority, PttMethod, RigKind,
-    SavePeriods, Sound, Split, Waterfall,
+    SavePeriods, Sound, Spec, Split, Stamp, Waterfall,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
@@ -2324,6 +2324,13 @@ fn the_waterfall_has_wsjtxs_wide_graph_controls() {
         "Flatten",
         "Gain",
         "Zero",
+        "Time stamp",
+        "Bars",
+        "Freq",
+        "Smooth",
+        "Spec",
+        "Spectrum gain",
+        "Spectrum zero",
     ] {
         h.get_by_label(name);
     }
@@ -2336,6 +2343,19 @@ fn the_waterfall_has_wsjtxs_wide_graph_controls() {
     h.get_by_label("Fldigi").click();
     h.run();
     h.get_by_label("Zero").set_value_accesskit(-20.0);
+    h.run();
+    // The second row: the spectrum under the waterfall and what shows over it.
+    h.get_by_label("Spec").set_value_accesskit(30.0);
+    h.run();
+    h.get(by().value("Cumulative").role(Role::ComboBox)).click();
+    h.run();
+    h.get_by_label("Linear Avg").click();
+    h.run();
+    h.get_by_label("Bars").click();
+    h.run();
+    h.get_by_label("Time stamp").click();
+    h.run();
+    h.get_by_label("Right").click();
     h.run();
     let wide = |c: EngineCommand| match c {
         EngineCommand::Waterfall(w) => Some(w),
@@ -2360,6 +2380,22 @@ fn the_waterfall_has_wsjtxs_wide_graph_controls() {
             },
             Waterfall {
                 zero: -20,
+                ..default.clone()
+            },
+            Waterfall {
+                spec_percent: 30,
+                ..default.clone()
+            },
+            Waterfall {
+                spec: Spec::LinearAvg,
+                ..default.clone()
+            },
+            Waterfall {
+                bars: false,
+                ..default.clone()
+            },
+            Waterfall {
+                timestamp: Stamp::Right,
                 ..default.clone()
             },
         ],
@@ -2391,6 +2427,13 @@ fn the_waterfall_has_wsjtxs_wide_graph_controls() {
         "Палітра",
         "Вирівняти",
         "Нуль",
+        "Позначка часу",
+        "Смуги",
+        "Частота",
+        "Згладж.",
+        "Спектр",
+        "Підсилення спектра",
+        "Нуль спектра",
     ] {
         h.get_by_label(name);
     }
@@ -3461,9 +3504,22 @@ fn pictures_of_the_window() {
                 if signal { 215 } else { noise }
             })
             .collect();
+        // The stamp of a period, and the spectrum under the waterfall.
+        let stamp = (line % 50 == 0).then(|| format!("19:41:{:02}    20m", 15 * (line / 50)));
+        let graph = (0..2048)
+            .map(|b| {
+                if b > 400 && b < 1000 {
+                    60 + (b % 37) as u8
+                } else {
+                    26
+                }
+            })
+            .collect();
         events.push(EngineEvent::Spectrum(SpectrumRow {
             hz_per_bin: 12_000.0 / 4096.0,
             bins,
+            graph,
+            stamp,
         }));
     }
     let picture = |h: &mut Harness<'_, Station>, name: &str| {
@@ -3497,6 +3553,17 @@ fn pictures_of_the_window() {
     h.run();
     picture(&mut h, "palette.png");
     h.key_press(Key::Escape);
+    h.run();
+    // WSJT-X's spectrum under the waterfall, its stamps on the right.
+    let mut s = settings();
+    s.waterfall.spec_percent = 30;
+    s.waterfall.timestamp = Stamp::Right;
+    h.state_mut().apply(&EngineEvent::Settings(s.clone()));
+    h.run();
+    picture(&mut h, "wide-graph.png");
+    s.waterfall.spec_percent = 0;
+    s.waterfall.timestamp = Stamp::Left;
+    h.state_mut().apply(&EngineEvent::Settings(s));
     h.run();
     h.key_press(Key::F2);
     h.run();

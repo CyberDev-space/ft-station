@@ -380,6 +380,22 @@ pub struct Waterfall {
     pub zero: i32,
     /// The "Controls" box: the row of these under the waterfall is shown.
     pub controls: bool,
+    /// "Spec n %": the share of the picture's height the spectrum takes under the waterfall,
+    /// 0–100. WSJT-X's is 30; here 0, the waterfall of the main window being low.
+    pub spec_percent: u32,
+    /// What the spectrum shows: WSJT-X's list under it.
+    pub spec: Spec,
+    /// "Spectrum gain" and "Spectrum zero", −50–50.
+    pub spec_gain: i32,
+    pub spec_zero: i32,
+    /// "Smooth" of "Linear Avg", 1–7.
+    pub smooth: u32,
+    /// "Bars": the Rx and Tx frequencies as lines down the picture.
+    pub bars: bool,
+    /// "Freq": the frequency under the mouse.
+    pub freq: bool,
+    /// "Time stamp": where the start and band of each period stand in the waterfall.
+    pub timestamp: Stamp,
     /// WSJT-X's "View" > "Wide Graph" unchecked: the waterfall is hidden in the window and on the
     /// page alike, and its lines go nowhere (the owner, 2026-12-18).
     pub hidden: bool,
@@ -397,8 +413,40 @@ impl Default for Waterfall {
             zero: 0,
             controls: true,
             hidden: false,
+            spec_percent: 0,
+            spec: Spec::Cumulative,
+            spec_gain: 0,
+            spec_zero: 0,
+            smooth: 1,
+            bars: true,
+            freq: true,
+            timestamp: Stamp::Left,
         }
     }
+}
+
+/// What WSJT-X's spectrum under the waterfall shows (`spec2dComboBox`). Its "Reference" (with "Ref
+/// Spec"), "Q65_Sync" and "Total power" are not here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spec {
+    /// The latest line.
+    Current,
+    /// The mean of the period's lines, in decibels.
+    #[default]
+    Cumulative,
+    /// The mean of the period's power, smoothed by "Smooth"; yellow.
+    LinearAvg,
+}
+
+/// WSJT-X's "Time stamp": "Off", "Left", "Right".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stamp {
+    Off,
+    #[default]
+    Left,
+    Right,
 }
 
 /// The language of both interfaces. What the window or the page sets is the engine's, so both
@@ -430,6 +478,10 @@ impl Waterfall {
         self.average = self.average.clamp(1, 500);
         self.gain = self.gain.clamp(-50, 50);
         self.zero = self.zero.clamp(-50, 50);
+        self.spec_percent = self.spec_percent.min(100);
+        self.spec_gain = self.spec_gain.clamp(-50, 50);
+        self.spec_zero = self.spec_zero.clamp(-50, 50);
+        self.smooth = self.smooth.clamp(1, 7);
         if !crate::palette::names().any(|n| n == self.palette) {
             self.palette = crate::palette::DEFAULT.into();
         }

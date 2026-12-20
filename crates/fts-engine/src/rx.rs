@@ -9,7 +9,7 @@ use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 
 use crate::api::{AudioLevel, Mode, SpectrumRow};
-use crate::settings::Settings;
+use crate::settings::{Settings, Spec};
 
 /// The decoder's sample rate.
 pub const RATE: u32 = fts_decode::SAMPLE_RATE;
@@ -359,6 +359,13 @@ pub struct Spectrum {
     summed: u32,
     /// dB a bin.
     base: Option<Vec<f32>>,
+    /// The period's lines over the baseline, summed: in dB for "Cumulative", as power for "Linear
+    /// Avg".
+    period_db: Vec<f32>,
+    period_power: Vec<f32>,
+    period_lines: u32,
+    /// The stamp of the period begun, for its first line.
+    stamp: Option<String>,
 }
 
 pub const FFT_LEN: usize = 4096;
@@ -377,6 +384,12 @@ pub struct Look {
     pub zero: i32,
     /// The band decoded, Hz: the baseline is fitted to it.
     pub band: (u32, u32),
+    /// The spectrum under the waterfall, when it has room ("Spec n %").
+    pub graph: bool,
+    pub spec: Spec,
+    pub spec_gain: i32,
+    pub spec_zero: i32,
+    pub smooth: u32,
 }
 
 impl Look {
@@ -388,6 +401,11 @@ impl Look {
             gain: w.gain,
             zero: w.zero,
             band: (s.decoding.low_hz, s.decoding.high_hz),
+            graph: w.spec_percent > 0,
+            spec: w.spec,
+            spec_gain: w.spec_gain,
+            spec_zero: w.spec_zero,
+            smooth: w.smooth,
         }
     }
 }
@@ -413,6 +431,10 @@ impl Default for Spectrum {
             sum: vec![0.0; FFT_LEN / 2],
             summed: 0,
             base: None,
+            period_db: vec![0.0; FFT_LEN / 2],
+            period_power: vec![0.0; FFT_LEN / 2],
+            period_lines: 0,
+            stamp: None,
         }
     }
 }
@@ -435,6 +457,15 @@ impl Spectrum {
             self.base = None;
         }
         self.look = look;
+    }
+
+    /// A period begins: the means of the spectrum start afresh, and its first line carries
+    /// `stamp` (WSJT-X's `savg`, its time stamp).
+    pub fn new_period(&mut self, stamp: String) {
+        self.period_db.fill(0.0);
+        self.period_power.fill(0.0);
+        self.period_lines = 0;
+        self.stamp = Some(stamp);
     }
 
     pub fn push(&mut self, samples: &[i16], out: &mut Vec<SpectrumRow>) {
@@ -508,14 +539,68 @@ impl Spectrum {
         let steps =
             255.0 / 60.0 * (look.average as f32).sqrt() * 10f32.powf(0.015 * look.gain as f32);
         let zero = NOISE + look.zero as f32;
+        let over: Vec<f32> = dbs.iter().zip(base.iter()).map(|(d, b)| d - b).collect();
+        for ((db, power), o) in self
+            .period_db
+            .iter_mut()
+            .zip(&mut self.period_power)
+            .zip(&over)
+        {
+            *db += o;
+            *power += 10f32.powf(o / 10.0);
+        }
+        self.period_lines += 1;
         SpectrumRow {
             hz_per_bin: hz,
-            bins: dbs
+            bins: over
                 .iter()
-                .zip(base.iter())
-                .map(|(d, b)| (steps * (d - b) + zero).round().clamp(0.0, 255.0) as u8)
+                .map(|o| (steps * o + zero).round().clamp(0.0, 255.0) as u8)
                 .collect(),
+            graph: if look.graph {
+                self.graph(&over)
+            } else {
+                Vec::new()
+            },
+            stamp: self.stamp.take(),
         }
+    }
+
+    /// The spectrum under the waterfall as WSJT-X draws it (`CPlotter::draw`): decibels over the
+    /// baseline times 10^(0.02·"Spectrum gain") plus "Spectrum zero", 70 dB to its height with the
+    /// noise a tenth of the way up; here as heights 0–255. "Linear Avg" is the decibels of the
+    /// period's mean power, smoothed "Smooth" times over three bins.
+    fn graph(&self, over: &[f32]) -> Vec<u8> {
+        let look = self.look;
+        let gain = 10f32.powf(0.02 * look.spec_gain as f32);
+        let n = self.period_lines.max(1) as f32;
+        let values: Vec<f32> = match look.spec {
+            Spec::Current => over.to_vec(),
+            Spec::Cumulative => self.period_db.iter().map(|s| s / n).collect(),
+            Spec::LinearAvg => {
+                let mut v: Vec<f32> = self
+                    .period_power
+                    .iter()
+                    .map(|p| 10.0 * (p / n).max(1e-6).log10())
+                    .collect();
+                for _ in 1..look.smooth {
+                    v = (0..v.len())
+                        .map(|i| {
+                            let a = v[i.saturating_sub(1)];
+                            let c = v[(i + 1).min(v.len() - 1)];
+                            (a + v[i] + c) / 3.0
+                        })
+                        .collect();
+                }
+                v
+            }
+        };
+        values
+            .iter()
+            .map(|v| {
+                let y = gain * v + look.spec_zero as f32;
+                ((0.1 + y / 70.0) * 255.0).round().clamp(0.0, 255.0) as u8
+            })
+            .collect()
     }
 }
 
@@ -766,6 +851,83 @@ mod tests {
         let mut noise = row.bins[300..400].to_vec();
         noise.sort();
         assert!((10..100).contains(&noise[50]), "{}", noise[50]);
+    }
+
+    /// A tone at 1500 Hz over noise, `n` samples, or the noise alone.
+    fn tone(n: usize, amplitude: f32) -> Vec<i16> {
+        let mut seed: u32 = 1;
+        (0..n)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = ((seed >> 16) % 201) as f32 - 100.0;
+                let phase = 2.0 * std::f32::consts::PI * 1500.0 * i as f32 / 12_000.0;
+                (amplitude * phase.sin() + noise) as i16
+            })
+            .collect()
+    }
+
+    fn middle(v: &[u8]) -> u8 {
+        let mut v = v.to_vec();
+        v.sort();
+        v[v.len() / 2]
+    }
+
+    #[test]
+    fn the_spectrum_under_the_waterfall_is_wsjtxs() {
+        // "Spec n %" 0: no spectrum, and no stamp until a period begins.
+        let mut s = Spectrum::default();
+        let mut rows = Vec::new();
+        s.push(&tone(12_000, 3000.0), &mut rows);
+        assert!(rows.iter().all(|r| r.graph.is_empty() && r.stamp.is_none()));
+
+        let mut settings = Settings::default();
+        settings.waterfall.spec_percent = 30;
+        let look = |spec: Spec| Look {
+            spec,
+            ..Look::of(&settings)
+        };
+        // "Current": the noise a tenth of the way up, the tone near the top.
+        let mut s = Spectrum::new(look(Spec::Current));
+        s.new_period("12:00:15    20m".into());
+        let mut rows = Vec::new();
+        s.push(&tone(12_000, 3000.0), &mut rows);
+        assert_eq!(rows[0].stamp.as_deref(), Some("12:00:15    20m"));
+        assert!(rows[1..].iter().all(|r| r.stamp.is_none()));
+        let row = rows.last().unwrap();
+        assert_eq!(row.graph.len(), FFT_LEN / 2);
+        assert!(
+            (20..=32).contains(&middle(&row.graph[300..400])),
+            "{:?}",
+            &row.graph[300..400]
+        );
+        assert!(row.graph[512] > 200, "{}", row.graph[512]);
+        // "Spectrum gain" and "Spectrum zero" as WSJT-X's: zero lifts it all.
+        let mut lifted = Spectrum::new(Look {
+            spec_zero: 35,
+            ..look(Spec::Current)
+        });
+        let mut up = Vec::new();
+        lifted.push(&tone(12_000, 3000.0), &mut up);
+        let up = up.last().unwrap();
+        assert!(middle(&up.graph[300..400]) >= middle(&row.graph[300..400]) + 120);
+
+        // "Cumulative" keeps the period's tone after it stops, until a new period begins.
+        for spec in [Spec::Cumulative, Spec::LinearAvg] {
+            let mut kept = Spectrum::new(look(spec));
+            let mut fresh = Spectrum::new(look(spec));
+            for s in [&mut kept, &mut fresh] {
+                s.push(&tone(12_000, 3000.0), &mut Vec::new());
+                s.push(&tone(FFT_LEN, 0.0), &mut Vec::new());
+            }
+            fresh.new_period("12:00:30    20m".into());
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            kept.push(&tone(3000, 0.0), &mut a);
+            fresh.push(&tone(3000, 0.0), &mut b);
+            let (a, b) = (a.last().unwrap(), b.last().unwrap());
+            assert!(a.graph[512] > 100, "{spec:?}: {}", a.graph[512]);
+            assert!(b.graph[512] < 60, "{spec:?}: {}", b.graph[512]);
+            assert!(b.stamp.is_none(), "the stamp is on the first line only");
+        }
     }
 
     /// Noise as a sound card gives it, its spectrum falling with frequency when `slope` is over 0:

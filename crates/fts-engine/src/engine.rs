@@ -421,6 +421,8 @@ struct State {
     source_id: u64,
     /// What is heard is a recording: nothing goes out, no QSO goes into the log.
     simulating: bool,
+    /// The period the spectrum's means are of.
+    spectrum_period: Option<i64>,
     /// The audio alerts are played on the computer's default output ([`Options::speaker`]).
     speaker: bool,
     /// What the audio alerts of the latest period have played.
@@ -766,6 +768,7 @@ impl State {
             source: Source::None,
             source_id: 0,
             simulating: false,
+            spectrum_period: None,
             speaker: false,
             alerting: Alerting::default(),
             alert_refused: false,
@@ -1979,6 +1982,16 @@ impl State {
             && sound.came(now, &samples)
         {
             self.notice(Level::Info, "sound: coming in again");
+        }
+        // A period begun: the spectrum's means start afresh, and its first line is stamped with
+        // its start and band, as WSJT-X writes them in the waterfall.
+        let period = self.timing.period_at(t0_ms as i64);
+        if self.spectrum_period != Some(period) {
+            self.spectrum_period = Some(period);
+            let t = UtcTime::from_unix(self.timing.start_ms(period).div_euclid(1000));
+            let band = adif::band_of(self.settings.dial_hz).unwrap_or("");
+            let stamp = format!("{:02}:{:02}:{:02}    {band}", t.hour, t.minute, t.second);
+            self.spectrum.new_period(stamp);
         }
         let mut rows = Vec::new();
         self.spectrum.push(&samples, &mut rows);
@@ -4512,6 +4525,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             zero: -70,
             controls: false,
             hidden: false,
+            spec_percent: 300,
+            spec_gain: 99,
+            spec_zero: -99,
+            smooth: 0,
+            ..Waterfall::default()
         }));
         let want = Waterfall {
             start_hz: 4900,
@@ -4523,6 +4541,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             zero: -50,
             controls: false,
             hidden: false,
+            spec_percent: 100,
+            spec_gain: 50,
+            spec_zero: -50,
+            smooth: 1,
+            ..Waterfall::default()
         };
         assert_eq!(state.settings.waterfall, want);
         assert_eq!(settings::load(&dir).settings.waterfall, want, "kept");
@@ -4538,6 +4561,20 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             .filter(|e| matches!(e, EngineEvent::Spectrum(_)))
             .count();
         assert_eq!(lines, 4);
+        // A period begun: its first line carries its start and band, as WSJT-X stamps it.
+        state.audio(15_000.0, vec![0; 4500 + 750 * 3]);
+        state.audio(16_000.0, vec![0; 750 * 2]);
+        let stamps: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Spectrum(row) => Some(row.stamp),
+                _ => None,
+            })
+            .collect();
+        let band = adif::band_of(state.settings.dial_hz).unwrap();
+        assert!(stamps.len() > 2, "{stamps:?}");
+        assert_eq!(stamps[0], Some(format!("00:00:15    {band}")));
+        assert!(stamps[1..].iter().all(Option::is_none), "{stamps:?}");
         // "Wide Graph" off: no lines go out.
         state.command(EngineCommand::Waterfall(Waterfall {
             hidden: true,
@@ -6489,6 +6526,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         events.spectrum(SpectrumRow {
             hz_per_bin: 1.0,
             bins: vec![1, 2],
+            ..SpectrumRow::default()
         });
         events.send(EngineEvent::Hidden(2));
         let wait = Duration::from_secs(10);

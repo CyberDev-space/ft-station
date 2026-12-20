@@ -191,10 +191,26 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
     hub.publish(EngineEvent::Spectrum(SpectrumRow {
         hz_per_bin: 2.9296875,
         bins: vec![0, 7, 255],
+        ..SpectrumRow::default()
     }));
     match next(&mut page).await {
         Message::Binary(frame) => assert_eq!(frame.as_ref(), [0x01, 0, 7, 255]),
         other => panic!("{other:?}"),
+    }
+    // The first line of a period: its stamp before it, the spectrum under the waterfall after.
+    hub.publish(EngineEvent::Spectrum(SpectrumRow {
+        hz_per_bin: 2.9296875,
+        bins: vec![1, 2],
+        graph: vec![26, 200],
+        stamp: Some("12:00:15    20m".into()),
+    }));
+    let mut want = vec![0x03];
+    want.extend_from_slice(b"12:00:15    20m");
+    for want in [want, vec![0x01, 1, 2], vec![0x02, 26, 200]] {
+        match next(&mut page).await {
+            Message::Binary(frame) => assert_eq!(frame.as_ref(), want),
+            other => panic!("{other:?}"),
+        }
     }
 
     for text in [

@@ -73,6 +73,10 @@
   <input type="checkbox" id="wf-controls" data-i18n-title="controls" title="Controls">
   <canvas id="scale" height="22"></canvas>
   <canvas id="waterfall" height="180"></canvas>
+  <!-- WSJT-X's spectrum under the waterfall, "Spec n %" of the picture; and its "Bars" and "Freq"
+       over both. -->
+  <canvas id="spec2d" height="0" hidden></canvas>
+  <canvas id="wf-overlay" aria-hidden="true"></canvas>
   <div id="wf-row" class="row">
     <label data-i18n-title="start_tip"><span data-i18n="start">Start</span>
       <input type="number" id="wf-start" min="0" max="4900" step="100"> <span data-i18n="hz">Hz</span></label>
@@ -88,6 +92,29 @@
       <input type="range" id="wf-gain" min="-50" max="50"></label>
     <label data-i18n-title="zero_tip"><span data-i18n="zero">Zero</span>
       <input type="range" id="wf-zero" min="-50" max="50"></label>
+  </div>
+  <div id="wf-row2" class="row">
+    <label data-i18n-title="time_stamp_tip"><span data-i18n="time_stamp">Time stamp</span>
+      <select id="wf-stamp">
+        <option value="off" data-i18n="stamp_off">Off</option>
+        <option value="left" data-i18n="stamp_left">Left</option>
+        <option value="right" data-i18n="stamp_right">Right</option>
+      </select></label>
+    <label><input type="checkbox" id="wf-bars"> <span data-i18n="wf_bars">Bars</span></label>
+    <label><input type="checkbox" id="wf-freq"> <span data-i18n="wf_freq">Freq</span></label>
+    <select id="wf-spec" data-i18n-title="spec_tip" data-i18n-aria="spec_tip">
+      <option value="current" data-i18n="spec_current">Current</option>
+      <option value="cumulative" data-i18n="spec_cumulative">Cumulative</option>
+      <option value="linear_avg" data-i18n="spec_linear_avg">Linear Avg</option>
+    </select>
+    <label data-i18n-title="smooth_tip"><span data-i18n="smooth">Smooth</span>
+      <input type="number" id="wf-smooth" min="1" max="7"></label>
+    <label data-i18n-title="spec_percent_tip"><span data-i18n="spec_percent">Spec</span>
+      <input type="number" id="wf-spec-percent" min="0" max="100" step="5"> %</label>
+    <label data-i18n-title="spec_gain"><span data-i18n="spec_gain">Spectrum gain</span>
+      <input type="range" id="wf-spec-gain" min="-50" max="50"></label>
+    <label data-i18n-title="spec_zero"><span data-i18n="spec_zero">Spectrum zero</span>
+      <input type="range" id="wf-spec-zero" min="-50" max="50"></label>
   </div>
 </section>
 

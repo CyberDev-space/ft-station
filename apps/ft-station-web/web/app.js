@@ -35,6 +35,12 @@ const STRINGS = {
     palette: 'Palette', palette_tip: 'Select waterfall palette',
     flatten: 'Flatten', flatten_tip: 'Flatten spectral baseline over the band decoded.',
     gain: 'Gain', gain_tip: 'Waterfall gain', zero: 'Zero', zero_tip: 'Waterfall zero',
+    time_stamp: 'Time stamp', time_stamp_tip: 'Position of time stamp above each interval line',
+    stamp_off: 'Off', stamp_left: 'Left', stamp_right: 'Right', wf_bars: 'Bars', wf_freq: 'Freq',
+    spec_current: 'Current', spec_cumulative: 'Cumulative', spec_linear_avg: 'Linear Avg', spec_tip: 'Select data for spectral display',
+    smooth: 'Smooth', smooth_tip: 'Smoothing of Linear Average spectrum',
+    spec_percent: 'Spec', spec_percent_tip: 'Set fractional size of spectrum in this window.',
+    spec_gain: 'Spectrum gain', spec_zero: 'Spectrum zero',
     log_qso: 'Log QSO',
     log_qso_tip: 'Write a QSO into the log: the window shows what goes there, and OK writes it.',
     monitor: 'Monitor', erase: 'Erase', enable_tx: 'Enable Tx', halt_tx: 'Halt Tx',
@@ -353,6 +359,12 @@ const STRINGS = {
     palette: 'Палітра', palette_tip: 'Оберіть палітру водоспаду',
     flatten: 'Вирівняти', flatten_tip: 'Вирівняти основу спектра в смузі, яку декодуємо',
     gain: 'Підсилення', gain_tip: 'Підсилення водоспаду', zero: 'Нуль', zero_tip: 'Нуль водоспаду',
+    time_stamp: 'Позначка часу', time_stamp_tip: 'Розташування позначки часу над лінією кожного інтервалу',
+    stamp_off: 'Вимк.', stamp_left: 'Лівий', stamp_right: 'Правий', wf_bars: 'Смуги', wf_freq: 'Частота',
+    spec_current: 'Поточний', spec_cumulative: 'Накопичений', spec_linear_avg: 'Лінійне усер.', spec_tip: 'Оберіть дані для показу спектра',
+    smooth: 'Згладж.', smooth_tip: 'Згладжування спектра лінійного усереднення',
+    spec_percent: 'Спектр', spec_percent_tip: 'Задайте, яку частку вікна займає спектр.',
+    spec_gain: 'Підсилення спектра', spec_zero: 'Нуль спектра',
     log_qso: 'Записати QSO',
     log_qso_tip: 'Записати зв’язок у журнал: вікно покаже, що туди піде, а «Гаразд» запише.',
     monitor: 'Прослуховування', erase: 'Очистити',
@@ -1027,8 +1039,14 @@ function recolour() {
 const WSJTX_BIN_HZ = 12000 / 16384;
 const waterfall = $('waterfall');
 const wctx = waterfall.getContext('2d');
+const spec2d = $('spec2d');
 let palettes = null; // name → 256 colours, r g b each, in WSJT-X's order
-let lines = [];      // the lines received, newest last, to draw again when what is shown changes
+let lines = [];      // the lines received, newest last, {bins, stamp}, to draw again when what is shown changes
+let stamp = null;    // the stamp of the line that comes next, the first of a period
+let graph = null;    // the latest spectrum under the waterfall
+let hoverX = null;   // where the mouse is over the picture
+const PICTURE = 180; // the height of the waterfall and the spectrum under it
+const STAMP_ROWS = 11; // the height of a stamp's text: drawn once that many lines are over its own
 let drawn = null;    // what the canvas shows
 let row = null;      // one line of the canvas, reused
 
@@ -1108,36 +1126,135 @@ function setupWaterfall() {
     return;
   }
   const sp = span();
-  const key = JSON.stringify([sp, view.hz_per_bin, view.settings.waterfall.palette, !!palettes]);
+  const w = view.settings.waterfall;
+  // "Spec n %" of the picture for the spectrum under the waterfall, as WSJT-X shares it.
+  const specH = Math.round(PICTURE * Math.min(100, w.spec_percent || 0) / 100);
+  const fallH = PICTURE - specH;
+  const key = JSON.stringify([sp, view.hz_per_bin, w.palette, !!palettes, fallH, w.timestamp]);
   if (key !== drawn) {
     drawn = key;
     waterfall.width = sp.columns;
+    waterfall.height = fallH;
+    waterfall.style.height = `${fallH}px`;
+    spec2d.width = sp.columns;
+    spec2d.height = specH;
+    spec2d.style.height = `${specH}px`;
+    spec2d.hidden = specH === 0;
     row = wctx.createImageData(sp.columns, 1);
-    const all = wctx.createImageData(sp.columns, waterfall.height);
+    const all = wctx.createImageData(sp.columns, Math.max(1, fallH));
     const pal = colours();
     const dark = new Uint8Array(sp.columns);
-    for (let y = 0; y < waterfall.height; y++) {
+    for (let y = 0; y < fallH; y++) {
       const line = lines[lines.length - 1 - y];
-      paint(all.data, y * sp.columns * 4, line ? columns(line, sp, view.hz_per_bin) : dark, pal);
+      paint(all.data, y * sp.columns * 4, line ? columns(line.bins, sp, view.hz_per_bin) : dark, pal);
     }
     wctx.putImageData(all, 0, 0);
+    for (let y = 0; y < fallH; y++) {
+      const line = lines[lines.length - 1 - y];
+      if (line && line.stamp) drawStamp(line.stamp, y);
+    }
+    drawGraph();
   }
   drawScale();
   renderWaterfallControls();
 }
 
-// A binary frame: 0x01, then the brightness of each bin from 0 Hz up (rule 8).
+// WSJT-X's "Time stamp": the start and band of a period, over its first line at `y`.
+function drawStamp(text, y) {
+  const where = view.settings.waterfall.timestamp;
+  if (where === 'off') return;
+  wctx.font = '11px system-ui, sans-serif';
+  wctx.fillStyle = '#fff';
+  wctx.textBaseline = 'bottom';
+  wctx.textAlign = where === 'right' ? 'right' : 'left';
+  wctx.fillText(text, where === 'right' ? waterfall.width - 5 : 5, y);
+}
+
+// The spectrum under the waterfall: green, "Linear Avg" yellow, as WSJT-X draws it.
+function drawGraph() {
+  if (spec2d.hidden) return;
+  const ctx = spec2d.getContext('2d');
+  const W = spec2d.width;
+  const H = spec2d.height;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  if (!graph || !view) return;
+  const values = columns(graph, span(), view.hz_per_bin);
+  ctx.strokeStyle = view.settings.waterfall.spec === 'linear_avg' ? '#ff0' : '#0f0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = 0; x < values.length; x++) {
+    const y = Math.max(0, H - (values[x] / 255) * H);
+    if (x) ctx.lineTo(x + 0.5, y); else ctx.moveTo(x + 0.5, y);
+  }
+  ctx.stroke();
+}
+
+// WSJT-X's "Bars": the Rx and Tx frequencies, their signal wide, down the picture; at the mouse a
+// signal's width with "Bars", the frequency under it with "Freq".
+function drawOverlay() {
+  const c = $('wf-overlay');
+  const w = c.clientWidth;
+  c.width = w;
+  c.height = PICTURE;
+  c.style.height = `${PICTURE}px`;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, w, PICTURE);
+  if (!view) return;
+  const s = view.settings;
+  const sp = span();
+  const hz0 = sp.start;
+  const hz1 = sp.start + sp.columns * sp.hpp;
+  const x = (hz) => ((hz - hz0) / (hz1 - hz0)) * w;
+  const width = s.mode === 'FT4' ? 83.3 : 50;
+  const bar = (at, colour) => {
+    ctx.strokeStyle = colour;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(at) + 0.5, 0);
+    ctx.lineTo(Math.round(at) + 0.5, PICTURE);
+    ctx.stroke();
+  };
+  if (s.waterfall.bars) {
+    for (const [hz, colour] of [[s.rx_hz, '#2fbf5c'], [s.tx_hz, '#ff5a4f']]) {
+      bar(x(hz), colour);
+      bar(x(hz + width), colour);
+    }
+  }
+  if (hoverX == null) return;
+  if (s.waterfall.bars) {
+    bar(hoverX, 'rgba(255,255,255,0.5)');
+    bar(hoverX + x(hz0 + width), 'rgba(255,255,255,0.5)');
+  }
+  if (s.waterfall.freq) {
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillStyle = '#fff';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(`${Math.round(hz0 + (hoverX / w) * (hz1 - hz0))} Hz`, hoverX + 4, 2);
+  }
+}
+
+// A binary frame: 0x01, then the brightness of each bin from 0 Hz up (rule 8); 0x02,
+// the spectrum under the waterfall for that line, a height a bin; 0x03, the stamp of the line
+// that comes next, as UTF-8.
 function spectrumLine(frame) {
+  if (frame[0] === 3) { stamp = new TextDecoder().decode(frame.subarray(1)); return; }
+  if (frame[0] === 2) { graph = frame.subarray(1); if (!$('waterfall-box').hidden) drawGraph(); return; }
   if (frame[0] !== 1) return;
   const bins = frame.subarray(1);
-  lines.push(bins);
-  if (lines.length > waterfall.height) lines.shift();
+  lines.push({ bins, stamp });
+  stamp = null;
+  if (lines.length > PICTURE) lines.shift();
   // Hidden ("Wide Graph" off), the waterfall is not drawn; shown again, it is drawn anew.
   if ($('waterfall-box').hidden) return;
   if (!view || !row) return;
   paint(row.data, 0, columns(bins, span(), view.hz_per_bin), colours());
   wctx.drawImage(waterfall, 0, 1);
   wctx.putImageData(row, 0, 0);
+  // A stamp is written over the lines of its period once there are enough of them for its text;
+  // then it moves down with them.
+  const stamped = lines[lines.length - 1 - STAMP_ROWS];
+  if (stamped && stamped.stamp) drawStamp(stamped.stamp, STAMP_ROWS);
 }
 
 function hzAt(clientX, el) {
@@ -1200,6 +1317,7 @@ function drawScale() {
     ctx.stroke();
     if (big) ctx.fillText(String(f), x(f), 10);
   }
+  drawOverlay();
 }
 
 // WSJT-X's row of controls under the waterfall, hidden and shown with its "Controls" box.
@@ -1207,6 +1325,16 @@ function renderWaterfallControls() {
   const w = view.settings.waterfall;
   $('wf-controls').checked = w.controls;
   $('wf-row').hidden = !w.controls;
+  $('wf-row2').hidden = !w.controls;
+  $('wf-stamp').value = w.timestamp;
+  $('wf-bars').checked = w.bars;
+  $('wf-freq').checked = w.freq;
+  $('wf-spec').value = w.spec;
+  setIfIdle($('wf-smooth'), w.smooth);
+  setIfIdle($('wf-spec-percent'), w.spec_percent);
+  setIfIdle($('wf-spec-gain'), w.spec_gain);
+  setIfIdle($('wf-spec-zero'), w.spec_zero);
+  for (const id of ['wf-spec-gain', 'wf-spec-zero']) $(id).title = `${t(id === 'wf-spec-gain' ? 'spec_gain' : 'spec_zero')}: ${$(id).value}`;
   setIfIdle($('wf-start'), w.start_hz);
   setIfIdle($('wf-bpp'), w.bins_per_pixel);
   setIfIdle($('wf-avg'), w.average);
@@ -3057,7 +3185,7 @@ function wire() {
     if (call) send({ lookup: call });
   });
 
-  for (const el of [waterfall, $('scale')]) {
+  for (const el of [waterfall, $('scale'), spec2d]) {
     el.addEventListener('click', clickFrequency);
     el.addEventListener('contextmenu', clickFrequency);
     // A double click decodes the last period again where its clicks put Rx (`freezeDecode`).
@@ -3077,6 +3205,18 @@ function wire() {
   number('wf-zero', 'zero');
   $('wf-palette').addEventListener('change', (e) => sendWaterfall({ palette: e.target.value }));
   $('wf-flatten').addEventListener('change', (e) => sendWaterfall({ flatten: e.target.checked }));
+  number('wf-smooth', 'smooth');
+  number('wf-spec-percent', 'spec_percent');
+  number('wf-spec-gain', 'spec_gain');
+  number('wf-spec-zero', 'spec_zero');
+  $('wf-stamp').addEventListener('change', (e) => sendWaterfall({ timestamp: e.target.value }));
+  $('wf-spec').addEventListener('change', (e) => sendWaterfall({ spec: e.target.value }));
+  $('wf-bars').addEventListener('change', (e) => sendWaterfall({ bars: e.target.checked }));
+  $('wf-freq').addEventListener('change', (e) => sendWaterfall({ freq: e.target.checked }));
+  for (const el of [waterfall, spec2d]) {
+    el.addEventListener('mousemove', (e) => { hoverX = e.clientX - el.getBoundingClientRect().left; drawOverlay(); });
+    el.addEventListener('mouseleave', () => { hoverX = null; drawOverlay(); });
+  }
   // Captured, so a key or a click anywhere counts, whatever handles it after.
   document.addEventListener('keydown', activity, true);
   document.addEventListener('pointerdown', activity, true);

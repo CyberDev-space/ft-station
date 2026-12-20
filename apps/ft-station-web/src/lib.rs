@@ -28,6 +28,10 @@ use tokio::sync::watch;
 pub const DEFAULT_PORT: u16 = 7074;
 /// The first byte of a binary frame: a line of the waterfall, its bins after it.
 pub const SPECTRUM_FRAME: u8 = 0x01;
+/// The spectrum under the waterfall for the line just sent: 0x02, then a height 0–255 a bin.
+pub const GRAPH_FRAME: u8 = 0x02;
+/// The stamp of the line that comes next, the first of a period: 0x03, then its UTF-8 text.
+pub const STAMP_FRAME: u8 = 0x03;
 /// Waterfall lines a page may fall behind by; it misses the older ones (rule 8).
 const SPECTRUM_BUFFER: usize = 32;
 /// Events a page may fall behind by before it is given the whole view again.
@@ -143,10 +147,19 @@ impl Hub {
     /// An event of the engine, to every page.
     pub fn publish(&self, event: EngineEvent) {
         if let EngineEvent::Spectrum(row) = &event {
-            let mut frame = Vec::with_capacity(row.bins.len() + 1);
-            frame.push(SPECTRUM_FRAME);
-            frame.extend_from_slice(&row.bins);
-            let _ = self.spectrum.send(Bytes::from(frame));
+            let frame = |kind: u8, body: &[u8]| {
+                let mut frame = Vec::with_capacity(body.len() + 1);
+                frame.push(kind);
+                frame.extend_from_slice(body);
+                Bytes::from(frame)
+            };
+            if let Some(stamp) = &row.stamp {
+                let _ = self.spectrum.send(frame(STAMP_FRAME, stamp.as_bytes()));
+            }
+            let _ = self.spectrum.send(frame(SPECTRUM_FRAME, &row.bins));
+            if !row.graph.is_empty() {
+                let _ = self.spectrum.send(frame(GRAPH_FRAME, &row.graph));
+            }
             return;
         }
         let text = match serde_json::to_string(&event) {

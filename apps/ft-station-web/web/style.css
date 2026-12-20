@@ -94,9 +94,12 @@ label { white-space: nowrap; }
 #waterfall { height: 180px; image-rendering: pixelated; }
 /* WSJT-X's "Controls" box, in the corner of the picture. */
 #wf-controls { position: absolute; left: 2px; top: 2px; margin: 0; }
-#wf-row { background: var(--panel); padding: 4px 10px; gap: 14px; }
-#wf-row input[type=number] { width: 5em; }
-#wf-row input[type=range] { width: 90px; vertical-align: middle; }
+#wf-row, #wf-row2 { background: var(--panel); padding: 4px 10px; gap: 14px; }
+#wf-row2 { padding-top: 0; }
+:is(#wf-row, #wf-row2) input[type=number] { width: 5em; }
+:is(#wf-row, #wf-row2) input[type=range] { width: 90px; vertical-align: middle; }
+#spec2d { background: #000; }
+#wf-overlay { position: absolute; left: 0; top: 22px; width: 100%; pointer-events: none; }
 
 /* ---- Band Activity and Rx Frequency ---- */
 #windows { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 4px 6px 6px; min-height: 0; }

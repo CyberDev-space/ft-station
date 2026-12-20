@@ -426,10 +426,17 @@ pub struct DecodeEvent {
 }
 
 /// One line of the waterfall: brightness from 0 Hz up, `hz_per_bin` apart.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SpectrumRow {
     pub hz_per_bin: f32,
     pub bins: Vec<u8>,
+    /// The spectrum under the waterfall, a height 0–255 a bin, when "Spec n %" gives it room.
+    #[serde(default)]
+    pub graph: Vec<u8>,
+    /// On the first line of a period: its start and band, as WSJT-X writes them in the
+    /// waterfall (`12:00:15    20m`).
+    #[serde(default)]
+    pub stamp: Option<String>,
 }
 
 /// The level of the incoming sound over the last quarter of a second.
@@ -871,6 +878,8 @@ mod tests {
         let event = EngineEvent::Spectrum(SpectrumRow {
             hz_per_bin: 2.9296875,
             bins: vec![0, 128, 255],
+            graph: vec![26, 40],
+            stamp: Some("12:00:15    20m".into()),
         });
         let json = serde_json::to_string(&event).unwrap();
         assert_eq!(serde_json::from_str::<EngineEvent>(&json).unwrap(), event);

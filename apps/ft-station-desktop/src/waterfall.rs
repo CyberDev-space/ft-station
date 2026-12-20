@@ -2,8 +2,9 @@
 //! The waterfall as WSJT-X's "Wide Graph" shows it: "Start" at the left edge, "Bins/Pixel" of
 //! WSJT-X's bins to a column across the width of the window, the lines the engine sends in the
 //! palette the settings name, the newest at the top, under a scale with the Rx and Tx
-//! frequencies marked as WSJT-X marks them. Under it, when its "Controls" box is ticked, the row
-//! of WSJT-X's controls.
+//! frequencies marked as WSJT-X marks them, with the start and band of each period stamped in it
+//! and, when "Spec n %" gives it room, WSJT-X's spectrum under it. Under the picture, when its
+//! "Controls" box is ticked, the rows of WSJT-X's controls.
 //!
 //! The lines go into a texture used as a ring: each new line overwrites the oldest row, one row is
 //! sent to the graphics card, and the picture is drawn from two parts of the ring. It is what the
@@ -19,7 +20,7 @@ use eframe::egui::{
 use fts_engine::View;
 use fts_engine::api::{Mode, SpectrumRow};
 use fts_engine::palette;
-use fts_engine::settings::Waterfall as Controls;
+use fts_engine::settings::{Spec, Stamp, Waterfall as Controls};
 
 use crate::text::Text;
 
@@ -35,6 +36,10 @@ const TICK: Color32 = Color32::from_rgb(0x6d, 0x7b, 0x8f);
 const TICK_TEXT: Color32 = Color32::from_rgb(0xaa, 0xb6, 0xc6);
 const RX_MARK: Color32 = Color32::from_rgb(0x2f, 0xbf, 0x5c);
 const TX_MARK: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
+/// WSJT-X's colours of the spectrum: green, and yellow for "Linear Avg".
+const SPEC_LINE: Color32 = Color32::from_rgb(0x00, 0xff, 0x00);
+const SPEC_YELLOW: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
+const SPEC_BG: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 
 /// A click on the waterfall: the frequency under it, which of Rx and Tx it moves, and whether
 /// it is the second of a double click, which decodes the last period again there as WSJT-X's
@@ -127,6 +132,10 @@ struct Edits {
     average: Option<u32>,
     gain: Option<i32>,
     zero: Option<i32>,
+    spec_gain: Option<i32>,
+    spec_zero: Option<i32>,
+    spec_percent: Option<u32>,
+    smooth: Option<u32>,
 }
 
 pub struct Waterfall {
@@ -266,38 +275,111 @@ impl Waterfall {
             );
         }
 
+        // "Spec n %" of the picture for the spectrum under the waterfall, as WSJT-X shares it.
+        let w = &view.settings.waterfall;
+        let graph_h = (lines.height() * w.spec_percent.min(100) as f32 / 100.0).round();
+        let shown = ((lines.height() - graph_h) / lines.height() * ROWS as f32).round() as usize;
+        let row_h = lines.height() / ROWS as f32;
+        let falls = Rect::from_min_max(
+            lines.min,
+            pos2(lines.right(), lines.top() + shown as f32 * row_h),
+        );
         match &self.texture {
             Some(texture) => {
-                // Newest at the top: the rows from the head down, then those above it.
-                let split = self.head as f32 / ROWS as f32;
-                let y = lines.top() + lines.height() * (1.0 - split);
-                let uv = |v0: f32, v1: f32| Rect::from_min_max(pos2(0.0, v0), pos2(1.0, v1));
-                let top = Rect::from_min_max(lines.min, pos2(lines.right(), y));
-                painter.image(texture.id(), top, uv(split, 1.0), Color32::WHITE);
-                if self.head > 0 {
-                    let bottom = Rect::from_min_max(pos2(lines.left(), y), lines.max);
-                    painter.image(texture.id(), bottom, uv(0.0, split), Color32::WHITE);
+                // Newest at the top: the rows from the head down, then those above it, as many as
+                // the waterfall has room for.
+                let uv = |r0: usize, r1: usize| {
+                    let v = |r: usize| r as f32 / ROWS as f32;
+                    Rect::from_min_max(pos2(0.0, v(r0)), pos2(1.0, v(r1)))
+                };
+                let first = shown.min(ROWS - self.head);
+                let y = falls.top() + first as f32 * row_h;
+                let top = Rect::from_min_max(falls.min, pos2(falls.right(), y));
+                painter.image(
+                    texture.id(),
+                    top,
+                    uv(self.head, self.head + first),
+                    Color32::WHITE,
+                );
+                if shown > first {
+                    let bottom = Rect::from_min_max(pos2(falls.left(), y), falls.max);
+                    painter.image(texture.id(), bottom, uv(0, shown - first), Color32::WHITE);
                 }
             }
             None => {
-                painter.rect_filled(lines, 0.0, self.palette[0]);
+                painter.rect_filled(falls, 0.0, self.palette[0]);
             }
+        }
+        // WSJT-X's "Time stamp": the start and band of each period over its first line.
+        if w.timestamp != Stamp::Off {
+            let painter = painter.with_clip_rect(falls);
+            for (age, row) in self.lines.iter().rev().take(shown).enumerate() {
+                let Some(stamp) = &row.stamp else { continue };
+                let y = falls.top() + age as f32 * row_h;
+                let (x, align) = match w.timestamp {
+                    Stamp::Right => (falls.right() - 5.0, Align2::RIGHT_BOTTOM),
+                    _ => (falls.left() + 5.0, Align2::LEFT_BOTTOM),
+                };
+                painter.text(
+                    pos2(x, y),
+                    align,
+                    stamp,
+                    FontId::proportional(11.0),
+                    Color32::WHITE,
+                );
+            }
+        }
+        if graph_h > 0.0 {
+            let graph = Rect::from_min_max(pos2(lines.left(), falls.bottom()), lines.max);
+            painter.rect_filled(graph, 0.0, SPEC_BG);
+            if let Some(row) = self.lines.back().filter(|r| !r.graph.is_empty()) {
+                let colour = match w.spec {
+                    Spec::LinearAvg => SPEC_YELLOW,
+                    _ => SPEC_LINE,
+                };
+                let heights = span.columns(&row.graph, row.hz_per_bin);
+                let points = heights
+                    .iter()
+                    .enumerate()
+                    .map(|(x, v)| {
+                        let y = graph.bottom() - f32::from(*v) / 255.0 * graph.height();
+                        pos2(rect.left() + x as f32 + 0.5, y.max(graph.top()))
+                    })
+                    .collect();
+                painter
+                    .with_clip_rect(graph)
+                    .add(egui::Shape::line(points, Stroke::new(1.0, colour)));
+            }
+        }
+        // WSJT-X's "Bars": the Rx and Tx frequencies, their signal wide, down the picture.
+        let bars = |painter: &egui::Painter, hz: f32, colour: Color32| {
+            for edge in [hz, hz + mark] {
+                painter.vline(x(edge), lines.y_range(), Stroke::new(1.0, colour));
+            }
+        };
+        if w.bars {
+            bars(&painter, s.rx_hz as f32, RX_MARK);
+            bars(&painter, s.tx_hz as f32, TX_MARK);
         }
 
         if let Some(p) = response.hover_pos() {
             let hz = span.hz_at(p.x - rect.left(), width);
-            painter.vline(
-                p.x,
-                lines.y_range(),
-                Stroke::new(1.0, Color32::from_white_alpha(90)),
-            );
-            painter.text(
-                pos2(p.x + 4.0, lines.top() + 2.0),
-                Align2::LEFT_TOP,
-                format!("{hz} Hz"),
-                FontId::proportional(11.0),
-                Color32::WHITE,
-            );
+            // With "Bars", a signal's width at the mouse; with "Freq", the frequency under it.
+            if w.bars {
+                let hover = Color32::from_white_alpha(120);
+                for edge in [p.x, p.x + (x(hz as f32 + mark) - x(hz as f32))] {
+                    painter.vline(edge, lines.y_range(), Stroke::new(1.0, hover));
+                }
+            }
+            if w.freq {
+                painter.text(
+                    pos2(p.x + 4.0, lines.top() + 2.0),
+                    Align2::LEFT_TOP,
+                    format!("{hz} Hz"),
+                    FontId::proportional(11.0),
+                    Color32::WHITE,
+                );
+            }
         }
 
         // WSJT-X's "Controls" box, in the corner of the picture: the row of controls shown. In a
@@ -324,8 +406,10 @@ impl Waterfall {
         })
     }
 
-    /// WSJT-X's row of controls under the waterfall: "Start", "Bins/Pixel", "N Avg", "Palette",
-    /// "Flatten", and the waterfall's "Gain" and "Zero". What is set comes back to be sent.
+    /// WSJT-X's controls under the waterfall, in two rows as its: "Start", "Bins/Pixel", "N Avg",
+    /// "Palette", "Flatten", and the waterfall's "Gain" and "Zero"; then "Time stamp", "Bars",
+    /// "Freq", what the spectrum shows, "Smooth", "Spec n %", and the spectrum's gain and zero.
+    /// What is set comes back to be sent.
     pub fn controls(
         &mut self,
         ui: &mut egui::Ui,
@@ -386,6 +470,56 @@ impl Waterfall {
             }
             if let Some(v) = slider(ui, &mut e.zero, current.zero, t.zero, t.zero_tip) {
                 new.zero = v;
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            let e = &mut self.edits;
+            let label = ui.label(t.time_stamp).on_hover_text(t.time_stamp_tip);
+            let [off, left, right] = t.stamps;
+            let options = [
+                (Stamp::Off, off),
+                (Stamp::Left, left),
+                (Stamp::Right, right),
+            ];
+            crate::choice(ui, "time-stamp", &mut new.timestamp, &options)
+                .labelled_by(label.id)
+                .on_hover_text(t.time_stamp_tip);
+            ui.separator();
+            ui.checkbox(&mut new.bars, t.bars);
+            ui.checkbox(&mut new.freq, t.freq);
+            ui.separator();
+            let [now, cumulative, linear] = t.specs;
+            let options = [
+                (Spec::Current, now),
+                (Spec::Cumulative, cumulative),
+                (Spec::LinearAvg, linear),
+            ];
+            crate::choice(ui, "spec", &mut new.spec, &options).on_hover_text(t.spec_tip);
+            let label = ui.label(t.smooth).on_hover_text(t.smooth_tip);
+            if let Some(v) =
+                crate::drag_field(ui, label.id, &mut e.smooth, current.smooth, 1..=7, "")
+            {
+                new.smooth = v;
+            }
+            let label = ui.label(t.spec_percent).on_hover_text(t.spec_percent_tip);
+            if let Some(v) = crate::drag_field(
+                ui,
+                label.id,
+                &mut e.spec_percent,
+                current.spec_percent,
+                0..=100,
+                "%",
+            ) {
+                new.spec_percent = v;
+            }
+            ui.separator();
+            let (gain, zero) = (current.spec_gain, current.spec_zero);
+            if let Some(v) = slider(ui, &mut e.spec_gain, gain, t.spec_gain, t.spec_gain) {
+                new.spec_gain = v;
+            }
+            if let Some(v) = slider(ui, &mut e.spec_zero, zero, t.spec_zero, t.spec_zero) {
+                new.spec_zero = v;
             }
         });
         (new != *current).then_some(new)
@@ -500,6 +634,7 @@ mod tests {
         let row = SpectrumRow {
             hz_per_bin: view.hz_per_bin,
             bins: vec![255; 2048],
+            ..SpectrumRow::default()
         };
         w.draw(&ctx, &view, 800);
         assert_eq!(w.head, 0);
