@@ -1119,6 +1119,12 @@ fn main() {
 mod tests {
     use super::*;
 
+    // `fts-core` is here for the examples, and Cargo gives it to these tests too. Cargo 1.100
+    // counts the tests of a binary with its normal build (`dep_kind_of` in its
+    // `compiler/unused_deps.rs`), finds no use of the crate there and calls the dependency
+    // unused (`cargo::unused_dependencies`), which the gate takes for an error. This is the use.
+    use fts_core as _;
+
     #[test]
     fn a_jt9_line_is_read() {
         let d = parse_jt9_line("110115  11  0.9 1234 ~  GJ0KYZ RK9AX MO05                       ")
