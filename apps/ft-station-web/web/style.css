@@ -13,11 +13,53 @@
   --new-entity: #e27bf0;
   --new-square: #5fd0e6;
   --background-wave: #4a7fd0;
+  /* What stands out of the text, and what is written on the accent. */
+  --strong: #fff;
+  --on-accent: #000;
+  /* "Receiving", "Monitor" and the like while on, "Enable Tx" and "Tune" while on. */
+  --cq: #17391f;
+  --on: #1d5a33;
+  --tx-on: #6a1f1b;
+  --tx-on-ink: #fff;
+  /* WSJT-X's line between periods in its dark style. */
+  --separator: #a2a2a2;
+  --warning: #ffcf66;
+  --error: #ff8a80;
+  /* Turned off: as faint as still reads (the window's `disabled`). */
+  --disabled: 0.6;
+  --faded: 0.7;
   --mono: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
   /* A flag as a line shows it: half the size flags.png has it. */
   --flag-width: 16px;
   --flag-height: 12px;
   color-scheme: dark;
+}
+/* WSJT-X's "Use Dark Style" off: the window's light look (`LIGHT` in its `lib.rs`). Dark text
+   fades into a light background faster than light text into a dark one: what is faint is less so. */
+:root.light {
+  --bg: #ffffff;
+  --panel: #eef1f5;
+  --panel2: #e1e6ed;
+  --line: #b4bfcd;
+  --text: #141c27;
+  --dim: #3a4554;
+  --accent: #0a7350;
+  --rx: #167a3b;
+  --tx: #b8241a;
+  --new-entity: #9b1f99;
+  --new-square: #09687e;
+  --strong: #000;
+  --on-accent: #fff;
+  --cq: #cfeccf;
+  --on: #a6e2b4;
+  --tx-on: #f4aaa3;
+  --tx-on-ink: #141c27;
+  --separator: #c9c9c9;
+  --warning: #844e00;
+  --error: #b3261e;
+  --disabled: 0.7;
+  --faded: 0.8;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -88,10 +130,10 @@ label { white-space: nowrap; }
 .dropdown hr { width: 100%; margin: 3px 0; border: none; border-top: 1px solid var(--line); }
 
 /* ---- the waterfall ---- */
-#waterfall-box { position: relative; background: #000; border-bottom: 1px solid var(--line); }
+#waterfall-box { position: relative; background: var(--panel); border-bottom: 1px solid var(--line); }
 #waterfall-box canvas { display: block; width: 100%; cursor: crosshair; }
 #scale { height: 22px; }
-#waterfall { height: 180px; image-rendering: pixelated; }
+#waterfall { height: 180px; image-rendering: pixelated; background: #000; }
 /* WSJT-X's "Controls" box, in the corner of the picture. */
 #wf-controls { position: absolute; left: 2px; top: 2px; margin: 0; }
 #wf-row, #wf-row2 { background: var(--panel); padding: 4px 10px; gap: 14px; }
@@ -153,10 +195,10 @@ label { white-space: nowrap; }
 /* WSJT-X's line between periods, as its dark style draws it. */
 .separator {
   padding: 0 8px; border-left: 3px solid transparent; white-space: pre;
-  background: #a2a2a2; color: #000;
+  background: var(--separator); color: #000;
 }
 .line.background { border-left-color: var(--background-wave); }
-.line.dim { opacity: 0.7; }
+.line.dim { opacity: var(--faded); }
 .line.worked .msg { color: var(--dim); }
 .line:hover { outline: 1px solid var(--line); }
 .badge { font-size: 11px; padding: 0 4px; border-radius: 3px; margin-left: 4px; }
@@ -180,8 +222,8 @@ label { white-space: nowrap; }
   padding-bottom: 5px; border-bottom: 1px solid var(--line);
 }
 .buttons-row > button { flex: 1 1 auto; min-width: max-content; max-width: 9em; white-space: nowrap; }
-#monitor.on, #free-freq.on { background: #1d5a33; border-color: var(--rx); }
-#enable-tx.on, #tune.on { background: #6a1f1b; border-color: var(--tx); }
+#monitor.on, #free-freq.on { background: var(--on); border-color: var(--rx); }
+#enable-tx.on, #tune.on { background: var(--tx-on); border-color: var(--tx); }
 /* WSJT-X's "Decode" while the decoder is busy: cyan, the text black. */
 #decode.on, #decode.on:disabled { background: #00ffff; border-color: #000; color: #000; }
 /* WSJT-X's Hound: "H" red while on, and the red label by the frequencies. */
@@ -209,7 +251,9 @@ label { white-space: nowrap; }
 .level-bar canvas, .pwr-scale canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .level-read { display: flex; flex-direction: column; gap: 4px; }
 #level-text { font-family: var(--mono); font-size: 14px; }
-#level-clip { padding: 0 4px; border-radius: 3px; background: #6a1f1b; color: #fff; }
+/* On a light panel the zone's colour is read off the meter's dark face. */
+:root.light #level-text.reading { background: #0a0e14; padding: 0 3px; border-radius: 3px; }
+#level-clip { padding: 0 4px; border-radius: 3px; background: var(--tx-on); color: var(--tx-on-ink); }
 .dx-column { width: 16em; }
 .dx { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; align-self: stretch; }
 .dx input { width: 100%; min-width: 0; }
@@ -229,6 +273,8 @@ output { min-height: 1.35em; }
 .meters {
   display: grid; gap: 3px; align-self: stretch; margin-top: 4px; padding: 4px 6px;
   background: #0a0e14; border: 1px solid var(--line); border-radius: 3px;
+  /* A dark face in either look, as an instrument's. */
+  --text: #d8e0ea; --dim: #a9b6c6; color: var(--text);
 }
 .meter { display: grid; grid-template-columns: 30px 1fr 46px; align-items: center; }
 .meter .name { font-size: 11px; color: var(--dim); }
@@ -290,7 +336,7 @@ dl.form dd { margin: 0; }
 /* The continents of the country filter: a button each, lit while only its stations are shown. */
 .continents { display: flex; flex-wrap: wrap; gap: 4px; }
 .continents button { padding: 0 6px; }
-.continents button[aria-pressed=true] { background: #1d5a33; border-color: var(--rx); }
+.continents button[aria-pressed=true] { background: var(--on); border-color: var(--rx); }
 .lookup { display: flex; gap: 6px; margin-bottom: 6px; }
 /* WSJT-Z's tabs "Ignore" and "Others". */
 #tab-ignore .row + .row, #tab-ignore textarea { margin-top: 6px; }
@@ -308,7 +354,7 @@ dl.form dd { margin: 0; }
 #set-alerts .alert-sounds, #set-alerts hr { grid-column: 1 / -1; }
 #set-alerts hr { width: 100%; border: none; border-top: 1px solid var(--line); margin: 2px 0; }
 #set-alerts > .hint { margin: 0; }
-#enable-alerts[aria-pressed=true] { background: #1d5a33; border-color: var(--rx); }
+#enable-alerts[aria-pressed=true] { background: var(--on); border-color: var(--rx); }
 /* The words the fork's "Highlight orange:" and "Highlight blue:" paint. */
 .wanted.orange { background: rgb(225, 75, 0); color: #fff; }
 .wanted.blue { background: rgb(0, 100, 255); color: #fff; }
@@ -323,17 +369,17 @@ dl.form dd { margin: 0; }
 #prefix-lines { width: 220px; font-family: var(--mono); resize: vertical; }
 #cq-target-list { width: 14em; }
 .turns input[type=number] { width: 4.5em; }
-#tab-1 :disabled, #tab-ignore :disabled, #tab-others :disabled { opacity: 0.6; cursor: default; }
+#tab-1 :disabled, #tab-ignore :disabled, #tab-others :disabled { opacity: var(--disabled); cursor: default; }
 /* A box that cannot be ticked now, a Hound's, dim with its words. */
-#controls label:has(> input:disabled), #settings-form label:has(> input:disabled) { opacity: 0.6; }
+#controls label:has(> input:disabled), #settings-form label:has(> input:disabled) { opacity: var(--disabled); }
 #qrz .call { font-weight: 700; color: var(--accent); }
 #heard-by { display: grid; grid-template-columns: max-content var(--flag-width) repeat(8, max-content); gap: 2px 14px; margin-top: 6px; overflow-y: auto; align-content: start; font-variant-numeric: tabular-nums; }
 #heard-by .head { color: var(--dim); }
 #heard-by .num { text-align: right; }
 #heard-by .call { font-family: var(--mono, monospace); }
-#heard-by .partner { font-weight: 700; color: #fff; }
+#heard-by .partner { font-weight: 700; color: var(--strong); }
 #heard-by .dim, #heard-by-asked, #heard-by-summary.dim { color: var(--dim); }
-#heard-by-asked.warning { color: var(--warning, #f0b429); }
+#heard-by-asked.warning { color: var(--warning); }
 #qrz a { color: var(--new-square); }
 
 /* ---- the status bar ---- */
@@ -342,18 +388,18 @@ dl.form dd { margin: 0; }
   padding: 3px 8px; background: var(--panel2); border-top: 1px solid var(--line); font-size: 12px;
 }
 .indicator { padding: 1px 8px; border: 1px solid var(--line); border-radius: 3px; white-space: nowrap; }
-#st-tx.receiving { background: #17391f; }
-#st-tx.transmitting { background: #6a1f1b; color: #fff; }
+#st-tx.receiving { background: var(--cq); }
+#st-tx.transmitting { background: var(--tx-on); color: var(--tx-on-ink); }
 #st-tx.runaway, #st-wd.alarm { background: #c62828; color: #fff; }
 #st-wd.warn { background: #ffcf66; color: #111; }
-#st-rig.error, .indicator.error { color: #ff8a80; }
-.indicator.warning { color: #ffcf66; }
+#st-rig.error, .indicator.error { color: var(--error); }
+.indicator.warning { color: var(--warning); }
 /* "Last Tx" is cut short, its whole in its tip, before the period's bar would go down a line. */
 #st-last { flex: 1 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
 /* The last word on the right, by the period. */
 .notice { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; text-align: right; }
-.notice.warning { color: #ffcf66; }
-.notice.error { color: #ff8a80; }
+.notice.warning { color: var(--warning); }
+.notice.error { color: var(--error); }
 /* How far into its period the clock is, its seconds on it: red while transmitting. */
 .period { position: relative; flex: none; width: 110px; height: 18px; overflow: hidden; background: var(--panel); border-radius: 3px; }
 #period-bar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); }
@@ -404,10 +450,10 @@ dialog#settings-dialog { width: min(940px, 95vw); }
 dialog#browse-dialog { width: min(640px, 95vw); }
 #browse-list { height: 20em; font-family: var(--mono); list-style: none; margin: 6px 0; padding: 2px; border: 1px solid var(--line); overflow-y: auto; }
 #browse-list li { padding: 1px 6px; cursor: default; }
-#browse-list li[aria-selected="true"] { background: var(--accent); color: #000; }
+#browse-list li[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
 #macros-list { grid-column: 1 / -1; max-width: 32em; min-height: 12em; font-family: var(--mono); list-style: none; margin: 0; padding: 2px; border: 1px solid var(--line); overflow-y: auto; }
 #macros-list li { padding: 1px 6px; cursor: grab; }
-#macros-list li[aria-selected="true"] { background: var(--accent); color: #000; }
+#macros-list li[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
 #macros-list li.above { box-shadow: 0 -2px 0 var(--accent); }
 #macros-list li.below { box-shadow: 0 2px 0 var(--accent); }
 .group > .legend { grid-column: 1 / -1; color: var(--accent); }
@@ -431,15 +477,15 @@ dialog#browse-dialog { width: min(640px, 95vw); }
 .row label { display: flex; align-items: center; gap: 6px; }
 /* What cannot be changed with this transceiver, dimmed: a field and its name, a group's title. */
 #settings-form label:has(> select:disabled), #settings-form .row:has(:disabled) > span:first-child,
-#settings-form .off > .legend { opacity: 0.6; }
+#settings-form .off > .legend { opacity: var(--disabled); }
 #hamlib-status { grid-column: 2; margin: 0; }
-#hamlib-status.warning { color: #ffcf66; }
+#hamlib-status.warning { color: var(--warning); }
 /* WSJT-X's "Test CAT": green when the transceiver answers, red when it does not. */
-#settings-form button:disabled { opacity: 0.6; cursor: default; }
-#test-error { align-self: center; color: #ff8a80; }
-#test-cat.ok { background: #1d5a33; border-color: var(--rx); }
-#test-cat.failed { background: #6a1f1b; border-color: var(--tx); }
-#test-ptt[aria-pressed=true] { background: #6a1f1b; border-color: var(--tx); }
+#settings-form button:disabled { opacity: var(--disabled); cursor: default; }
+#test-error { align-self: center; color: var(--error); }
+#test-cat.ok { background: var(--on); border-color: var(--rx); }
+#test-cat.failed { background: var(--tx-on); border-color: var(--tx); }
+#test-ptt[aria-pressed=true] { background: var(--tx-on); border-color: var(--tx); }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 /* WSJT-X's "Log QSO": a name, and its field beside it. */
 .log-fields { display: grid; grid-template-columns: max-content auto; gap: 4px 10px; align-items: center; }
@@ -456,7 +502,7 @@ dialog#browse-dialog { width: min(640px, 95vw); }
 /* The countries of the country filter: a tick to exclude, a tick to hunt, the name. */
 .countries-wide { grid-column: 1 / -1; }
 p.countries-wide { margin: 0; white-space: normal; }
-.hint.warning { color: #ffcf66; }
+.hint.warning { color: var(--warning); }
 .buttons .radios { grid-column: auto; align-items: center; }
 .countries { list-style: none; margin: 0; padding: 0; height: 17em; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
 .countries li, .countries-head { display: grid; grid-template-columns: 6em 6em 1fr; align-items: center; padding: 1px; }

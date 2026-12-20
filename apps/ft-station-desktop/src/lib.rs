@@ -42,35 +42,118 @@ pub use text::{Lang, Words};
 use text::{Text, fill};
 use waterfall::Waterfall;
 
-// The web page's colours (`apps/ft-station-web/web/style.css`), so both builds look alike.
-const BG: Color32 = Color32::from_rgb(0x0e, 0x13, 0x1b);
-const PANEL: Color32 = Color32::from_rgb(0x15, 0x1c, 0x27);
-const PANEL2: Color32 = Color32::from_rgb(0x1b, 0x24, 0x31);
-const LINE: Color32 = Color32::from_rgb(0x2a, 0x35, 0x46);
+/// The colours of WSJT-X's "Use Dark Style" and of the light look, which differ; the web page has
+/// the same (`apps/ft-station-web/web/style.css`), so both builds look alike.
+struct Palette {
+    bg: Color32,
+    panel: Color32,
+    panel2: Color32,
+    line: Color32,
+    text: Color32,
+    /// What stands out of the text: white on the dark look, black on the light.
+    strong: Color32,
+    /// The quieter text: 7 to 1 at least against the panels (`the_quieter_text_reads`).
+    dim: Color32,
+    accent: Color32,
+    rx: Color32,
+    tx: Color32,
+    /// "Receiving" in the status bar.
+    cq: Color32,
+    /// "Monitor" and the like while they are on.
+    monitor_on: Color32,
+    /// "Enable Tx" and "Tune" while they are on, and what is written on it.
+    tx_on: Color32,
+    tx_on_text: Color32,
+    new_entity: Color32,
+    new_square: Color32,
+    separator: Color32,
+    warning: Color32,
+    error: Color32,
+    /// How opaque what is turned off is, and a line of a CQ to others: as faint as still reads
+    /// (the owner, 2026-12-16: "grey text on the dark background is not readable"); egui's own
+    /// is half.
+    disabled: f32,
+    faded: f32,
+}
+
+const DARK: Palette = Palette {
+    bg: Color32::from_rgb(0x0e, 0x13, 0x1b),
+    panel: Color32::from_rgb(0x15, 0x1c, 0x27),
+    panel2: Color32::from_rgb(0x1b, 0x24, 0x31),
+    line: Color32::from_rgb(0x2a, 0x35, 0x46),
+    text: Color32::from_rgb(0xd8, 0xe0, 0xea),
+    strong: Color32::WHITE,
+    dim: Color32::from_rgb(0xa9, 0xb6, 0xc6),
+    accent: Color32::from_rgb(0x46, 0xd3, 0x9a),
+    rx: Color32::from_rgb(0x3f, 0xd4, 0x6b),
+    tx: Color32::from_rgb(0xff, 0x5a, 0x4f),
+    cq: Color32::from_rgb(0x17, 0x39, 0x1f),
+    monitor_on: Color32::from_rgb(0x1d, 0x5a, 0x33),
+    tx_on: Color32::from_rgb(0x6a, 0x1f, 0x1b),
+    tx_on_text: Color32::WHITE,
+    new_entity: Color32::from_rgb(0xe2, 0x7b, 0xf0),
+    new_square: Color32::from_rgb(0x5f, 0xd0, 0xe6),
+    // WSJT-X's line between periods in its dark style.
+    separator: Color32::from_rgb(0xa2, 0xa2, 0xa2),
+    warning: Color32::from_rgb(0xff, 0xcf, 0x66),
+    error: Color32::from_rgb(0xff, 0x8a, 0x80),
+    disabled: 0.6,
+    faded: 0.7,
+};
+
+/// Dark text fades into a light background faster than light text into a dark one: what is
+/// faint is less so.
+const LIGHT: Palette = Palette {
+    bg: Color32::from_rgb(0xff, 0xff, 0xff),
+    panel: Color32::from_rgb(0xee, 0xf1, 0xf5),
+    panel2: Color32::from_rgb(0xe1, 0xe6, 0xed),
+    line: Color32::from_rgb(0xb4, 0xbf, 0xcd),
+    text: Color32::from_rgb(0x14, 0x1c, 0x27),
+    strong: Color32::BLACK,
+    dim: Color32::from_rgb(0x3a, 0x45, 0x54),
+    accent: Color32::from_rgb(0x0a, 0x73, 0x50),
+    rx: Color32::from_rgb(0x16, 0x7a, 0x3b),
+    tx: Color32::from_rgb(0xb8, 0x24, 0x1a),
+    cq: Color32::from_rgb(0xcf, 0xec, 0xcf),
+    monitor_on: Color32::from_rgb(0xa6, 0xe2, 0xb4),
+    tx_on: Color32::from_rgb(0xf4, 0xaa, 0xa3),
+    tx_on_text: Color32::from_rgb(0x14, 0x1c, 0x27),
+    new_entity: Color32::from_rgb(0x9b, 0x1f, 0x99),
+    new_square: Color32::from_rgb(0x09, 0x68, 0x7e),
+    separator: Color32::from_rgb(0xc9, 0xc9, 0xc9),
+    warning: Color32::from_rgb(0x84, 0x4e, 0x00),
+    error: Color32::from_rgb(0xb3, 0x26, 0x1e),
+    disabled: 0.7,
+    faded: 0.8,
+};
+
+/// The colours of the look `ui` is drawn in.
+fn palette(ui: &egui::Ui) -> &'static Palette {
+    if ui.visuals().dark_mode {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
+/// The colours of the look the window is drawn in.
+fn palette_of(ctx: &egui::Context) -> &'static Palette {
+    match ctx.theme() {
+        egui::Theme::Dark => &DARK,
+        egui::Theme::Light => &LIGHT,
+    }
+}
+
 /// WSJT-Z's green of "Filtering" while it is on.
 const FILTERING_ON: Color32 = Color32::from_rgb(0x00, 0xaa, 0x00);
-const TEXT: Color32 = Color32::from_rgb(0xd8, 0xe0, 0xea);
-/// The quieter text: 9 to 1 against `BG`, where the owner found 6 to 1 hard to read.
-const DIM: Color32 = Color32::from_rgb(0xa9, 0xb6, 0xc6);
-const ACCENT: Color32 = Color32::from_rgb(0x46, 0xd3, 0x9a);
-const RX: Color32 = Color32::from_rgb(0x3f, 0xd4, 0x6b);
-const TX: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
-const CQ: Color32 = Color32::from_rgb(0x17, 0x39, 0x1f);
-const NEW_ENTITY: Color32 = Color32::from_rgb(0xe2, 0x7b, 0xf0);
-const NEW_SQUARE: Color32 = Color32::from_rgb(0x5f, 0xd0, 0xe6);
 /// Tx5 kept by a right-click: WSJT-X's `background-color: #ffff00`.
 const KEPT: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
 const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
-/// WSJT-X's line between periods in its dark style.
-const SEPARATOR: Color32 = Color32::from_rgb(0xa2, 0xa2, 0xa2);
-const MONITOR_ON: Color32 = Color32::from_rgb(0x1d, 0x5a, 0x33);
-const TX_ON: Color32 = Color32::from_rgb(0x6a, 0x1f, 0x1b);
 /// WSJT-X's "Decode" while the decoder is busy: cyan, the text black.
 const DECODING: Color32 = Color32::from_rgb(0x00, 0xff, 0xff);
-const WARNING: Color32 = Color32::from_rgb(0xff, 0xcf, 0x66);
-const ERROR: Color32 = Color32::from_rgb(0xff, 0x8a, 0x80);
 /// The Tx watchdog's alarm, the web page's.
 const ALARM: Color32 = Color32::from_rgb(0xc6, 0x28, 0x28);
+/// A meter's face, dark in either look, as an instrument's.
 const METER_BG: Color32 = Color32::from_rgb(0x0a, 0x0e, 0x14);
 /// A segment of a meter not lit.
 const UNLIT: Color32 = Color32::from_rgb(0x1c, 0x24, 0x30);
@@ -454,6 +537,7 @@ impl Station {
             self.styled = true;
         }
         self.pump();
+        look(&ctx, self.view.settings.dark_style);
         let t = self.lang().text();
         self.alert(&ctx);
         self.activity(&ctx);
@@ -647,7 +731,8 @@ impl Station {
             });
             // WSJT-X's menu "View": "Wide Graph" shows the waterfall or hides it, in the window
             // and on the page alike (the owner, 2026-12-18); hidden, the window is drawn a few
-            // times a second instead of with every line of it.
+            // times a second instead of with every line of it. Its last item, "Use Dark Style",
+            // the look of both.
             ui.menu_button(t.view_menu, |ui| {
                 let mut shown = !self.view.settings.waterfall.hidden;
                 if ui.checkbox(&mut shown, t.wide_graph).changed() {
@@ -655,6 +740,16 @@ impl Station {
                         hidden: !shown,
                         ..self.view.settings.waterfall.clone()
                     }));
+                    ui.close();
+                }
+                let mut dark = self.view.settings.dark_style;
+                if ui.checkbox(&mut dark, t.dark_style).changed() {
+                    let settings = Settings {
+                        dark_style: dark,
+                        ..self.view.settings.clone()
+                    };
+                    self.outbox
+                        .push(EngineCommand::Settings(Box::new(settings)));
                     ui.close();
                 }
             });
@@ -789,6 +884,7 @@ impl Station {
     // ------------------------------------------------------------------ the controls
 
     fn controls(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             // WSJT-X's "CQ only", first in the row, which says "CQ/73" when 73s count too and
@@ -818,7 +914,7 @@ impl Station {
             }
             let monitoring = self.view.listening == Listening::SoundCard;
             if ui
-                .add(lit(t.monitor, monitoring, MONITOR_ON, RX).min_size(size))
+                .add(lit(t.monitor, monitoring, pal.monitor_on, pal.rx).min_size(size))
                 .clicked()
             {
                 self.outbox.push(EngineCommand::Monitor(!monitoring));
@@ -854,7 +950,7 @@ impl Station {
             }
             let enabled = self.view.qso.as_ref().is_some_and(|q| q.tx_enabled);
             if ui
-                .add(lit(t.enable_tx, enabled, TX_ON, TX).min_size(size))
+                .add(lit(t.enable_tx, enabled, pal.tx_on, pal.tx).min_size(size))
                 .clicked()
             {
                 // Lit, it takes the permission away, as WSJT-X's button does.
@@ -876,7 +972,7 @@ impl Station {
                 Some(s) => fill(t.seconds_left, &[&s]),
                 None => t.tune.to_string(),
             };
-            let tune = ui.add(lit(&name, tuning.is_some(), TX_ON, TX).min_size(size));
+            let tune = ui.add(lit(&name, tuning.is_some(), pal.tx_on, pal.tx).min_size(size));
             if tune.on_hover_text(t.tune_tip).clicked() {
                 self.outbox.push(EngineCommand::Tune(tuning.is_none()));
             }
@@ -910,13 +1006,14 @@ impl Station {
         self.panel_height = row.response.rect.height();
         for x in row.inner {
             let y = row.response.rect.y_range();
-            ui.painter().vline(x, y, Stroke::new(1.0, LINE));
+            ui.painter().vline(x, y, Stroke::new(1.0, pal.line));
         }
         ui.add_space(2.0);
     }
 
     /// The band and the dial frequency, the clock and the level, where WSJT-X has them.
     fn dial_column(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         let s = &self.view.settings;
         ui.vertical(|ui| {
             ui.set_width(200.0);
@@ -936,8 +1033,13 @@ impl Station {
                         }
                     });
                 combo.response.labelled_by(label.id);
-                // WSJT-X's "H" by the dial, red while FT8's Hound is on.
-                let h = ui.add(lit(t.hound_button, s.hound, ALARM, TX));
+                // WSJT-X's "H" by the dial, red while FT8's Hound is on, and white on it in
+                // either look.
+                let name: egui::WidgetText = match s.hound {
+                    true => RichText::new(t.hound_button).color(Color32::WHITE).into(),
+                    false => t.hound_button.into(),
+                };
+                let h = ui.add(lit(name, s.hound, ALARM, pal.tx));
                 if h.on_hover_text(t.hound_button_tip).clicked() {
                     hound = Some(!s.hound);
                 }
@@ -982,6 +1084,7 @@ impl Station {
 
     /// WSJT-X's "DX Call" and "DX Grid", typed into, and the reports of the QSO.
     fn dx_column(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
         let call = partner.map_or(String::new(), |p| p.call.clone());
         let grid = partner
@@ -993,8 +1096,8 @@ impl Station {
                 .num_columns(2)
                 .spacing([10.0, 2.0])
                 .show(ui, |ui| {
-                    let call_label = ui.label(RichText::new(t.dx_call).color(DIM));
-                    let grid_label = ui.label(RichText::new(t.dx_grid).color(DIM));
+                    let call_label = ui.label(RichText::new(t.dx_call).color(pal.dim));
+                    let grid_label = ui.label(RichText::new(t.dx_grid).color(pal.dim));
                     ui.end_row();
                     let (field, typed) = entry(ui, &mut self.dx_call, &call, 100.0);
                     field
@@ -1053,7 +1156,7 @@ impl Station {
                 }
             });
             ui.add_space(6.0);
-            ui.label(RichText::new(t.reports).color(DIM));
+            ui.label(RichText::new(t.reports).color(pal.dim));
             if let Some(p) = partner {
                 let none = "—".to_string();
                 let sent = p.rst_sent.as_ref().unwrap_or(&none);
@@ -1072,6 +1175,7 @@ impl Station {
     /// them, "Auto CQ" and "Auto Call". A Hound has "Rx All Freqs" and its red label there, and
     /// the rest is the Hound's, as WSJT-X sets it (`on_actionFT8_triggered`).
     fn frequency_column(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         let s = &self.view.settings;
         let hound = s.hound;
         ui.vertical(|ui| {
@@ -1111,7 +1215,7 @@ impl Station {
                         // WSJT-Z's "Auto" by it: a free Tx frequency, once. A right-click
                         // turns "Keep Tx on a quiet frequency" on or off, green while on.
                         let follow = s.free_freq.follow;
-                        let auto = lit(t.free_freq_auto, follow, MONITOR_ON, RX);
+                        let auto = lit(t.free_freq_auto, follow, pal.monitor_on, pal.rx);
                         let auto = ui.add_enabled(!hound, auto);
                         let tip = format!("{}\n\n{}", t.free_freq_tip, t.free_freq_hint);
                         let auto = auto.on_hover_text(tip);
@@ -1220,6 +1324,7 @@ impl Station {
     /// and "Now" to send one at once; "Generate Std Msgs" over them. A Hound sends only Tx1 and
     /// Tx3.
     fn tab_tx(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         let Some(q) = &self.view.qso else {
             return;
         };
@@ -1244,9 +1349,9 @@ impl Station {
                     if generate.clicked() {
                         self.outbox.push(EngineCommand::GenerateMessages);
                     }
-                    ui.label(RichText::new(t.next).color(DIM))
+                    ui.label(RichText::new(t.next).color(pal.dim))
                         .on_hover_text(t.next_tip);
-                    ui.label(RichText::new(t.now).color(DIM))
+                    ui.label(RichText::new(t.now).color(pal.dim))
                         .on_hover_text(t.now_tip);
                     ui.end_row();
                     for (n, tx) in TXS.into_iter().enumerate() {
@@ -1388,6 +1493,7 @@ impl Station {
         callers: &[fts_engine::api::Caller],
         height: f32,
     ) {
+        let pal = palette(ui);
         use fts_engine::api::Standing;
         let period = period_secs(self.view.settings.mode);
         let waits = |c: &fts_engine::api::Caller| {
@@ -1399,7 +1505,7 @@ impl Station {
         let flags = self.flags.as_ref().map(|f| f.id());
         ui.vertical(|ui| {
             let top = ui.cursor().top();
-            ui.label(RichText::new(t.callers).color(DIM));
+            ui.label(RichText::new(t.callers).color(pal.dim));
             let button = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
             let room = height - (ui.cursor().top() - top) - button;
             let mut pick = None;
@@ -1438,7 +1544,7 @@ impl Station {
                                 pick = Some(c.call.clone());
                             }
                             ui.label(RichText::new(format!("{:+03}", c.snr)).monospace());
-                            ui.label(RichText::new(standing_text(c, t, period)).color(DIM));
+                            ui.label(RichText::new(standing_text(c, t, period)).color(pal.dim));
                             ui.end_row();
                         }
                     });
@@ -1500,6 +1606,7 @@ impl Station {
     /// The fork's "Call info" tab (`wsjtx/UaHam/CallInfoWidget.cpp`): what QRZ.com has on a
     /// callsign, for the operator's eyes only.
     fn tab_call_info(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         ui.horizontal(|ui| {
             let label = ui.label(t.callsign);
             let edit = TextEdit::singleline(&mut self.lookup)
@@ -1515,12 +1622,12 @@ impl Station {
             }
         });
         if self.view.settings.qrz_user.trim().is_empty() {
-            ui.label(RichText::new(t.add_qrz).color(DIM));
+            ui.label(RichText::new(t.add_qrz).color(pal.dim));
             return;
         }
         match &self.view.qrz {
             None => {
-                ui.label(RichText::new(t.lookup_hint).color(DIM));
+                ui.label(RichText::new(t.lookup_hint).color(pal.dim));
             }
             Some(QrzAnswer::Failed { call, reason }) => {
                 ui.label(fill(t.qrz_failed, &[&format!("{call}: {reason}")]));
@@ -1544,7 +1651,7 @@ impl Station {
                             (t.grid, &r.grid),
                             (t.email, &r.email),
                         ] {
-                            ui.label(RichText::new(name).color(DIM));
+                            ui.label(RichText::new(name).color(pal.dim));
                             ui.label(value);
                             ui.end_row();
                         }
@@ -1564,6 +1671,7 @@ impl Station {
     /// that answered it on the air come in always, PSK Reporter's reports of its callsign with
     /// the box ticked. The partner of the QSO stands out.
     fn tab_heard_by(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         let mut s = self.view.settings.clone();
         let h = &self.view.heard_by;
         ui.horizontal(|ui| {
@@ -1571,10 +1679,10 @@ impl Station {
                 .on_hover_text(t.heard_by_ask_tip);
             match (&h.error, h.asked_s) {
                 (Some(e), _) => {
-                    ui.label(RichText::new(e).color(WARNING));
+                    ui.label(RichText::new(e).color(pal.warning));
                 }
                 (None, Some(at)) => {
-                    ui.label(RichText::new(fill(t.heard_by_asked, &[&hhmm(at)])).color(DIM));
+                    ui.label(RichText::new(fill(t.heard_by_asked, &[&hhmm(at)])).color(pal.dim));
                 }
                 _ => {}
             }
@@ -1584,7 +1692,7 @@ impl Station {
         }
         let h = &self.view.heard_by;
         if h.stations.is_empty() {
-            ui.label(RichText::new(t.heard_by_none).color(DIM));
+            ui.label(RichText::new(t.heard_by_none).color(pal.dim));
             return;
         }
         let mut summary = fill(t.heard_by_summary, &[&h.stations.len(), &h.countries]);
@@ -1606,7 +1714,7 @@ impl Station {
                     .show(ui, |ui| {
                         let [utc, call, country, grid, km, db, band, tx, via] = t.heard_by_columns;
                         for name in [utc, "", call, country, grid, km, db, band, tx, via] {
-                            ui.label(RichText::new(name).color(DIM));
+                            ui.label(RichText::new(name).color(pal.dim));
                         }
                         ui.end_row();
                         for st in &h.stations {
@@ -1615,7 +1723,7 @@ impl Station {
                             flag_place(ui, flags, st.flag.as_deref());
                             let mut name = mono(st.call.clone());
                             if Some(st.call.as_str()) == partner {
-                                name = name.strong().color(Color32::WHITE);
+                                name = name.strong().color(pal.strong);
                             }
                             ui.label(name);
                             ui.label(st.country.clone().unwrap_or_default());
@@ -1633,7 +1741,7 @@ impl Station {
                             } else {
                                 via.to_string()
                             };
-                            ui.label(RichText::new(via).color(DIM));
+                            ui.label(RichText::new(via).color(pal.dim));
                             ui.end_row();
                         }
                     });
@@ -1939,6 +2047,7 @@ impl Station {
     /// WSJT-X's status bar: receiving or transmitting, the mode, the last message sent; then the
     /// rig and the fork's UaHam indicators, which are not there while what they show is off.
     fn status_bar(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let pal = palette(ui);
         let v = &self.view;
         ui.horizontal(|ui| {
             // WSJT-X's "Tx: TUNE" while tuning.
@@ -1954,29 +2063,39 @@ impl Station {
                     if simulated {
                         text = format!("{text} {}", t.simulated);
                     }
-                    indicator(ui, text, Some(TX_ON), Color32::WHITE);
+                    indicator(ui, text, Some(pal.tx_on), pal.tx_on_text);
                 }
                 None if v.qso.as_ref().is_some_and(|q| q.watchdog_tripped) => {
                     indicator(ui, t.runaway, Some(ALARM), Color32::WHITE);
                 }
                 None => {
                     let (text, bg) = match v.listening {
-                        Listening::SoundCard => (t.receiving, Some(CQ)),
-                        Listening::Recordings => (t.playback, Some(CQ)),
+                        Listening::SoundCard => (t.receiving, Some(pal.cq)),
+                        Listening::Recordings => (t.playback, Some(pal.cq)),
                         Listening::Off => (t.monitor_off, None),
                     };
-                    indicator(ui, text, bg, TEXT);
+                    indicator(ui, text, bg, pal.text);
                 }
             }
             let band = band_near(v).map(|b| format!("  {b}")).unwrap_or_default();
-            indicator(ui, format!("{}{band}", v.settings.mode.name()), None, TEXT);
+            indicator(
+                ui,
+                format!("{}{band}", v.settings.mode.name()),
+                None,
+                pal.text,
+            );
             if let Some(last) = &self.last_tx {
-                indicator(ui, fill(t.last_tx, &[last]), None, TEXT);
+                indicator(ui, fill(t.last_tx, &[last]), None, pal.text);
             }
-            let (rig, colour) = rig_summary(v, t);
+            let (rig, colour) = rig_summary(v, t, pal);
             indicator(ui, rig, None, colour);
             if let Some(does) = filter_does(&v.settings.filter, t) {
-                indicator(ui, fill(t.filter_status, &[&does, &v.hidden]), None, TEXT);
+                indicator(
+                    ui,
+                    fill(t.filter_status, &[&does, &v.hidden]),
+                    None,
+                    pal.text,
+                );
             }
             if v.site.enabled {
                 let mut text = if v.site.clients > 0 {
@@ -1988,16 +2107,16 @@ impl Station {
                     text += &fill(t.site_unsent, &[&v.site.unsent]);
                 }
                 let colour = if v.site.error.is_some() {
-                    ERROR
+                    pal.error
                 } else if v.site.unsent > 0 {
-                    WARNING
+                    pal.warning
                 } else {
-                    TEXT
+                    pal.text
                 };
                 indicator(ui, text, None, colour);
             }
             if v.clock.sync {
-                let (text, colour, tip) = clock_summary(&v.clock, t);
+                let (text, colour, tip) = clock_summary(&v.clock, t, pal);
                 indicator(ui, text, None, colour).on_hover_text(tip);
             }
             // WSJT-X's "HWD:Nm" in the same place, in a Hound's last two minutes of calling the
@@ -2010,8 +2129,8 @@ impl Station {
             if let Some(n) = hwd {
                 let (bg, colour) = match n {
                     0 => (Some(ALARM), Color32::WHITE),
-                    1 => (Some(WARNING), Color32::BLACK),
-                    _ => (None, TEXT),
+                    1 => (Some(DARK.warning), Color32::BLACK),
+                    _ => (None, pal.text),
                 };
                 indicator(ui, fill(t.hound_watchdog_label, &[&n]), bg, colour);
             } else if let Some(q) = &v.qso
@@ -2020,33 +2139,38 @@ impl Station {
                 let (bg, colour) = if q.watchdog_tripped {
                     (Some(ALARM), Color32::WHITE)
                 } else if n == 1 && q.tx_enabled {
-                    (Some(WARNING), Color32::BLACK)
+                    (Some(DARK.warning), Color32::BLACK)
                 } else {
-                    (None, TEXT)
+                    (None, pal.text)
                 };
                 indicator(ui, fill(t.watchdog_label, &[&n]), bg, colour);
             }
             // WSJT-Z's "MS n/N" while its mode switching runs.
             if let Some((left, turn)) = v.qso.as_ref().and_then(|q| q.mode_switch) {
-                indicator(ui, fill(t.mode_switch_label, &[&left, &turn]), None, TEXT);
+                indicator(
+                    ui,
+                    fill(t.mode_switch_label, &[&left, &turn]),
+                    None,
+                    pal.text,
+                );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 period_bar(ui, v);
-                let (text, colour) = self.said(t);
+                let (text, colour) = self.said(t, pal);
                 ui.add(egui::Label::new(RichText::new(text).color(colour)).truncate());
             });
         });
     }
 
     /// Warnings and errors first, then the hint to set the callsign, then anything else.
-    fn said(&self, t: &Text) -> (String, Color32) {
+    fn said(&self, t: &Text, pal: &Palette) -> (String, Color32) {
         let call_missing = self.view.running && self.view.settings.my_call.trim().is_empty();
         let said = self.said.as_ref().map(|s| match s {
             Said::Notice(n) => {
                 let colour = match n.level {
-                    Level::Info => DIM,
-                    Level::Warning => WARNING,
-                    Level::Error => ERROR,
+                    Level::Info => pal.dim,
+                    Level::Warning => pal.warning,
+                    Level::Error => pal.error,
                 };
                 (n.text.clone(), colour, n.level != Level::Info)
             }
@@ -2056,9 +2180,9 @@ impl Station {
                 } else {
                     t.logged
                 };
-                (fill(template, &[call]), DIM, false)
+                (fill(template, &[call]), pal.dim, false)
             }
-            Said::PlaybackDone => (t.playback_done.to_string(), DIM, false),
+            Said::PlaybackDone => (t.playback_done.to_string(), pal.dim, false),
             Said::Free(c) => {
                 let who = match c.cause {
                     FreeCause::Auto => t.free_freq_auto,
@@ -2067,7 +2191,7 @@ impl Station {
                 };
                 let (from, (low, high)) = (c.from, c.range);
                 match c.to {
-                    None => (fill(t.free_none, &[&who, &low, &high]), WARNING, true),
+                    None => (fill(t.free_none, &[&who, &low, &high]), pal.warning, true),
                     Some(to) => {
                         let template = match (to == from, c.by) {
                             (false, FreeBy::Waterfall) => t.free_moved_waterfall,
@@ -2075,16 +2199,16 @@ impl Station {
                             (false, FreeBy::Decodes) => t.free_moved_decodes,
                             (true, FreeBy::Decodes) => t.free_stays_decodes,
                         };
-                        (fill(template, &[&who, &from, &to]), DIM, false)
+                        (fill(template, &[&who, &from, &to]), pal.dim, false)
                     }
                 }
             }
         });
         match said {
             Some((text, colour, true)) => (text, colour),
-            _ if call_missing => (t.set_call.to_string(), WARNING),
+            _ if call_missing => (t.set_call.to_string(), pal.warning),
             Some((text, colour, _)) => (text, colour),
-            None => (String::new(), DIM),
+            None => (String::new(), pal.dim),
         }
     }
 
@@ -2159,6 +2283,7 @@ impl Station {
     /// WSJT-X's settings dialog: its tabs, the fork's and WSJT-Z's, each with the groups WSJT-X
     /// has on it; the web page's, field for field.
     fn settings_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let pal = palette_of(ctx);
         let Some(mut d) = self.draft.take() else {
             return;
         };
@@ -2264,7 +2389,7 @@ impl Station {
             // The folder on the left, and WSJT-X's buttons on the right in the order Windows
             // gives them, in one row under the page.
             let dir = fill(t.config_dir, &[&self.view.config_dir.display()]);
-            let folder = |ui: &mut egui::Ui| ui.label(RichText::new(dir).color(DIM).small());
+            let folder = |ui: &mut egui::Ui| ui.label(RichText::new(dir).color(pal.dim).small());
             let (_, pressed) = egui::Sides::new()
                 .shrink_left()
                 .truncate()
@@ -2343,6 +2468,7 @@ impl Station {
     /// picked by "Select" in the folders the engine lists (the system's file dialog would need GTK
     /// on Linux, rule 9, and could not serve the page).
     fn open_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let pal = palette_of(ctx);
         let Some((mut path, mut realtime)) = self.open.take() else {
             return;
         };
@@ -2350,7 +2476,7 @@ impl Station {
         let mut select = false;
         let modal = egui::Modal::new(egui::Id::unique("open")).show(ctx, |ui| {
             ui.heading(t.open_recordings.trim_end_matches('…'));
-            ui.label(RichText::new(t.open_hint).color(DIM));
+            ui.label(RichText::new(t.open_hint).color(pal.dim));
             ui.horizontal(|ui| {
                 let label = ui.label(t.recordings);
                 let edit = TextEdit::singleline(&mut path).desired_width(420.0);
@@ -2574,6 +2700,7 @@ impl Station {
     /// WSJT-X's "Confirm Delete" (`on_actionDelete_all_wav_files_in_SaveDir_triggered`): the
     /// folder named, "Yes" and "No".
     fn delete_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let pal = palette_of(ctx);
         if !self.confirm_delete {
             return;
         }
@@ -2586,7 +2713,7 @@ impl Station {
         let modal = egui::Modal::new(egui::Id::unique("confirm-delete")).show(ctx, |ui| {
             ui.heading(t.confirm_delete);
             ui.label(fill(t.delete_saved_ask, &[&dir.display()]));
-            ui.label(RichText::new(t.delete_saved_note).color(DIM));
+            ui.label(RichText::new(t.delete_saved_note).color(pal.dim));
             ui.horizontal(|ui| {
                 if ui.button(t.yes).clicked() {
                     done = Some(true);
@@ -2607,6 +2734,7 @@ impl Station {
     /// WSJT-X's "Log QSO" window: its fields in its order, the QSOs of the session to pick from,
     /// and a line on how far the exchange went; "OK" while the fields make a QSO.
     fn log_window(&mut self, ctx: &egui::Context, t: &Text) {
+        let pal = palette_of(ctx);
         let Some(mut d) = self.log.take() else {
             return;
         };
@@ -2707,11 +2835,11 @@ impl Station {
                 });
             let entry = d.entry(t);
             let (said, colour) = match &entry {
-                Err(wrong) => (wrong.clone(), WARNING),
+                Err(wrong) => (wrong.clone(), pal.warning),
                 Ok(e) => offered
                     .iter()
                     .find(|p| p.call.eq_ignore_ascii_case(&e.call))
-                    .map_or((String::new(), DIM), |p| exchange_said(p, t)),
+                    .map_or((String::new(), pal.dim), |p| exchange_said(p, t, pal)),
             };
             ui.add_space(4.0);
             ui.label(RichText::new(said).color(colour));
@@ -2763,32 +2891,49 @@ impl eframe::App for Station {
     }
 }
 
-/// How far a quieter part of a coloured line goes from its text colour to its background, and how
-/// opaque a line of a CQ to others is: as far and as faint as still reads (the owner, 2026-12-16:
-/// "grey text on the dark background is not readable").
+/// How far a quieter part of a coloured line goes from its text colour to its background.
 const QUIETER: f32 = 0.3;
-const FADED: f32 = 0.7;
-/// What is turned off, as faint as still reads: egui's own is half.
-const DISABLED: f32 = 0.6;
 
-/// The web page's dark look.
+/// The web page's looks, dark and light: WSJT-X's "Use Dark Style" picks one ([`look`]).
 fn style(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Dark);
-    ctx.style_mut_of(egui::Theme::Dark, |s| {
-        let v = &mut s.visuals;
-        v.panel_fill = PANEL;
-        v.window_fill = PANEL2;
-        v.extreme_bg_color = BG;
-        v.faint_bg_color = PANEL2;
-        v.override_text_color = Some(TEXT);
-        v.disabled_alpha = DISABLED;
-        v.hyperlink_color = ACCENT;
-        v.window_stroke = Stroke::new(1.0, LINE);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-        // Scroll bars in sight whenever there is more than is shown, as WSJT-X's and the page's
-        // are: egui's own show only under the mouse.
-        s.spacing.scroll = egui::style::ScrollStyle::thin();
-    });
+    for (theme, pal) in [(egui::Theme::Dark, &DARK), (egui::Theme::Light, &LIGHT)] {
+        ctx.style_mut_of(theme, |s| {
+            let v = &mut s.visuals;
+            v.panel_fill = pal.panel;
+            v.window_fill = pal.panel2;
+            v.extreme_bg_color = pal.bg;
+            v.faint_bg_color = pal.panel2;
+            v.override_text_color = Some(pal.text);
+            v.disabled_alpha = pal.disabled;
+            v.hyperlink_color = pal.accent;
+            v.warn_fg_color = pal.warning;
+            v.error_fg_color = pal.error;
+            v.window_stroke = Stroke::new(1.0, pal.line);
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.line);
+            if theme == egui::Theme::Light {
+                // A box not ticked and a slider's rail, which egui's own grey leaves on the
+                // panels' all but unseen.
+                v.widgets.inactive.bg_fill = Color32::from_rgb(0xd3, 0xda, 0xe3);
+                v.widgets.inactive.bg_stroke =
+                    Stroke::new(1.0, Color32::from_rgb(0x9a, 0xa6, 0xb5));
+            }
+            // Scroll bars in sight whenever there is more than is shown, as WSJT-X's and the
+            // page's are: egui's own show only under the mouse.
+            s.spacing.scroll = egui::style::ScrollStyle::thin();
+        });
+    }
+}
+
+/// The look the settings ask for, set when it is not the one drawn.
+fn look(ctx: &egui::Context, dark: bool) {
+    let theme = if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
+    if ctx.theme() != theme {
+        ctx.set_theme(theme);
+    }
 }
 
 // ---------------------------------------------------------------------- the lines of decodes
@@ -2831,6 +2976,7 @@ fn decode_window<'a>(
     v: &View,
     t: &Text,
 ) -> Option<Pick> {
+    let pal = palette(ui);
     ui.vertical_centered(|ui| ui.label(RichText::new(title).strong()));
     let font = FontId::monospace(13.0);
     ui.horizontal(|ui| {
@@ -2842,7 +2988,7 @@ fn decode_window<'a>(
             String::new()
         };
         let heading = format!("{number}{HEADING}{}", t.message);
-        ui.label(RichText::new(heading).font(font.clone()).color(DIM));
+        ui.label(RichText::new(heading).font(font.clone()).color(pal.dim));
     });
     let height = ui.ctx().fonts_mut(|f| f.row_height(&font)) + 3.0;
     // Within the frame's line.
@@ -2859,8 +3005,8 @@ fn decode_window<'a>(
     };
     let mut called = None;
     egui::Frame::NONE
-        .fill(BG)
-        .stroke(Stroke::new(1.0, LINE))
+        .fill(pal.bg)
+        .stroke(Stroke::new(1.0, pal.line))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             egui::ScrollArea::vertical()
@@ -2938,6 +3084,7 @@ fn line(
     v: &View,
     t: &Text,
 ) -> Option<Pick> {
+    let pal = palette(ui);
     let Look {
         font,
         height,
@@ -2948,7 +3095,13 @@ fn line(
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), *height), Sense::click());
     let faded = matches!(row, Row::Decode(d) if d.marks.cq_elsewhere);
-    let fade = |c: Color32| if faded { c.gamma_multiply(FADED) } else { c };
+    let fade = |c: Color32| {
+        if faded {
+            c.gamma_multiply(pal.faded)
+        } else {
+            c
+        }
+    };
     let format = |c: Color32| TextFormat::simple(font.clone(), fade(c));
     let mut job = LayoutJob::default();
     let mut notes = Vec::new();
@@ -2968,9 +3121,9 @@ fn line(
                 colours.foreground = h.foreground.or(colours.foreground);
             }
             bg = colours.background.map(rgb);
-            fg = ink(colours.foreground, bg);
+            fg = ink(colours.foreground, bg, pal.text);
             // JTDX's marks: on a coloured line, in the line's colour.
-            let dim = dim_on(fg, bg);
+            let dim = dim_on(fg, bg, pal);
             let lit = bg.is_some();
             background_wave = d.wave == Wave::Background;
             if *numbered {
@@ -3052,19 +3205,19 @@ fn line(
                 }
                 let new = d.marks.new_entity;
                 let mut f = format(match (new, lit) {
-                    (true, false) => NEW_ENTITY,
+                    (true, false) => pal.new_entity,
                     (true, true) => fg,
                     (false, _) => dim,
                 });
                 if new && !lit {
-                    f.background = fade(NEW_ENTITY.gamma_multiply(0.18));
+                    f.background = fade(pal.new_entity.gamma_multiply(0.18));
                 }
                 job.append(&name, 0.0, f);
                 if square || km.is_some() {
                     let pad = country_chars - name.chars().count();
                     let mark = if square { " ■" } else { "  " };
                     job.append(&" ".repeat(pad), 0.0, format(dim));
-                    job.append(mark, 0.0, format(if lit { fg } else { NEW_SQUARE }));
+                    job.append(mark, 0.0, format(if lit { fg } else { pal.new_square }));
                 }
                 if let Some(km) = &km {
                     job.append(km, 0.0, format(dim));
@@ -3097,18 +3250,22 @@ fn line(
         }
         Row::Transmit(x) => {
             bg = x.colours.background.map(rgb);
-            fg = ink(x.colours.foreground, bg);
+            fg = ink(x.colours.foreground, bg, pal.text);
             let mark = mode_mark(v.settings.mode);
             let head = format!("{} {:>3} {:>4} {:>4} {mark}  ", x.time, "Tx", "", x.freq);
             job.append(&head, 0.0, format(fg));
             job.append(&x.text, 0.0, format(fg));
             if x.simulated {
-                job.append(&format!("  {}", t.simulated), 0.0, format(dim_on(fg, bg)));
+                job.append(
+                    &format!("  {}", t.simulated),
+                    0.0,
+                    format(dim_on(fg, bg, pal)),
+                );
             }
         }
         // As WSJT-X's dark style draws it, grey right across the window (`insertText`).
         Row::Separator { text, .. } => {
-            bg = Some(SEPARATOR);
+            bg = Some(pal.separator);
             fg = Color32::BLACK;
             job.append(text, 0.0, format(fg));
         }
@@ -3119,14 +3276,14 @@ fn line(
         let painter = ui.painter();
         painter.rect_filled(rect, 0.0, fade(bg.unwrap_or(Color32::TRANSPARENT)));
         if starts && !matches!(row, Row::Separator { .. }) {
-            painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, LINE));
+            painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, pal.line));
         }
         if background_wave {
             let edge = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
             painter.rect_filled(edge, 0.0, BACKGROUND_WAVE);
         }
         if response.hovered() {
-            painter.rect_stroke(rect, 0.0, Stroke::new(1.0, LINE), StrokeKind::Inside);
+            painter.rect_stroke(rect, 0.0, Stroke::new(1.0, pal.line), StrokeKind::Inside);
         }
         let galley = painter.layout_job(job);
         let at = pos2(
@@ -3182,19 +3339,20 @@ fn rgb([r, g, b]: Rgb) -> Color32 {
 }
 
 /// The colour of the text of a line WSJT-X's "Colors" tab colours: its own, else one that reads
-/// on the line's background, as WSJT-X's black reads on its pale colours; on no background the
-/// window's own.
-fn ink(foreground: Option<Rgb>, background: Option<Color32>) -> Color32 {
+/// on the line's background, as WSJT-X's black reads on its pale colours and the dark look's
+/// text on a dark one; on no background the window's own, `text`.
+fn ink(foreground: Option<Rgb>, background: Option<Color32>, text: Color32) -> Color32 {
     match (foreground, background) {
         (Some(c), _) => rgb(c),
         (None, Some(bg)) if bg.intensity() > 0.5 => Color32::BLACK,
-        _ => TEXT,
+        (None, Some(_)) => DARK.text,
+        (None, None) => text,
     }
 }
 
 /// What is said less loudly on a line: between its text and its background.
-fn dim_on(fg: Color32, bg: Option<Color32>) -> Color32 {
-    bg.map_or(DIM, |bg| fg.lerp_to_gamma(bg, QUIETER))
+fn dim_on(fg: Color32, bg: Option<Color32>, pal: &Palette) -> Color32 {
+    bg.map_or(pal.dim, |bg| fg.lerp_to_gamma(bg, QUIETER))
 }
 
 /// The colours a program on UDP asked for a callsign in `text`.
@@ -3217,7 +3375,12 @@ fn highlight<'a>(list: &'a [Highlight], text: &str, period: i64) -> Option<&'a H
 // ---------------------------------------------------------------------- small pieces
 
 /// A button lit while what it starts is on, as WSJT-X lights "Monitor" and "Enable Tx".
-fn lit(text: &str, on: bool, fill: Color32, edge: Color32) -> egui::Button<'_> {
+fn lit<'a>(
+    text: impl Into<egui::WidgetText>,
+    on: bool,
+    fill: Color32,
+    edge: Color32,
+) -> egui::Button<'a> {
     let button = egui::Button::new(text).selected(on);
     if on {
         button.fill(fill).stroke(Stroke::new(1.0, edge))
@@ -3268,9 +3431,10 @@ fn indicator(
     bg: Option<Color32>,
     colour: Color32,
 ) -> egui::Response {
+    let pal = palette(ui);
     egui::Frame::NONE
         .fill(bg.unwrap_or(Color32::TRANSPARENT))
-        .stroke(Stroke::new(1.0, LINE))
+        .stroke(Stroke::new(1.0, pal.line))
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(6, 1))
         .show(ui, |ui| ui.label(RichText::new(text.into()).color(colour)))
@@ -3380,6 +3544,7 @@ fn pwr_slider(
     height: f32,
     t: &Text,
 ) -> Option<f32> {
+    let pal = palette(ui);
     const SCALE: f32 = 20.0;
     let column = egui::Layout::top_down(egui::Align::Center);
     ui.allocate_ui_with_layout(vec2(PWR_WIDTH, 0.0), column, |ui| {
@@ -3408,7 +3573,7 @@ fn pwr_slider(
                     let y = bottom + (top - bottom) * (60 - level) as f32 / 60.0;
                     let major = level % 10 == 0;
                     let long = if major { 5.0 } else { 3.0 };
-                    let tick = Stroke::new(1.0, DIM);
+                    let tick = Stroke::new(1.0, pal.dim);
                     painter.hline(scale.right() - long..=scale.right(), y, tick);
                     if major {
                         let text = if level == 0 {
@@ -3418,7 +3583,7 @@ fn pwr_slider(
                         };
                         let font = FontId::proportional(9.0);
                         let at = pos2(scale.right() - 6.0, y);
-                        painter.text(at, egui::Align2::RIGHT_CENTER, text, font, DIM);
+                        painter.text(at, egui::Align2::RIGHT_CENTER, text, font, pal.dim);
                     }
                 }
                 if r.dragged() {
@@ -3445,6 +3610,7 @@ fn pwr_slider(
 /// JTDX takes one a half symbol (`m_FFTSize = m_nsps / 2`), so 0.8 s of FT8, stays lit in white.
 /// The reading beside it in its zone's colour, clipping in red under it.
 fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &Text) {
+    let pal = palette(ui);
     /// 20·log10(32768): a full-scale sample in WSJT-X's dB.
     const FULL_SCALE_DB: f32 = 90.3;
     const TOP_DB: f32 = 90.0;
@@ -3457,7 +3623,7 @@ fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &T
         let painter = ui.painter().clone();
         let y = |db: f32| bar.bottom() - bar.height() * (db / TOP_DB).clamp(0.0, 1.0);
         let x = bar.right() + 3.0;
-        let tick = Stroke::new(1.0, DIM);
+        let tick = Stroke::new(1.0, pal.dim);
         painter.vline(x, bar.y_range(), tick);
         // A number every 10 dB, or every 20 where they would touch; "90+" at the top.
         let every = if bar.height() / 9.0 < 11.0 { 20 } else { 10 };
@@ -3474,7 +3640,7 @@ fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &T
                 };
                 let font = FontId::proportional(10.0);
                 let at = pos2(x + 7.0, y(db as f32));
-                painter.text(at, egui::Align2::LEFT_CENTER, text, font, DIM);
+                painter.text(at, egui::Align2::LEFT_CENTER, text, font, pal.dim);
             }
         }
         let reading = level.map(|l| l.peak_db + FULL_SCALE_DB);
@@ -3510,7 +3676,7 @@ fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &T
             let colour = if i < lit {
                 level_colour((i as f32 + 0.5) * step)
             } else if held == Some(i) {
-                TEXT
+                DARK.text
             } else {
                 UNLIT
             };
@@ -3518,20 +3684,25 @@ fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &T
         }
         ui.vertical(|ui| {
             match reading {
+                // On a light panel the zone's colour is read off the meter's dark face.
                 Some(db) => ui.label(
                     RichText::new(format!("{} {}", db.round(), t.db))
                         .monospace()
                         .size(14.0)
-                        .color(level_colour(db)),
+                        .color(level_colour(db))
+                        .background_color(match ui.visuals().dark_mode {
+                            true => Color32::TRANSPARENT,
+                            false => METER_BG,
+                        }),
                 ),
-                None => ui.label(RichText::new("—").color(DIM)),
+                None => ui.label(RichText::new("—").color(pal.dim)),
             };
             if let Some(l) = level.filter(|l| l.clipped > 0.0) {
                 let text = fill(t.clipping, &[&format!("{:.2}", l.clipped * 100.0)]);
                 ui.label(
                     RichText::new(text)
-                        .color(Color32::WHITE)
-                        .background_color(TX_ON),
+                        .color(pal.tx_on_text)
+                        .background_color(pal.tx_on),
                 );
             }
         });
@@ -3553,9 +3724,10 @@ fn level_colour(db: f32) -> Color32 {
 /// it and the reading beside it, lit while it transmits. Only the meters it reads, which the
 /// engine lists; as wide as "DX Call" and "DX Grid" above them.
 fn rig_meters(ui: &mut egui::Ui, meters: &[Meter], t: &Text) {
+    let pal = palette(ui);
     egui::Frame::NONE
         .fill(METER_BG)
-        .stroke(Stroke::new(1.0, LINE))
+        .stroke(Stroke::new(1.0, pal.line))
         .corner_radius(egui::CornerRadius::same(3))
         .inner_margin(egui::Margin::symmetric(6, 4))
         .show(ui, |ui| {
@@ -3592,7 +3764,7 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
         egui::Align2::LEFT_CENTER,
         name,
         FontId::proportional(11.0),
-        DIM,
+        DARK.dim,
     );
     let lit = m.value.map_or(0, |v| {
         (meter_place(m.kind, v) * SEGMENTS as f32).round() as usize
@@ -3619,14 +3791,14 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
         };
         let x = bar.left() + at * bar.width();
         let font = FontId::proportional(8.0);
-        painter.text(pos2(x, bar.bottom() + 1.0), align, text, font, DIM);
+        painter.text(pos2(x, bar.bottom() + 1.0), align, text, font, DARK.dim);
     }
     let colour = match (m.kind, m.value) {
         (MeterKind::Swr, Some(v)) if reading.is_some() => {
             meter_colour(m.kind, meter_place(m.kind, v))
         }
-        (_, Some(_)) => TEXT,
-        _ => DIM,
+        (_, Some(_)) => DARK.text,
+        _ => DARK.dim,
     };
     painter.text(
         pos2(rect.right(), bar.center().y + 2.0),
@@ -3693,13 +3865,18 @@ fn meter_text(kind: MeterKind, value: f32) -> Option<String> {
 
 /// How far into its period the clock is: red while transmitting.
 fn period_bar(ui: &mut egui::Ui, v: &View) {
+    let pal = palette(ui);
     let len = if v.settings.mode == Mode::Ft4 {
         7_500
     } else {
         15_000
     };
     let ms = now_ms(v) % len;
-    let colour = if v.transmitting.is_some() { TX } else { ACCENT };
+    let colour = if v.transmitting.is_some() {
+        pal.tx
+    } else {
+        pal.accent
+    };
     ui.add(
         egui::ProgressBar::new(ms as f32 / len as f32)
             .desired_width(110.0)
@@ -3755,14 +3932,14 @@ fn offered_text(p: &Partner) -> String {
 
 /// How far the exchange with `p` went, as the "Log QSO" window says it: the first thing missing
 /// for the program to log it by itself (rule 6), or that it is in the log already.
-fn exchange_said(p: &Partner, t: &Text) -> (String, Color32) {
+fn exchange_said(p: &Partner, t: &Text, pal: &Palette) -> (String, Color32) {
     let missing = if p.logged {
         let said = if p.site_waiting {
             t.log_logged_waiting
         } else {
             t.log_logged
         };
-        return (fill(said, &[&p.call]), WARNING);
+        return (fill(said, &[&p.call]), pal.warning);
     } else if p.rst_rcvd.is_none() {
         t.log_no_report
     } else if p.rst_sent.is_none() {
@@ -3772,9 +3949,9 @@ fn exchange_said(p: &Partner, t: &Text) -> (String, Color32) {
     } else if !p.rogered {
         t.log_not_rogered
     } else {
-        return (t.log_complete.into(), DIM);
+        return (t.log_complete.into(), pal.dim);
     };
-    (missing.into(), WARNING)
+    (missing.into(), pal.warning)
 }
 
 /// Where a flag's cell is in the picture of the flags.
@@ -3823,12 +4000,14 @@ pub fn dial_from_text(text: &str) -> Option<u64> {
     Some((if v >= 1000.0 { v * 1e3 } else { v * 1e6 }).round() as u64)
 }
 
-fn rig_summary(v: &View, t: &Text) -> (String, Color32) {
+fn rig_summary(v: &View, t: &Text, pal: &Palette) -> (String, Color32) {
     // With no CAT, DTR or RTS may still key PTT through Hamlib: what went wrong with it.
     if v.settings.rig.kind == RigKind::None {
         return match &v.rig.error {
-            Some(e) if v.settings.rig.keys_ptt() => (format!("{}: {e}", t.rig_none_status), ERROR),
-            _ => (t.rig_none_status.to_string(), TEXT),
+            Some(e) if v.settings.rig.keys_ptt() => {
+                (format!("{}: {e}", t.rig_none_status), pal.error)
+            }
+            _ => (t.rig_none_status.to_string(), pal.text),
         };
     }
     if v.rig.connected {
@@ -3843,15 +4022,15 @@ fn rig_summary(v: &View, t: &Text) -> (String, Color32) {
         }
         // What the transceiver refused last.
         match &v.rig.error {
-            Some(e) => (format!("{text}: {e}"), ERROR),
-            None => (text, TEXT),
+            Some(e) => (format!("{text}: {e}"), pal.error),
+            None => (text, pal.text),
         }
     } else {
         let text = match &v.rig.error {
             Some(e) => format!("{}: {e}", t.rig_off),
             None => t.rig_off.to_string(),
         };
-        (text, ERROR)
+        (text, pal.error)
     }
 }
 
@@ -4112,6 +4291,7 @@ fn radio_tab(
     commands: &mut Vec<EngineCommand>,
     t: &Text,
 ) {
+    let pal = palette(ui);
     let r = &mut d.settings.rig;
     let model = rigs
         .and_then(|l| l.models.iter().find(|m| m.model == r.model))
@@ -4179,8 +4359,8 @@ fn radio_tab(
         let tested = d.testing.as_ref() == Some(&d.settings.rig);
         let r = &d.settings.rig;
         let fill = match (tested, status.connected, &status.error) {
-            (true, true, _) => Some(MONITOR_ON),
-            (true, false, Some(_)) => Some(TX_ON),
+            (true, true, _) => Some(pal.monitor_on),
+            (true, false, Some(_)) => Some(pal.tx_on),
             _ => None,
         };
         let mut button = egui::Button::new(t.test_cat);
@@ -4213,7 +4393,7 @@ fn radio_tab(
         }
         // What WSJT-X's "Rig failure" says.
         if let (true, Some(e)) = (tested, &status.error) {
-            ui.label(RichText::new(e).color(ERROR));
+            ui.label(RichText::new(e).color(pal.error));
         }
     });
     let r = &mut d.settings.rig;
@@ -4326,9 +4506,9 @@ fn radio_tab(
                 } else {
                     t.hamlib_missing
                 };
-                ui.label(RichText::new(fill(missing, &[e])).color(WARNING))
+                ui.label(RichText::new(fill(missing, &[e])).color(pal.warning))
             }
-            Some(l) => ui.label(RichText::new(&l.hamlib).color(DIM)),
+            Some(l) => ui.label(RichText::new(&l.hamlib).color(pal.dim)),
             None => ui.label(""),
         };
         ui.end_row();
@@ -4577,6 +4757,7 @@ fn macros_tab(
     picked: &mut Option<usize>,
     t: &Text,
 ) {
+    let pal = palette(ui);
     loose(ui, |ui| {
         ui.horizontal(|ui| {
             let edit = TextEdit::singleline(new).desired_width(2.0 * FIELD_WIDTH);
@@ -4621,7 +4802,7 @@ fn macros_tab(
                     row.rect.bottom()
                 };
                 ui.painter()
-                    .hline(row.rect.x_range(), y, Stroke::new(2.0, ACCENT));
+                    .hline(row.rect.x_range(), y, Stroke::new(2.0, pal.accent));
                 if row.dnd_release_payload::<usize>().is_some() {
                     moved = Some((*from, if above { i } else { i + 1 }));
                 }
@@ -4640,6 +4821,7 @@ fn macros_tab(
 /// WSJT-X's "Reporting": "Network Services", "UDP Server" and "Secondary UDP Server". The UDP
 /// server is turned on and off by its group's box, where WSJT-X has an empty name for off.
 fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, names: &mut String, t: &Text) {
+    let pal = palette(ui);
     section(ui, t.network_services, |ui| {
         check_row(ui, &mut s.psk_reporter.enabled, t.psk);
         text_row(ui, t.antenna, &mut s.psk_reporter.antenna);
@@ -4670,7 +4852,7 @@ fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, names: &mut String, t: &Te
                 .labelled_by(label.id)
                 .on_hover_text(t.web_names_tip);
         });
-        ui.label(RichText::new(t.web_lan_hint).color(DIM));
+        ui.label(RichText::new(t.web_lan_hint).color(pal.dim));
     });
 }
 
@@ -4772,6 +4954,7 @@ fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
 /// checks it; its menu sets and unsets the colours or resets it to Default 1's; dragging it moves
 /// it, higher in the list being higher in priority.
 fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
+    let pal = palette(ui);
     let height = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
     let mut moved = None;
     for (i, item) in items.iter_mut().enumerate() {
@@ -4789,7 +4972,7 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
             let above = pointer.is_some_and(|p| p.y < rect.center().y);
             let y = if above { rect.top() } else { rect.bottom() };
             ui.painter()
-                .hline(rect.x_range(), y, Stroke::new(2.0, ACCENT));
+                .hline(rect.x_range(), y, Stroke::new(2.0, pal.accent));
             if response.dnd_release_payload::<usize>().is_some() {
                 moved = Some((*from, if above { i } else { i + 1 }));
             }
@@ -4824,7 +5007,7 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
                 egui::Align2::LEFT_CENTER,
                 &name,
                 font,
-                ink(item.foreground, bg),
+                ink(item.foreground, bg, pal.text),
             );
         }
         let response = response.on_hover_text(t.highlighting_tip);
@@ -4868,6 +5051,7 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
 /// two columns, on any band and on this one, a line, the others, "Test", and its notes. True when
 /// "Test" is clicked, which plays at once.
 fn alerts_tab(ui: &mut egui::Ui, a: &mut fts_engine::settings::Alerts, t: &Text) -> bool {
+    let pal = palette(ui);
     // A button that stays down while they are on, as the fork's.
     let toggle = ui.add(egui::Button::new(t.enable_alerts).selected(a.enabled));
     if toggle.on_hover_text(t.enable_alerts_tip).clicked() {
@@ -4906,7 +5090,7 @@ fn alerts_tab(ui: &mut egui::Ui, a: &mut fts_engine::settings::Alerts, t: &Text)
     let test = ui.button(t.test).on_hover_text(t.test_alerts_tip).clicked();
     ui.add_space(4.0);
     for note in t.alert_notes {
-        ui.label(RichText::new(note).color(DIM));
+        ui.label(RichText::new(note).color(pal.dim));
     }
     test
 }
@@ -4919,6 +5103,7 @@ fn advanced_tab(
     clock: &ClockStatus,
     t: &Text,
 ) {
+    let pal = palette(ui);
     section(ui, t.decoding, |ui| {
         let depths = [
             (Depth::Quick, t.fast.to_string()),
@@ -4957,7 +5142,7 @@ fn advanced_tab(
             .on_hover_text(t.time_servers_tip);
         ui.end_row();
         if clock.sync {
-            let (text, colour, tip) = clock_summary(clock, t);
+            let (text, colour, tip) = clock_summary(clock, t, pal);
             ui.label("");
             ui.label(RichText::new(text).color(colour))
                 .on_hover_text(tip);
@@ -4968,17 +5153,21 @@ fn advanced_tab(
 
 /// The program's clock as the status bar says it, its colour and its tip: its offset from the
 /// computer's clock, and whether the time servers answered.
-fn clock_summary(c: &ClockStatus, t: &Text) -> (String, Color32, String) {
+fn clock_summary(c: &ClockStatus, t: &Text, pal: &Palette) -> (String, Color32, String) {
     let offset = format!("{:+.3}", c.offset_ms / 1000.0);
     match (&c.server, &c.error) {
-        (None, None) => (t.clock_asking.into(), TEXT, t.clock_sync_tip.into()),
-        (None, Some(e)) => (t.clock_no_server.into(), ERROR, e.clone()),
+        (None, None) => (t.clock_asking.into(), pal.text, t.clock_sync_tip.into()),
+        (None, Some(e)) => (t.clock_no_server.into(), pal.error, e.clone()),
         (Some(server), error) => {
             let mut tip = fill(t.clock_tip, &[server, &offset]);
             if let Some(e) = error {
                 tip = format!("{tip}\n{e}");
             }
-            let colour = if error.is_some() { WARNING } else { TEXT };
+            let colour = if error.is_some() {
+                pal.warning
+            } else {
+                pal.text
+            };
             (fill(t.clock_label, &[&offset]), colour, tip)
         }
     }
@@ -4997,6 +5186,7 @@ fn filter_tab(
     page: f32,
     t: &Text,
 ) {
+    let pal = palette(ui);
     let top = ui.cursor().top();
     let filter = &mut s.filter;
     group(ui, RichText::new(t.country_filter_group).strong(), |ui| {
@@ -5008,7 +5198,7 @@ fn filter_tab(
         });
     });
     loose(ui, |ui| {
-        ui.label(RichText::new(t.filter_explained).color(DIM).small());
+        ui.label(RichText::new(t.filter_explained).color(pal.dim).small());
         ui.add_space(4.0);
         // A prefix kept from another `cty.dat` has no country to stand beside: it is shown
         // first, so that it can be unticked.
@@ -5042,19 +5232,19 @@ fn filter_tab(
             }
         });
         if countries.is_empty() {
-            ui.label(RichText::new(t.no_cty).color(WARNING));
+            ui.label(RichText::new(t.no_cty).color(pal.warning));
         }
         ui.horizontal(|ui| {
             for head in [t.col_exclude, t.col_hunt] {
                 let size = vec2(TICK_WIDTH, ui.text_style_height(&egui::TextStyle::Small));
                 let (cell, _) = ui.allocate_exact_size(size, Sense::hover());
-                let head = RichText::new(head).color(DIM).small();
+                let head = RichText::new(head).color(pal.dim).small();
                 ui.new_child(egui::UiBuilder::new().max_rect(cell).layout(
                     egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                 ))
                 .label(head);
             }
-            ui.label(RichText::new(t.col_country).color(DIM).small());
+            ui.label(RichText::new(t.col_country).color(pal.dim).small());
         });
         let height = ui.spacing().interact_size.y;
         // The list takes what the page has left under what stands over it, less the frame's
@@ -5087,7 +5277,7 @@ fn filter_tab(
             });
         if warning {
             ui.add_space(4.0);
-            ui.label(RichText::new(t.hunt_empty).color(WARNING));
+            ui.label(RichText::new(t.hunt_empty).color(pal.warning));
         }
     });
 }
@@ -5201,12 +5391,16 @@ mod tests {
     fn a_coloured_line_has_text_that_reads_on_it() {
         // WSJT-X's pale colours take its black; a dark one the window's own; an item's own colour
         // is its own.
-        assert_eq!(ink(None, Some(rgb([0x66, 0xff, 0x66]))), Color32::BLACK);
-        assert_eq!(ink(None, Some(rgb([0x20, 0x20, 0x60]))), TEXT);
-        assert_eq!(ink(None, None), TEXT);
-        assert_eq!(ink(Some([0xaa, 0, 0]), None), rgb([0xaa, 0, 0]));
-        assert_eq!(dim_on(TEXT, None), DIM);
-        let dim = dim_on(Color32::BLACK, Some(Color32::WHITE));
+        for pal in [&DARK, &LIGHT] {
+            let pale = Some(rgb([0x66, 0xff, 0x66]));
+            assert_eq!(ink(None, pale, pal.text), Color32::BLACK);
+            let dark = Some(rgb([0x20, 0x20, 0x60]));
+            assert_eq!(ink(None, dark, pal.text), DARK.text, "in either look");
+            assert_eq!(ink(None, None, pal.text), pal.text);
+            assert_eq!(ink(Some([0xaa, 0, 0]), None, pal.text), rgb([0xaa, 0, 0]));
+            assert_eq!(dim_on(pal.text, None, pal), pal.dim);
+        }
+        let dim = dim_on(Color32::BLACK, Some(Color32::WHITE), &DARK);
         assert_ne!(dim, Color32::BLACK, "quieter than the text");
     }
 
@@ -5230,23 +5424,41 @@ mod tests {
     /// The quieter text reads (the owner, 2026-12-16: "grey text on the dark background is not
     /// readable"): 4.5 to 1 at least against what it is on, WCAG's least for text, and so does
     /// it on a line of a CQ to others, and what is turned off. The quieter colour itself is 7 to
-    /// 1 at least, as it is small.
+    /// 1 at least, as it is small. So in either look, and the coloured texts too.
     #[test]
     fn the_quieter_text_reads() {
         // Drawn `alpha` opaque over `bg`, in gamma space as egui blends.
         let over = |c: Color32, alpha, bg: Color32| bg.lerp_to_gamma(c, alpha);
-        for bg in [BG, PANEL, PANEL2] {
-            assert!(contrast(DIM, bg) >= 7.0, "{bg:?}");
-            assert!(contrast(over(TEXT, DISABLED, bg), bg) >= 4.5, "{bg:?}");
+        for pal in [&DARK, &LIGHT] {
+            for bg in [pal.bg, pal.panel, pal.panel2] {
+                assert!(contrast(pal.dim, bg) >= 7.0, "{bg:?}");
+                assert!(
+                    contrast(over(pal.text, pal.disabled, bg), bg) >= 4.5,
+                    "{bg:?}"
+                );
+                for c in [
+                    pal.warning,
+                    pal.error,
+                    pal.accent,
+                    pal.new_entity,
+                    pal.new_square,
+                ] {
+                    assert!(contrast(c, bg) >= 4.5, "{c:?} on {bg:?}");
+                }
+            }
+            assert!(contrast(over(pal.dim, pal.faded, pal.bg), pal.bg) >= 4.5);
+            assert!(contrast(over(pal.text, pal.faded, pal.bg), pal.bg) >= 4.5);
+            for fill in [pal.cq, pal.monitor_on] {
+                assert!(contrast(pal.text, fill) >= 4.5, "{fill:?}");
+            }
+            assert!(contrast(pal.tx_on_text, pal.tx_on) >= 4.5);
         }
-        assert!(contrast(over(DIM, FADED, BG), BG) >= 4.5);
-        assert!(contrast(over(TEXT, FADED, BG), BG) >= 4.5);
         for (fg, bg) in [
             (Color32::BLACK, rgb([0x66, 0xff, 0x66])),
             (Color32::BLACK, Color32::WHITE),
-            (TEXT, rgb([0x20, 0x20, 0x60])),
+            (DARK.text, rgb([0x20, 0x20, 0x60])),
         ] {
-            let dim = dim_on(fg, Some(bg));
+            let dim = dim_on(fg, Some(bg), &DARK);
             assert!(contrast(dim, bg) >= 4.5, "{dim:?} on {bg:?}");
         }
     }

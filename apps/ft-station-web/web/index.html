@@ -26,11 +26,13 @@
       <button type="button" id="settings-button"><span data-i18n="settings_menu">Settings…</span> <kbd>F2</kbd></button>
     </div>
   </div>
-  <!-- "Wide Graph", the waterfall shown or hidden: one setting with the window's. -->
+  <!-- "Wide Graph", the waterfall shown or hidden, and "Use Dark Style": settings of the
+       window's too. -->
   <div class="menu-root">
     <button type="button" class="menu-title" id="m-view" aria-expanded="false" aria-controls="menu-view" data-i18n="view_menu">View</button>
     <div class="dropdown" id="menu-view" role="group" aria-labelledby="m-view" hidden>
       <label data-i18n-title="wide_graph_tip"><input type="checkbox" id="wide-graph" checked> <span data-i18n="wide_graph">Wide Graph</span></label>
+      <label><input type="checkbox" id="dark-style" checked> <span data-i18n="dark_style">Use Dark Style</span></label>
     </div>
   </div>
   <div class="menu-root">

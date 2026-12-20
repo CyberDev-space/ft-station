@@ -22,6 +22,7 @@ const STRINGS = {
     yes: 'Yes', no: 'No',
     enable_ap: 'Enable AP',
     wide_graph: 'Wide Graph', wide_graph_tip: 'Shows the waterfall: View > Wide Graph in WSJT-X',
+    dark_style: 'Use Dark Style',
     agcc: 'AGCc',
     agcc_tip: "AGC compensation: evens out the receiver's gain at the start of each period. For a receiver with its AGC on.",
     save_menu: 'Save', save_none: 'None', save_decoded: 'Save decoded', save_all: 'Save all',
@@ -359,6 +360,7 @@ const STRINGS = {
     add_to_call3: 'Додати до CALL3.TXT', call3_replace: '%1\nвже є в CALL3.TXT; замінити?',
     enable_ap: 'Апріорне декодування',
     wide_graph: 'Широкий графік', wide_graph_tip: 'Показує водоспад: «Вигляд» > «Широкий графік» у WSJT-X',
+    dark_style: 'Темне оформлення',
     agcc: 'AGCc',
     agcc_tip: 'Компенсація АРУ: вирівнює підсилення приймача на початку кожного періоду. Для приймача з увімкненою АРУ.',
     save_menu: 'Зберегти', save_none: 'Немає', save_decoded: 'Зберегти декодовані', save_all: 'Зберегти все',
@@ -1028,17 +1030,19 @@ function renderWindows() {
   rx.scrollTop = rx.scrollHeight;
 }
 
-const TEXT = [0xd8, 0xe0, 0xea]; // --text
+const TEXT = [0xd8, 0xe0, 0xea]; // the dark look's --text
 const rgb = (c) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+// A colour of the look the page is in, from the stylesheet.
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const mix = (a, b, f) => a.map((x, i) => Math.round(x + (b[i] - x) * f));
 
 // The colour of the text of a line WSJT-X's "Colors" tab colours: its own, else one that reads on
-// the line's background, as WSJT-X's black reads on its pale colours; on no background the
-// page's own. As the window's `ink`.
+// the line's background, as WSJT-X's black reads on its pale colours and the dark look's text on
+// a dark one; on no background the page's own. As the window's `ink`.
 function ink(fg, bg) {
   if (fg) return fg;
-  if (bg && (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) / 255 > 0.5) return [0, 0, 0];
-  return null;
+  if (!bg) return null;
+  return (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) / 255 > 0.5 ? [0, 0, 0] : TEXT;
 }
 
 // A line in the colours the engine gave it from WSJT-X's "Colors" tab, or in those a program on
@@ -1428,6 +1432,15 @@ function setIfIdle(input, value) {
 function renderSettings() {
   const s = view.settings;
   setLang(s.lang || browserLang);
+  // WSJT-X's "View" > "Use Dark Style", the window's look too; the scales drawn in the page's
+  // colours are drawn again in the new ones.
+  const light = s.dark_style === false;
+  $('dark-style').checked = !light;
+  if (document.documentElement.classList.contains('light') !== light) {
+    document.documentElement.classList.toggle('light', light);
+    drawPwrScale();
+    renderLevel();
+  }
   $('tx5-macros').replaceChildren(new Option(''), ...(s.macros || []).map((m) => new Option(m)));
   const pick = (name, value) => {
     for (const r of document.querySelectorAll(`input[name=${name}]`)) r.checked = r.value === value;
@@ -1565,7 +1578,7 @@ function drawPwrScale() {
   const ctx = canvasOf(c, w, h);
   const thumb = 8;
   const top = thumb, bottom = $('pwr').clientHeight - thumb;
-  ctx.strokeStyle = ctx.fillStyle = '#a9b6c6';
+  ctx.strokeStyle = ctx.fillStyle = css('--dim');
   ctx.lineWidth = 1;
   ctx.font = '9px system-ui, sans-serif';
   ctx.textAlign = 'right';
@@ -1620,7 +1633,7 @@ function renderLevel() {
   const bottom = bar.top + bar.height;
   const y = (db) => bottom - bar.height * Math.min(1, Math.max(0, db / 90));
   const x = bar.left + bar.width + 3;
-  ctx.strokeStyle = ctx.fillStyle = '#a9b6c6';
+  ctx.strokeStyle = ctx.fillStyle = css('--dim');
   ctx.lineWidth = 1;
   ctx.font = '10px system-ui, sans-serif';
   ctx.textBaseline = 'middle';
@@ -1663,6 +1676,7 @@ function renderLevel() {
   }
   text.textContent = db == null ? '—' : `${Math.round(db)} ${t('db')}`;
   text.style.color = db == null ? '' : levelColour(db);
+  text.classList.toggle('reading', db != null);
   const clipped = !!l && l.clipped > 0;
   clip.hidden = !clipped;
   clip.textContent = clipped ? t('clipping', (l.clipped * 100).toFixed(2)) : '';
@@ -3357,6 +3371,7 @@ function wire() {
   window.addEventListener('resize', setupWaterfall);
   $('wf-controls').addEventListener('change', (e) => sendWaterfall({ controls: e.target.checked }));
   $('wide-graph').addEventListener('change', (e) => sendWaterfall({ hidden: !e.target.checked }));
+  $('dark-style').addEventListener('change', (e) => send({ settings: { ...view.settings, dark_style: e.target.checked } }));
   const number = (id, key) => $(id).addEventListener('change', (e) => {
     const v = parseInt(e.target.value, 10);
     if (Number.isFinite(v)) sendWaterfall({ [key]: v });

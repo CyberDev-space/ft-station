@@ -142,6 +142,9 @@ pub struct Settings {
     /// The language of the window and the page, one for both; `None`: each takes its own, the
     /// system's or the browser's.
     pub lang: Option<Lang>,
+    /// WSJT-X's "View → Use Dark Style" ("DarkStyle"), the window's and the page's alike. On by
+    /// default, unlike WSJT-X's: the program was dark before it had the choice.
+    pub dark_style: bool,
     /// WSJT-X's "File → Open": what was opened last, in the window or on the page.
     pub recordings: Recordings,
     pub audio: Audio,
@@ -199,6 +202,7 @@ impl Default for Settings {
             waterfall: Waterfall::default(),
             highlighting: Highlighting::default(),
             lang: None,
+            dark_style: true,
             recordings: Recordings::default(),
             audio: Audio::default(),
             save: Save::default(),
@@ -1175,6 +1179,7 @@ mod tests {
         s.priority = Priority::Farthest;
         s.mode_switch.enabled = true;
         s.web.lan = true;
+        s.dark_style = false;
         s.ignore = Ignore {
             permanent: IgnoreList::new(["K1ABC", "W1AW"]),
             auto: false,
@@ -1224,6 +1229,10 @@ mod tests {
         assert!(s.ignore.auto && !s.mode_switch.enabled, "WSJT-Z's defaults");
         assert_eq!(s.rig.ptt, PttMethod::Vox, "WSJT-X's default");
         assert!(!s.web.lan, "the page stays on this machine");
+        assert!(
+            s.dark_style,
+            "the look the program had before it had a choice"
+        );
     }
 
     /// `rigctld` keyed PTT by CAT before the PTT method was a setting: an older file keeps it.

@@ -2416,6 +2416,45 @@ fn view_wide_graph_is_one_setting_for_the_window_and_the_page() {
     assert!(h.query_by_label("Flatten").is_none());
 }
 
+/// WSJT-X's "View" > "Use Dark Style", as WSJT-X's Ukrainian names it: a setting of the
+/// engine's, so the window and the page look alike, and the window is drawn in the look it says.
+#[test]
+fn view_use_dark_style_is_one_setting_for_the_window_and_the_page() {
+    let (mut h, sent) = window(Lang::Uk, &[]);
+    h.run();
+    assert_eq!(
+        h.ctx.theme(),
+        egui::Theme::Dark,
+        "dark until told otherwise"
+    );
+    h.get_by_label("Вигляд").click();
+    h.run();
+    h.get_by_label("Темне оформлення").click();
+    h.run();
+    let commands = taken(&sent);
+    let [EngineCommand::Settings(s)] = commands.as_slice() else {
+        panic!("{commands:?}");
+    };
+    let light = Settings {
+        dark_style: false,
+        ..settings()
+    };
+    assert_eq!(**s, light, "nothing else changes");
+
+    // Light on the page: the window is light too.
+    let started = EngineEvent::Started {
+        version: "test".into(),
+        settings: Settings {
+            dark_style: false,
+            ..settings()
+        },
+        config_dir: "/home/op/.config/ft-station".into(),
+    };
+    let (mut h, _) = window(Lang::En, &[started]);
+    h.run();
+    assert_eq!(h.ctx.theme(), egui::Theme::Light);
+}
+
 /// Under the waterfall, WSJT-X's "Wide Graph" controls, hidden and shown with its "Controls"
 /// box; a number is sent once set, as WSJT-X's Ukrainian names it.
 #[test]
@@ -3778,6 +3817,27 @@ fn pictures_of_the_window() {
     h.run();
     h.run_steps(5);
     picture(&mut h, "settings-uk.png");
+
+    // WSJT-X's "Use Dark Style" off: the light look.
+    let mut light = events.clone();
+    light.push(EngineEvent::Settings(Settings {
+        dark_style: false,
+        ..settings()
+    }));
+    let (mut h, _) = window(Lang::Uk, &light);
+    h.run();
+    picture(&mut h, "window-light.png");
+    h.get_by_label("UaHam").click();
+    h.run();
+    picture(&mut h, "uaham-light.png");
+    h.get(by().label("Мене чують").role(Role::Button)).click();
+    h.state_mut().apply(&EngineEvent::HeardBy(heard_by()));
+    h.run();
+    picture(&mut h, "heard-by-light.png");
+    h.key_press(Key::F2);
+    h.run();
+    h.run_steps(5);
+    picture(&mut h, "settings-light.png");
 
     // WSJT-Z's tabs, with mode switching under way.
     let mut switching = qso();
