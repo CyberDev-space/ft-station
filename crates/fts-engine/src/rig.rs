@@ -622,6 +622,7 @@ impl Meters {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use proptest::prelude::*;
     use std::net::TcpListener;
     use std::sync::Mutex;
 
@@ -669,6 +670,65 @@ pub(crate) mod tests {
             }
         });
         (port, log)
+    }
+
+    /// A rigctld for one connection after another: each gets the next script sent here, and in it
+    /// every command is answered with the next of the script's answers, byte for byte. When a
+    /// script has no more it hangs up.
+    fn scripted_rigctld() -> (u16, mpsc::Sender<Vec<Vec<u8>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (scripts, next) = mpsc::channel::<Vec<Vec<u8>>>();
+        std::thread::spawn(move || {
+            for answers in next {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut out = stream;
+                let mut line = String::new();
+                for answer in answers {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0
+                        || out.write_all(&answer).is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        });
+        (port, scripts)
+    }
+
+    thread_local! {
+        /// One for all the cases of a property: a listener for each would use up the ports.
+        static SCRIPTED: (u16, mpsc::Sender<Vec<Vec<u8>>>) = scripted_rigctld();
+    }
+
+    /// A connection to a rigctld that will answer with `answers` and then hang up.
+    fn answered_with(answers: Vec<Vec<u8>>) -> Rigctld {
+        let port = SCRIPTED.with(|(port, scripts)| {
+            scripts.send(answers).unwrap();
+            *port
+        });
+        Rigctld::connect("127.0.0.1", port, Duration::from_secs(2)).unwrap()
+    }
+
+    /// Something like a line of rigctld's answer: a report, a number in any of the ways one is
+    /// written, text, bytes that are no text at all.
+    fn answer_like() -> impl Strategy<Value = Vec<u8>> {
+        let number = "(RPRT)? ?[-+]?[0-9]{0,24}(\\.[0-9]{0,8})?(e[-+]?[0-9]{1,4})?";
+        let line = prop_oneof![
+            (-40i32..2).prop_map(|code| format!("RPRT {code}").into_bytes()),
+            any::<u64>().prop_map(|hz| hz.to_string().into_bytes()),
+            any::<f64>().prop_map(|x| x.to_string().into_bytes()),
+            number.prop_map(String::into_bytes),
+            "(inf|-inf|NaN|nan|infinity)?".prop_map(String::into_bytes),
+            "\\PC{0,24}".prop_map(String::into_bytes),
+            prop::collection::vec(any::<u8>(), 0..24),
+        ];
+        line.prop_map(|mut bytes| {
+            bytes.push(b'\n');
+            bytes
+        })
     }
 
     /// The thread on a fake rigctld, and what it tells.
@@ -900,6 +960,41 @@ pub(crate) mod tests {
                 "M NOPE 0"
             ]
         );
+    }
+
+    proptest! {
+        // A command that waits for what was not sent costs its case two seconds, and a failing
+        // case is run again and again to make it smaller: not for longer than this.
+        #![proptest_config(ProptestConfig { max_shrink_time: 10_000, ..ProptestConfig::default() })]
+
+        /// rigctld is another program, on this computer or on the network: whatever it answers,
+        /// each command ends with what it said or with an error, and none waits for more than
+        /// was sent.
+        #[test]
+        fn any_answer_of_rigctld_is_read_or_refused(
+            answers in prop::collection::vec(answer_like(), 0..16),
+        ) {
+            let mut r = answered_with(answers);
+            let asked = Instant::now();
+            let _ = r.frequency();
+            let _ = r.set_frequency(7_074_000);
+            let _ = r.set_mode("PKTUSB");
+            let _ = r.ptt(true);
+            for kind in MeterKind::ALL {
+                let _ = r.meter(kind);
+            }
+            let _ = r.set_split(Some(7_074_500), Some("PKTUSB"));
+            let _ = r.set_split(None, None);
+            let _ = r.ptt(false);
+            prop_assert!(asked.elapsed() < Duration::from_secs(1), "a command waited");
+        }
+
+        /// A frequency rigctld gives in hertz is the one read.
+        #[test]
+        fn a_frequency_of_rigctld_is_read_as_it_is(hz in 0u64..(1 << 53)) {
+            let mut r = answered_with(vec![format!("{hz}\n").into_bytes()]);
+            prop_assert_eq!(r.frequency().ok(), Some(hz));
+        }
     }
 
     #[test]
