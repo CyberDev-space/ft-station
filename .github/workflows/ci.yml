@@ -21,18 +21,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Rust
+      # rustup reads rust-toolchain.toml: the compiler, Clippy and rustfmt are those of the machine
+      # the program is developed on.
+      - name: Rust, as rust-toolchain.toml names it
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt
-          rustup default stable
+          rustup toolchain install
           rustc -vV
       # Hamlib is loaded at run time, not linked: the build does not need it, the tests of the
       # transceivers it drives do, and with FTS_HAMLIB_REQUIRED they fail rather than skip.
       - name: ALSA headers for cpal, Hamlib for the transceiver tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libhamlib4t64
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - name: cargo-deny, for the gate's check of the dependencies
+        run: cargo install --locked cargo-deny@0.22.3
+      # The gate of the machine of development: formatting, lints,
+      # dependencies, the page, tests, documentation. Without its pass over the code under
+      # cfg(windows), which needs mingw-w64: platforms.yml builds that code.
+      - run: scripts/gate.sh --ci
         env:
           FTS_HAMLIB_REQUIRED: 1
