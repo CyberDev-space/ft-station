@@ -5053,6 +5053,9 @@ fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Te
             ui.radio_value(&mut free.wide, true, t.free_freq_wide);
             ui.radio_value(&mut free.wide, false, t.free_freq_narrow);
         });
+        // The program's own: "Auto" kept up on its own.
+        ui.checkbox(&mut free.follow, t.free_freq_follow)
+            .on_hover_text(t.free_freq_follow_tip);
     });
 }
 

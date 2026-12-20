@@ -118,6 +118,11 @@ pub struct Marks {
     pub filtered: bool,
     /// A CQ to a target WSJT-Z's "Prefer" puts first: Auto Call calls it before any other.
     pub preferred: bool,
+    /// The sender heard this station on this band in the last half hour: PSK Reporter has its
+    /// report, or it answered on the air (the tab "Heard by"). Auto Call calls such a station
+    /// first among those "Prefer" leaves, as FT8UA's `QsoEngine.heardBonus` does.
+    #[serde(default)]
+    pub heard_us: bool,
     /// The doubt holds: the automaton starts nothing with the sender on its own, and the station
     /// is not reported as heard. A doubtful square in a message the automaton reads holds until
     /// the callsign has sent it in two periods; a doubtful square, a callsign of no country and a

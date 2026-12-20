@@ -237,6 +237,9 @@ pub struct Text {
     pub free_freq_after: &'static str,
     pub free_freq_wide: &'static str,
     pub free_freq_narrow: &'static str,
+    /// The program's own "Keep Tx on a quiet frequency".
+    pub free_freq_follow: &'static str,
+    pub free_freq_follow_tip: &'static str,
     pub filtering: &'static str,
     pub filtering_tip: &'static str,
     pub prefixes_tab: &'static str,
@@ -820,6 +823,8 @@ pub static EN: Text = Text {
     free_freq_after: "Find free freq after auto band/mode change",
     free_freq_wide: "Wide (200-3000)",
     free_freq_narrow: "Narrow (500-2000)",
+    free_freq_follow: "Keep Tx on a quiet frequency",
+    free_freq_follow_tip: "With Tx enabled and no QSO under way, move the Tx frequency to the quietest place of its half-minute in the waterfall once its own is 10 dB louder. Not with \"Hold Tx Freq\". \"Auto\" looks at the waterfall of that half-minute as well.",
     filtering: "Filtering",
     filtering_tip: "Leaves out of Band Activity and of Auto Call the stations that the tabs \
         Filtering and Prefixes and Min Signal of the tab Others filter. A station calling us and \
@@ -1503,6 +1508,8 @@ pub static UK: Text = Text {
     free_freq_after: "Шукати вільну частоту після автоматичної зміни діапазону чи режиму",
     free_freq_wide: "Широко (200–3000)",
     free_freq_narrow: "Вузько (500–2000)",
+    free_freq_follow: "Тримати Tx на тихій частоті",
+    free_freq_follow_tip: "Коли передачу дозволено й QSO не йде, переносити частоту Tx на найтихіше місце водоспаду її половини хвилини, щойно її власне стане на 10 дБ гучнішим. Не з «Утримувати частоту передачі». «Автоматично» теж дивиться на водоспад цієї половини хвилини.",
     filtering: "Фільтрування",
     filtering_tip: "Прибирає з «Активності діапазону» й з автовиклику станції, які відсіюють \
         вкладки «Фільтрування» й «Префікси» та «Найменший сигнал» на вкладці «Інше». Станцію, що \

@@ -282,6 +282,10 @@ pub struct FreeFreq {
     pub after_switch: bool,
     /// "Wide (200-3000)", else "Narrow (500-2000)".
     pub wide: bool,
+    /// The program's own "Keep Tx on a quiet frequency": with Tx enabled and no QSO under way,
+    /// the Tx frequency moves to the quietest place of its half-minute when its own has 10 dB
+    /// more power, unless "Hold Tx Freq".
+    pub follow: bool,
 }
 
 impl Default for FreeFreq {
@@ -290,6 +294,7 @@ impl Default for FreeFreq {
         FreeFreq {
             after_switch: false,
             wide: true,
+            follow: false,
         }
     }
 }

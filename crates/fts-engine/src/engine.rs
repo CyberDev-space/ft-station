@@ -68,6 +68,14 @@ const HOUND_TOP_HZ: u32 = 1000;
 const LISTENING_AFTER_MS: f64 = 300_000.0;
 /// The QSOs logged while no page of the site was connected, in the configuration folder.
 const SITE_UNSENT: &str = "site_unsent.json";
+/// How much more power than the quietest place the current Tx frequency may have and stay, dB:
+/// when "Auto" is asked for, and when "Keep Tx on a quiet frequency" moves it. On the bench
+/// 3 dB loses nothing against always moving, and 10 dB halves the
+/// moves for a few points.
+const ASKED_HOLD_DB: f32 = 3.0;
+const FOLLOW_HOLD_DB: f32 = 10.0;
+/// The spectra older than this many periods are not used: ten minutes of FT8.
+const QUIET_STALE: i64 = 40;
 
 /// How the engine is started.
 #[derive(Clone, Debug, Default)]
@@ -457,6 +465,11 @@ struct State {
     /// The frequencies of the decodes of the last three periods, by period: where WSJT-Z's "Auto"
     /// finds a Tx frequency nobody is near (`busySlots`).
     busy: VecDeque<(i64, Vec<u32>)>,
+    /// The spectra of the last periods heard whole without transmitting, by half-minute (even
+    /// periods first): where "Auto" finds the quietest Tx frequency.
+    listened: [VecDeque<(i64, Vec<f32>)>; 2],
+    /// "Tune" was on in the period the waterfall is in: its spectrum is not one heard.
+    tuned: bool,
     next_tx_id: u64,
     tune: Option<TuneRun>,
     /// The program's clock (`Settings::clock`): what it is ahead of the computer's by, ms.
@@ -802,6 +815,8 @@ impl State {
             tx: None,
             tx_periods: VecDeque::new(),
             busy: VecDeque::new(),
+            listened: Default::default(),
+            tuned: false,
             next_tx_id: 0,
             tune: None,
             clock_offset_ms: 0.0,
@@ -1238,7 +1253,10 @@ impl State {
             }
             // WSJT-X refuses "Enable Tx" while tuning (`on_autoButton_clicked`).
             EngineCommand::EnableTx if self.tune.is_some() => {}
-            EngineCommand::EnableTx => self.operator(Command::EnableTx),
+            EngineCommand::EnableTx => {
+                self.operator(Command::EnableTx);
+                self.keep_quiet();
+            }
             EngineCommand::HaltTx => {
                 self.operator(Command::Stop);
                 self.halt();
@@ -1286,7 +1304,7 @@ impl State {
             }
             EngineCommand::FreeFrequency => {
                 let s = &self.settings;
-                match self.free_frequency(s) {
+                match self.free_frequency(s, ASKED_HOLD_DB) {
                     Some(hz) => self.tx_frequency(hz, false),
                     None => {
                         let (min, max) = slots::range(s.free_freq.wide);
@@ -1448,6 +1466,7 @@ impl State {
         }
         if new.dial_hz != self.settings.dial_hz || new.mode != self.settings.mode {
             self.busy.clear();
+            self.listened.iter_mut().for_each(VecDeque::clear);
         }
         new.waterfall.clamp();
         new.highlighting.tidy();
@@ -2014,6 +2033,13 @@ impl State {
         // its start and band, as WSJT-X writes them in the waterfall.
         let period = self.timing.period_at(t0_ms as i64);
         if self.spectrum_period != Some(period) {
+            let (power, spectra) = self.spectrum.take_heard();
+            let tuned = std::mem::replace(&mut self.tuned, self.tune.is_some());
+            if let Some(done) = self.spectrum_period
+                && !tuned
+            {
+                self.listened(done, power, spectra);
+            }
             self.spectrum_period = Some(period);
             let t = UtcTime::from_unix(self.timing.start_ms(period).div_euclid(1000));
             let band = adif::band_of(self.settings.dial_hz).unwrap_or("");
@@ -2276,6 +2302,9 @@ impl State {
             if from_partner || (calls_me && !filter_callers) {
                 marks.filtered = false;
             }
+            marks.heard_us = message
+                .as_ref()
+                .is_some_and(|m| self.heard_us(m.from(), band, start / 1000));
             let held = marks.held;
             let snr = d.snr_db.round() as i32;
             let freq = d.freq_hz.round().max(0.0) as u32;
@@ -3066,7 +3095,7 @@ impl State {
         if automation == Automation::AutoCq
             && s.free_freq.after_switch
             && self.qsy_allowed()
-            && let Some(hz) = self.free_frequency(&s)
+            && let Some(hz) = self.free_frequency(&s, ASKED_HOLD_DB)
         {
             s.tx_hz = hz;
         }
@@ -3081,14 +3110,110 @@ impl State {
         }
     }
 
-    /// WSJT-Z's free Tx frequency for these settings, from the decodes of the last three periods.
-    fn free_frequency(&self, s: &Settings) -> Option<u32> {
+    /// A free Tx frequency for these settings: the quietest place in the spectra of the
+    /// half-minute the station transmits in, while it heard one of them in the last ten
+    /// minutes, the current one kept while its place has no more than `hold_db` more power
+    /// (`slots::quietest`); else WSJT-Z's, from the decodes of the last three periods.
+    fn free_frequency(&self, s: &Settings, hold_db: f32) -> Option<u32> {
+        let spectra = self.quiet_spectra();
+        if !spectra.is_empty() {
+            return slots::quietest(
+                &spectra,
+                Spectrum::HZ_PER_BIN,
+                s.tx_hz,
+                s.mode,
+                s.free_freq.wide,
+                hold_db,
+            );
+        }
         let busy: Vec<u32> = self
             .busy
             .iter()
             .flat_map(|(_, f)| f.iter().copied())
             .collect();
         slots::free(&busy, s.tx_hz, s.mode, s.free_freq.wide)
+    }
+
+    /// Whether `call` heard this station on `band` in the half hour before `now_s`: PSK
+    /// Reporter's reports and the answers on the air of the tab "Heard by".
+    fn heard_us(&self, call: &str, band: &str, now_s: i64) -> bool {
+        self.heard.iter().any(|h| {
+            h.band == band && now_s - h.time_s < heard_by::KEEP_S && same_station(&h.call, call)
+        })
+    }
+
+    /// The half-minute the station transmits in: 0 for the even periods ("Tx even/1st"), 1 for
+    /// the odd.
+    fn tx_half(&self) -> usize {
+        if self.qso.tx_first() { 0 } else { 1 }
+    }
+
+    /// The spectra of the half-minute the station transmits in, heard in the last
+    /// [`QUIET_STALE`] periods.
+    fn quiet_spectra(&self) -> Vec<&[f32]> {
+        let latest = self.spectrum_period.unwrap_or(i64::MIN);
+        self.listened[self.tx_half()]
+            .iter()
+            .filter(|(p, _)| *p >= latest.saturating_sub(QUIET_STALE))
+            .map(|(_, power)| power.as_slice())
+            .collect()
+    }
+
+    /// A period heard to its end: its spectrum, for the quietest Tx frequency, unless the station
+    /// transmitted in it or heard less than three quarters of it. The last two of each
+    /// half-minute are kept. One of the half-minute the station transmits in may move the Tx
+    /// frequency ([`State::keep_quiet`]).
+    fn listened(&mut self, period: i64, power: Vec<f32>, spectra: u32) {
+        let whole = Spectrum::spectra_in(self.timing.period_ms);
+        if spectra < whole * 3 / 4 || self.tx_periods.contains(&period) {
+            return;
+        }
+        let half = period.rem_euclid(2) as usize;
+        let kept = &mut self.listened[half];
+        kept.push_back((period, power));
+        while kept.len() > 2 {
+            kept.pop_front();
+        }
+        if half == self.tx_half() {
+            self.keep_quiet();
+        }
+    }
+
+    /// "Keep Tx on a quiet frequency": with Tx enabled and no QSO under way, the Tx frequency
+    /// moves to the quietest place of its half-minute when its own has [`FOLLOW_HOLD_DB`] more
+    /// power. Not with "Hold Tx Freq", nor as a Hound, nor from the decodes alone: only the
+    /// spectra say where it is quiet. With Tx off the frequency stays, as FT8UA learnt from its
+    /// testers (`TxFreq.java`: seven moves in nine minutes with nothing sent).
+    fn keep_quiet(&mut self) {
+        let s = &self.settings;
+        if !s.free_freq.follow
+            || s.hold_tx
+            || s.hound
+            || !self.qso.tx_enabled()
+            || self.qso.partner().is_some()
+            || !self.qsy_allowed()
+        {
+            return;
+        }
+        let spectra = self.quiet_spectra();
+        let (from, mode, wide) = (s.tx_hz, s.mode, s.free_freq.wide);
+        let to = slots::quietest(
+            &spectra,
+            Spectrum::HZ_PER_BIN,
+            from,
+            mode,
+            wide,
+            FOLLOW_HOLD_DB,
+        );
+        if let Some(hz) = to
+            && hz != from
+        {
+            self.tx_frequency(hz, false);
+            self.notice(
+                Level::Info,
+                format!("Tx moved to a quieter frequency: {from} → {hz} Hz"),
+            );
+        }
     }
 
     /// A decode of `period` heard at `hz`, for WSJT-Z's "Auto"; the periods before the last three
@@ -3375,6 +3500,7 @@ impl State {
             out.repeat(self.tone(out.rate()), start);
             simulated = false;
         }
+        self.tuned = true;
         let watchdog = self.settings.tune_watchdog;
         let until = (watchdog > 0).then(|| now + f64::from(watchdog) * 1000.0);
         let left_s = seconds_left(until, now);
@@ -7265,6 +7391,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             free_freq: FreeFreq {
                 after_switch: false,
                 wide: false,
+                follow: false,
             },
             ..state.settings.clone()
         })));
@@ -7272,6 +7399,189 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(
             warnings(&ev_rx),
             ["No free Tx frequency between 500 and 2000 Hz"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A spectrum as `Spectrum::take_heard` gives it, noise 1, with a signal of power 100 over
+    /// each of `signals`, Hz.
+    fn heard_spectrum(signals: &[(u32, u32)]) -> Vec<f32> {
+        (0..1100)
+            .map(|b| {
+                let hz = b as f32 * Spectrum::HZ_PER_BIN;
+                let on = signals
+                    .iter()
+                    .any(|&(lo, hi)| (lo as f32..hi as f32).contains(&hz));
+                if on { 100.0 } else { 1.0 }
+            })
+            .collect()
+    }
+
+    /// "Auto" by "Tx" with the waterfall's spectra: the quietest place of the half-minute the
+    /// station transmits in, the other half-minute and periods transmitted in or heard in part
+    /// left out; with none heard in ten minutes, WSJT-Z's from the decodes.
+    #[test]
+    fn auto_takes_the_quietest_place_of_its_half_minute() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-quiet-freq", Settings::default());
+        state.command(EngineCommand::TxFrequency(1500));
+        state.command(EngineCommand::TxFirst(true));
+        let whole = Spectrum::spectra_in(state.timing.period_ms);
+        state.spectrum_period = Some(21);
+        // Even: a station on 1500 Hz. Odd, not ours: stations either side of it.
+        state.listened(20, heard_spectrum(&[(1500, 1550)]), whole);
+        state.listened(19, heard_spectrum(&[(1400, 1450), (1550, 1600)]), whole);
+        state.command(EngineCommand::FreeFrequency);
+        let moved = state.settings.tx_hz;
+        assert!([1430, 1570].contains(&moved), "{moved}");
+        // A quiet place is kept.
+        state.command(EngineCommand::FreeFrequency);
+        assert_eq!(state.settings.tx_hz, moved);
+        // A period transmitted in, or heard in part, is no evidence.
+        state.command(EngineCommand::TxFrequency(1000));
+        state.tx_periods.push_back(22);
+        state.listened(22, heard_spectrum(&[(1000, 1050)]), whole);
+        state.listened(24, heard_spectrum(&[(1000, 1050)]), whole / 2);
+        state.command(EngineCommand::FreeFrequency);
+        assert_eq!(state.settings.tx_hz, 1000);
+        // Ten minutes on, WSJT-Z's from the decodes: free where it is.
+        state.command(EngineCommand::TxFrequency(1500));
+        state.spectrum_period = Some(20 + QUIET_STALE + 1);
+        state.command(EngineCommand::FreeFrequency);
+        assert_eq!(state.settings.tx_hz, 1500);
+        // Another band forgets them.
+        state.spectrum_period = Some(21);
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            dial_hz: 7_074_000,
+            ..state.settings.clone()
+        })));
+        state.command(EngineCommand::FreeFrequency);
+        assert_eq!(state.settings.tx_hz, 1500);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The sound's spectra: a period heard whole is kept for "Auto" by its half-minute; one with
+    /// "Tune" on, or heard in part, is not.
+    #[test]
+    fn a_period_heard_whole_is_kept_for_auto() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-heard-spectra", Settings::default());
+        let period = crate::rx::RATE as usize * 15;
+        let kept = |state: &State| state.listened.each_ref().map(VecDeque::len);
+        state.audio(0.0, vec![0; period]);
+        state.audio(15_000.0, vec![0; 750]);
+        assert_eq!(kept(&state), [1, 0]);
+        state.command(EngineCommand::Tune(true));
+        state.audio(15_062.5, vec![0; period - 750]);
+        state.command(EngineCommand::Tune(false));
+        state.audio(30_000.0, vec![0; period / 2]);
+        assert_eq!(kept(&state), [1, 0], "tuned");
+        state.audio(45_000.0, vec![0; 750]);
+        assert_eq!(kept(&state), [1, 0], "heard in part");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// "Keep Tx on a quiet frequency": a period of its half-minute heard with Tx enabled and no
+    /// QSO moves the Tx frequency off a busy place, and tells it; not with the box off, Tx off,
+    /// or "Hold Tx Freq"; a place a little louder than the quietest stays.
+    #[test]
+    fn the_tx_frequency_is_kept_on_a_quiet_place() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-keep-quiet", Settings::default());
+        state.command(EngineCommand::TxFrequency(1500));
+        state.command(EngineCommand::TxFirst(true));
+        let whole = Spectrum::spectra_in(state.timing.period_ms);
+        let busy = heard_spectrum(&[(1500, 1550)]);
+        state.spectrum_period = Some(31);
+        let follow = |state: &mut State, on: bool, hold: bool| {
+            let mut s = state.settings.clone();
+            s.free_freq.follow = on;
+            s.hold_tx = hold;
+            state.command(EngineCommand::Settings(Box::new(s)));
+        };
+        // The box off, then Tx off: it stays.
+        state.command(EngineCommand::EnableTx);
+        state.listened(30, busy.clone(), whole);
+        assert_eq!(state.settings.tx_hz, 1500);
+        follow(&mut state, true, false);
+        state.command(EngineCommand::HaltTx);
+        state.listened(32, busy.clone(), whole);
+        assert_eq!(state.settings.tx_hz, 1500);
+        // "Hold Tx Freq".
+        follow(&mut state, true, true);
+        state.command(EngineCommand::EnableTx);
+        state.listened(34, busy.clone(), whole);
+        assert_eq!(state.settings.tx_hz, 1500);
+        // Moved, and told; the other half-minute moves nothing.
+        follow(&mut state, true, false);
+        let _ = ev_rx.try_iter().count();
+        state.command(EngineCommand::TxFrequency(1500));
+        state.listened(35, busy.clone(), whole);
+        assert_eq!(state.settings.tx_hz, 1500);
+        state.listened(36, busy.clone(), whole);
+        let moved = state.settings.tx_hz;
+        assert!([1430, 1570].contains(&moved), "{moved}");
+        let told: Vec<String> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Notice(n) if n.level == Level::Info => Some(n.text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            told.contains(&format!(
+                "Tx moved to a quieter frequency: 1500 → {moved} Hz"
+            )),
+            "{told:?}"
+        );
+        // A little louder than the quietest: it stays.
+        let mut little = heard_spectrum(&[]);
+        for p in &mut little[(moved as f32 / Spectrum::HZ_PER_BIN) as usize..][..4] {
+            *p = 4.0;
+        }
+        state.listened(38, little.clone(), whole);
+        state.listened(40, little, whole);
+        assert_eq!(state.settings.tx_hz, moved);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A station that heard this one on this band in the last half hour carries the mark Auto
+    /// Call calls it first by; one heard on another band, or long ago, does not.
+    #[test]
+    fn a_station_that_heard_us_is_marked() {
+        let (mut state, _ev_rx, dir) = ur3pki(
+            "engine-heard-us",
+            Settings {
+                dial_hz: 14_074_000,
+                ..Settings::default()
+            },
+        );
+        let period = state.timing.period_at(now_ms() as i64);
+        let now_s = state.timing.start_ms(period) / 1000;
+        state.heard = vec![
+            heard_by::station("K1ABC", "20m", now_s - 600, HeardVia::PskReporter),
+            heard_by::station("JA1XYZ", "40m", now_s - 600, HeardVia::PskReporter),
+            heard_by::station("DL1ABC", "20m", now_s - 4000, HeardVia::PskReporter),
+        ];
+        let heard = state.take(
+            period,
+            vec![
+                decode("CQ K1ABC FN42", 1000.0, -10.0),
+                decode("CQ JA1XYZ PM95", 1200.0, -10.0),
+                decode("CQ DL1ABC JO62", 1400.0, -10.0),
+                decode("CQ W1AW FN31", 1600.0, -10.0),
+            ],
+            Wave::Fast,
+        );
+        let marked: Vec<(&str, bool)> = heard
+            .iter()
+            .map(|h| (h.message.from(), h.marks.heard_us))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                ("K1ABC", true),
+                ("JA1XYZ", false),
+                ("DL1ABC", false),
+                ("W1AW", false)
+            ]
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -7287,6 +7597,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             free_freq: FreeFreq {
                 after_switch: true,
                 wide: true,
+                follow: false,
             },
             ..Settings::default()
         };

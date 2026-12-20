@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo run --release -p decode-bench --example tx_freq -- [--levels -24,-22,-20] [--lags 2,4,20]
-//!     [--hold DB] [--ways WAY,..] [--threads N] [--cache DIR] SERIES_DIR...
+//!     [--hold DB] [--wide] [--ways WAY,..] [--threads N] [--cache DIR] SERIES_DIR...
 //! ```
 //!
 //! A series is a directory of consecutive FT8 periods from one receiver: `YYMMDD_HHMMSS.wav`
@@ -16,15 +16,16 @@
 //! stands for what the receiver at the other end hears: the band is shared, its local noise is
 //! not, and that is the bench's limit.
 //!
-//! The ways, each in WSJT-Z's range 500–2000 Hz:
+//! The ways, each in WSJT-Z's range 500–2000 Hz, with `--wide` 200–3000 Hz:
 //! - `fixed`: 1500 Hz always.
 //! - `random`: a frequency at random each period.
 //! - `wsjtz`: WSJT-Z's "Auto" as the program has it (`fts_core::slots::free`): the nearest
 //!   frequency to the last choice that no decode of the last three periods, of both halves of
 //!   the minute, comes within 50 Hz of.
 //! - `parity`: the same, from the decodes of our own half-minute only (`lag` and `lag + 2`).
-//! - `quiet`: the frequency with the least power over its 60 Hz in the waterfall's spectrum of
-//!   our own half-minute (`lag` and `lag + 2`), undecoded signals and splatter included.
+//! - `quiet`: the program's own (`fts_core::slots::quietest`): the frequency with the least
+//!   power over its signal and 10 Hz either side in the spectrum of our own half-minute (`lag`
+//!   and `lag + 2`), undecoded signals and splatter included.
 //! - `steady`: `quiet` that stays where it is until its place has `--hold` dB (3) more power
 //!   than the quietest: a CQ that does not move each period.
 //! - `other`: `quiet` from the other half-minute, the last two periods: all a station calling
@@ -48,8 +49,6 @@ const RATE: usize = 12_000;
 const N: usize = 1920;
 const BIN: f32 = RATE as f32 / N as f32;
 const BINS: usize = 480;
-/// WSJT-Z's range without "Wide".
-const RANGE: (u32, u32) = (500, 2000);
 const MESSAGES: [&str; 2] = ["CQ K1ABC FN42", "CQ W9XYZ EN52"];
 const WAYS: [&str; 9] = [
     "fixed", "random", "wsjtz", "parity", "quiet", "steady", "other", "blend", "oracle",
@@ -68,7 +67,7 @@ struct Period {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: tx_freq [--levels L,L..] [--lags K,K..] [--hold DB] [--ways W,W..] [--threads N] [--cache DIR] SERIES_DIR..."
+        "usage: tx_freq [--levels L,L..] [--lags K,K..] [--hold DB] [--wide] [--ways W,W..] [--threads N] [--cache DIR] SERIES_DIR..."
     );
     std::process::exit(2);
 }
@@ -156,40 +155,19 @@ fn decode_all(audio: &[i16]) -> Vec<f32> {
     found
 }
 
-/// Power over a signal's 50 Hz and 10 Hz either side, in noise bins.
-fn load_at(power: &[f32], noise: f32, f: u32) -> f32 {
-    let lo = ((f as f32 - 10.0) / BIN).floor() as usize;
-    let hi = (((f as f32 + 60.0) / BIN).ceil() as usize).min(BINS - 1);
-    power[lo..=hi].iter().sum::<f32>() / noise
+/// The program's own choice (`fts_core::slots::quietest`) from these periods' spectra.
+fn quiet(history: &[&Period], current: u32, wide: bool, hold_db: f32) -> u32 {
+    let spectra: Vec<&[f32]> = history.iter().map(|p| p.power.as_slice()).collect();
+    fts_core::slots::quietest(&spectra, BIN, current, fts_core::Mode::Ft8, wide, hold_db)
+        .unwrap_or(current)
 }
 
-fn score(history: &[&Period], f: u32) -> f32 {
-    history.iter().map(|p| load_at(&p.power, p.noise, f)).sum()
-}
-
-/// `quietest`, but the current frequency is kept until it has `hold` times the power of that.
-fn steady(history: &[&Period], current: u32, hold: f32) -> u32 {
-    let best = quietest(history);
-    if score(history, current) <= hold * score(history, best) {
-        current
-    } else {
-        best
-    }
-}
-
-fn quietest(history: &[&Period]) -> u32 {
-    (RANGE.0..=RANGE.1)
-        .step_by(10)
-        .min_by(|&a, &b| score(history, a).total_cmp(&score(history, b)))
-        .unwrap()
-}
-
-fn free(history: &[&Period], current: u32) -> u32 {
+fn free(history: &[&Period], current: u32, wide: bool) -> u32 {
     let busy: Vec<u32> = history
         .iter()
         .flat_map(|p| p.decodes.iter().map(|&f| f.round() as u32))
         .collect();
-    fts_core::slots::free(&busy, current, fts_core::Mode::Ft8, false).unwrap_or(current)
+    fts_core::slots::free(&busy, current, fts_core::Mode::Ft8, wide).unwrap_or(current)
 }
 
 fn splitmix(mut x: u64) -> u64 {
@@ -215,6 +193,7 @@ fn main() {
     let mut levels: Vec<i32> = vec![-24, -22, -20];
     let mut lags: Vec<i64> = vec![2, 4, 20];
     let mut hold_db = 3.0f32;
+    let mut wide = false;
     let mut only: Vec<String> = Vec::new();
     let mut threads = 4;
     let mut cache: Option<PathBuf> = None;
@@ -225,6 +204,7 @@ fn main() {
             "--levels" => levels = list(args.next()),
             "--lags" => lags = list(args.next()),
             "--hold" => hold_db = list::<f32>(args.next())[0],
+            "--wide" => wide = true,
             "--ways" => only = list(args.next()),
             "--threads" => threads = list::<usize>(args.next())[0],
             "--cache" => cache = Some(args.next().unwrap_or_else(|| usage()).into()),
@@ -350,7 +330,6 @@ fn main() {
     let noise_bins = 2500.0 / BIN;
 
     // The choices: for each lag, way and period, the frequency.
-    let hold = 10f32.powf(hold_db / 10.0);
     let shown = |way: &str| only.is_empty() || only.iter().any(|w| w == way);
     let mut choices: BTreeMap<(i64, &str), Vec<Pick>> = BTreeMap::new();
     let mut moves: BTreeMap<(i64, &str), usize> = BTreeMap::new();
@@ -375,21 +354,21 @@ fn main() {
                 let (Some(e), Some(g)) = (get(p.slot - 1), get(p.slot - 3)) else {
                     continue;
                 };
-                let random = RANGE.0
-                    + (splitmix((s as u64) << 32 | i as u64) % u64::from((RANGE.1 - RANGE.0) / 10))
-                        as u32
+                let (low, high) = fts_core::slots::range(wide);
+                let random = low
+                    + (splitmix((s as u64) << 32 | i as u64) % u64::from((high - low) / 10)) as u32
                         * 10;
                 let current = |way: &str| *last.get(way).unwrap_or(&1500);
                 let picks = [
                     ("fixed", 1500),
                     ("random", random),
-                    ("wsjtz", free(&[a, b, c], current("wsjtz"))),
-                    ("parity", free(&[b, d], current("parity"))),
-                    ("quiet", quietest(&[b, d])),
-                    ("steady", steady(&[b, d], current("steady"), hold)),
-                    ("other", quietest(&[e, g])),
-                    ("blend", quietest(&[b, d, e, g])),
-                    ("oracle", quietest(&[p])),
+                    ("wsjtz", free(&[a, b, c], current("wsjtz"), wide)),
+                    ("parity", free(&[b, d], current("parity"), wide)),
+                    ("quiet", quiet(&[b, d], current("quiet"), wide, 0.0)),
+                    ("steady", quiet(&[b, d], current("steady"), wide, hold_db)),
+                    ("other", quiet(&[e, g], current("other"), wide, 0.0)),
+                    ("blend", quiet(&[b, d, e, g], current("blend"), wide, 0.0)),
+                    ("oracle", quiet(&[p], current("oracle"), wide, 0.0)),
                 ];
                 for (way, f) in picks {
                     if !shown(way) {

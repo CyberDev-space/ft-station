@@ -15,8 +15,8 @@ use fts_engine::api::{
 };
 use fts_engine::highlight::Highlighting;
 use fts_engine::settings::{
-    Alerts, AllTxt, Continent, CqTargets, Depth, Filter, Filtering, Ignore, IgnoreList, ModeSwitch,
-    News, Prefixes, Priority, PskReporter, PttMethod, Rig, RigKind, Save, SavePeriods,
+    Alerts, AllTxt, Continent, CqTargets, Depth, Filter, Filtering, FreeFreq, Ignore, IgnoreList,
+    ModeSwitch, News, Prefixes, Priority, PskReporter, PttMethod, Rig, RigKind, Save, SavePeriods,
     SerialParams, Sound, Web,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
@@ -273,6 +273,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""test_alert""#,
         // The box of the tab "Heard by".
         r#"{"settings":{"psk_reporter":{"enabled":false,"antenna":"","heard_by":true}}}"#,
+        // "Keep Tx on a quiet frequency" of the settings' tab "WSJT-Z".
+        r#"{"settings":{"free_freq":{"after_switch":false,"wide":true,"follow":true}}}"#,
         // What the "UaHam" tab's switches and the settings' "UaHam Filter" send.
         r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
         // What the settings' "Web Interface" sends.
@@ -413,6 +415,13 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 psk_reporter: PskReporter {
                     heard_by: true,
                     ..PskReporter::default()
+                },
+                ..Settings::default()
+            })),
+            EngineCommand::Settings(Box::new(Settings {
+                free_freq: FreeFreq {
+                    follow: true,
+                    ..FreeFreq::default()
                 },
                 ..Settings::default()
             })),

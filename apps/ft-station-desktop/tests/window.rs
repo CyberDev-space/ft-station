@@ -1647,6 +1647,7 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     h.get_by_label("Find free freq after auto band/mode change")
         .click();
     h.get_by_label("Narrow (500-2000)").click();
+    h.get_by_label("Keep Tx on a quiet frequency").click();
     h.run();
     h.get_by_label("OK").click();
     h.run();
@@ -1660,7 +1661,8 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
         free,
         Some(FreeFreq {
             after_switch: true,
-            wide: false
+            wide: false,
+            follow: true,
         })
     );
     all.extend(saved);

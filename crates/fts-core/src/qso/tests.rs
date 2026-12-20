@@ -983,6 +983,44 @@ fn auto_call_calls_no_station_filtered_and_one_preferred_first() {
     assert_eq!(called_by(Priority::Strongest, none), "K1ABC");
 }
 
+/// Auto Call calls one that heard us first (the tab "Heard by"; FT8UA's `heardBonus`), by the
+/// priority among such, after "Prefer"; none that heard us leaves the priority as it was.
+#[test]
+fn auto_call_calls_a_station_that_heard_us_first() {
+    let heard_us = Marks {
+        heard_us: true,
+        ..Marks::default()
+    };
+    let new_country = Marks {
+        new_entity: true,
+        ..Marks::default()
+    };
+    let heard = || {
+        vec![
+            cq("JA1XYZ", 10, new_country.clone()),
+            cq("K1ABC", -15, heard_us.clone()),
+            cq("DL1ABC", -5, heard_us.clone()),
+            cq("W1AW", 0, Marks::default()),
+        ]
+    };
+    assert_eq!(called_by(Priority::NewCountry, heard()), "DL1ABC");
+    assert_eq!(called_by(Priority::Strongest, heard()), "DL1ABC");
+    assert_eq!(called_by(Priority::LastDecoded, heard()), "DL1ABC");
+    // "Prefer" goes first.
+    let preferred = Marks {
+        preferred: true,
+        ..Marks::default()
+    };
+    let mut first = heard();
+    first.push(cq("VK2XYZ", -20, preferred));
+    assert_eq!(called_by(Priority::Strongest, first), "VK2XYZ");
+    let none = vec![
+        cq("JA1XYZ", -10, new_country.clone()),
+        cq("W1AW", 0, Marks::default()),
+    ];
+    assert_eq!(called_by(Priority::NewCountry, none), "JA1XYZ");
+}
+
 /// WSJT-Z's ignore list: the automaton neither calls an ignored station nor answers it, but a
 /// QSO under way goes on when its partner is ignored after it started.
 #[test]

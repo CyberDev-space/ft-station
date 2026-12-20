@@ -366,7 +366,14 @@ pub struct Spectrum {
     period_lines: u32,
     /// The stamp of the period begun, for its first line.
     stamp: Option<String>,
+    /// The raw power of the spectra of the period under way, summed, 0–3200 Hz, and how many:
+    /// what the quietest Tx frequency is found in ([`Spectrum::take_heard`]).
+    heard: Vec<f32>,
+    heard_spectra: u32,
 }
+
+/// The bins [`Spectrum::take_heard`] gives: up to 3200 Hz.
+const HEARD_BINS: usize = (3200 * FFT_LEN as u32).div_ceil(RATE) as usize;
 
 pub const FFT_LEN: usize = 4096;
 pub const HOP: usize = 750;
@@ -435,6 +442,8 @@ impl Default for Spectrum {
             period_power: vec![0.0; FFT_LEN / 2],
             period_lines: 0,
             stamp: None,
+            heard: vec![0.0; HEARD_BINS],
+            heard_spectra: 0,
         }
     }
 }
@@ -457,6 +466,24 @@ impl Spectrum {
             self.base = None;
         }
         self.look = look;
+    }
+
+    /// The mean power of each bin over the period under way, 0–3200 Hz, [`Spectrum::HZ_PER_BIN`]
+    /// apart, and how many spectra it is of; the sum starts afresh.
+    pub fn take_heard(&mut self) -> (Vec<f32>, u32) {
+        let n = self.heard_spectra;
+        let mean = self.heard.iter().map(|p| p / n.max(1) as f32).collect();
+        self.heard.fill(0.0);
+        self.heard_spectra = 0;
+        (mean, n)
+    }
+
+    /// The width of a bin, Hz.
+    pub const HZ_PER_BIN: f32 = RATE as f32 / FFT_LEN as f32;
+
+    /// How many spectra a period of `period_ms` is: [`Spectrum::take_heard`] of a whole one.
+    pub fn spectra_in(period_ms: i64) -> u32 {
+        (period_ms * i64::from(RATE) / 1000 / HOP as i64) as u32
     }
 
     /// A period begins: the means of the spectrum start afresh, and its first line carries
@@ -497,6 +524,10 @@ impl Spectrum {
             *sum += c.norm_sqr();
         }
         self.summed += 1;
+        for (h, c) in self.heard.iter_mut().zip(&self.scratch) {
+            *h += c.norm_sqr();
+        }
+        self.heard_spectra += 1;
     }
 
     fn line(&mut self) -> SpectrumRow {

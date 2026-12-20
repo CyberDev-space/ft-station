@@ -1455,7 +1455,13 @@ impl QsoStateMachine {
         // WSJT-Z's "Prefer": a CQ to a target listed before any other.
         let cqs: Vec<&Heard> = cqs.collect();
         let preferred = cqs.iter().any(|h| h.marks.preferred);
-        let cqs = cqs.into_iter().filter(|h| h.marks.preferred || !preferred);
+        let cqs: Vec<&Heard> = cqs
+            .into_iter()
+            .filter(|h| h.marks.preferred || !preferred)
+            .collect();
+        // Then one that heard us: it is the likeliest to answer.
+        let heard_us = cqs.iter().any(|h| h.marks.heard_us);
+        let cqs = cqs.into_iter().filter(|h| h.marks.heard_us || !heard_us);
         by_priority(self.settings.priority, cqs).map(|h| (h.clone(), latest))
     }
 
