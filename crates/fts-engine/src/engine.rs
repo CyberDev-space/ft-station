@@ -1304,15 +1304,14 @@ impl State {
             }
             EngineCommand::FreeFrequency => {
                 let s = &self.settings;
-                match self.free_frequency(s, ASKED_HOLD_DB) {
-                    Some(hz) => self.tx_frequency(hz, false),
-                    None => {
-                        let (min, max) = slots::range(s.free_freq.wide);
-                        self.notice(
-                            Level::Warning,
-                            format!("No free Tx frequency between {min} and {max} Hz"),
-                        );
+                let (by, to) = self.free_frequency(s, ASKED_HOLD_DB);
+                let choice = self.free_choice(FreeCause::Auto, by, to);
+                // The interfaces do not offer it then.
+                if self.qsy_allowed() {
+                    if let Some(hz) = to {
+                        self.tx_frequency(hz, false);
                     }
+                    self.events.send(EngineEvent::FreeChoice(choice));
                 }
             }
             EngineCommand::Browse { dir, wav } => {
@@ -1621,6 +1620,10 @@ impl State {
         self.events.send(EngineEvent::Settings(s));
         self.qso_status();
         self.udp_status();
+        // "Keep Tx on a quiet frequency" just ticked: as on "Enable Tx".
+        if self.settings.free_freq.follow && !old.free_freq.follow {
+            self.keep_quiet();
+        }
     }
 
     /// A new decoder session: what the old one heard belongs to another mode, band or recording.
@@ -3092,12 +3095,11 @@ impl State {
         if s.mode_switch.smart {
             s.hold_tx = automation == Automation::AutoCq;
         }
-        if automation == Automation::AutoCq
-            && s.free_freq.after_switch
-            && self.qsy_allowed()
-            && let Some(hz) = self.free_frequency(&s, ASKED_HOLD_DB)
-        {
-            s.tx_hz = hz;
+        let mut chose = None;
+        if automation == Automation::AutoCq && s.free_freq.after_switch && self.qsy_allowed() {
+            let (by, to) = self.free_frequency(&s, ASKED_HOLD_DB);
+            s.tx_hz = to.unwrap_or(s.tx_hz);
+            chose = Some(self.free_choice(FreeCause::Turn, by, to));
         }
         // The automaton's own word: it is not told it again, which would start its turn afresh.
         self.settings.automation = automation;
@@ -3108,16 +3110,31 @@ impl State {
         } else {
             self.apply_settings(s);
         }
+        if let Some(choice) = chose {
+            self.events.send(EngineEvent::FreeChoice(choice));
+        }
+    }
+
+    /// What chose the Tx frequency, by what, and what it chose, for the status bar.
+    fn free_choice(&self, cause: FreeCause, by: FreeBy, to: Option<u32>) -> FreeChoice {
+        let s = &self.settings;
+        FreeChoice {
+            cause,
+            by,
+            from: s.tx_hz,
+            to,
+            range: slots::range(s.free_freq.wide),
+        }
     }
 
     /// A free Tx frequency for these settings: the quietest place in the spectra of the
     /// half-minute the station transmits in, while it heard one of them in the last ten
     /// minutes, the current one kept while its place has no more than `hold_db` more power
     /// (`slots::quietest`); else WSJT-Z's, from the decodes of the last three periods.
-    fn free_frequency(&self, s: &Settings, hold_db: f32) -> Option<u32> {
+    fn free_frequency(&self, s: &Settings, hold_db: f32) -> (FreeBy, Option<u32>) {
         let spectra = self.quiet_spectra();
         if !spectra.is_empty() {
-            return slots::quietest(
+            let hz = slots::quietest(
                 &spectra,
                 Spectrum::HZ_PER_BIN,
                 s.tx_hz,
@@ -3125,13 +3142,17 @@ impl State {
                 s.free_freq.wide,
                 hold_db,
             );
+            return (FreeBy::Waterfall, hz);
         }
         let busy: Vec<u32> = self
             .busy
             .iter()
             .flat_map(|(_, f)| f.iter().copied())
             .collect();
-        slots::free(&busy, s.tx_hz, s.mode, s.free_freq.wide)
+        (
+            FreeBy::Decodes,
+            slots::free(&busy, s.tx_hz, s.mode, s.free_freq.wide),
+        )
     }
 
     /// Whether `call` heard this station on `band` in the half hour before `now_s`: PSK
@@ -3181,9 +3202,10 @@ impl State {
 
     /// "Keep Tx on a quiet frequency": with Tx enabled and no QSO under way, the Tx frequency
     /// moves to the quietest place of its half-minute when its own has [`FOLLOW_HOLD_DB`] more
-    /// power. Not with "Hold Tx Freq", nor as a Hound, nor from the decodes alone: only the
-    /// spectra say where it is quiet. With Tx off the frequency stays, as FT8UA learnt from its
-    /// testers (`TxFreq.java`: seven moves in nine minutes with nothing sent).
+    /// power, and the status bar says so. Not with "Hold Tx Freq", nor as a Hound, nor from the
+    /// decodes alone: only the spectra say where it is quiet. With Tx off the frequency stays, as
+    /// FT8UA learnt from its testers (`TxFreq.java`: seven moves in nine minutes with nothing
+    /// sent).
     fn keep_quiet(&mut self) {
         let s = &self.settings;
         if !s.free_freq.follow
@@ -3208,11 +3230,9 @@ impl State {
         if let Some(hz) = to
             && hz != from
         {
+            let choice = self.free_choice(FreeCause::Keep, FreeBy::Waterfall, to);
             self.tx_frequency(hz, false);
-            self.notice(
-                Level::Info,
-                format!("Tx moved to a quieter frequency: {from} → {hz} Hz"),
-            );
+            self.events.send(EngineEvent::FreeChoice(choice));
         }
     }
 
@@ -7368,16 +7388,36 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// What the status bar is told of the free Tx frequencies chosen.
+    fn choices(ev_rx: &mpsc::Receiver<EngineEvent>) -> Vec<FreeChoice> {
+        ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::FreeChoice(c) => Some(c),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// WSJT-Z's "Auto" by "Tx": the nearest frequency no decode of the last three periods is
-    /// near, within 200-3000 Hz or 500-2000 Hz; none free is told.
+    /// near, within 200-3000 Hz or 500-2000 Hz; what it chose, or none free, is told.
     #[test]
     fn auto_finds_a_free_tx_frequency() {
         let (mut state, ev_rx, dir) = ur3pki("engine-free-freq", Settings::default());
         state.command(EngineCommand::TxFrequency(1500));
         state.heard_at(10, 1500);
         state.heard_at(11, 1460);
+        let _ = ev_rx.try_iter().count();
         state.command(EngineCommand::FreeFrequency);
         assert_eq!(state.settings.tx_hz, 1560);
+        let choice = |from, to, range| FreeChoice {
+            cause: FreeCause::Auto,
+            by: FreeBy::Decodes,
+            from,
+            to,
+            range,
+        };
+        assert_eq!(choices(&ev_rx), [choice(1500, Some(1560), (200, 3000))]);
         // Three periods on, the first is forgotten.
         state.heard_at(13, 1700);
         state.command(EngineCommand::TxFrequency(1500));
@@ -7395,11 +7435,10 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             },
             ..state.settings.clone()
         })));
+        let _ = ev_rx.try_iter().count();
         state.command(EngineCommand::FreeFrequency);
-        assert_eq!(
-            warnings(&ev_rx),
-            ["No free Tx frequency between 500 and 2000 Hz"]
-        );
+        assert_eq!(choices(&ev_rx), [choice(1520, None, (500, 2000))]);
+        assert_eq!(state.settings.tx_hz, 1520);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -7422,7 +7461,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     /// left out; with none heard in ten minutes, WSJT-Z's from the decodes.
     #[test]
     fn auto_takes_the_quietest_place_of_its_half_minute() {
-        let (mut state, _ev_rx, dir) = ur3pki("engine-quiet-freq", Settings::default());
+        let (mut state, ev_rx, dir) = ur3pki("engine-quiet-freq", Settings::default());
         state.command(EngineCommand::TxFrequency(1500));
         state.command(EngineCommand::TxFirst(true));
         let whole = Spectrum::spectra_in(state.timing.period_ms);
@@ -7430,12 +7469,24 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         // Even: a station on 1500 Hz. Odd, not ours: stations either side of it.
         state.listened(20, heard_spectrum(&[(1500, 1550)]), whole);
         state.listened(19, heard_spectrum(&[(1400, 1450), (1550, 1600)]), whole);
+        let _ = ev_rx.try_iter().count();
         state.command(EngineCommand::FreeFrequency);
         let moved = state.settings.tx_hz;
         assert!([1430, 1570].contains(&moved), "{moved}");
-        // A quiet place is kept.
+        // A quiet place is kept; the status bar is told either way.
         state.command(EngineCommand::FreeFrequency);
         assert_eq!(state.settings.tx_hz, moved);
+        let by_waterfall = |from, to| FreeChoice {
+            cause: FreeCause::Auto,
+            by: FreeBy::Waterfall,
+            from,
+            to: Some(to),
+            range: (200, 3000),
+        };
+        assert_eq!(
+            choices(&ev_rx),
+            [by_waterfall(1500, moved), by_waterfall(moved, moved)]
+        );
         // A period transmitted in, or heard in part, is no evidence.
         state.command(EngineCommand::TxFrequency(1000));
         state.tx_periods.push_back(22);
@@ -7479,9 +7530,10 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// "Keep Tx on a quiet frequency": a period of its half-minute heard with Tx enabled and no
-    /// QSO moves the Tx frequency off a busy place, and tells it; not with the box off, Tx off,
-    /// or "Hold Tx Freq"; a place a little louder than the quietest stays.
+    /// "Keep Tx on a quiet frequency": with Tx enabled and no QSO, a period of its half-minute
+    /// heard, "Enable Tx" and the box ticked move the Tx frequency off a busy place, and the
+    /// status bar is told; not with the box off, Tx off, or "Hold Tx Freq"; a place a little
+    /// louder than the quietest stays.
     #[test]
     fn the_tx_frequency_is_kept_on_a_quiet_place() {
         let (mut state, ev_rx, dir) = ur3pki("engine-keep-quiet", Settings::default());
@@ -7496,49 +7548,56 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             s.hold_tx = hold;
             state.command(EngineCommand::Settings(Box::new(s)));
         };
-        // The box off, then Tx off: it stays.
+        let moved = |state: &State| [1430, 1570].contains(&state.settings.tx_hz);
+        // The box off: it stays.
         state.command(EngineCommand::EnableTx);
         state.listened(30, busy.clone(), whole);
         assert_eq!(state.settings.tx_hz, 1500);
-        follow(&mut state, true, false);
+        // Tx off, then "Hold Tx Freq": it stays.
         state.command(EngineCommand::HaltTx);
+        follow(&mut state, true, false);
         state.listened(32, busy.clone(), whole);
         assert_eq!(state.settings.tx_hz, 1500);
-        // "Hold Tx Freq".
         follow(&mut state, true, true);
         state.command(EngineCommand::EnableTx);
         state.listened(34, busy.clone(), whole);
         assert_eq!(state.settings.tx_hz, 1500);
-        // Moved, and told; the other half-minute moves nothing.
+        // A period of its half-minute heard moves it, and tells; the other one moves nothing.
         follow(&mut state, true, false);
         let _ = ev_rx.try_iter().count();
-        state.command(EngineCommand::TxFrequency(1500));
         state.listened(35, busy.clone(), whole);
         assert_eq!(state.settings.tx_hz, 1500);
         state.listened(36, busy.clone(), whole);
-        let moved = state.settings.tx_hz;
-        assert!([1430, 1570].contains(&moved), "{moved}");
-        let told: Vec<String> = ev_rx
-            .try_iter()
-            .filter_map(|e| match e {
-                EngineEvent::Notice(n) if n.level == Level::Info => Some(n.text),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            told.contains(&format!(
-                "Tx moved to a quieter frequency: 1500 → {moved} Hz"
-            )),
-            "{told:?}"
+        assert!(moved(&state), "{}", state.settings.tx_hz);
+        assert_eq!(
+            choices(&ev_rx),
+            [FreeChoice {
+                cause: FreeCause::Keep,
+                by: FreeBy::Waterfall,
+                from: 1500,
+                to: Some(state.settings.tx_hz),
+                range: (200, 3000),
+            }]
         );
+        // So do "Enable Tx" and the box ticked.
+        state.command(EngineCommand::HaltTx);
+        state.command(EngineCommand::TxFrequency(1500));
+        state.command(EngineCommand::EnableTx);
+        assert!(moved(&state), "{}", state.settings.tx_hz);
+        state.command(EngineCommand::TxFrequency(1500));
+        follow(&mut state, false, false);
+        assert_eq!(state.settings.tx_hz, 1500);
+        follow(&mut state, true, false);
+        assert!(moved(&state), "{}", state.settings.tx_hz);
         // A little louder than the quietest: it stays.
+        let at = state.settings.tx_hz;
         let mut little = heard_spectrum(&[]);
-        for p in &mut little[(moved as f32 / Spectrum::HZ_PER_BIN) as usize..][..4] {
+        for p in &mut little[(at as f32 / Spectrum::HZ_PER_BIN) as usize..][..4] {
             *p = 4.0;
         }
         state.listened(38, little.clone(), whole);
         state.listened(40, little, whole);
-        assert_eq!(state.settings.tx_hz, moved);
+        assert_eq!(state.settings.tx_hz, at);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -7601,7 +7660,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             },
             ..Settings::default()
         };
-        let (mut state, _ev_rx, dir) = ur3pki("engine-smart", s);
+        let (mut state, ev_rx, dir) = ur3pki("engine-smart", s);
         let smart = |state: &State, on: bool| Settings {
             mode_switch: ModeSwitch {
                 smart: on,
@@ -7623,10 +7682,21 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let period = state.timing.period_at(now_ms() as i64) + 1;
         state.heard_at(period - 1, 1510);
         state.command(EngineCommand::EnableTx);
+        let _ = ev_rx.try_iter().count();
         state.slot(period);
         assert_eq!(state.settings.automation, Automation::AutoCq);
         assert!(state.settings.hold_tx);
         assert_eq!(state.settings.tx_hz, 1450);
+        assert_eq!(
+            choices(&ev_rx),
+            [FreeChoice {
+                cause: FreeCause::Turn,
+                by: FreeBy::Decodes,
+                from: 1500,
+                to: Some(1450),
+                range: (200, 3000),
+            }]
+        );
         assert_eq!(
             state.tx.as_ref().map(|r| r.text.as_str()),
             Some("CQ UR3PKI KN29")

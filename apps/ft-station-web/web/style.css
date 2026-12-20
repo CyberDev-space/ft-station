@@ -180,7 +180,7 @@ label { white-space: nowrap; }
   padding-bottom: 5px; border-bottom: 1px solid var(--line);
 }
 .buttons-row > button { flex: 1 1 auto; min-width: max-content; max-width: 9em; white-space: nowrap; }
-#monitor.on { background: #1d5a33; border-color: var(--rx); }
+#monitor.on, #free-freq.on { background: #1d5a33; border-color: var(--rx); }
 #enable-tx.on, #tune.on { background: #6a1f1b; border-color: var(--tx); }
 /* WSJT-X's "Decode" while the decoder is busy: cyan, the text black. */
 #decode.on, #decode.on:disabled { background: #00ffff; border-color: #000; color: #000; }

@@ -98,6 +98,12 @@ const STRINGS = {
     free_freq_auto: 'Auto', free_freq_tip: 'Automatically sets TX frequency by analysing the activity on the band.',
     free_freq_after: 'Find free freq after auto band/mode change', free_freq_wide: 'Wide (200-3000)', free_freq_narrow: 'Narrow (500-2000)',
     free_freq_follow: 'Keep Tx on a quiet frequency', free_freq_follow_tip: 'With Tx enabled and no QSO under way, move the Tx frequency to the quietest place of its half-minute in the waterfall once its own is 10 dB louder. Not with "Hold Tx Freq". "Auto" looks at the waterfall of that half-minute as well.',
+    free_freq_hint: 'A click chooses once, now, and the status bar says what and why. A right-click turns "Keep Tx on a quiet frequency" on or off: the button is green while it is on, and with Tx enabled and no QSO under way the Tx frequency then moves on its own when its place gets 10 dB louder than the quietest.',
+    free_moved_waterfall: '%1: Tx from %2 to %3 Hz, the quietest place in the waterfall of your half-minute',
+    free_stays_waterfall: '%1: Tx stays on %2 Hz, nowhere in the waterfall of your half-minute is notably quieter',
+    free_moved_decodes: '%1: Tx from %2 to %3 Hz, clear of the decodes (your half-minute not heard yet)',
+    free_stays_decodes: '%1: Tx stays on %2 Hz, no decodes near it (your half-minute not heard yet)',
+    free_none: '%1: no free Tx frequency between %2 and %3 Hz',
     filtering: 'Filtering',
     filtering_tip: 'Leaves out of Band Activity and of Auto Call the stations that the tabs Filtering and Prefixes and Min Signal of the tab Others filter. A station calling us and the one in QSO are always shown.',
     alerts_tab: 'Alerts', enable_alerts: 'Enable Audio Alerts',
@@ -428,6 +434,12 @@ const STRINGS = {
     free_freq_auto: 'Автоматично', free_freq_tip: 'Сама ставить частоту Tx, дивлячись на активність у діапазоні.',
     free_freq_after: 'Шукати вільну частоту після автоматичної зміни діапазону чи режиму', free_freq_wide: 'Широко (200–3000)', free_freq_narrow: 'Вузько (500–2000)',
     free_freq_follow: 'Тримати Tx на тихій частоті', free_freq_follow_tip: 'Коли передачу дозволено й QSO не йде, переносити частоту Tx на найтихіше місце водоспаду її половини хвилини, щойно її власне стане на 10 дБ гучнішим. Не з «Утримувати частоту передачі». «Автоматично» теж дивиться на водоспад цієї половини хвилини.',
+    free_freq_hint: 'Клік вибирає один раз, зараз, а рядок стану каже, що вибрано й чому. Правий клік вмикає чи вимикає «Тримати Tx на тихій частоті»: поки ввімкнено, кнопка зелена, і коли передачу дозволено, а QSO не йде, частота Tx сама переходить, щойно її місце стане на 10 дБ гучнішим за найтихіше.',
+    free_moved_waterfall: '%1: Tx з %2 на %3 Гц, найтихіше місце водоспаду вашої половини хвилини',
+    free_stays_waterfall: '%1: Tx лишається на %2 Гц, помітно тихішого місця у водоспаді вашої половини хвилини немає',
+    free_moved_decodes: '%1: Tx з %2 на %3 Гц, подалі від декодів (вашої половини хвилини ще не чути)',
+    free_stays_decodes: '%1: Tx лишається на %2 Гц, поруч немає декодів (вашої половини хвилини ще не чути)',
+    free_none: '%1: вільної частоти Tx між %2 і %3 Гц немає',
     filtering: 'Фільтрування',
     filtering_tip: 'Прибирає з «Активності діапазону» й з автовиклику станції, які відсіюють вкладки «Фільтрування» й «Префікси» та «Найменший сигнал» на вкладці «Інше». Станцію, що кличе нас, і ту, з якою QSO, видно завжди.',
     alerts_tab: 'Сповіщення', enable_alerts: 'Увімкнути звукові сповіщення',
@@ -844,6 +856,9 @@ function event(msg) {
       view.notices.push(data);
       say(data.text, data.level);
       break;
+    case 'free_choice':
+      say(freeChoiceText(data), data.to == null ? 'warning' : 'info');
+      break;
     case 'stopped':
       view.running = false;
       view.transmitting = null;
@@ -856,6 +871,14 @@ function event(msg) {
 
 function trim(list, limit) {
   while (list.length > limit) list.shift();
+}
+
+// What chose the Tx frequency, and why: "Auto", Auto CQ's turn, "Keep Tx on a quiet frequency".
+function freeChoiceText(c) {
+  const who = t({ auto: 'free_freq_auto', turn: 'auto_cq', keep: 'free_freq_follow' }[c.cause]);
+  if (c.to == null) return t('free_none', who, c.range[0], c.range[1]);
+  const how = c.to === c.from ? 'stays' : 'moved';
+  return t(`free_${how}_${c.by}`, who, c.from, c.to);
 }
 
 function say(text, level) {
@@ -1497,6 +1520,7 @@ function renderTxHeld() {
   const held = onAir && s.rig.kind !== 'none' && s.rig.split !== 'none' && !s.tx_qsy_allowed;
   $('tx-hz').disabled = held;
   $('free-freq').disabled = held || s.hound;
+  $('free-freq').classList.toggle('on', s.free_freq.follow);
   $('hold-tx').disabled = held || s.hound;
 }
 
@@ -3056,6 +3080,12 @@ function wire() {
   $('rx-hz').addEventListener('change', (e) => send({ rx_frequency: Number(e.target.value) }));
   $('tx-hz').addEventListener('change', (e) => send({ tx_frequency: Number(e.target.value) }));
   $('free-freq').addEventListener('click', () => send('free_frequency'));
+  // A right-click turns "Keep Tx on a quiet frequency" on or off: green while it is on.
+  $('free-freq').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const s = view.settings;
+    send({ settings: { ...s, free_freq: { ...s.free_freq, follow: !s.free_freq.follow } } });
+  });
   $('mode-now').addEventListener('click', () => send('mode_now'));
   // A right-click on "Mode switching" makes it WSJT-Z's "Smart Mode Switching", or plain again.
   $('ms-label').addEventListener('contextmenu', (e) => {

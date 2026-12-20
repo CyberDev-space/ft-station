@@ -1620,6 +1620,38 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     h.run();
     h.get_by_label("Auto").click();
     h.run();
+    // What it chose is said in the status bar, whether it moved or stayed.
+    let choice = |to| {
+        EngineEvent::FreeChoice(FreeChoice {
+            cause: FreeCause::Auto,
+            by: FreeBy::Waterfall,
+            from: 1500,
+            to,
+            range: (200, 3000),
+        })
+    };
+    h.state_mut().apply(&choice(Some(1230)));
+    h.run();
+    h.get_by_label(
+        "Auto: Tx from 1500 to 1230 Hz, the quietest place in the waterfall of your half-minute",
+    );
+    h.state_mut().apply(&choice(Some(1500)));
+    h.run();
+    h.get_by_label(
+        "Auto: Tx stays on 1500 Hz, nowhere in the waterfall of your half-minute is notably quieter",
+    );
+    h.state_mut().apply(&choice(None));
+    h.run();
+    h.get_by_label("Auto: no free Tx frequency between 200 and 3000 Hz");
+    // A right-click keeps it chosen: "Keep Tx on a quiet frequency".
+    h.get_by_label("Auto").click_secondary();
+    h.run();
+    let first = taken(&sent);
+    assert_eq!(first[0], EngineCommand::FreeFrequency);
+    let follow = first[1..]
+        .iter()
+        .any(|c| matches!(c, EngineCommand::Settings(s) if s.free_freq.follow));
+    assert!(follow, "{first:?}");
     h.get_by_label("Mode Now").click();
     h.run();
     h.get_by_label("Others").click();
@@ -1627,11 +1659,8 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     h.get_by_label("Mode switching").click_secondary();
     h.run();
     let all = taken(&sent);
-    assert_eq!(
-        all[..2],
-        [EngineCommand::FreeFrequency, EngineCommand::ModeNow]
-    );
-    let smart = all[2..].iter().any(
+    assert_eq!(all[..1], [EngineCommand::ModeNow]);
+    let smart = all[1..].iter().any(
         |c| matches!(c, EngineCommand::Settings(s) if s.mode_switch.smart && s.mode_switch.enabled),
     );
     assert!(smart, "{all:?}");
@@ -1651,7 +1680,7 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     h.run();
     h.get_by_label("OK").click();
     h.run();
-    let mut all = all;
+    let mut all: Vec<_> = first.into_iter().chain(all).collect();
     let saved = taken(&sent);
     let free = saved.iter().find_map(|c| match c {
         EngineCommand::Settings(s) => Some(s.free_freq),

@@ -22,9 +22,10 @@ use eframe::egui::{
     vec2,
 };
 use fts_engine::api::{
-    AudioLevel, Automation, CatPort, ClockStatus, Country, DecodeEvent, Device, Doubt, Grid,
-    HeardVia, Highlight, Level, Listening, Meter, MeterKind, Mode, Notice, Partner, QrzAnswer,
-    QsoEntry, RigModel, RigStatus, Rigs, Transmission, Tx, UtcTime, Wave, band_of, is_callsign,
+    AudioLevel, Automation, CatPort, ClockStatus, Country, DecodeEvent, Device, Doubt, FreeBy,
+    FreeCause, FreeChoice, Grid, HeardVia, Highlight, Level, Listening, Meter, MeterKind, Mode,
+    Notice, Partner, QrzAnswer, QsoEntry, RigModel, RigStatus, Rigs, Transmission, Tx, UtcTime,
+    Wave, band_of, is_callsign,
 };
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
@@ -161,7 +162,12 @@ enum Pick {
 /// The last word of the status bar.
 enum Said {
     Notice(Notice),
-    Logged { call: String, simulated: bool },
+    /// What chose the Tx frequency, and why.
+    Free(FreeChoice),
+    Logged {
+        call: String,
+        simulated: bool,
+    },
     PlaybackDone,
 }
 
@@ -398,6 +404,7 @@ impl Station {
         match event {
             EngineEvent::Spectrum(row) => self.waterfall.add(row),
             EngineEvent::Notice(n) => self.said = Some(Said::Notice(n.clone())),
+            EngineEvent::FreeChoice(c) => self.said = Some(Said::Free(*c)),
             EngineEvent::Logged(l) => {
                 self.said = Some(Said::Logged {
                     call: l.call.clone(),
@@ -1090,9 +1097,19 @@ impl Station {
                     ui.horizontal(|ui| {
                         let hz =
                             drag_field(ui, label.id, &mut self.tx_edit, s.tx_hz, 0..=5000, t.hz);
-                        // WSJT-Z's "Auto" by it: a free Tx frequency.
-                        let auto = ui.add_enabled(!hound, egui::Button::new(t.free_freq_auto));
-                        (hz, auto.on_hover_text(t.free_freq_tip).clicked())
+                        // WSJT-Z's "Auto" by it: a free Tx frequency, once. A right-click
+                        // turns "Keep Tx on a quiet frequency" on or off, green while on.
+                        let follow = s.free_freq.follow;
+                        let auto = lit(t.free_freq_auto, follow, MONITOR_ON, RX);
+                        let auto = ui.add_enabled(!hound, auto);
+                        let tip = format!("{}\n\n{}", t.free_freq_tip, t.free_freq_hint);
+                        let auto = auto.on_hover_text(tip);
+                        if auto.secondary_clicked() {
+                            let mut s = s.clone();
+                            s.free_freq.follow = !follow;
+                            self.outbox.push(EngineCommand::Settings(Box::new(s)));
+                        }
+                        (hz, auto.clicked())
                     })
                     .inner
                 });
@@ -2031,6 +2048,26 @@ impl Station {
                 (fill(template, &[call]), DIM, false)
             }
             Said::PlaybackDone => (t.playback_done.to_string(), DIM, false),
+            Said::Free(c) => {
+                let who = match c.cause {
+                    FreeCause::Auto => t.free_freq_auto,
+                    FreeCause::Turn => t.auto_cq,
+                    FreeCause::Keep => t.free_freq_follow,
+                };
+                let (from, (low, high)) = (c.from, c.range);
+                match c.to {
+                    None => (fill(t.free_none, &[&who, &low, &high]), WARNING, true),
+                    Some(to) => {
+                        let template = match (to == from, c.by) {
+                            (false, FreeBy::Waterfall) => t.free_moved_waterfall,
+                            (true, FreeBy::Waterfall) => t.free_stays_waterfall,
+                            (false, FreeBy::Decodes) => t.free_moved_decodes,
+                            (true, FreeBy::Decodes) => t.free_stays_decodes,
+                        };
+                        (fill(template, &[&who, &from, &to]), DIM, false)
+                    }
+                }
+            }
         });
         match said {
             Some((text, colour, true)) => (text, colour),

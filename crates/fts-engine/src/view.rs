@@ -186,6 +186,7 @@ impl View {
             EngineEvent::Spectrum(_)
             | EngineEvent::Alert(_)
             | EngineEvent::PlaybackDone
+            | EngineEvent::FreeChoice(_)
             | EngineEvent::Call3Has(_)
             | EngineEvent::Folder(_) => {}
             EngineEvent::Level(l) => self.level = Some(*l),

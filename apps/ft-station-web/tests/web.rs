@@ -10,8 +10,8 @@ use ft_station_web::{
     Access, Hub, Reach, lan_address, router, serve_by_setting, serve_to_network_by_setting,
 };
 use fts_engine::api::{
-    CatPort, Country, DecodeEvent, Grid, Level, Marks, Mode, QsoEntry, RigModel, Rigs, SpectrumRow,
-    Tx, Wave,
+    CatPort, Country, DecodeEvent, FreeBy, FreeCause, FreeChoice, Grid, Level, Marks, Mode,
+    QsoEntry, RigModel, Rigs, SpectrumRow, Tx, Wave,
 };
 use fts_engine::highlight::Highlighting;
 use fts_engine::settings::{
@@ -157,6 +157,20 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
     assert_eq!(next_json(&mut page).await, json!({ "decoding": true }));
     hub.publish(EngineEvent::PlaybackDone);
     assert_eq!(next_json(&mut page).await, json!("playback_done"));
+    // What "Auto" chose, for the status bar.
+    hub.publish(EngineEvent::FreeChoice(FreeChoice {
+        cause: FreeCause::Auto,
+        by: FreeBy::Waterfall,
+        from: 1500,
+        to: Some(1230),
+        range: (200, 3000),
+    }));
+    assert_eq!(
+        next_json(&mut page).await,
+        json!({ "free_choice": {
+            "cause": "auto", "by": "waterfall", "from": 1500, "to": 1230, "range": [200, 3000]
+        }})
+    );
     // WSJT-X's "Rig:" and "Port:" lists.
     hub.publish(EngineEvent::Rigs(Rigs {
         hamlib: "Hamlib 4.6.5".into(),

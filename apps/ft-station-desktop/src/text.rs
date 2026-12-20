@@ -240,6 +240,15 @@ pub struct Text {
     /// The program's own "Keep Tx on a quiet frequency".
     pub free_freq_follow: &'static str,
     pub free_freq_follow_tip: &'static str,
+    /// What "Auto" adds to WSJT-Z's tip: a click once, a right-click for good.
+    pub free_freq_hint: &'static str,
+    /// What chose the Tx frequency and why (`FreeChoice`): who, from, to.
+    pub free_moved_waterfall: &'static str,
+    pub free_stays_waterfall: &'static str,
+    pub free_moved_decodes: &'static str,
+    pub free_stays_decodes: &'static str,
+    /// Who, the range's ends.
+    pub free_none: &'static str,
     pub filtering: &'static str,
     pub filtering_tip: &'static str,
     pub prefixes_tab: &'static str,
@@ -825,6 +834,12 @@ pub static EN: Text = Text {
     free_freq_narrow: "Narrow (500-2000)",
     free_freq_follow: "Keep Tx on a quiet frequency",
     free_freq_follow_tip: "With Tx enabled and no QSO under way, move the Tx frequency to the quietest place of its half-minute in the waterfall once its own is 10 dB louder. Not with \"Hold Tx Freq\". \"Auto\" looks at the waterfall of that half-minute as well.",
+    free_freq_hint: "A click chooses once, now, and the status bar says what and why. A right-click turns \"Keep Tx on a quiet frequency\" on or off: the button is green while it is on, and with Tx enabled and no QSO under way the Tx frequency then moves on its own when its place gets 10 dB louder than the quietest.",
+    free_moved_waterfall: "%1: Tx from %2 to %3 Hz, the quietest place in the waterfall of your half-minute",
+    free_stays_waterfall: "%1: Tx stays on %2 Hz, nowhere in the waterfall of your half-minute is notably quieter",
+    free_moved_decodes: "%1: Tx from %2 to %3 Hz, clear of the decodes (your half-minute not heard yet)",
+    free_stays_decodes: "%1: Tx stays on %2 Hz, no decodes near it (your half-minute not heard yet)",
+    free_none: "%1: no free Tx frequency between %2 and %3 Hz",
     filtering: "Filtering",
     filtering_tip: "Leaves out of Band Activity and of Auto Call the stations that the tabs \
         Filtering and Prefixes and Min Signal of the tab Others filter. A station calling us and \
@@ -1510,6 +1525,12 @@ pub static UK: Text = Text {
     free_freq_narrow: "Вузько (500–2000)",
     free_freq_follow: "Тримати Tx на тихій частоті",
     free_freq_follow_tip: "Коли передачу дозволено й QSO не йде, переносити частоту Tx на найтихіше місце водоспаду її половини хвилини, щойно її власне стане на 10 дБ гучнішим. Не з «Утримувати частоту передачі». «Автоматично» теж дивиться на водоспад цієї половини хвилини.",
+    free_freq_hint: "Клік вибирає один раз, зараз, а рядок стану каже, що вибрано й чому. Правий клік вмикає чи вимикає «Тримати Tx на тихій частоті»: поки ввімкнено, кнопка зелена, і коли передачу дозволено, а QSO не йде, частота Tx сама переходить, щойно її місце стане на 10 дБ гучнішим за найтихіше.",
+    free_moved_waterfall: "%1: Tx з %2 на %3 Гц, найтихіше місце водоспаду вашої половини хвилини",
+    free_stays_waterfall: "%1: Tx лишається на %2 Гц, помітно тихішого місця у водоспаді вашої половини хвилини немає",
+    free_moved_decodes: "%1: Tx з %2 на %3 Гц, подалі від декодів (вашої половини хвилини ще не чути)",
+    free_stays_decodes: "%1: Tx лишається на %2 Гц, поруч немає декодів (вашої половини хвилини ще не чути)",
+    free_none: "%1: вільної частоти Tx між %2 і %3 Гц немає",
     filtering: "Фільтрування",
     filtering_tip: "Прибирає з «Активності діапазону» й з автовиклику станції, які відсіюють \
         вкладки «Фільтрування» й «Префікси» та «Найменший сигнал» на вкладці «Інше». Станцію, що \

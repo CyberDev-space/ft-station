@@ -257,6 +257,9 @@ pub enum EngineEvent {
     AlertLog(Vec<String>),
     /// Who hears this station: the panel "Heard by" as it is now.
     HeardBy(HeardBy),
+    /// What chose a free Tx frequency, by what, and what it chose: the interfaces say it in the
+    /// status bar.
+    FreeChoice(FreeChoice),
     /// The recordings given to [`EngineCommand::Playback`] have all been decoded.
     PlaybackDone,
     /// Something the operator should know.
@@ -777,6 +780,41 @@ pub struct HeardStation {
     pub reports: u32,
     /// Where the last report came from.
     pub via: HeardVia,
+}
+
+/// A free Tx frequency chosen: by "Auto" by "Tx", Auto CQ's turn with "Find free freq after
+/// auto band/mode change", or "Keep Tx on a quiet frequency".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreeChoice {
+    pub cause: FreeCause,
+    pub by: FreeBy,
+    /// The Tx frequency before, Hz.
+    pub from: u32,
+    /// The Tx frequency chosen, Hz: `from` when it stays; none when none is free.
+    pub to: Option<u32>,
+    /// The range it looked in, Hz: "Wide (200-3000)" or "Narrow (500-2000)".
+    pub range: (u32, u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreeCause {
+    /// The button "Auto" by "Tx" ([`EngineCommand::FreeFrequency`]).
+    Auto,
+    /// Auto CQ's turn with "Find free freq after auto band/mode change".
+    Turn,
+    /// "Keep Tx on a quiet frequency": it moved on its own.
+    Keep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreeBy {
+    /// The quietest place in the waterfall of the half-minute the station transmits in.
+    Waterfall,
+    /// WSJT-Z's, clear of the decodes of the last three periods: that half-minute was not heard
+    /// in the last ten minutes.
+    Decodes,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
