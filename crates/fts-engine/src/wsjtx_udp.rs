@@ -10,7 +10,7 @@
 //! UTC. Schemas 2 and 3 differ in nothing these messages carry.
 
 use std::io;
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 
 pub const MAGIC: u32 = 0xadbc_cbda;
 /// The newest schema this client knows: Qt 5.2's `QDataStream`, as WSJT-X 2.x and 3.x write.
@@ -320,14 +320,14 @@ impl Reader<'_> {
     }
     fn u32(&mut self) -> Option<u32> {
         self.take(4)
-            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
     }
     fn i32(&mut self) -> Option<i32> {
         self.u32().map(|v| v as i32)
     }
     fn f64(&mut self) -> Option<f64> {
         self.take(8)
-            .map(|b| f64::from_be_bytes(b.try_into().unwrap()))
+            .map(|b| f64::from_be_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
     }
     fn utf8(&mut self) -> Option<String> {
         let len = self.u32()?;
@@ -339,6 +339,10 @@ impl Reader<'_> {
     }
     /// A `QColor`: its spec, then alpha, red, green, blue and padding as 16 bits each. Only an
     /// RGB colour reads as one; an invalid colour, which clears, or any other spec reads as none.
+    #[expect(
+        clippy::option_option,
+        reason = "whether it was read, and then a colour or the lack of one"
+    )]
     fn color(&mut self) -> Option<Option<[u8; 3]>> {
         let spec = self.u8()?;
         let mut v = [0u16; 5];
@@ -428,9 +432,9 @@ impl Client {
             io::Error::new(io::ErrorKind::NotFound, format!("{host}: no address"))
         })?;
         let local: SocketAddr = if server.is_ipv4() {
-            "0.0.0.0:0".parse().unwrap()
+            (Ipv4Addr::UNSPECIFIED, 0).into()
         } else {
-            "[::]:0".parse().unwrap()
+            (Ipv6Addr::UNSPECIFIED, 0).into()
         };
         let socket = UdpSocket::bind(local)?;
         if let SocketAddr::V4(v4) = server
@@ -462,7 +466,7 @@ impl Client {
         self.schema = max_schema.clamp(SCHEMA_START, SCHEMA_MAX);
     }
 
-    pub fn heartbeat(&mut self, version: &str, revision: &str) {
+    pub fn heartbeat(&self, version: &str, revision: &str) {
         let m = heartbeat(self.schema, &self.id, version, revision);
         let _ = self.socket.send_to(&m, self.server);
     }

@@ -6,6 +6,11 @@
 
 // No console window behind the program's own on Windows, as WSJT-X has none.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![forbid(unsafe_code)]
+#![expect(
+    clippy::print_stderr,
+    reason = "the console is where the program says why it could not start"
+)]
 
 use std::io;
 use std::path::PathBuf;
@@ -145,7 +150,7 @@ fn web_page(
                 let on = settings.web.lan;
                 lan.send_if_modified(|was| std::mem::replace(was, on) != on);
             }
-            hub.publish(e.clone());
+            hub.publish(e);
         }
     })?;
     let say = {

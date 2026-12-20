@@ -6,6 +6,8 @@
 //! What the server keeps is [`View`], so that a page that opens late, or falls behind, is given
 //! the state of things before the events that change it.
 
+#![forbid(unsafe_code)]
+
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -145,8 +147,8 @@ impl Hub {
     }
 
     /// An event of the engine, to every page.
-    pub fn publish(&self, event: EngineEvent) {
-        if let EngineEvent::Spectrum(row) = &event {
+    pub fn publish(&self, event: &EngineEvent) {
+        if let EngineEvent::Spectrum(row) = event {
             let frame = |kind: u8, body: &[u8]| {
                 let mut frame = Vec::with_capacity(body.len() + 1);
                 frame.push(kind);
@@ -162,14 +164,14 @@ impl Hub {
             }
             return;
         }
-        let text = match serde_json::to_string(&event) {
+        let text = match serde_json::to_string(event) {
             Ok(t) => Utf8Bytes::from(t),
             Err(_) => return,
         };
         // Under the lock, so that a page joining now gets this event either in its view or
         // after it, never in both and never in neither.
         let mut view = self.view.lock().unwrap_or_else(|e| e.into_inner());
-        view.apply(&event);
+        view.apply(event);
         let _ = self.events.send(text);
     }
 

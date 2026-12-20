@@ -226,9 +226,10 @@ impl View {
                     .iter()
                     .filter(|h| h.period.is_some())
                     .count();
-                if periods > HIGHLIGHTED_PERIODS {
-                    let first = self.highlights.iter().position(|h| h.period.is_some());
-                    self.highlights.remove(first.unwrap());
+                if periods > HIGHLIGHTED_PERIODS
+                    && let Some(first) = self.highlights.iter().position(|h| h.period.is_some())
+                {
+                    self.highlights.remove(first);
                 }
             }
             EngineEvent::Cleared(window) => {

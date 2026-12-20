@@ -287,7 +287,7 @@ fn known_models(api: &Api) -> Arc<Vec<RigModel>> {
     // A module loaded again, under another name, is the same module: its functions are where
     // they were.
     static KNOWN: Mutex<Vec<(usize, Arc<Vec<RigModel>>)>> = Mutex::new(Vec::new());
-    let module = api.load_all_backends as usize;
+    let module = (api.load_all_backends as *const ()).addr();
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, models)) = known.iter().find(|(m, _)| *m == module) {
         return models.clone();
@@ -599,7 +599,7 @@ impl HamlibRig {
         let Some(list) = self.hamlib.api.get_vfo_list else {
             return VFO_B;
         };
-        let mut buf = [0 as c_char; 256];
+        let mut buf: [c_char; 256] = [0; 256];
         // SAFETY: the buffer's length is passed with it.
         let code = unsafe { list(self.handle, buf.as_mut_ptr(), buf.len() as c_int) };
         let vfos = text(buf.as_ptr());
@@ -682,32 +682,27 @@ impl RigController for HamlibRig {
 
     fn set_split(&mut self, tx: Option<u64>, mode: Option<&str>) -> io::Result<()> {
         let api = &self.hamlib.api;
-        match tx {
-            // The second VFO first and split last, as WSJT-X: some transceivers leave split
-            // when a VFO changes (`do_tx_frequency`).
-            Some(hz) => {
-                // SAFETY: the handle is open.
-                let code = unsafe { (api.set_split_freq)(self.handle, VFO_CURR, hz as Freq) };
-                self.check(code, "setting split TX frequency")?;
-                if let Some(mode) = mode {
-                    let mode = self.mode(mode)?;
-                    // SAFETY: as above.
-                    let code = unsafe {
-                        (api.set_split_mode)(self.handle, VFO_CURR, mode, PASSBAND_NOCHANGE)
-                    };
-                    self.check(code, "setting split TX mode")?;
-                }
+        // The second VFO first and split last, as WSJT-X: some transceivers leave split when a
+        // VFO changes (`do_tx_frequency`).
+        if let Some(hz) = tx {
+            // SAFETY: the handle is open.
+            let code = unsafe { (api.set_split_freq)(self.handle, VFO_CURR, hz as Freq) };
+            self.check(code, "setting split TX frequency")?;
+            if let Some(mode) = mode {
+                let mode = self.mode(mode)?;
                 // SAFETY: as above.
                 let code =
-                    unsafe { (api.set_split_vfo)(self.handle, VFO_CURR, SPLIT_ON, self.tx_vfo) };
-                self.check(code, "setting split mode")
+                    unsafe { (api.set_split_mode)(self.handle, VFO_CURR, mode, PASSBAND_NOCHANGE) };
+                self.check(code, "setting split TX mode")?;
             }
-            None => {
-                // SAFETY: as above.
-                let code =
-                    unsafe { (api.set_split_vfo)(self.handle, VFO_CURR, SPLIT_OFF, self.rx_vfo()) };
-                self.check(code, "setting/unsetting split mode")
-            }
+            // SAFETY: as above.
+            let code = unsafe { (api.set_split_vfo)(self.handle, VFO_CURR, SPLIT_ON, self.tx_vfo) };
+            self.check(code, "setting split mode")
+        } else {
+            // SAFETY: as above.
+            let code =
+                unsafe { (api.set_split_vfo)(self.handle, VFO_CURR, SPLIT_OFF, self.rx_vfo()) };
+            self.check(code, "setting/unsetting split mode")
         }
     }
 

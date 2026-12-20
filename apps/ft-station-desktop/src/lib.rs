@@ -9,6 +9,8 @@
 //! from the engine's events and turns each click into an [`EngineCommand`]. The engine runs in
 //! the same process, so both are plain Rust values.
 
+#![forbid(unsafe_code)]
+
 pub mod text;
 pub mod waterfall;
 
@@ -2074,7 +2076,7 @@ impl Station {
 
     /// WSJT-X's status bar: receiving or transmitting, the mode, the last message sent; then the
     /// rig and the fork's UaHam indicators, which are not there while what they show is off.
-    fn status_bar(&mut self, ui: &mut egui::Ui, t: &Text) {
+    fn status_bar(&self, ui: &mut egui::Ui, t: &Text) {
         let pal = palette(ui);
         let v = &self.view;
         ui.horizontal(|ui| {
@@ -4242,7 +4244,7 @@ fn choice_row<T: PartialEq + Clone>(
 
 fn device_options(
     list: &[Device],
-    chosen: &Option<String>,
+    chosen: Option<&String>,
     t: &Text,
 ) -> Vec<(Option<String>, String)> {
     let mut out = vec![(None, t.system_default.to_string())];
@@ -4752,9 +4754,9 @@ fn audio_tab(
 ) -> bool {
     let mut select = false;
     section(ui, t.soundcard, |ui| {
-        let inputs = device_options(&devices.inputs, &s.audio.input, t);
+        let inputs = device_options(&devices.inputs, s.audio.input.as_ref(), t);
         choice_row(ui, t.input, &mut s.audio.input, &inputs);
-        let outputs = device_options(&devices.outputs, &s.audio.output, t);
+        let outputs = device_options(&devices.outputs, s.audio.output.as_ref(), t);
         choice_row(ui, t.output, &mut s.audio.output, &outputs);
         let channels = [
             (Channel::Mono, t.mono.to_string()),
@@ -5297,7 +5299,7 @@ fn filter_tab(
                         ];
                         for (list, name) in ticks {
                             let mut ticked = on == Some(list);
-                            if tick(ui, &mut ticked, fill(name, &[label])).changed() {
+                            if tick(ui, &mut ticked, &fill(name, &[label])).changed() {
                                 filter.put(prefix, ticked.then_some(list));
                             }
                         }
@@ -5314,7 +5316,7 @@ fn filter_tab(
 
 /// A tick in the middle of a column of the countries' list: a checkbox with no text beside it,
 /// and `name` for what it is.
-fn tick(ui: &mut egui::Ui, ticked: &mut bool, name: String) -> egui::Response {
+fn tick(ui: &mut egui::Ui, ticked: &mut bool, name: &str) -> egui::Response {
     let size = vec2(TICK_WIDTH, ui.spacing().interact_size.y);
     let (cell, _) = ui.allocate_exact_size(size, Sense::hover());
     // A child that is nowhere in the row's layout: `Ui::put` would move the row on from the
@@ -5325,7 +5327,7 @@ fn tick(ui: &mut egui::Ui, ticked: &mut bool, name: String) -> egui::Response {
         .new_child(place)
         .add(egui::Checkbox::without_text(ticked));
     let (enabled, on) = (ui.is_enabled(), *ticked);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, &name));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, name));
     response
 }
 

@@ -282,6 +282,10 @@ impl Drop for RigThread {
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a thread's body: what it is given is its own, and goes when it ends"
+)]
 fn run(
     settings: Rig,
     hamlib: Result<Arc<Hamlib>, String>,
@@ -619,7 +623,7 @@ impl Meters {
 pub(crate) mod tests {
     use super::*;
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     /// A rigctld that answers like the real one and writes down what it was told; one that cannot
     /// split refuses it as Hamlib does (`RIG_ENAVAIL`). It reads output power and SWR, and no

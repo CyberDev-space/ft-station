@@ -2,6 +2,8 @@
 //! QSO logic without I/O: the DXCC country filter, grid distance, the ADIF log, the QSO state
 //! machine.
 
+#![forbid(unsafe_code)]
+
 pub mod adif;
 pub mod alerts;
 pub mod cty;

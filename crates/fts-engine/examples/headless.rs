@@ -10,6 +10,12 @@
 //!
 //! It never transmits: nothing here gives the permission.
 
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "an example that prints what the engine says"
+)]
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 

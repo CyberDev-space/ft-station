@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The web build as a browser sees it: one WebSocket, the view, the events, the waterfall.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "what a test leans on fails the test, as in its body"
+)]
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -120,12 +125,12 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
     let hub = Hub::new(move |c| {
         let _ = tx.send(c);
     });
-    hub.publish(EngineEvent::Started {
+    hub.publish(&EngineEvent::Started {
         version: "0.1.0".into(),
         settings: Settings::default(),
         config_dir: "/config".into(),
     });
-    hub.publish(decode(1));
+    hub.publish(&decode(1));
     let addr = serve(hub.clone(), Access::default()).await;
     let mut page = open(addr).await;
 
@@ -141,10 +146,10 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
     );
     assert_eq!(first["view"]["countries"], json!([]));
 
-    hub.publish(EngineEvent::Hidden(3));
+    hub.publish(&EngineEvent::Hidden(3));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 3 }));
     // The countries of `cty.dat`, for the filter's lists.
-    hub.publish(EngineEvent::Countries(vec![Country {
+    hub.publish(&EngineEvent::Countries(vec![Country {
         name: "Ukraine".into(),
         prefix: "UR".into(),
     }]));
@@ -153,12 +158,12 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         json!({ "countries": [{ "name": "Ukraine", "prefix": "UR" }] })
     );
     // WSJT-X's "Decode" lit.
-    hub.publish(EngineEvent::Decoding(true));
+    hub.publish(&EngineEvent::Decoding(true));
     assert_eq!(next_json(&mut page).await, json!({ "decoding": true }));
-    hub.publish(EngineEvent::PlaybackDone);
+    hub.publish(&EngineEvent::PlaybackDone);
     assert_eq!(next_json(&mut page).await, json!("playback_done"));
     // What "Auto" chose, for the status bar.
-    hub.publish(EngineEvent::FreeChoice(FreeChoice {
+    hub.publish(&EngineEvent::FreeChoice(FreeChoice {
         cause: FreeCause::Auto,
         by: FreeBy::Waterfall,
         from: 1500,
@@ -172,7 +177,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         }})
     );
     // WSJT-X's "Rig:" and "Port:" lists.
-    hub.publish(EngineEvent::Rigs(Rigs {
+    hub.publish(&EngineEvent::Rigs(Rigs {
         hamlib: "Hamlib 4.6.5".into(),
         hamlib_error: None,
         library: "libhamlib.so.4".into(),
@@ -203,7 +208,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             "omnirig": true
         }})
     );
-    hub.publish(EngineEvent::Spectrum(SpectrumRow {
+    hub.publish(&EngineEvent::Spectrum(SpectrumRow {
         hz_per_bin: 2.9296875,
         bins: vec![0, 7, 255],
         ..SpectrumRow::default()
@@ -213,7 +218,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         other => panic!("{other:?}"),
     }
     // The first line of a period: its stamp before it, the spectrum under the waterfall after.
-    hub.publish(EngineEvent::Spectrum(SpectrumRow {
+    hub.publish(&EngineEvent::Spectrum(SpectrumRow {
         hz_per_bin: 2.9296875,
         bins: vec![1, 2],
         graph: vec![26, 200],
@@ -553,7 +558,7 @@ async fn the_page_is_served_as_far_as_it_is_open() {
     }
     assert_eq!(status(near).await, 403);
     // The page on this machine goes on.
-    hub.publish(EngineEvent::Hidden(2));
+    hub.publish(&EngineEvent::Hidden(2));
     assert_eq!(next_json(&mut from_here).await, json!({ "hidden": 2 }));
 
     // The address the operator named with `--listen` is served to whoever reaches it.
@@ -607,7 +612,7 @@ async fn the_setting_opens_the_page_to_the_local_network_and_closes_it() {
     }
     assert!(text.contains("controls the station"), "{text}");
     assert_eq!(status(own).await, 200);
-    hub.publish(EngineEvent::Hidden(1));
+    hub.publish(&EngineEvent::Hidden(1));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 1 }));
 
     setting.send(false).unwrap();
@@ -622,7 +627,7 @@ async fn the_setting_opens_the_page_to_the_local_network_and_closes_it() {
         assert!(TcpStream::connect(network).await.is_err(), "{network}");
     }
     assert_eq!(status(own).await, 200);
-    hub.publish(EngineEvent::Hidden(2));
+    hub.publish(&EngineEvent::Hidden(2));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 2 }));
 }
 
@@ -808,7 +813,7 @@ async fn recordings_played_by_the_engine_reach_every_page() {
         move || {
             while let Some(e) = events.recv() {
                 let stopped = e == EngineEvent::Stopped;
-                hub.publish(e);
+                hub.publish(&e);
                 if stopped {
                     break;
                 }

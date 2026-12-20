@@ -193,7 +193,7 @@ impl UtcTime {
     }
 
     /// The seconds since 1970-01-01 00:00:00 UTC: [`UtcTime::from_unix`] undone.
-    pub fn to_unix(&self) -> i64 {
+    pub fn to_unix(self) -> i64 {
         // Howard Hinnant's `days_from_civil`.
         let (m, d) = (i64::from(self.month), i64::from(self.day));
         let y = i64::from(self.year) - i64::from(m <= 2);

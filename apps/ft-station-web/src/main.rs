@@ -3,6 +3,13 @@
 //! opens it to the local network in the settings or names another address, and opens it in the
 //! browser. Ctrl+C, or closing the window it runs in, ends it with the transmitter released.
 
+#![forbid(unsafe_code)]
+#![expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the console is where the program speaks to whoever started it"
+)]
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -131,7 +138,7 @@ async fn run(args: Args) -> Result<(), String> {
                         let on = settings.web.lan;
                         lan.send_if_modified(|was| std::mem::replace(was, on) != on);
                     }
-                    hub.publish(e);
+                    hub.publish(&e);
                     if stopped {
                         break;
                     }
@@ -167,31 +174,30 @@ async fn run(args: Args) -> Result<(), String> {
         let hub = hub.clone();
         move |level: Level, text: String| {
             println!("{text}");
-            hub.publish(EngineEvent::Notice(Notice { level, text }));
+            hub.publish(&EngineEvent::Notice(Notice { level, text }));
         }
     };
     let server = async {
-        match args.listen {
-            None => serve_by_setting(listener, hub.clone(), args.access, lan_set, say).await,
+        if args.listen.is_none() {
+            serve_by_setting(listener, hub.clone(), args.access, lan_set, say).await
+        } else {
             // The operator named the address: it is served to whoever reaches it, as before,
             // and the setting has nothing to move.
-            Some(_) => {
-                hub.set_reach(Reach::Anywhere);
-                tokio::spawn(async move {
-                    while lan_set.changed().await.is_ok() {
-                        if *lan_set.borrow_and_update() {
-                            say(
-                                Level::Warning,
-                                format!(
-                                    "The page is served on {here}, as --listen says: the \
-                                     setting that opens it to the local network changes nothing"
-                                ),
-                            );
-                        }
+            hub.set_reach(Reach::Anywhere);
+            tokio::spawn(async move {
+                while lan_set.changed().await.is_ok() {
+                    if *lan_set.borrow_and_update() {
+                        say(
+                            Level::Warning,
+                            format!(
+                                "The page is served on {here}, as --listen says: the \
+                                 setting that opens it to the local network changes nothing"
+                            ),
+                        );
                     }
-                });
-                serve(listener, hub.clone(), args.access).await
-            }
+                }
+            });
+            serve(listener, hub.clone(), args.access).await
         }
     };
     let result = tokio::select! {

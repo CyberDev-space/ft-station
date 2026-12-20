@@ -70,7 +70,7 @@ impl Table {
                 let (name, rest) = line.split_once(':').expect("an entity");
                 names.push(name.to_string());
                 own.push(Vec::new());
-                squares(rest, own.last_mut().unwrap());
+                squares(rest, own.last_mut().expect("the entity just added"));
             }
         }
         let entities: HashMap<String, usize> = names.into_iter().zip(0..).collect();

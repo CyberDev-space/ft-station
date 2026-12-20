@@ -15,6 +15,11 @@
 //! }
 //! ```
 
+// PTT is released as the engine's threads are dropped, a panic's unwinding included: built to
+// abort on a panic, a bug would leave the transmitter keyed.
+#[cfg(not(panic = "unwind"))]
+compile_error!("fts-engine releases PTT as a panic unwinds: build it with panic = \"unwind\"");
+
 mod all_txt;
 pub mod api;
 #[cfg(feature = "audio")]

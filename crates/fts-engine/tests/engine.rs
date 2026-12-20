@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The engine as an interface drives it: recordings in, events out.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "what a test leans on fails the test, as in its body"
+)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -81,7 +86,7 @@ fn series() -> Vec<PathBuf> {
         .map(|e| e.unwrap().path())
         .filter(|p| {
             let name = p.file_name().unwrap().to_str().unwrap();
-            name.starts_with("191111_1101") && name.ends_with(".wav")
+            name.starts_with("191111_1101") && p.extension().is_some_and(|e| e == "wav")
         })
         .collect();
     files.sort();

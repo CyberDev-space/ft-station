@@ -77,7 +77,7 @@ pub struct News {
 
 impl News {
     /// Each box with what it is about: on any band, or with `band` on this one.
-    pub fn boxes(&self, band: bool) -> [(bool, Kind); 6] {
+    pub fn boxes(self, band: bool) -> [(bool, Kind); 6] {
         let kinds = if band {
             [
                 Kind::CallBand,
@@ -196,6 +196,10 @@ impl Filtering {
     /// Whether the CQ targets or "Ignore CQ DX from:" filter a message, and whether it is a CQ
     /// to a target "Prefer" puts first. `cq_to` is `None` for a message that is no CQ, and what
     /// follows the CQ for one that is.
+    #[expect(
+        clippy::option_option,
+        reason = "no CQ, a CQ to everybody and a CQ to somebody are three things"
+    )]
     fn by_target(&self, cq_to: Option<Option<&str>>, place: Option<Place>) -> (bool, bool) {
         let show_only = self.cq_targets == CqTargets::ShowOnly;
         let Some(to) = cq_to else {

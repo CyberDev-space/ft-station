@@ -203,7 +203,6 @@ impl Alerts {
 mod tests {
     use super::*;
     use crate::highlight::Wanted;
-    use crate::message::Message;
 
     fn heard<'a>(message: &'a Message, marks: &'a Marks, news: &'a [Kind]) -> Heard<'a> {
         Heard {

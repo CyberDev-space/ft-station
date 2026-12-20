@@ -183,6 +183,10 @@ fn before(until: Option<Instant>) -> bool {
     until.is_none_or(|u| Instant::now() < u)
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a thread's body: what it is given is its own, and goes when it ends"
+)]
 fn run(
     config: Config,
     jobs: mpsc::Receiver<Job>,
@@ -291,7 +295,9 @@ fn run(
         }
         // Background work, given way to any job that comes; taken up again after one that leaves
         // the period in hand, such as a callsign to learn.
-        let b = background.as_ref().unwrap();
+        let b = background
+            .as_ref()
+            .expect("a period in hand: only then is no job waited for");
         let (generation, period, until) = (b.generation, b.period, b.until);
         let keep_going = || {
             pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed) && before(until)

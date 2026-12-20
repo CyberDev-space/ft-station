@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -277,6 +277,11 @@ struct Play {
     signal: Option<Signal>,
 }
 
+/// What plays, under its lock.
+fn held(play: &Mutex<Play>) -> MutexGuard<'_, Play> {
+    play.lock().expect("no thread panics holding what plays")
+}
+
 /// Fill one buffer of mono samples: silence, and the signal where it falls. A signal whose moment
 /// has passed starts with the samples it is late by left out, as WSJT-X's `Modulator` does, so
 /// what goes out keeps its place in time. The signal's id comes back when it has ended.
@@ -364,7 +369,7 @@ impl Output {
                         on_rate(rate, r);
                     }
                     let rate = f64::from(found.load(Ordering::Relaxed));
-                    let done = fill(&mut play.lock().unwrap(), &mut mono, now_ms(), rate);
+                    let done = fill(&mut held(&play), &mut mono, now_ms(), rate);
                     for (frame, &x) in data.chunks_mut(channels).zip(&mono) {
                         frame.fill(T::from_sample(x));
                     }
@@ -418,7 +423,7 @@ impl Output {
 
     /// Play `samples` (at [`Output::rate`]) from `start_ms`, in place of anything playing.
     pub(crate) fn play(&self, id: u64, samples: Vec<f32>, start_ms: f64) {
-        self.play.lock().unwrap().signal = Some(Signal {
+        held(&self.play).signal = Some(Signal {
             id,
             samples,
             start_ms,
@@ -431,7 +436,7 @@ impl Output {
     /// silenced or replaced: Tune's tone. They should hold whole cycles of it. It never ends by
     /// itself, so no id comes back for it.
     pub(crate) fn repeat(&self, samples: Vec<f32>, start_ms: f64) {
-        self.play.lock().unwrap().signal = Some(Signal {
+        held(&self.play).signal = Some(Signal {
             id: u64::MAX,
             samples,
             start_ms,
@@ -442,15 +447,20 @@ impl Output {
 
     /// Silence, at once.
     pub(crate) fn silence(&self) {
-        self.play.lock().unwrap().signal = None;
+        held(&self.play).signal = None;
     }
 }
 
 /// Play `tones` (hertz and milliseconds, 0 Hz a pause) on the system's default output, on a
 /// thread of its own that ends with them: the audio alerts. Never on the output that feeds the
 /// transceiver, `tx` (`None`: the default one), where the alert would go on the air by VOX: then
-/// it says why not, as it does when there is no output.
-pub(crate) fn alert(tones: Vec<(u32, u32)>, tx: Option<&str>) -> Result<(), String> {
+/// it says why not, as it does when there is no output. What goes wrong once the thread plays
+/// is told to `failed`.
+pub(crate) fn alert(
+    tones: Vec<(u32, u32)>,
+    tx: Option<&str>,
+    failed: impl Fn(String) + Send + Sync + 'static,
+) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -459,18 +469,22 @@ pub(crate) fn alert(tones: Vec<(u32, u32)>, tx: Option<&str>) -> Result<(), Stri
     if tx.is_none() || id.as_deref() == tx {
         return Err("the system's default output is the transceiver's".into());
     }
+    let failed = Arc::new(failed);
     std::thread::Builder::new()
         .name("alert".into())
         .spawn(move || {
-            if let Err(e) = play_alert(&tones) {
-                eprintln!("audio alert: {e}");
+            if let Err(e) = play_alert(&tones, &failed) {
+                failed(e);
             }
         })
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn play_alert(tones: &[(u32, u32)]) -> Result<(), String> {
+fn play_alert(
+    tones: &[(u32, u32)],
+    failed: &Arc<impl Fn(String) + Send + Sync + 'static>,
+) -> Result<(), String> {
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -494,7 +508,8 @@ fn play_alert(tones: &[(u32, u32)]) -> Result<(), String> {
         }
     }
     let c = config.config();
-    let err = |e: cpal::Error| eprintln!("audio alert: {e}");
+    let failed = failed.clone();
+    let err = move |e: cpal::Error| failed(e.to_string());
     let stream = match config.sample_format() {
         SampleFormat::F32 => {
             device.build_output_stream(c, callback::<f32>(samples, channels), err, None)

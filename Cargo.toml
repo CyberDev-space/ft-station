@@ -75,11 +75,13 @@ map_unwrap_or = "allow"
 if_not_else = "allow"
 unreadable_literal = "allow"         # 14074000 reads as a frequency
 assigning_clones = "allow"
-# Seen when the lints' own fixes were applied: what these four ask for reads worse than what was there.
+# Seen when the findings were worked through: what these six ask for reads worse than what was there.
 assert_is_empty = "allow"            # `assert_eq!(v, [] as [T; 0])`, and not always one that compiles
 redundant_closure_for_method_calls = "allow" # the method's path is longer than the closure
 wildcard_imports = "allow"           # `use super::*` in a file that continues its parent's `impl`
 enum_glob_use = "allow"              # a function's table of every variant
+format_collect = "allow"             # `fold` and `write!` to save an allocation where nothing is hot
+format_push_string = "allow"         # the same, and a `Result` of writing to a `String` to drop
 
 # What must not reach a commit.
 dbg_macro = "warn"

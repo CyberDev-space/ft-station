@@ -6,7 +6,7 @@
 //! (`Settings::clock`) and leaves the computer's clock alone: setting that needs the
 //! administrator, and other programs read it.
 
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 use crate::time::now_ms;
@@ -122,9 +122,9 @@ pub fn measure(servers: &[String]) -> Result<Measured, String> {
 fn ask(server: &str) -> Result<Sample, String> {
     let addr = address(server)?;
     let local: SocketAddr = if addr.is_ipv4() {
-        "0.0.0.0:0".parse().unwrap()
+        (Ipv4Addr::UNSPECIFIED, 0).into()
     } else {
-        "[::]:0".parse().unwrap()
+        (Ipv6Addr::UNSPECIFIED, 0).into()
     };
     let socket = UdpSocket::bind(local).map_err(|e| e.to_string())?;
     socket.connect(addr).map_err(|e| e.to_string())?;
@@ -201,8 +201,8 @@ fn timestamp(ms: f64) -> [u8; 8] {
 /// Milliseconds since 1970 of an NTP timestamp. Its seconds with the top bit clear are of era 1,
 /// from 2036 on (RFC 4330 section 3).
 fn from_timestamp(b: &[u8]) -> f64 {
-    let whole = u32::from_be_bytes(b[..4].try_into().unwrap());
-    let fraction = u32::from_be_bytes(b[4..8].try_into().unwrap());
+    let whole = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    let fraction = u32::from_be_bytes([b[4], b[5], b[6], b[7]]);
     let era = if whole & 0x8000_0000 == 0 { ERA_S } else { 0.0 };
     (era + f64::from(whole) + f64::from(fraction) / ERA_S - NTP_TO_UNIX_S) * 1000.0
 }

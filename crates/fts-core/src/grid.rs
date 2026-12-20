@@ -51,13 +51,12 @@ impl Grid {
 
     /// The four characters of the square: what the log and the "new locator" mark compare.
     pub fn square(&self) -> &str {
-        // The bytes are ASCII by construction.
-        std::str::from_utf8(&self.chars[..4]).unwrap()
+        std::str::from_utf8(&self.chars[..4]).expect("ASCII by construction")
     }
 
     /// The centre, in degrees: latitude north positive, longitude east positive. A square of four
     /// characters is taken at its subsquare `mm`, as WSJT-X takes it.
-    pub fn position(&self) -> (f64, f64) {
+    pub fn position(self) -> (f64, f64) {
         let c = |i: usize| f64::from(self.chars[i]);
         let west = 180.0
             - 20.0 * (c(0) - f64::from(b'A'))
@@ -73,8 +72,8 @@ impl Grid {
 
 impl fmt::Display for Grid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // ASCII by construction.
-        f.write_str(std::str::from_utf8(&self.chars[..self.len as usize]).unwrap())
+        let text = std::str::from_utf8(&self.chars[..self.len as usize]);
+        f.write_str(text.expect("ASCII by construction"))
     }
 }
 

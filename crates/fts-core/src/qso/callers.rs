@@ -66,7 +66,7 @@ impl Caller {
 
 impl Caller {
     /// Gone to another station and not called since: the automaton calls it once in its turn
-    /// ([`QsoStateMachine::gone_once`]).
+    /// (`QsoStateMachine::gone_once`).
     pub fn once(&self) -> bool {
         self.standing == Standing::Gone && !self.tried
     }
@@ -74,8 +74,8 @@ impl Caller {
 
 impl QsoStateMachine {
     /// The queue in the order the automaton takes it: the partner, those it answers next
-    /// ([`Self::queue_key`]), the gone it calls once among them, those it does not answer by
-    /// itself ([`Self::answerable`]), then the postponed, the logged and the gone it called, the
+    /// (`Self::queue_key`), the gone it calls once among them, those it does not answer by
+    /// itself (`Self::answerable`), then the postponed, the logged and the gone it called, the
     /// latest heard first.
     pub fn callers(&self) -> Vec<Caller> {
         let mut list: Vec<Caller> = self

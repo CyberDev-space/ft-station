@@ -11,7 +11,7 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -26,6 +26,11 @@ pub const PORT_SCAN_SPAN: u16 = 20;
 pub const VERSION: &str = concat!("ft-station ", env!("CARGO_PKG_VERSION"));
 
 type Clients = Arc<Mutex<Vec<(u64, mpsc::Sender<String>)>>>;
+
+/// The pages connected, under their lock.
+fn pages(clients: &Clients) -> MutexGuard<'_, Vec<(u64, mpsc::Sender<String>)>> {
+    clients.lock().expect("no thread panics holding the pages")
+}
 
 /// The endpoint, listening until dropped.
 pub struct SiteServer {
@@ -59,9 +64,8 @@ impl SiteServer {
                 Err(e) => error = Some(e),
             }
         }
-        let listener = match listener {
-            Some(l) => l,
-            None => return Err(error.unwrap_or_else(|| io::Error::other("no port"))),
+        let Some(listener) = listener else {
+            return Err(error.unwrap_or_else(|| io::Error::other("no port")));
         };
         let addr = listener.local_addr()?;
         let clients: Clients = Arc::default();
@@ -84,17 +88,17 @@ impl SiteServer {
     }
 
     pub fn clients(&self) -> usize {
-        self.clients.lock().unwrap().len()
+        pages(&self.clients).len()
     }
 
     /// Send a QSO to every page connected: how many it went to.
-    pub fn publish_qso(&self, payload: Map<String, Value>, now_iso: &str) -> usize {
+    pub fn publish_qso(&self, payload: &Map<String, Value>, now_iso: &str) -> usize {
         if payload.is_empty() {
             return 0;
         }
         let message = json!({"type": "qso_logged", "payload": payload, "timestamp": now_iso});
         let text = message.to_string();
-        let clients = self.clients.lock().unwrap();
+        let clients = pages(&self.clients);
         for (_, c) in clients.iter() {
             let _ = c.send(text.clone());
         }
@@ -113,6 +117,10 @@ impl Drop for SiteServer {
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a thread's body: what it is given is its own, and goes when it ends"
+)]
 fn accept(
     listener: TcpListener,
     port: u16,
@@ -142,6 +150,10 @@ fn accept(
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a thread's body: what it is given is its own, and goes when it ends"
+)]
 fn serve(
     stream: TcpStream,
     id: u64,
@@ -164,7 +176,7 @@ fn serve(
     }
     let (tx, rx) = mpsc::channel();
     let count = {
-        let mut c = clients.lock().unwrap();
+        let mut c = pages(&clients);
         c.push((id, tx));
         c.len()
     };
@@ -196,7 +208,7 @@ fn serve(
         }
     }
     let count = {
-        let mut c = clients.lock().unwrap();
+        let mut c = pages(&clients);
         c.retain(|(i, _)| *i != id);
         c.len()
     };
@@ -373,7 +385,7 @@ fn worked_at(date: &str, time: &str) -> Option<String> {
     if s.len() != 14 || !s.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let n = |a: usize, b: usize| s[a..b].parse::<u32>().unwrap();
+    let n = |a: usize, b: usize| s[a..b].parse::<u32>().expect("digits, as checked above");
     let (year, month, day) = (n(0, 4), n(4, 6), n(6, 8));
     let (hour, minute, second) = (n(8, 10), n(10, 12), n(12, 14));
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
@@ -489,7 +501,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(server.clients(), 1);
-        let sent = server.publish_qso(qso_payload("<call:5>K1ABC", NOW), NOW);
+        let sent = server.publish_qso(&qso_payload("<call:5>K1ABC", NOW), NOW);
         assert_eq!(sent, 1);
         let qso: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
         assert_eq!(qso["type"], "qso_logged");

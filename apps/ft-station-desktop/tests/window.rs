@@ -3,6 +3,11 @@
 //! command the web page gives, the window gives too, and what the engine says shows where
 //! WSJT-X shows it.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "what a test leans on fails the test, as in its body"
+)]
+
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -18,7 +23,7 @@ use fts_engine::settings::{
     AllTxt, Continent, CqTargets, Depth, FreeFreq, Prefixes, Priority, PttMethod, RigKind,
     SavePeriods, Sound, Spec, Split, Stamp, Waterfall,
 };
-use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
+use fts_engine::{Engine, Options, Settings};
 
 type Sent = Rc<RefCell<Vec<EngineCommand>>>;
 
@@ -3489,7 +3494,7 @@ fn a_recording_played_by_the_engine_fills_the_window() {
 /// a picture of each settings tab), `window-uk.png` and more there. It needs a graphics adapter,
 /// which CI lacks.
 #[test]
-#[ignore]
+#[ignore = "draws pictures for a person to look at: asked for with FTS_PICTURES"]
 fn pictures_of_the_window() {
     use fts_engine::highlight::Wanted;
     let Some(dir) = std::env::var_os("FTS_PICTURES").map(PathBuf::from) else {
@@ -3940,7 +3945,7 @@ fn the_decode_menu() {
 /// period is decoded: the waterfall it made and the decodes, as the operator sees them. Like
 /// [`pictures_of_the_window`], on demand: `playback.png` in `FTS_PICTURES`.
 #[test]
-#[ignore]
+#[ignore = "draws a picture for a person to look at: asked for with FTS_PICTURES"]
 fn picture_of_a_recording_played() {
     let Some(dir) = std::env::var_os("FTS_PICTURES").map(PathBuf::from) else {
         return;

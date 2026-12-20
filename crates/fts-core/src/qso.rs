@@ -434,7 +434,7 @@ impl Partner {
     /// A QSO left before it was logged, taken up again: the reports that went over the air in
     /// it both ways, our roger, the report our messages give, the square and the period it
     /// started in come back. What the message picked now gives comes on top.
-    fn take_up(&mut self, earlier: Partner) {
+    fn take_up(&mut self, earlier: &Partner) {
         self.grid = self.grid.or(earlier.grid);
         self.rst_sent = earlier.rst_sent;
         self.rst_rcvd = earlier.rst_rcvd;
@@ -968,7 +968,7 @@ impl QsoStateMachine {
         {
             let earlier = self.left.remove(i);
             if goes_on {
-                p.take_up(earlier);
+                p.take_up(&earlier);
             }
         }
         self.try_gone(&p.call);
@@ -1308,7 +1308,7 @@ impl QsoStateMachine {
                     && self.heard_period == before
                     && let Some((h, heard_in)) = self.pick()
                 {
-                    self.start(h, heard_in, out);
+                    self.start(&h, heard_in, out);
                     self.tx_first = period.is_multiple_of(2);
                 }
                 return;
@@ -1343,7 +1343,7 @@ impl QsoStateMachine {
         let Some((h, heard_in)) = self.pick() else {
             return false;
         };
-        self.start(h, heard_in, out);
+        self.start(&h, heard_in, out);
         self.tx_first = period.is_multiple_of(2);
         self.transmit(period, out);
         true
@@ -1519,7 +1519,7 @@ impl QsoStateMachine {
             .contains(&base_call(call).to_ascii_uppercase())
     }
 
-    fn start(&mut self, h: Heard, period: u64, out: &mut Vec<Action>) {
+    fn start(&mut self, h: &Heard, period: u64, out: &mut Vec<Action>) {
         let from = h.message.from();
         let Some(exchange) = self.to_me(&h.message) else {
             // A CQ, or one who has just signed off: called with Tx1.

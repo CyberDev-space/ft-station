@@ -12,16 +12,13 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use fts_core::adif::{self, Qso, UtcTime, Worked};
+use fts_core::adif::{self, Qso, Worked};
 use fts_core::alerts;
 use fts_core::cty::Cty;
 use fts_core::filter::CountryFilter;
-use fts_core::grid::Grid;
 use fts_core::ignore::IgnoreList;
 use fts_core::marks::{Doubts, Marker};
-use fts_core::message::{
-    Exchange, Message, UNRESOLVED, is_callsign, on_air, report_text, same_station,
-};
+use fts_core::message::{Exchange, Message, UNRESOLVED, on_air, report_text, same_station};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
 use fts_core::slots;
 use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
@@ -246,6 +243,9 @@ enum Input {
     TxDone(u64),
     PlaybackEnd(u64),
     SaveFailed(String),
+    /// Why the thread of an audio alert could not play it.
+    #[cfg(feature = "audio")]
+    AlertFailed(String),
     /// What the time servers said, with the number of the thread that asked: one that has been
     /// replaced may still have told something.
     Clock(u64, Result<sntp::Measured, String>),
@@ -867,6 +867,10 @@ impl State {
         state
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "a thread's body: what it is given is its own, and goes when it ends"
+    )]
     fn run(&mut self, inputs: mpsc::Receiver<Input>) {
         self.startup();
         loop {
@@ -1127,7 +1131,7 @@ impl State {
                 source,
                 t0_ms,
                 samples,
-            } if source == self.source_id => self.audio(t0_ms, samples),
+            } if source == self.source_id => self.audio(t0_ms, &samples),
             Input::Audio { .. } => {}
             Input::Level { source, level } if source == self.source_id => {
                 self.events.send(EngineEvent::Level(level));
@@ -1161,6 +1165,8 @@ impl State {
                 }
             }
             Input::SaveFailed(e) => self.notice(Level::Error, format!("Save: {e}")),
+            #[cfg(feature = "audio")]
+            Input::AlertFailed(why) => self.alert_failed(&why),
             Input::Clock(id, found) if id == self.clock_id => self.clock_found(found),
             Input::Clock(..) => {}
             Input::PlaybackEnd(source) => {
@@ -1299,7 +1305,7 @@ impl State {
             }
             EngineCommand::TestAlert => {
                 self.alert_refused = false;
-                self.play(BTreeSet::from([Sound::Test]), true);
+                self.play(&BTreeSet::from([Sound::Test]), true);
             }
             EngineCommand::FreeFrequency => {
                 let s = &self.settings;
@@ -1384,7 +1390,7 @@ impl State {
                     .send(EngineEvent::Site(self.site_status.clone()));
             }
             EngineCommand::Lookup(call) => self.qrz.lookup(&call),
-            EngineCommand::LogQso(entry) => self.log_by_hand(*entry),
+            EngineCommand::LogQso(entry) => self.log_by_hand(&entry),
             EngineCommand::IgnoreDxCall => {
                 if let Some(call) = self.qso.partner().map(|p| p.call.clone()) {
                     self.ignore(&call);
@@ -2017,7 +2023,7 @@ impl State {
         }
     }
 
-    fn audio(&mut self, t0_ms: f64, samples: Vec<i16>) {
+    fn audio(&mut self, t0_ms: f64, samples: &[i16]) {
         // The sound card's audio comes timed by the computer's clock.
         #[cfg(feature = "audio")]
         let t0_ms = if matches!(self.source, Source::Live { .. }) {
@@ -2027,7 +2033,7 @@ impl State {
         };
         let now = self.now_ms();
         if let Some(sound) = &mut self.sound
-            && sound.came(now, &samples)
+            && sound.came(now, samples)
         {
             self.notice(Level::Info, "sound: coming in again");
         }
@@ -2049,7 +2055,7 @@ impl State {
             self.spectrum.new_period(stamp);
         }
         let mut rows = Vec::new();
-        self.spectrum.push(&samples, &mut rows);
+        self.spectrum.push(samples, &mut rows);
         // "Wide Graph" off: no interface shows the waterfall, and its lines go nowhere.
         if !self.settings.waterfall.hidden {
             for row in rows {
@@ -2057,7 +2063,7 @@ impl State {
             }
         }
         let mut ready = Vec::new();
-        let lost = self.assembler.push(t0_ms, &samples, &mut ready);
+        let lost = self.assembler.push(t0_ms, samples, &mut ready);
         if lost > 0 {
             self.notice(
                 Level::Error,
@@ -2459,7 +2465,7 @@ impl State {
             self.events.send(EngineEvent::Hidden(self.hidden));
         }
         self.all_txt(start, &all_txt);
-        self.alert(period, start, band, sounds, alert_lines);
+        self.alert(period, start, band, &sounds, alert_lines);
         heard
     }
 
@@ -2470,7 +2476,7 @@ impl State {
         period: i64,
         start: i64,
         band: &str,
-        sounds: BTreeSet<Sound>,
+        sounds: &BTreeSet<Sound>,
         lines: Vec<String>,
     ) {
         if self.alerting.period != Some(period) {
@@ -2500,14 +2506,14 @@ impl State {
         self.alerting.played.extend(&new);
         // A recording's go to the pages alone, which play them as they would on the air.
         let here = !self.simulating;
-        self.play(new, here);
+        self.play(&new, here);
     }
 
     /// Play `sounds` on the pages open on other machines and, when `here`, on the computer's
     /// default output, unless it is the transceiver's. Why they cannot be played here is told
     /// once.
-    fn play(&mut self, sounds: BTreeSet<Sound>, here: bool) {
-        let tones = alerts::tones(&sounds);
+    fn play(&mut self, sounds: &BTreeSet<Sound>, here: bool) {
+        let tones = alerts::tones(sounds);
         self.events.send(EngineEvent::Alert(Alert {
             sounds: sounds.iter().copied().collect(),
             tones: tones.clone(),
@@ -2518,15 +2524,25 @@ impl State {
         #[cfg(feature = "audio")]
         {
             let output = self.settings.audio.output.as_deref();
-            if let Err(why) = crate::audio::alert(tones, output)
-                && !self.alert_refused
-            {
-                self.alert_refused = true;
-                self.notice(
-                    Level::Warning,
-                    format!("Audio alerts are not played on this computer: {why}"),
-                );
+            let inputs = self.inputs.clone();
+            let failed = move |why| {
+                let _ = inputs.send(Input::AlertFailed(why));
+            };
+            if let Err(why) = crate::audio::alert(tones, output, failed) {
+                self.alert_failed(&why);
             }
+        }
+    }
+
+    /// Why an alert was not played on this computer: told once, until "Test" asks again.
+    #[cfg(feature = "audio")]
+    fn alert_failed(&mut self, why: &str) {
+        if !self.alert_refused {
+            self.alert_refused = true;
+            self.notice(
+                Level::Warning,
+                format!("Audio alerts are not played on this computer: {why}"),
+            );
         }
     }
 
@@ -3505,8 +3521,11 @@ impl State {
             return;
         }
         self.operator(Command::Stop);
-        // Not in the engine's own tests: they would sound the machine's speakers.
         #[cfg(all(feature = "audio", not(test)))]
+        #[expect(
+            clippy::cfg_not_test,
+            reason = "the engine's own tests would sound the machine's speakers"
+        )]
         if !matches!(self.source, Source::Live { .. }) {
             self.start_live();
         }
@@ -3543,7 +3562,7 @@ impl State {
 
     /// The Tx frequency or level changed while tuning: the tone follows at once, as WSJT-X's
     /// does.
-    fn retune(&mut self) {
+    fn retune(&self) {
         #[cfg(feature = "audio")]
         if self.tune.as_ref().is_some_and(|r| !r.simulated)
             && let Some(out) = &self.output
@@ -3751,11 +3770,11 @@ impl State {
             comment: String::new(),
             name: String::new(),
         };
-        self.enter(qso, start_ms, end_ms);
+        self.enter(&qso, start_ms, end_ms);
     }
 
     /// "Log QSO": the QSO the operator confirmed, as the automaton's own goes.
-    fn log_by_hand(&mut self, e: QsoEntry) {
+    fn log_by_hand(&mut self, e: &QsoEntry) {
         let call = e.call.trim().to_ascii_uppercase();
         if !is_callsign(&call) {
             let said = format!("Log QSO: \"{}\" is not a callsign", e.call.trim());
@@ -3784,7 +3803,7 @@ impl State {
             comment: e.comment.trim().to_string(),
             name: e.name.trim().to_string(),
         };
-        self.enter(qso, e.start_ms, end_ms);
+        self.enter(&qso, e.start_ms, end_ms);
         // What the window keeps for next time.
         let kept = LogWindow {
             keep_tx_power: e.keep_tx_power,
@@ -3805,11 +3824,11 @@ impl State {
     }
 
     /// A QSO for the log, the programs on UDP, N1MM, the site and the interfaces.
-    fn enter(&mut self, qso: Qso, start_ms: i64, end_ms: i64) {
+    fn enter(&mut self, qso: &Qso, start_ms: i64, end_ms: i64) {
         let adif = qso.to_adif();
         // A QSO made with a recording was never made: it goes nowhere.
         if !self.simulating {
-            self.record(&qso, &adif, start_ms, end_ms);
+            self.record(qso, &adif, start_ms, end_ms);
         }
         self.events.send(EngineEvent::Logged(Logged {
             call: qso.call.clone(),
@@ -3865,7 +3884,7 @@ impl State {
             let sent = self
                 .site
                 .as_ref()
-                .is_some_and(|site| site.publish_qso(site::qso_payload(record, &now), &now) > 0);
+                .is_some_and(|site| site.publish_qso(&site::qso_payload(record, &now), &now) > 0);
             if sent {
                 self.site_status.sent += 1;
             } else {
@@ -4282,7 +4301,7 @@ impl State {
         // One no page took, the page gone meanwhile, waits on with those after it.
         let mut gone = false;
         self.site_unsent.retain(|u| {
-            gone = gone || site.publish_qso(site::qso_payload(&u.adif, &now), &now) == 0;
+            gone = gone || site.publish_qso(&site::qso_payload(&u.adif, &now), &now) == 0;
             gone
         });
         let sent = before - self.site_unsent.len();
@@ -4297,7 +4316,7 @@ impl State {
     }
 
     /// [`SITE_UNSENT`] as the queue is: with none waiting, no file.
-    fn save_site_unsent(&mut self) {
+    fn save_site_unsent(&self) {
         let path = self.dir.join(SITE_UNSENT);
         let saved = if self.site_unsent.is_empty() {
             match fs::remove_file(&path) {
@@ -4445,6 +4464,10 @@ const CLOCK_JUMP_MS: f64 = 500.0;
 
 /// Ask the time servers until `again` is dropped: every [`CLOCK_EVERY`], after [`CLOCK_RETRY`]
 /// when none answered, and when asked to.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a thread's body: what it is given is its own, and goes when it ends"
+)]
 fn clock_thread(
     id: u64,
     servers: Vec<String>,
@@ -4469,6 +4492,10 @@ fn clock_thread(
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "a thread's body: what it is given is its own, and goes when it ends"
+)]
 fn psk_thread(receiver: pskreporter::Receiver, rx: mpsc::Receiver<PskMessage>) {
     let mut reporter = pskreporter::Reporter::new(now_s());
     let mut socket: Option<UdpSocket> = None;
@@ -4506,7 +4533,6 @@ mod tests {
     use super::*;
     use crate::settings::FreeFreq;
     use crate::tests::temp_dir;
-    use fts_core::grid::Grid;
     use fts_core::qso::ModeSwitch;
 
     /// A sound card that stops, or gives nothing but zeros, is told of once, five seconds on; and
@@ -4881,15 +4907,15 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             ..Waterfall::default()
         }));
         let _ = ev_rx.try_iter().count();
-        state.audio(0.0, vec![0; 4500 + 750 * 7]);
+        state.audio(0.0, &vec![0; 4500 + 750 * 7]);
         let lines = ev_rx
             .try_iter()
             .filter(|e| matches!(e, EngineEvent::Spectrum(_)))
             .count();
         assert_eq!(lines, 4);
         // A period begun: its first line carries its start and band, as WSJT-X stamps it.
-        state.audio(15_000.0, vec![0; 4500 + 750 * 3]);
-        state.audio(16_000.0, vec![0; 750 * 2]);
+        state.audio(15_000.0, &vec![0; 4500 + 750 * 3]);
+        state.audio(16_000.0, &vec![0; 750 * 2]);
         let stamps: Vec<_> = ev_rx
             .try_iter()
             .filter_map(|e| match e {
@@ -4907,7 +4933,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             ..Waterfall::default()
         }));
         let _ = ev_rx.try_iter().count();
-        state.audio(0.0, vec![0; 4500 + 750 * 7]);
+        state.audio(0.0, &vec![0; 4500 + 750 * 7]);
         assert!(
             !ev_rx
                 .try_iter()
@@ -5559,7 +5585,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let start = 1000.0 * 15_000.0;
         // A second of audio in blocks of 10 ms, then a quarter of a second of it gone.
         for i in (0..100).chain(125..200) {
-            state.audio(start + f64::from(i) * 10.0, vec![0; 120]);
+            state.audio(start + f64::from(i) * 10.0, &vec![0; 120]);
         }
         assert_eq!(
             told(&ev_rx),
@@ -7242,6 +7268,20 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(told(&ev_rx), (vec![], vec![]));
         state.command(EngineCommand::TestAlert);
         assert_eq!(told(&ev_rx).0, [vec![Sound::Test]]);
+        // What the alert's thread could not play is told once, until "Test" asks again.
+        #[cfg(feature = "audio")]
+        {
+            let failed = |state: &mut State| state.input(Input::AlertFailed("no sound".into()));
+            failed(&mut state);
+            failed(&mut state);
+            assert_eq!(
+                warnings(&ev_rx),
+                ["Audio alerts are not played on this computer: no sound"]
+            );
+            state.command(EngineCommand::TestAlert);
+            failed(&mut state);
+            assert_eq!(warnings(&ev_rx).len(), 1);
+        }
     }
 
     /// WSJT-Z's ignore list: the permanent one to start with; a station put on it from a decode,
@@ -7521,15 +7561,15 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let (mut state, _ev_rx, dir) = ur3pki("engine-heard-spectra", Settings::default());
         let period = crate::rx::RATE as usize * 15;
         let kept = |state: &State| state.listened.each_ref().map(VecDeque::len);
-        state.audio(0.0, vec![0; period]);
-        state.audio(15_000.0, vec![0; 750]);
+        state.audio(0.0, &vec![0; period]);
+        state.audio(15_000.0, &vec![0; 750]);
         assert_eq!(kept(&state), [1, 0]);
         state.command(EngineCommand::Tune(true));
-        state.audio(15_062.5, vec![0; period - 750]);
+        state.audio(15_062.5, &vec![0; period - 750]);
         state.command(EngineCommand::Tune(false));
-        state.audio(30_000.0, vec![0; period / 2]);
+        state.audio(30_000.0, &vec![0; period / 2]);
         assert_eq!(kept(&state), [1, 0], "tuned");
-        state.audio(45_000.0, vec![0; 750]);
+        state.audio(45_000.0, &vec![0; 750]);
         assert_eq!(kept(&state), [1, 0], "heard in part");
         let _ = fs::remove_dir_all(&dir);
     }

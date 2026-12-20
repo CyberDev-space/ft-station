@@ -342,8 +342,6 @@ pub fn standard_messages(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use mfsk_core::msg::CallsignHashTable;
-    use mfsk_core::msg::wsjt77::{Pack77Options, pack77_message, unpack77_fields};
 
     /// A text packed as a transmitter packs it and unpacked as a receiver that knows its
     /// callsigns unpacks it.
@@ -354,6 +352,10 @@ pub(crate) mod tests {
         Message::parse(text)
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "what a message read is compared with, and that is an `Option`"
+    )]
     fn to(to: &str, from: &str, exchange: Exchange) -> Option<Message> {
         Some(Message::To {
             to: to.into(),

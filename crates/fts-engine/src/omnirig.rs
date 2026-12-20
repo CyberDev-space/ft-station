@@ -343,6 +343,10 @@ mod com {
         _apartment: Option<Apartment>,
     }
 
+    #[expect(
+        clippy::non_send_fields_in_send_ty,
+        reason = "a COM interface is not `Send` by its type; these are, by their apartment"
+    )]
     // SAFETY: the objects live in the multithreaded apartment, whose interfaces any of its threads
     // may call; and they stay on the transceiver's thread, which made them.
     unsafe impl Send for Object {}
@@ -355,7 +359,8 @@ mod com {
             .map_err(|_| io::Error::other("OmniRig is not installed"))?;
         // SAFETY: as above.
         let dispatch: IDispatch =
-            unsafe { CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER) }.map_err(error)?;
+            unsafe { CoCreateInstance(&raw const class, None, CLSCTX_LOCAL_SERVER) }
+                .map_err(error)?;
         Ok(Box::new(Object {
             dispatch,
             _apartment: Some(apartment),
@@ -376,20 +381,21 @@ mod com {
             let mut named = DISPID_PROPERTYPUT;
             let params = DISPPARAMS {
                 rgvarg: args.as_mut_ptr(),
-                rgdispidNamedArgs: if put { &mut named } else { null_mut() },
+                rgdispidNamedArgs: if put { &raw mut named } else { null_mut() },
                 cArgs: args.len() as u32,
                 cNamedArgs: u32::from(put),
             };
             let mut result = VARIANT::default();
+            let no_interface = GUID::zeroed();
             // SAFETY: what the parameters point at lives through the call.
             unsafe {
                 self.dispatch.Invoke(
                     m.1,
-                    &GUID::zeroed(),
+                    &raw const no_interface,
                     0,
                     flags,
-                    &params,
-                    Some(&mut result),
+                    &raw const params,
+                    Some(&raw mut result),
                     None,
                     None,
                 )
@@ -462,7 +468,8 @@ mod com {
     fn number(mut v: VARIANT, m: Member) -> io::Result<i32> {
         let mut n = VARIANT::default();
         // SAFETY: both are VARIANTs; `n` holds a plain number after it.
-        let changed = unsafe { VariantChangeType(&mut n, &v, VAR_CHANGE_FLAGS(0), VT_I4) };
+        let changed =
+            unsafe { VariantChangeType(&raw mut n, &raw const v, VAR_CHANGE_FLAGS(0), VT_I4) };
         clear(&mut v);
         changed.map_err(|e| io::Error::other(format!("OmniRig: {}: {}", m.0, e.message())))?;
         // SAFETY: as above.
@@ -495,6 +502,10 @@ mod com {
         let _ = unsafe { VariantClear(v) };
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "an error as `map_err` hands it over"
+    )]
     fn error(e: windows::core::Error) -> io::Error {
         io::Error::other(format!("OmniRig: {}", e.message()))
     }

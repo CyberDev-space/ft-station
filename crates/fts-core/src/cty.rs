@@ -576,6 +576,10 @@ Ukraine:                  16:  29:  EU:   50.00:   -30.00:    -2.0:  UR:
 
     /// The whole file, when `FTS_CTY_DAT` names one: `FTS_CTY_DAT=.../cty.dat cargo test -p fts-core`.
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test reads the file it is given; the crate itself reads none"
+    )]
     fn a_whole_cty_dat_reads() {
         let Some(path) = option_env!("FTS_CTY_DAT") else {
             return;

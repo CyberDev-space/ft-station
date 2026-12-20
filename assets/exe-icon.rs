@@ -3,6 +3,11 @@
 //! window's and the web page's icon, drawn by the same formula at each size Windows asks for. On
 //! the other systems nothing is done.
 
+#![expect(
+    clippy::print_stdout,
+    reason = "a build script speaks to Cargo through its output"
+)]
+
 use std::path::PathBuf;
 
 fn main() {
@@ -14,9 +19,10 @@ fn main() {
     // The resource script names the icon by an absolute path, written with forward slashes,
     // which both rc.exe and windres take.
     let path = ico.display().to_string().replace('\\', "/");
-    let rc = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("icon.rc");
-    std::fs::write(&rc, format!("1 ICON \"{path}\"\n")).unwrap();
+    let out = std::env::var_os("OUT_DIR").expect("OUT_DIR, which Cargo gives a build script");
+    let rc = PathBuf::from(out).join("icon.rc");
+    std::fs::write(&rc, format!("1 ICON \"{path}\"\n")).expect("the resource script written");
     embed_resource::compile(&rc, embed_resource::NONE)
         .manifest_optional()
-        .unwrap();
+        .expect("the icon compiled into the exe");
 }

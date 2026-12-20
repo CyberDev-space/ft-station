@@ -34,7 +34,10 @@ pub(crate) fn file(split: AllTxt, ms: i64) -> Option<String> {
 /// A decode: the period's start and the dial, then the message as WSJT-X's decoder prints it
 /// (`ft8_decoded` of `lib/decoder.f90`: `i4,f5.1,i5`, the message in 37 columns with `?` in the
 /// last of them, and the a-priori number), the spaces at the end cut off.
-#[expect(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a line of ALL.TXT has this many fields"
+)]
 pub(crate) fn rx(
     start_ms: i64,
     dial_hz: u64,
