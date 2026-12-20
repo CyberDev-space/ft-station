@@ -158,8 +158,11 @@
       <label class="dial"><input id="dial" inputmode="decimal" size="10" autocomplete="off" spellcheck="false"> <span data-i18n="mhz">MHz</span></label>
       <span id="clock" class="clock">--:--:--</span>
       <div class="level">
-        <canvas id="level-meter" aria-hidden="true"></canvas>
-        <span id="level-text">—</span>
+        <div class="level-bar"><canvas id="level-meter" aria-hidden="true"></canvas></div>
+        <div class="level-read">
+          <span id="level-text">—</span>
+          <span id="level-clip" hidden></span>
+        </div>
       </div>
     </div>
     <div class="column dx-column">
@@ -360,7 +363,11 @@
     </div>
     <div class="pwr">
       <label for="pwr" data-i18n="pwr">Pwr</label>
-      <input type="range" id="pwr" min="-60" max="0" step="0.1">
+      <div class="pwr-body">
+        <div class="pwr-scale"><canvas id="pwr-scale" aria-hidden="true"></canvas></div>
+        <input type="range" id="pwr" min="-60" max="0" step="0.1">
+      </div>
+      <span id="pwr-value"></span>
     </div>
   </div>
 </section>

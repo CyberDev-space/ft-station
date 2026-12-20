@@ -1539,73 +1539,133 @@ function renderDecoding() {
   b.disabled = !!view.decoding;
 }
 
-// WSJT-X's "Pwr": the transmit level of the settings.
+// WSJT-X's "Pwr": the transmit level of the settings, as tall as the panel lets it, with a scale
+// in dB beside it and the level under it: WSJT-X's has neither, and only its tip tells the level.
 function renderPwr() {
   const pwr = $('pwr');
   pwr.value = view.settings.audio.tx_level_db;
-  pwr.title = t('pwr_tip', Number(pwr.value).toFixed(1));
+  showPwr();
 }
 
-// The input level as JTDX's meter shows it (`meterwidget.cpp`, `signalmeter.cpp`), and the window
-// with it: the highest sample of a reading in dB of the 16-bit samples, its dBFS + 90.3, on a scale
-// of 0 to "90+" with a tick every 10 dB. The bar is orange, light red under 30 and over 89; a mark
-// stands at the highest of the last 0.8 s. Clipping in red beside it.
-const FULL_SCALE_DB = 90.3;
-let levelSeen = []; // [ms, dB] of the last 0.8 s
-function renderLevel() {
-  const c = $('level-meter');
-  const w = 44, h = 100, top = 5, height = 90;
+// The level "Pwr" shows: of the settings, or where a drag has it.
+function showPwr() {
+  const pwr = $('pwr');
+  const db = Number(pwr.value).toFixed(1);
+  pwr.title = t('pwr_tip', db);
+  $('pwr-value').textContent = `${db} ${t('db')}`;
+  drawPwrScale();
+}
+
+// A tick every 5 dB and a number every 10, beside where the slider's thumb stands for them: its
+// track less the thumb's radius at either end.
+function drawPwrScale() {
+  const c = $('pwr-scale');
+  const w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  const ctx = canvasOf(c, w, h);
+  const thumb = 8;
+  const top = thumb, bottom = $('pwr').clientHeight - thumb;
+  ctx.strokeStyle = ctx.fillStyle = '#a9b6c6';
+  ctx.lineWidth = 1;
+  ctx.font = '9px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.beginPath();
+  for (let level = 0; level <= 60; level += 5) {
+    const y = Math.round(top + (bottom - top) * level / 60) + 0.5;
+    const major = level % 10 === 0;
+    ctx.moveTo(w - (major ? 5 : 3), y);
+    ctx.lineTo(w, y);
+    if (major) ctx.fillText(level ? `-${level}` : '0', w - 6, y);
+  }
+  ctx.stroke();
+}
+
+// A canvas of `w` by `h` CSS pixels, sharp at the screen's density, cleared.
+function canvasOf(c, w, h) {
   const dpr = window.devicePixelRatio || 1;
-  if (c.width !== Math.round(w * dpr)) {
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
     c.width = Math.round(w * dpr);
     c.height = Math.round(h * dpr);
   }
   const ctx = c.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  const bar = { left: 7, width: 10 };
-  const y = (db) => top + height - height * Math.min(1, Math.max(0, db / 90));
-  ctx.fillStyle = '#0a0e14';
-  ctx.fillRect(bar.left, top, bar.width, height);
-  const x = bar.left + bar.width + 2;
+  return ctx;
+}
+
+// The input level as JTDX's meter shows it (`meterwidget.cpp`, `signalmeter.cpp`), and the window
+// with it: the highest sample of a reading in dB of the 16-bit samples, its dBFS + 90.3, on a scale
+// of 0 to "90+". A column of segments, 2 dB each (3 where it is short), as tall as the panel lets
+// it, with a tick every 5 dB and a number every 10. A segment is lit in its zone's colour: amber
+// under 30 dB, too quiet for JTDX; green to 80; yellow to 89, close to full scale; red over, where
+// JTDX shows light red. The highest of the last 0.8 s stays lit in white. The reading beside it in
+// its zone's colour, clipping in red under it.
+const FULL_SCALE_DB = 90.3;
+let levelSeen = []; // [ms, dB] of the last 0.8 s
+
+function levelColour(db) {
+  if (db < 30) return '#ffb400';
+  if (db < 80) return '#3fd46b';
+  if (db < 89) return '#ffe03d';
+  return '#ff4a3d';
+}
+
+function renderLevel() {
+  const c = $('level-meter');
+  const w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return;
+  const ctx = canvasOf(c, w, h);
+  const bar = { left: 2, width: 12, top: 5, height: h - 10 };
+  const bottom = bar.top + bar.height;
+  const y = (db) => bottom - bar.height * Math.min(1, Math.max(0, db / 90));
+  const x = bar.left + bar.width + 3;
   ctx.strokeStyle = ctx.fillStyle = '#a9b6c6';
   ctx.lineWidth = 1;
-  ctx.font = '9px system-ui, sans-serif';
+  ctx.font = '10px system-ui, sans-serif';
   ctx.textBaseline = 'middle';
   ctx.beginPath();
-  ctx.moveTo(x + 0.5, top);
-  ctx.lineTo(x + 0.5, top + height);
-  for (let i = 0; i <= 9; i++) {
-    const at = Math.round(y(10 * i)) + 0.5;
+  ctx.moveTo(x + 0.5, bar.top);
+  ctx.lineTo(x + 0.5, bottom);
+  // A number every 10 dB, or every 20 where they would touch; "90+" at the top.
+  const every = bar.height / 9 < 11 ? 20 : 10;
+  for (let db = 0; db <= 90; db += 5) {
+    const at = Math.round(y(db)) + 0.5;
     ctx.moveTo(x, at);
-    ctx.lineTo(x + 4, at);
-    ctx.fillText(i === 9 ? '90+' : String(10 * i), x + 6, at);
+    ctx.lineTo(x + (db % 10 === 0 ? 5 : 3), at);
+    if (db === 90 || (db % every === 0 && db + every <= 90)) ctx.fillText(db === 90 ? '90+' : String(db), x + 7, at);
   }
   ctx.stroke();
   const l = view && view.level;
   const text = $('level-text');
-  if (!l) {
+  const clip = $('level-clip');
+  let db = null, peak = null;
+  if (l) {
+    db = l.peak_db + FULL_SCALE_DB;
+    const now = performance.now();
+    levelSeen.push([now, db]);
+    levelSeen = levelSeen.filter(([at]) => now - at <= 800);
+    peak = Math.max(...levelSeen.map(([, v]) => v));
+  } else {
     levelSeen = [];
-    text.textContent = '—';
-    text.classList.remove('clipped');
-    return;
   }
-  const db = l.peak_db + FULL_SCALE_DB;
-  const now = performance.now();
-  levelSeen.push([now, db]);
-  levelSeen = levelSeen.filter(([at]) => now - at <= 800);
-  const peak = Math.max(...levelSeen.map(([, v]) => v));
-  ctx.fillStyle = db > 89 || db < 30 ? 'rgb(255, 150, 150)' : 'rgb(255, 180, 0)';
-  ctx.fillRect(bar.left, y(db), bar.width, top + height - y(db));
-  ctx.fillStyle = '#d8e0ea';
-  ctx.beginPath();
-  ctx.moveTo(bar.left - 6, y(peak) - 4);
-  ctx.lineTo(bar.left - 1, y(peak));
-  ctx.lineTo(bar.left - 6, y(peak) + 4);
-  ctx.fill();
-  const clipped = l.clipped > 0;
-  text.textContent = clipped ? t('clipping', (l.clipped * 100).toFixed(2)) : `${Math.round(db)} ${t('db')}`;
-  text.classList.toggle('clipped', clipped);
+  const step = bar.height / 45 >= 3 ? 2 : 3;
+  const segments = Math.round(90 / step);
+  const pitch = bar.height / segments;
+  const gap = pitch >= 4 ? 1 : 0.5;
+  const place = (v) => Math.min(segments, Math.max(0, Math.round(v / step)));
+  const lit = db == null ? 0 : place(db);
+  const held = peak == null || place(peak) <= lit ? -1 : place(peak) - 1;
+  for (let i = 0; i < segments; i++) {
+    const low = bottom - i * pitch;
+    ctx.fillStyle = i < lit ? levelColour((i + 0.5) * step) : i === held ? '#d8e0ea' : '#1c2430';
+    ctx.fillRect(bar.left, low - pitch + gap, bar.width, pitch - gap);
+  }
+  text.textContent = db == null ? '—' : `${Math.round(db)} ${t('db')}`;
+  text.style.color = db == null ? '' : levelColour(db);
+  const clipped = !!l && l.clipped > 0;
+  clip.hidden = !clipped;
+  clip.textContent = clipped ? t('clipping', (l.clipped * 100).toFixed(2)) : '';
 }
 
 function renderRig() {
@@ -3147,7 +3207,10 @@ function wire() {
   $('halt-tx').addEventListener('click', () => send('halt_tx'));
   $('tune').addEventListener('click', () => send({ tune: !view.tuning }));
   // WSJT-X's "Pwr": sent when let go, so the settings are not written at every step.
-  $('pwr').addEventListener('input', (e) => { e.target.title = t('pwr_tip', Number(e.target.value).toFixed(1)); });
+  $('pwr').addEventListener('input', showPwr);
+  // The meter and the scale of "Pwr" follow the panel's height.
+  new ResizeObserver(() => { renderLevel(); drawPwrScale(); }).observe($('level-meter'));
+  new ResizeObserver(drawPwrScale).observe($('pwr-scale'));
   $('pwr').addEventListener('change', (e) => send({ tx_level: Number(e.target.value) }));
   $('pounce').addEventListener('change', (e) => send({ pounce: e.target.checked }));
   $('generate').addEventListener('click', () => send('generate_messages'));

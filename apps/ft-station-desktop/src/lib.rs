@@ -72,6 +72,8 @@ const ERROR: Color32 = Color32::from_rgb(0xff, 0x8a, 0x80);
 /// The Tx watchdog's alarm, the web page's.
 const ALARM: Color32 = Color32::from_rgb(0xc6, 0x28, 0x28);
 const METER_BG: Color32 = Color32::from_rgb(0x0a, 0x0e, 0x14);
+/// A segment of a meter not lit.
+const UNLIT: Color32 = Color32::from_rgb(0x1c, 0x24, 0x30);
 
 /// WSJT-X's heading over the decodes, its last word translated as WSJT-X translates it.
 const HEADING: &str = "UTC     dB   DT Freq    ";
@@ -284,6 +286,9 @@ pub struct Station {
     /// The tallest the tabs have been: a shorter tab keeps the room, and the windows above stay
     /// where they are, as under WSJT-X's tab widget.
     tabs_height: f32,
+    /// The height of the row of columns under the buttons, the last frame: the level meter and
+    /// "Pwr" reach its foot, a pixel short, so they never make it taller themselves.
+    panel_height: f32,
     said: Option<Said>,
     last_tx: Option<String>,
     /// When "Erase" was last clicked, egui's time.
@@ -359,6 +364,7 @@ impl Station {
             waterfall: Waterfall::default(),
             tab: Tab::Tx,
             tabs_height: 0.0,
+            panel_height: 0.0,
             said: None,
             last_tx: None,
             erased_at: f64::NEG_INFINITY,
@@ -895,11 +901,13 @@ impl Station {
             let width = (ui.available_width() - PWR_WIDTH - 8.0).max(0.0);
             ui.allocate_ui(vec2(width, 0.0), |ui| self.tabs(ui, t));
             let level = self.view.settings.audio.tx_level_db;
-            if let Some(db) = pwr_slider(ui, &mut self.pwr_edit, level, t) {
+            let height = self.panel_height - 1.0;
+            if let Some(db) = pwr_slider(ui, &mut self.pwr_edit, level, height, t) {
                 self.outbox.push(EngineCommand::TxLevel(db));
             }
             [a, b, c]
         });
+        self.panel_height = row.response.rect.height();
         for x in row.inner {
             let y = row.response.rect.y_range();
             ui.painter().vline(x, y, Stroke::new(1.0, LINE));
@@ -965,7 +973,10 @@ impl Station {
                 }
             });
             ui.label(RichText::new(utc_now(&self.view)).monospace().size(18.0));
-            level_meter(ui, self.view.level.as_ref(), t);
+            // Down to the foot of the panel.
+            let used = ui.min_rect().height() + ui.spacing().item_spacing.y;
+            let height = (self.panel_height - used - 1.0).max(90.0);
+            level_meter(ui, self.view.level.as_ref(), height, t);
         });
     }
 
@@ -3360,107 +3371,182 @@ fn drag_field<N: egui::emath::Numeric>(
 
 /// WSJT-X's "Pwr": the transmit level, dB below full scale, sent once set: at the end of a drag,
 /// or at a key. A drag sends nothing on its way, so the settings are not written at every step.
-fn pwr_slider(ui: &mut egui::Ui, edit: &mut Option<f32>, current: f32, t: &Text) -> Option<f32> {
+/// As tall as the panel lets it (`height`), filled from below up to the level, with a scale in
+/// dB beside it and the level under it: WSJT-X's has neither, and only its tip tells the level.
+fn pwr_slider(
+    ui: &mut egui::Ui,
+    edit: &mut Option<f32>,
+    current: f32,
+    height: f32,
+    t: &Text,
+) -> Option<f32> {
+    const SCALE: f32 = 20.0;
     let column = egui::Layout::top_down(egui::Align::Center);
     ui.allocate_ui_with_layout(vec2(PWR_WIDTH, 0.0), column, |ui| {
         let label = ui.label(t.pwr);
         let mut db = edit.unwrap_or(current);
         let tip = fill(t.pwr_tip, &[&format!("{db:.1}")]);
-        ui.spacing_mut().slider_width = 120.0;
-        let slider = egui::Slider::new(&mut db, -60.0..=0.0)
-            .vertical()
-            .step_by(0.1)
-            .show_value(false);
-        let r = ui.add(slider).labelled_by(label.id).on_hover_text(tip);
-        if r.dragged() {
-            *edit = Some(db);
-            return None;
-        }
-        let set = edit.take().is_some() || r.changed();
-        (set && db != current).then_some(db)
+        let gap = ui.spacing().item_spacing.y;
+        let length = (height - ui.min_rect().height() - 2.0 * gap - 13.0).max(120.0);
+        let set = ui
+            .horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().slider_width = length;
+                let (scale, _) = ui.allocate_exact_size(vec2(SCALE, length), Sense::hover());
+                let slider = egui::Slider::new(&mut db, -60.0..=0.0)
+                    .vertical()
+                    .step_by(0.1)
+                    .show_value(false)
+                    .trailing_fill(true);
+                let r = ui.add(slider).labelled_by(label.id).on_hover_text(tip);
+                // Where egui's handle stands for a level: the rail less the handle's radius at
+                // either end (`slider_core::position_range`).
+                let inset = r.rect.width() / 2.5;
+                let (bottom, top) = (r.rect.bottom() - inset, r.rect.top() + inset);
+                let painter = ui.painter();
+                for level in (0..=60).step_by(5) {
+                    let y = bottom + (top - bottom) * (60 - level) as f32 / 60.0;
+                    let major = level % 10 == 0;
+                    let long = if major { 5.0 } else { 3.0 };
+                    let tick = Stroke::new(1.0, DIM);
+                    painter.hline(scale.right() - long..=scale.right(), y, tick);
+                    if major {
+                        let text = if level == 0 {
+                            "0".to_owned()
+                        } else {
+                            format!("-{level}")
+                        };
+                        let font = FontId::proportional(9.0);
+                        let at = pos2(scale.right() - 6.0, y);
+                        painter.text(at, egui::Align2::RIGHT_CENTER, text, font, DIM);
+                    }
+                }
+                if r.dragged() {
+                    *edit = Some(db);
+                    return None;
+                }
+                let set = edit.take().is_some() || r.changed();
+                Some(set)
+            })
+            .inner;
+        let shown = edit.unwrap_or(db);
+        ui.label(RichText::new(format!("{shown:.1} {}", t.db)).size(10.0));
+        set.and_then(|set| (set && db != current).then_some(db))
     })
     .inner
 }
 
 /// The input level as JTDX's meter shows it (`meterwidget.cpp`, `signalmeter.cpp`): the highest
 /// sample of a reading in dB of the 16-bit samples (`lib/symspec.f90`), that is its dBFS + 90.3, on
-/// a scale of 0 to "90+" with a tick every 10 dB. The bar is orange, light red under 30 and over
-/// 89; a mark stands at the highest of the last ten readings, which JTDX takes one a half symbol
-/// (`m_FFTSize = m_nsps / 2`), so 0.8 s of FT8: here of the last 0.8 s. Clipping in red beside it.
-fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, t: &Text) {
+/// a scale of 0 to "90+". Here a column of segments, 2 dB each (3 where it is short), as tall as
+/// the panel lets it (`height`), with a tick every 5 dB and a number every 10. A segment is lit in
+/// its zone's colour: amber under 30 dB, too quiet for JTDX; green to 80; yellow to 89, close to
+/// full scale; red over, where JTDX shows light red. The highest of the last ten readings, which
+/// JTDX takes one a half symbol (`m_FFTSize = m_nsps / 2`), so 0.8 s of FT8, stays lit in white.
+/// The reading beside it in its zone's colour, clipping in red under it.
+fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &Text) {
     /// 20·log10(32768): a full-scale sample in WSJT-X's dB.
     const FULL_SCALE_DB: f32 = 90.3;
-    const HEIGHT: f32 = 90.0;
-    ui.horizontal(|ui| {
-        let (area, _) = ui.allocate_exact_size(vec2(44.0, HEIGHT), Sense::hover());
-        let bar = Rect::from_min_size(pos2(area.left() + 7.0, area.top()), vec2(10.0, HEIGHT));
-        let painter = ui.painter().clone();
-        painter.rect_filled(bar, 0.0, METER_BG);
-        let y = |db: f32| bar.bottom() - bar.height() * (db / 90.0).clamp(0.0, 1.0);
-        let x = bar.right() + 2.0;
-        painter.vline(x, bar.y_range(), Stroke::new(1.0, DIM));
-        for i in 0..=9 {
-            let db = 10.0 * i as f32;
-            painter.hline(x..=x + 4.0, y(db), Stroke::new(1.0, DIM));
-            let text = if i == 9 {
-                "90+".to_owned()
-            } else {
-                (10 * i).to_string()
-            };
-            let font = FontId::proportional(9.0);
-            painter.text(
-                pos2(x + 6.0, y(db)),
-                egui::Align2::LEFT_CENTER,
-                text,
-                font,
-                DIM,
-            );
-        }
-        let Some(l) = level else {
-            ui.label(RichText::new("—").color(DIM));
-            return;
-        };
-        let db = l.peak_db + FULL_SCALE_DB;
-        let now = ui.input(|i| i.time);
-        let peak = ui.data_mut(|d| {
-            let seen = d.get_temp_mut_or_insert_with(
-                egui::Id::unique("fts-level-peak"),
-                std::collections::VecDeque::<(f64, f32)>::new,
-            );
-            seen.push_back((now, db));
-            while seen.front().is_some_and(|&(at, _)| now - at > 0.8) {
-                seen.pop_front();
-            }
-            seen.iter().map(|&(_, v)| v).fold(f32::MIN, f32::max)
-        });
-        let colour = if db > 89.0 || db < 30.0 {
-            Color32::from_rgb(255, 150, 150)
-        } else {
-            Color32::from_rgb(255, 180, 0)
-        };
-        painter.rect_filled(
-            Rect::from_min_max(pos2(bar.left(), y(db)), bar.max),
-            0.0,
-            colour,
+    const TOP_DB: f32 = 90.0;
+    ui.horizontal_top(|ui| {
+        let (area, _) = ui.allocate_exact_size(vec2(44.0, height), Sense::hover());
+        let bar = Rect::from_min_max(
+            pos2(area.left() + 2.0, area.top() + 5.0),
+            pos2(area.left() + 14.0, area.bottom() - 5.0),
         );
-        let at = y(peak);
-        let mark = vec![
-            pos2(bar.left() - 6.0, at - 4.0),
-            pos2(bar.left() - 1.0, at),
-            pos2(bar.left() - 6.0, at + 4.0),
-        ];
-        painter.add(egui::Shape::convex_polygon(mark, TEXT, Stroke::NONE));
-        if l.clipped > 0.0 {
-            let text = fill(t.clipping, &[&format!("{:.2}", l.clipped * 100.0)]);
-            ui.label(
-                RichText::new(text)
-                    .color(Color32::WHITE)
-                    .background_color(TX_ON),
-            );
-        } else {
-            ui.label(format!("{} {}", db.round(), t.db));
+        let painter = ui.painter().clone();
+        let y = |db: f32| bar.bottom() - bar.height() * (db / TOP_DB).clamp(0.0, 1.0);
+        let x = bar.right() + 3.0;
+        let tick = Stroke::new(1.0, DIM);
+        painter.vline(x, bar.y_range(), tick);
+        // A number every 10 dB, or every 20 where they would touch; "90+" at the top.
+        let every = if bar.height() / 9.0 < 11.0 { 20 } else { 10 };
+        for db in (0..=90).step_by(5) {
+            let major = db % 10 == 0;
+            let long = if major { 5.0 } else { 3.0 };
+            painter.hline(x..=x + long, y(db as f32), tick);
+            let numbered = db == 90 || (db % every == 0 && db + every <= 90);
+            if numbered {
+                let text = if db == 90 {
+                    "90+".to_owned()
+                } else {
+                    db.to_string()
+                };
+                let font = FontId::proportional(10.0);
+                let at = pos2(x + 7.0, y(db as f32));
+                painter.text(at, egui::Align2::LEFT_CENTER, text, font, DIM);
+            }
         }
+        let reading = level.map(|l| l.peak_db + FULL_SCALE_DB);
+        let now = ui.input(|i| i.time);
+        let peak = reading.map(|db| {
+            ui.data_mut(|d| {
+                let seen = d.get_temp_mut_or_insert_with(
+                    egui::Id::unique("fts-level-peak"),
+                    std::collections::VecDeque::<(f64, f32)>::new,
+                );
+                seen.push_back((now, db));
+                while seen.front().is_some_and(|&(at, _)| now - at > 0.8) {
+                    seen.pop_front();
+                }
+                seen.iter().map(|&(_, v)| v).fold(f32::MIN, f32::max)
+            })
+        });
+        let step = if bar.height() / (TOP_DB / 2.0) >= 3.0 {
+            2.0
+        } else {
+            3.0
+        };
+        let segments = (TOP_DB / step) as usize;
+        let pitch = bar.height() / segments as f32;
+        let gap = if pitch >= 4.0 { 1.0 } else { 0.5 };
+        let place = |db: f32| ((db / step).round().max(0.0) as usize).min(segments);
+        let lit = reading.map_or(0, place);
+        let held = peak.map(place).filter(|&p| p > lit).map(|p| p - 1);
+        for i in 0..segments {
+            let low = bar.bottom() - i as f32 * pitch;
+            let segment =
+                Rect::from_min_max(pos2(bar.left(), low - pitch + gap), pos2(bar.right(), low));
+            let colour = if i < lit {
+                level_colour((i as f32 + 0.5) * step)
+            } else if held == Some(i) {
+                TEXT
+            } else {
+                UNLIT
+            };
+            painter.rect_filled(segment, 1.0, colour);
+        }
+        ui.vertical(|ui| {
+            match reading {
+                Some(db) => ui.label(
+                    RichText::new(format!("{} {}", db.round(), t.db))
+                        .monospace()
+                        .size(14.0)
+                        .color(level_colour(db)),
+                ),
+                None => ui.label(RichText::new("—").color(DIM)),
+            };
+            if let Some(l) = level.filter(|l| l.clipped > 0.0) {
+                let text = fill(t.clipping, &[&format!("{:.2}", l.clipped * 100.0)]);
+                ui.label(
+                    RichText::new(text)
+                        .color(Color32::WHITE)
+                        .background_color(TX_ON),
+                );
+            }
+        });
     });
+}
+
+/// The zone of the input level `db` ([`level_meter`]): amber too quiet, green good, yellow close
+/// to full scale, red at it.
+fn level_colour(db: f32) -> Color32 {
+    match db {
+        db if db < 30.0 => Color32::from_rgb(0xff, 0xb4, 0x00),
+        db if db < 80.0 => Color32::from_rgb(0x3f, 0xd4, 0x6b),
+        db if db < 89.0 => Color32::from_rgb(0xff, 0xe0, 0x3d),
+        _ => Color32::from_rgb(0xff, 0x4a, 0x3d),
+    }
 }
 
 /// The transceiver's meters as its own panel shows them: a bar of segments each, its scale under
@@ -3519,7 +3605,7 @@ fn meter_row(ui: &mut egui::Ui, m: &Meter, t: &Text) {
         let middle = (i as f32 + 0.5) / SEGMENTS as f32;
         let colour = match i < lit {
             true => meter_colour(m.kind, middle),
-            false => Color32::from_rgb(0x1c, 0x24, 0x30),
+            false => UNLIT,
         };
         painter.rect_filled(segment, 1.0, colour);
     }
