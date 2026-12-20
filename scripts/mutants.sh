@@ -7,7 +7,7 @@
 #
 # It needs cargo-mutants (`cargo install --locked cargo-mutants`). About a second and a half a mutant.
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 command -v cargo-mutants >/dev/null || {
     echo "mutants: cargo-mutants is not installed (cargo install --locked cargo-mutants)" >&2

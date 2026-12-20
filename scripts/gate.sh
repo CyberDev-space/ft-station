@@ -12,7 +12,8 @@
 # jq for the hooks and, for the Windows pass, mingw-w64, as the lab's build does.
 # Exit: 0 green, 1 a check failed, 2 the hook's "not passed" or a missing tool, 3 the bench is running.
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
+# The tree this script lies in, wherever it is called from: a hook runs where its session stands.
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # What a gate run depends on. A change to anything else (documents, notes) needs no new run.
 PATHS=(Cargo.toml Cargo.lock clippy.toml deny.toml rust-toolchain.toml biome.jsonc
@@ -45,8 +46,8 @@ case $mode in
     session=${session//[^A-Za-z0-9_-]/}
     session=${session:-none}
     mkdir -p "$STAMPS"
-    find "$STAMPS" \( -name '*.session' -o -name '*.told' \) -mtime +7 -delete 2>/dev/null || true
-    start=$STAMPS/$session.session told=$STAMPS/$session.told
+    find "$STAMPS" \( -name '*.start' -o -name '*.told' \) -mtime +7 -delete 2>/dev/null || true
+    start=$STAMPS/$session.start told=$STAMPS/$session.told
     now=$(state)
     # A session answers only for what changed while it ran: the state it started from is its own.
     [[ -f $start ]] || echo "$now" >"$start"
