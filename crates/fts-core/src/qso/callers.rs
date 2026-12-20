@@ -574,6 +574,21 @@ mod tests {
         assert!(m.callers().is_empty());
     }
 
+    /// Nor does one the filter hides, the ignore list names or WSJT-Z's filtering leaves out,
+    /// each of them by that alone.
+    #[test]
+    fn a_hidden_an_ignored_and_a_filtered_station_never_join_the_queue() {
+        let mut m = QsoStateMachine::new(Settings::new("K1ABC", None));
+        let mut hidden = heard("K1ABC SP9XYZ KO09", -5);
+        hidden.marks.hidden = true;
+        let mut ignored = heard("K1ABC DL1ABC JO62", -5);
+        ignored.marks.ignored = true;
+        let mut filtered = heard("K1ABC W9XYZ EN52", -5);
+        filtered.marks.filtered = true;
+        decodes(&mut m, 1, vec![hidden, ignored, filtered]);
+        assert!(m.callers().is_empty());
+    }
+
     /// "Auto Queue": the queue is worked through with the permission kept, and with nobody
     /// calling the permission goes; no CQ goes out of its own.
     #[test]

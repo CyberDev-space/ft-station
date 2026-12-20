@@ -210,6 +210,7 @@ fn from_timestamp(b: &[u8]) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// A server's answer to `asked`: received at `t2_ms`, sent at `t3_ms`.
     fn answer(asked: &[u8; 48], t2_ms: f64, t3_ms: f64) -> [u8; 48] {
@@ -307,5 +308,26 @@ pub(crate) mod tests {
             measure(&[" ".into()]),
             Err("no time server is given".into())
         );
+    }
+
+    proptest! {
+        /// A time server's answer is whatever came to the port, an answer to our question or
+        /// not: it is a measurement or it is refused.
+        #[test]
+        fn any_answer_is_a_measurement_or_is_refused(
+            mut answer in prop::collection::vec(any::<u8>(), 0..64),
+            to_us in any::<bool>(),
+            t1_ms in 0f64..4e12,
+            t4_ms in 0f64..4e12,
+        ) {
+            let sent = request(t1_ms);
+            if to_us && answer.len() >= 48 {
+                answer[0] = (4 << 3) | 4;
+                answer[24..32].copy_from_slice(&sent[40..48]);
+            }
+            if let Ok(sample) = reply(&answer, &sent, t4_ms) {
+                prop_assert!(sample.delay_ms >= 0.0 && sample.offset_ms.is_finite());
+            }
+        }
     }
 }

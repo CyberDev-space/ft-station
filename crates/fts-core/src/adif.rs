@@ -100,7 +100,7 @@ pub fn parse(text: &str) -> Vec<Record> {
         ) else {
             continue;
         };
-        let end = (i + len).min(chars.len());
+        let end = i.saturating_add(len).min(chars.len());
         let value: String = chars[i..end].iter().collect();
         i = end;
         record.fields.push((name.trim().to_string(), value));
@@ -488,6 +488,7 @@ impl Worked {
 mod tests {
     use super::*;
     use crate::cty::tests::EXCERPT;
+    use proptest::prelude::*;
 
     /// Two records as WSJT-X 3.0.2 writes them, after a header of another program.
     const LOG: &str = "\
@@ -692,5 +693,56 @@ Exported by some logger
         // 2024 was a leap year.
         let t = UtcTime::from_unix(1_709_164_800);
         assert_eq!(t.adif_date(), "20240229");
+    }
+
+    /// Something like a log: fields whose lengths are any number, the tags that end a record
+    /// and a header, and whatever else a file may hold.
+    fn log_like() -> impl Strategy<Value = String> {
+        let field = |len: BoxedStrategy<String>| {
+            ("[A-Za-z_]{1,10}", len, "\\PC{0,8}")
+                .prop_map(|(name, len, value)| format!("<{name}:{len}>{value}"))
+        };
+        let piece = prop_oneof![
+            field((0usize..12).prop_map(|n| n.to_string()).boxed()),
+            // The largest numbers a length reads as: what is added to them must not wrap.
+            field(
+                (usize::MAX - 64..=usize::MAX)
+                    .prop_map(|n| n.to_string())
+                    .boxed()
+            ),
+            field("[0-9]{0,24}(:[A-Za-z])?".boxed()),
+            Just("<eor>".to_string()),
+            Just("<EOH>".to_string()),
+            "\\PC{0,12}",
+            "[<>:0-9 ]{0,8}",
+        ];
+        prop::collection::vec(piece, 0..12).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        /// A log comes from anywhere: whatever the text, it reads, and its records hold no more
+        /// than the text has.
+        #[test]
+        fn any_text_reads_as_a_log(text in log_like()) {
+            let held: usize = parse(&text)
+                .iter()
+                .flat_map(|r| &r.fields)
+                .map(|(_, value)| value.chars().count())
+                .sum();
+            prop_assert!(held <= text.chars().count());
+            let cty = Cty::parse(EXCERPT).unwrap();
+            let _ = Worked::from_log(&text, &cty);
+        }
+
+        /// A time written is read back as it was; any other text is a time or none.
+        #[test]
+        fn a_time_written_reads_back(
+            seconds in 0i64..253_402_300_800,
+            text in prop_oneof!["\\PC{0,24}", "[0-9/: ]{0,24}"],
+        ) {
+            let t = UtcTime::from_unix(seconds);
+            prop_assert_eq!(UtcTime::parse_text(&t.text()), Some(t));
+            let _ = UtcTime::parse_text(&text);
+        }
     }
 }

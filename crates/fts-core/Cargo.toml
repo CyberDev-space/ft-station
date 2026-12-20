@@ -12,6 +12,7 @@ mfsk-core.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 serde_json.workspace = true
 # Reads the picture of the flags in its test: the version eframe takes, already in the build.
 png = "0.18.1"

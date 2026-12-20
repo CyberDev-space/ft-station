@@ -30,6 +30,9 @@ fts-decode = { path = "crates/fts-decode" }
 fts-core = { path = "crates/fts-core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# Tests only: whatever comes from outside (a file, a datagram, 77 bits off the air) is read or
+# refused, never a panic. Without its default features it starts no processes.
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 # The lints of every member but decode-bench (`[lints] workspace = true` in each). All of them are
 # `warn`: a plain or a cross build never fails on a lint. `scripts/gate.sh` and CI run with

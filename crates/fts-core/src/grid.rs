@@ -194,6 +194,7 @@ fn geodist(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> Path {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn grid(s: &str) -> Grid {
         Grid::parse(s).unwrap()
@@ -267,5 +268,18 @@ mod tests {
     fn the_same_square_is_no_distance() {
         assert_eq!(path(grid("KN29"), grid("KN29")).km, 0.0);
         assert_eq!(path(grid("KN29"), grid("KN29mm")).km, 0.0);
+    }
+
+    proptest! {
+        /// A locator comes from the settings, a log, another program: any text is one or is
+        /// none, and one that is reads back from what it writes.
+        #[test]
+        fn any_text_is_a_locator_or_none(text in prop_oneof!["[A-Ra-r]{2}[0-9]{2}([A-Xa-x]{2})?", "\\PC{0,8}"]) {
+            if let Some(grid) = Grid::parse(&text) {
+                prop_assert_eq!(Grid::parse(&grid.to_string()), Some(grid));
+                prop_assert_eq!(grid.square().len(), 4);
+                let _ = grid.position();
+            }
+        }
     }
 }

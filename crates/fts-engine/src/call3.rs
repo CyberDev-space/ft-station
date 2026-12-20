@@ -94,6 +94,7 @@ pub(crate) fn write(dir: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     const CALL3: &str =
         "// CALL3.TXT\nDL1ABC,JO62QM,,,\nK1ABC,FN42,EME,,\nW9XYZ,en52wa,,,\nZZZZZZ\n";
@@ -129,5 +130,26 @@ mod tests {
             add("", "K1ABC", "FN42", false),
             Added::Text("K1ABC,FN42,,,\nZZZZZZ\n".into())
         );
+    }
+
+    proptest! {
+        /// `CALL3.TXT` is a file anyone may have edited: whatever it holds, a callsign added to
+        /// it is found there with its locator.
+        #[test]
+        fn a_callsign_added_to_any_file_is_found(
+            lines in prop::collection::vec(
+                prop_oneof!["[A-Z0-9/]{0,8}(,[A-Za-z0-9]{0,6}){0,3}", "//\\PC{0,12}", "\\PC{0,12}"],
+                0..10,
+            ),
+            call in "[A-Z0-9]{3,6}",
+            grid in "[A-R]{2}[0-9]{2}([a-x]{2})?",
+        ) {
+            let text = lines.join("\n");
+            let _ = find(&text, &call);
+            match add(&text, &call, &grid, true) {
+                Added::Text(text) => prop_assert_eq!(find(&text, &call), Grid::parse(&grid)),
+                Added::There(line) => prop_assert!(false, "replaced, yet left at {line:?}"),
+            }
+        }
     }
 }

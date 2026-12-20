@@ -255,6 +255,7 @@ pub fn station(call: &str, band: &str, time_s: i64, via: HeardVia) -> HeardStati
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// The shape of a real answer, with made-up stations.
     const ANSWER: &str = r#"<?xml version="1.0"?>
@@ -348,5 +349,30 @@ mod tests {
         );
         assert_eq!(h.countries, 2);
         assert_eq!(h.farthest, Some(("K1ABC".into(), 7000)));
+    }
+
+    /// Something like PSK Reporter's answer: its elements with any attributes, cut and mangled.
+    fn answer_like() -> impl Strategy<Value = String> {
+        let attribute = prop_oneof![
+            "(receiverCallsign|receiverLocator|frequency|flowStartSeconds|mode|sNR|value)=\"[^\"]{0,12}\"",
+            "[A-Za-z]{1,8}=\"?[^\"<>]{0,8}\"?",
+            "\\PC{0,6}",
+        ];
+        let name = "(receptionReport|lastSequenceNumber|activeReceiver|[A-Za-z]{1,8})";
+        let element = (name, prop::collection::vec(attribute, 0..6), "(/>|>|)")
+            .prop_map(|(name, attributes, end)| format!("<{name} {}{end}", attributes.join(" ")));
+        let piece = prop_oneof![element, Just("<receptionReports".to_string()), "\\PC{0,10}"];
+        prop::collection::vec(piece, 0..12).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        /// PSK Reporter's answer is what a server on the network sent: any text is read or
+        /// refused, and no report is read that the text has not.
+        #[test]
+        fn any_text_reads_as_an_answer_or_is_refused(xml in answer_like()) {
+            if let Ok((_, reports)) = read(&xml) {
+                prop_assert!(reports.len() <= xml.matches("<receptionReport").count());
+            }
+        }
     }
 }

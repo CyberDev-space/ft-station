@@ -598,6 +598,7 @@ pub(crate) mod tests {
     use crate::cty::tests::EXCERPT;
     use crate::highlight::Rgb;
     use crate::message::tests::over_the_air;
+    use proptest::prelude::*;
 
     #[test]
     fn a_station_is_marked_by_the_log_the_country_list_and_the_filter() {
@@ -687,6 +688,10 @@ pub(crate) mod tests {
         assert_eq!(wanted("UR3PKI K1ABC -10"), [orange("K1ABC")]);
         assert_eq!(wanted("UR3PKI W1AW FN31"), [orange("FN31")]);
         assert_eq!(wanted("CQ W9XYZ EN52"), []);
+        // A message the automaton does not read is painted by its sender, as the rest of its
+        // marks are: the roger with the square of WW Digi.
+        let unread = marker.marks_of(&on_air("W9XYZ K1ABC R FN31", true)).wanted;
+        assert_eq!(unread, [orange("K1ABC"), orange("FN31")]);
     }
 
     #[test]
@@ -1251,5 +1256,51 @@ Vienna Intl Ctr:          15:  28:  EU:   48.20:   -16.30:    -1.0:  *4U1V:
         h.items[0].enabled = false;
         assert_eq!(lit(LOG, &h, "20m", "UR3PKI K1ABC RR73").0, CQ);
         assert_eq!(lit(LOG, &h, "20m", "UR3PKI K1ABC -10").0, None);
+    }
+
+    proptest! {
+        /// A false decode is any 77 bits. Whatever they unpack to is marked, filtered and read
+        /// as a message or as none; and what the country filter excludes it hides (rule 13).
+        #[test]
+        fn any_77_bits_are_marked(bits in prop::collection::vec(0u8..2, 77), snr in -30i32..30) {
+            use crate::filtering::Filtering;
+            use mfsk_core::msg::CallsignHashTable;
+            use mfsk_core::msg::wsjt77::unpack77_fields;
+            let Some(fields) = unpack77_fields(&bits, &CallsignHashTable::new()) else {
+                return Ok(());
+            };
+            let cty = Cty::parse(EXCERPT).unwrap();
+            let (worked, ignored) = (Worked::default(), IgnoreList::default());
+            let filter = CountryFilter::default().excluding(["JA", "DL"]);
+            let highlighting = Highlighting {
+                orange: true,
+                orange_list: "K1ABC,EU,FN31,SP;".into(),
+                ..Highlighting::default()
+            };
+            let marker = Marker {
+                cty: &cty,
+                worked: &worked,
+                filter: &filter,
+                ignored: &ignored,
+                my_call: "UR3PKI",
+                my_grid: Grid::parse("KN29"),
+                band: "20m",
+                mode: Mode::Ft8,
+                highlighting: &highlighting,
+                principal_prefix: false,
+            };
+            let marks = marker.marks_of(&fields);
+            prop_assert!(marks.hidden || !marks.excluded);
+            let filtering = Filtering {
+                enabled: true,
+                min_db: -10,
+                ..Filtering::default()
+            };
+            let _ = marker.filtered(&filtering, &fields, snr);
+            if let Some(message) = Message::from_fields(&fields) {
+                let _ = marker.news_of(&message);
+                let _ = message.exchanges();
+            }
+        }
     }
 }

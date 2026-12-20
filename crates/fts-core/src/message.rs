@@ -342,6 +342,7 @@ pub fn standard_messages(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// A text packed as a transmitter packs it and unpacked as a receiver that knows its
     /// callsigns unpacks it.
@@ -689,6 +690,21 @@ pub(crate) mod tests {
         }
         for text in ["", "K1", "K1 ABC", "KILO", "K1ABC/PJ4/QRP", "κ1abc"] {
             assert!(!is_callsign(text), "{text}");
+        }
+    }
+
+    proptest! {
+        /// A text comes from the operator, the page or another program (UDP's "Reply", "Free
+        /// text"): whatever it is, it is a message of a QSO or none, and names whom it is to or
+        /// nobody.
+        #[test]
+        fn any_text_is_a_message_or_none(
+            text in prop_oneof!["[A-Z0-9/<>+. -]{0,24}", "(CQ|[A-Z0-9/]{3,8}) [A-Z0-9/]{3,8} [A-Z0-9+-]{0,4}", "\\PC{0,24}"],
+        ) {
+            if let Some(message) = Message::parse(&text) {
+                prop_assert!(!message.from().is_empty());
+            }
+            let _ = Message::addressees(&text);
         }
     }
 }

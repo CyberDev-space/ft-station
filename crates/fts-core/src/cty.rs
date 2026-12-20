@@ -400,6 +400,7 @@ fn names_no_place(suffix: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// Entities of the `cty.dat` WSJT-X 3.0.2 ships (AD1C, `VER20250115`), each cut down to the
     /// lines these tests need.
@@ -602,6 +603,43 @@ Ukraine:                  16:  29:  EU:   50.00:   -30.00:    -2.0:  UR:
                 Some(prefix),
                 "{call}"
             );
+        }
+    }
+
+    /// Something like `cty.dat`: an entity's line of eight fields, a list of prefixes with what
+    /// overrides them, and whatever else a file may hold in their place.
+    fn cty_like() -> impl Strategy<Value = String> {
+        let field = prop_oneof!["[A-Za-z0-9 .*-]{0,8}", "\\PC{0,6}"];
+        let entity = prop::collection::vec(field, 8..10).prop_map(|fields| fields.join(":"));
+        let item = prop_oneof![
+            "=?[A-Z0-9/]{1,6}",
+            "[A-Z0-9=/(){}<>\\[\\]~. -]{0,12}",
+            "\\PC{0,6}",
+        ];
+        let list = (prop::collection::vec(item, 0..6), any::<bool>()).prop_map(|(items, ended)| {
+            format!("    {}{}", items.join(","), if ended { ";" } else { "" })
+        });
+        let line = prop_oneof![entity, list, "\\PC{0,20}"];
+        prop::collection::vec(line, 0..8).prop_map(|lines| lines.join("\n"))
+    }
+
+    proptest! {
+        /// `cty.dat` is a file from elsewhere: whatever it holds is read or refused, and what
+        /// was read places a callsign or does not.
+        #[test]
+        fn any_text_reads_as_cty_dat_or_is_refused(text in cty_like(), call in "[A-Z0-9/]{0,10}") {
+            if let Ok(cty) = Cty::parse(&text) {
+                let _ = cty.lookup(&call);
+            }
+        }
+
+        /// A callsign comes off the air, from another program or from the operator: any text is
+        /// placed or is not.
+        #[test]
+        fn any_text_is_looked_up_as_a_callsign(call in prop_oneof!["[A-Za-z0-9/]{0,12}", "\\PC{0,12}"]) {
+            let cty = Cty::parse(EXCERPT).unwrap();
+            let _ = cty.lookup(&call);
+            prop_assert!(call.contains(effective_prefix(&call)));
         }
     }
 }

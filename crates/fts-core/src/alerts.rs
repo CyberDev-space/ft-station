@@ -262,6 +262,65 @@ mod tests {
         assert!(off.sounds(&heard(&cq, &marks, &news)).is_empty());
     }
 
+    /// Each of the fork's boxes of what is new sounds for its own news and for no other.
+    #[test]
+    fn every_box_of_what_is_new_sounds_for_its_news() {
+        let boxes = [
+            (Kind::Continent, Sound::Continent),
+            (Kind::ContinentBand, Sound::ContinentBand),
+            (Kind::Dxcc, Sound::Dxcc),
+            (Kind::DxccBand, Sound::DxccBand),
+            (Kind::CqZone, Sound::CqZone),
+            (Kind::CqZoneBand, Sound::CqZoneBand),
+            (Kind::ItuZone, Sound::ItuZone),
+            (Kind::ItuZoneBand, Sound::ItuZoneBand),
+            (Kind::Grid, Sound::Grid),
+            (Kind::GridBand, Sound::GridBand),
+        ];
+        assert_eq!(boxes.map(|(_, sound)| sound), Sound::NEW);
+        let all = Alerts {
+            enabled: true,
+            sounds: Sound::NEW.into_iter().collect(),
+            ..Alerts::default()
+        };
+        let reply = Message::parse("UR3PKI K1ABC -10").unwrap();
+        let marks = Marks::default();
+        for (kind, sound) in boxes {
+            let got = all.sounds(&heard(&reply, &marks, &[kind]));
+            assert_eq!(got, [sound].into_iter().collect(), "{kind:?}");
+        }
+        // A new callsign has no box in the fork.
+        let calls = [Kind::Call, Kind::CallBand];
+        assert!(all.sounds(&heard(&reply, &marks, &calls)).is_empty());
+    }
+
+    /// "DX Call or DX Grid in message": DX Grid sounds for its own square, a CQ's as well, and
+    /// for no other; fewer than four characters name no square.
+    #[test]
+    fn dx_grid_sounds_for_its_own_square_alone() {
+        let all = Alerts {
+            enabled: true,
+            sounds: [Sound::DxCall].into_iter().collect(),
+            ..Alerts::default()
+        };
+        let marks = Marks::default();
+        let sounds = |text: &str, dx_grid: &str| {
+            let message = Message::parse(text).unwrap();
+            let h = Heard {
+                dx_grid: Some(dx_grid),
+                ..heard(&message, &marks, &[])
+            };
+            all.sounds(&h)
+        };
+        assert_eq!(
+            sounds("CQ K1ABC FN42", "fn42"),
+            [Sound::DxCall].into_iter().collect()
+        );
+        assert!(sounds("CQ K1ABC EM10", "FN42").is_empty());
+        assert!(sounds("W9XYZ W1AW EM10", "FN42").is_empty());
+        assert!(sounds("CQ K1ABC FN42", "FN").is_empty());
+    }
+
     /// WSJT-Z's alerts: what is new, and its parts of callsigns.
     #[test]
     fn wsjt_zs_alerts_take_what_is_new_and_custom_parts() {

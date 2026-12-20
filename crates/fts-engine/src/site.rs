@@ -420,6 +420,7 @@ fn worked_at(date: &str, time: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     const NOW: &str = "2026-12-04T10:20:00Z";
 
@@ -526,5 +527,25 @@ mod tests {
         let port = busy.local_addr().unwrap().port();
         let server = SiteServer::start(port, |_| {}).unwrap();
         assert!(server.port() > port && server.port() < port + PORT_SCAN_SPAN);
+    }
+
+    /// Something like a record of the log: fields of any length, and what else it may hold.
+    fn record_like() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            "<(call|band|freq|mode|submode|qso_date|time_on|gridsquare|[A-Za-z_]{1,8}):[0-9]{0,20}(:[A-Za-z])?>[^<]{0,10}",
+            "\\PC{0,10}",
+            "[<>:0-9. ]{0,8}",
+        ];
+        prop::collection::vec(piece, 0..10).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        /// A record holds what came off the air and what the operator typed: whatever it is, it
+        /// makes a payload that carries it, or none.
+        #[test]
+        fn any_record_makes_a_payload_or_none(record in record_like()) {
+            let payload = qso_payload(&record, NOW);
+            prop_assert!(payload.is_empty() || payload["rawAdif"] == record.as_str());
+        }
     }
 }

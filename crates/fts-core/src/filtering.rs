@@ -319,6 +319,10 @@ mod tests {
         f.min_db = -10;
         assert!(verdict(&f, "CQ W9XYZ EN52", -11).0);
         assert!(!verdict(&f, "CQ W9XYZ EN52", -10).0);
+        // At its lowest it is off, however weak the station.
+        f.min_db = MIN_SIGNAL_OFF;
+        assert!(!verdict(&f, "CQ W9XYZ EN52", MIN_SIGNAL_OFF - 1).0);
+        f.min_db = -10;
         // Off, nothing filters.
         f.enabled = false;
         assert!(!verdict(&f, "CQ W9XYZ EN52", -20).0);

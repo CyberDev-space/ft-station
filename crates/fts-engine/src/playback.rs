@@ -12,13 +12,26 @@ use mfsk_core::engine::dsp::resample::resample_f32_to_12k;
 use crate::rx::{RATE, Timing};
 use crate::time::now_ms;
 
+/// The lowest rate a recording is read at. A header may claim any: none at all, or one so low
+/// that the same sound at 12 kHz would not fit in memory.
+const MIN_WAV_RATE: u32 = 1_000;
+
 /// A recording as 12 kHz mono: the first channel, resampled if it was made at another rate.
 pub fn read_wav(path: &Path) -> Result<Vec<i16>, String> {
-    let mut reader =
-        hound::WavReader::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let named = |e: String| format!("{}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| named(e.to_string()))?;
+    wav(std::io::BufReader::new(file)).map_err(named)
+}
+
+/// [`read_wav`] of what a file holds, whatever its header claims.
+fn wav(file: impl std::io::Read) -> Result<Vec<i16>, String> {
+    let mut reader = hound::WavReader::new(file).map_err(|e| e.to_string())?;
     let spec = reader.spec();
+    if spec.sample_rate < MIN_WAV_RATE {
+        return Err(format!("a sample rate of {} Hz", spec.sample_rate));
+    }
     let channels = spec.channels.max(1) as usize;
-    let err = |e: hound::Error| format!("{}: {e}", path.display());
+    let err = |e: hound::Error| e.to_string();
     let first: Vec<f32> = match (spec.sample_format, spec.bits_per_sample) {
         (hound::SampleFormat::Int, 16) if spec.sample_rate == RATE => {
             let all: Vec<i16> = reader
@@ -28,7 +41,8 @@ pub fn read_wav(path: &Path) -> Result<Vec<i16>, String> {
             return Ok(all.into_iter().step_by(channels).collect());
         }
         (hound::SampleFormat::Int, bits) => {
-            let scale = 1.0 / (1u64 << (bits - 1)) as f32;
+            // Up to 32 bits: of a wider sample the reader gives none, whatever the header says.
+            let scale = 1.0 / (1u64 << (bits.clamp(1, 32) - 1)) as f32;
             reader
                 .samples::<i32>()
                 .step_by(channels)
@@ -156,6 +170,7 @@ pub fn spawn_realtime(
 mod tests {
     use super::*;
     use crate::api::Mode;
+    use proptest::prelude::*;
 
     #[test]
     fn a_save_all_file_names_its_period() {
@@ -186,5 +201,107 @@ mod tests {
                 other
             ]
         );
+    }
+
+    /// The `fmt ` chunk of a WAV file as its fields say; the extensible form with the bits that
+    /// count and the GUID of integer or of floating-point samples.
+    fn fmt_chunk(
+        format: u16,
+        channels: u16,
+        rate: u32,
+        bits: u16,
+        valid_bits: u16,
+        float: bool,
+    ) -> Vec<u8> {
+        let block = channels.wrapping_mul(bits / 8);
+        let mut fmt = Vec::new();
+        fmt.extend(format.to_le_bytes());
+        fmt.extend(channels.to_le_bytes());
+        fmt.extend(rate.to_le_bytes());
+        fmt.extend(u32::from(block).wrapping_mul(rate).to_le_bytes());
+        fmt.extend(block.to_le_bytes());
+        fmt.extend(bits.to_le_bytes());
+        if format == 0xfffe {
+            fmt.extend(22u16.to_le_bytes());
+            fmt.extend(valid_bits.to_le_bytes());
+            fmt.extend(0u32.to_le_bytes());
+            fmt.push(if float { 3 } else { 1 });
+            fmt.extend([
+                0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71,
+            ]);
+        }
+        fmt
+    }
+
+    /// A WAV file of a `fmt ` chunk and `sound`, of which its header says there are `claimed`
+    /// bytes.
+    fn wav_file(fmt: &[u8], sound: &[u8], claimed: u32) -> Vec<u8> {
+        let mut file = b"RIFF".to_vec();
+        file.extend((20 + fmt.len() as u32 + sound.len() as u32).to_le_bytes());
+        file.extend(b"WAVEfmt ");
+        file.extend((fmt.len() as u32).to_le_bytes());
+        file.extend(fmt);
+        file.extend(b"data");
+        file.extend(claimed.to_le_bytes());
+        file.extend(sound);
+        file
+    }
+
+    /// Something like a WAV file: a header that claims any format, rate, width and number of
+    /// channels, and a few bytes of sound: whole samples, as many as it says, or fewer.
+    fn wav_like() -> impl Strategy<Value = Vec<u8>> {
+        let format =
+            prop_oneof![3 => Just(1u16), 1 => Just(3), 3 => Just(0xfffe), 1 => any::<u16>()];
+        let rate = prop_oneof![
+            Just(0u32),
+            Just(1),
+            Just(MIN_WAV_RATE - 1),
+            Just(6_400),
+            Just(RATE),
+            Just(48_000),
+            MIN_WAV_RATE..200_000,
+        ];
+        let bits = prop_oneof![2 => Just(8u16), 2 => Just(16), 1 => Just(24), 1 => Just(32), 1 => any::<u16>()];
+        let header = (format, 0u16..4, rate, bits, any::<u16>(), any::<bool>());
+        let sound = prop::collection::vec(any::<u8>(), 0..64);
+        (header, sound, prop::bool::weighted(0.8)).prop_map(|(header, mut sound, whole)| {
+            let (format, channels, rate, bits, valid_bits, float) = header;
+            let fmt = fmt_chunk(format, channels, rate, bits, valid_bits, float);
+            if whole {
+                let block = usize::from(channels.wrapping_mul(bits / 8)).max(1);
+                sound.truncate(sound.len() - sound.len() % block);
+                wav_file(&fmt, &sound, sound.len() as u32)
+            } else {
+                wav_file(&fmt, &sound, u32::MAX - 1)
+            }
+        })
+    }
+
+    proptest! {
+        /// A file may have any name: it names a period or it does not.
+        #[test]
+        fn any_name_is_a_period_or_none(
+            name in prop_oneof!["[0-9]{6}_[0-9]{6}\\PC{0,6}", "[0-9_]{0,16}", "\\PC{0,16}"],
+        ) {
+            let _ = period_from_name(Path::new(&name), Timing::of(Mode::Ft8));
+        }
+
+        /// A file may claim anything of itself: it reads as a recording or is refused.
+        #[test]
+        fn any_file_reads_as_a_recording_or_is_refused(file in wav_like()) {
+            let _ = wav(std::io::Cursor::new(file));
+        }
+    }
+
+    /// A header may claim no sample rate at all, or one no recording has.
+    #[test]
+    fn a_recording_with_no_sample_rate_is_refused() {
+        let header = |rate: u32| wav_file(&fmt_chunk(1, 1, rate, 16, 0, false), &[1, 0], 2);
+        assert_eq!(
+            wav(std::io::Cursor::new(header(0))),
+            Err("a sample rate of 0 Hz".to_string())
+        );
+        assert!(wav(std::io::Cursor::new(header(5))).is_err());
+        assert_eq!(wav(std::io::Cursor::new(header(RATE))), Ok(vec![1]));
     }
 }

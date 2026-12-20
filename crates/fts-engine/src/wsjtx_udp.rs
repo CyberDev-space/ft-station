@@ -508,6 +508,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -691,5 +692,31 @@ mod tests {
             parse(&buf[..n]),
             Some(Incoming::Heartbeat { max_schema: 3 })
         );
+    }
+
+    /// A datagram that starts as one of the protocol does, of any kind, and goes on as it may.
+    fn datagram_like() -> impl Strategy<Value = Vec<u8>> {
+        let rest = prop::collection::vec(any::<u8>(), 0..64);
+        (0u32..18, any::<bool>(), rest).prop_map(|(kind, named, rest)| {
+            let mut d = MAGIC.to_be_bytes().to_vec();
+            d.extend(2u32.to_be_bytes());
+            d.extend(kind.to_be_bytes());
+            if named {
+                d.extend(6u32.to_be_bytes());
+                d.extend(b"WSJT-X");
+            }
+            d.extend(rest);
+            d
+        })
+    }
+
+    proptest! {
+        /// Whoever reaches the port sends what they like: a datagram is read or passed over.
+        #[test]
+        fn any_datagram_is_read_or_passed_over(
+            datagram in prop_oneof![prop::collection::vec(any::<u8>(), 0..96), datagram_like()],
+        ) {
+            let _ = parse(&datagram);
+        }
     }
 }

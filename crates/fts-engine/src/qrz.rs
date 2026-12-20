@@ -239,6 +239,7 @@ fn unescape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn an_answer_of_qrz_is_read() {
@@ -282,5 +283,26 @@ mod tests {
             read("<QRZDatabase><Session><Error>Session Timeout</Error></Session></QRZDatabase>");
         assert_eq!(p.error, "Session Timeout");
         assert_eq!(unescape("a &#x41;&#66; &bogus; b"), "a AB &bogus; b");
+    }
+
+    /// Something like XML: elements, entities, and what an answer cut short or mangled holds.
+    fn xml_like() -> impl Strategy<Value = String> {
+        let piece = prop_oneof![
+            "</?(Key|Error|call|fname|name|addr1|grid|[A-Za-z]{1,8})( [a-z]{1,4}=\"[^\"<>]{0,6}\")?/?>",
+            "&(amp|lt|gt|quot|apos|#[0-9]{0,8}|#x[0-9A-Fa-f]{0,8}|[a-z]{0,6});?",
+            "\\PC{0,10}",
+            "[<>&;/#x ]{0,6}",
+        ];
+        prop::collection::vec(piece, 0..16).prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        /// QRZ's answer is what a server on the network sent: any text is read, and text with
+        /// no entity in it is left as it is, but for the spaces around it.
+        #[test]
+        fn any_text_reads_as_an_answer(xml in xml_like(), plain in "[^&]{0,16}") {
+            let _ = read(&xml);
+            prop_assert_eq!(unescape(&plain), plain.trim());
+        }
     }
 }
