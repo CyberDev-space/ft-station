@@ -34,6 +34,7 @@ fn main() {
     let (engine, events) = Engine::start(Options {
         config_dir,
         cty_fallbacks,
+        speaker: false,
     })
     .expect("the engine starts");
     if files.is_empty() {

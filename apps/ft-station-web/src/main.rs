@@ -106,6 +106,7 @@ async fn run(args: Args) -> Result<(), String> {
     let (engine, events) = Engine::start(Options {
         config_dir: args.config_dir,
         cty_fallbacks: fts_engine::settings::cty_files(),
+        speaker: true,
     })
     .map_err(|e| format!("the engine: {e}"))?;
     let hub = Hub::new({

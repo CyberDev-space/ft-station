@@ -31,7 +31,8 @@ use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
 use fts_engine::settings::{
     self as settings, AllTxt, AudioSource, Channel, Continent, ControlLine, CqTargets, DataBits,
     Depth, Handshake, IgnoreList, List, MIN_SIGNAL_OFF, News, Prefixes, Preset, Priority,
-    PttMethod, RigKind, RigMode, SAVE_DIR, SavePeriods, Split, StopBits, Waterfall as WideGraph,
+    PttMethod, RigKind, RigMode, SAVE_DIR, SavePeriods, Sound, Split, StopBits,
+    Waterfall as WideGraph,
 };
 use fts_engine::view::Line;
 use fts_engine::{Engine, EngineCommand, EngineEvent, EngineEvents, Settings, View};
@@ -124,6 +125,7 @@ enum Tab {
     Filtering,
     Prefixes,
     Ignore,
+    Alerts,
     Others,
 }
 
@@ -139,6 +141,7 @@ enum SettingsTab {
     Reporting,
     Colors,
     Advanced,
+    Alerts,
     Filter,
     Site,
     Language,
@@ -301,6 +304,8 @@ pub struct Station {
     min_db_edit: Option<i32>,
     prefix_edit: Option<String>,
     targets_edit: Option<String>,
+    /// WSJT-Z's "Custom Alerts" as it is being written.
+    custom_alerts_edit: Option<String>,
     lookup: String,
     draft: Option<Draft>,
     /// The settings window opens on the tab it was closed on, as WSJT-X's does.
@@ -365,6 +370,7 @@ impl Station {
             min_db_edit: None,
             prefix_edit: None,
             targets_edit: None,
+            custom_alerts_edit: None,
             lookup: String::new(),
             draft: None,
             settings_tab: SettingsTab::General,
@@ -1158,6 +1164,7 @@ impl Station {
                 ui.selectable_value(&mut self.tab, Tab::Filtering, t.filtering);
                 ui.selectable_value(&mut self.tab, Tab::Prefixes, t.prefixes_tab);
                 ui.selectable_value(&mut self.tab, Tab::Ignore, t.ignore_tab);
+                ui.selectable_value(&mut self.tab, Tab::Alerts, t.alerts_tab);
                 ui.selectable_value(&mut self.tab, Tab::Others, t.others_tab);
             });
             ui.separator();
@@ -1168,6 +1175,7 @@ impl Station {
                 Tab::Filtering => self.tab_filtering(ui, t),
                 Tab::Prefixes => self.tab_prefixes(ui, t),
                 Tab::Ignore => self.tab_ignore(ui, t),
+                Tab::Alerts => self.tab_alerts(ui, t),
                 Tab::Others => self.tab_others(ui, t),
             }
             self.tabs_height = self.tabs_height.max(ui.min_rect().height());
@@ -1676,6 +1684,66 @@ impl Station {
         }
     }
 
+    /// WSJT-Z's tab "Alerts": a beep and a line in its log for a station calling CQ that is new
+    /// as the boxes say, or whose callsign has one of the parts of "Custom Alerts" in it.
+    fn tab_alerts(&mut self, ui: &mut egui::Ui, t: &Text) {
+        let mut s = self.view.settings.clone();
+        let a = &mut s.alerts;
+        ui.horizontal_top(|ui| {
+            let groups = [
+                ("alert-new", t.new_any, &mut a.new),
+                ("alert-new-on-band", t.new_on_band, &mut a.new_on_band),
+            ];
+            for (id, title, news) in groups {
+                ui.group(|ui| {
+                    ui.vertical(|ui| {
+                        let title = ui.label(RichText::new(title).strong());
+                        title.on_hover_text(t.new_alerts_tip);
+                        news_boxes(ui, id, news, t);
+                    });
+                });
+            }
+            ui.vertical(|ui| {
+                let label = ui.label(t.custom_alerts);
+                let shown = a.custom.join(",");
+                let custom = text_field(ui, &mut self.custom_alerts_edit, &shown, false, label.id);
+                if let Some(text) = custom.inner {
+                    a.custom = text
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .filter(|x| !x.is_empty())
+                        .map(str::to_ascii_uppercase)
+                        .collect();
+                }
+                custom.response.on_hover_text(t.custom_alerts_tip);
+                let label = ui.label(t.alerts_log);
+                let mut log = self
+                    .view
+                    .alert_log
+                    .iter()
+                    .fold(String::new(), |mut all, l| {
+                        all.push_str(l);
+                        all.push('\n');
+                        all
+                    });
+                let field = TextEdit::multiline(&mut log)
+                    .font(FontId::monospace(13.0))
+                    .desired_rows(5)
+                    .desired_width(FIELD_WIDTH)
+                    .interactive(false);
+                egui::ScrollArea::vertical()
+                    .id_salt("alerts-log")
+                    .max_height(110.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| ui.add(field).labelled_by(label.id))
+                    .inner
+                    .on_hover_text(t.alerts_log_tip);
+            });
+        });
+        if s != self.view.settings {
+            self.outbox.push(EngineCommand::Settings(Box::new(s)));
+        }
+    }
+
     /// WSJT-Z's "Others" tab: its mode switching between Auto Call and Auto CQ, "Treat 73's as
     /// CQ", and the priority of Auto Call.
     fn tab_others(&mut self, ui: &mut egui::Ui, t: &Text) {
@@ -1969,6 +2037,7 @@ impl Station {
         let default_save = self.view.config_dir.join(SAVE_DIR).display().to_string();
         let mut done = None;
         let mut rescan = false;
+        let mut test_alert = false;
         let mut browse = None;
         // The same size on every tab, so that nothing moves when another is shown: the buttons
         // stay where they were.
@@ -1985,8 +2054,10 @@ impl Station {
             }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                // Twelve tabs in a row, as close as WSJT-X's.
-                ui.spacing_mut().item_spacing.x = 4.0;
+                // Thirteen tabs in a row, as close as WSJT-X's: in Ukrainian too, in a window as
+                // narrow as the main one may be.
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().button_padding.x = 2.0;
                 for (tab, name) in [
                     (SettingsTab::General, t.general),
                     (SettingsTab::Radio, t.radio),
@@ -1995,6 +2066,7 @@ impl Station {
                     (SettingsTab::Reporting, t.reporting),
                     (SettingsTab::Colors, t.colors),
                     (SettingsTab::Advanced, t.advanced),
+                    (SettingsTab::Alerts, t.alerts_tab),
                     (SettingsTab::Filter, t.filter_tab),
                     (SettingsTab::Site, t.site_tab),
                     (SettingsTab::Language, t.language_tab),
@@ -2038,6 +2110,7 @@ impl Station {
                     SettingsTab::Reporting => reporting_tab(ui, s, &mut d.names, t),
                     SettingsTab::Colors => rescan = colors_tab(ui, &mut s.highlighting, t),
                     SettingsTab::Advanced => advanced_tab(ui, s, &mut d.servers, &clock, t),
+                    SettingsTab::Alerts => test_alert = alerts_tab(ui, &mut s.alerts, t),
                     SettingsTab::Filter => {
                         let shown = (&mut d.find, &mut d.listed);
                         filter_tab(ui, s, &countries, shown, height, t)
@@ -2072,6 +2145,9 @@ impl Station {
         });
         if rescan {
             self.outbox.push(EngineCommand::RescanLog);
+        }
+        if test_alert {
+            self.outbox.push(EngineCommand::TestAlert);
         }
         if let Some((purpose, from)) = browse {
             self.start_browse(purpose, from);
@@ -4564,6 +4640,53 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
     if let Some((from, to)) = moved {
         move_item(items, from, to);
     }
+}
+
+/// The fork's tab "Alerts" (WSJT-X improved): "Enable Audio Alerts", its boxes of what is new in
+/// two columns, on any band and on this one, a line, the others, "Test", and its notes. True when
+/// "Test" is clicked, which plays at once.
+fn alerts_tab(ui: &mut egui::Ui, a: &mut fts_engine::settings::Alerts, t: &Text) -> bool {
+    // A button that stays down while they are on, as the fork's.
+    let toggle = ui.add(egui::Button::new(t.enable_alerts).selected(a.enabled));
+    if toggle.on_hover_text(t.enable_alerts_tip).clicked() {
+        a.enabled = !a.enabled;
+    }
+    ui.add_space(4.0);
+    ui.group(|ui| {
+        ui.label(RichText::new(t.audio_alerts).strong());
+        let mut boxes = |ui: &mut egui::Ui, id: &str, sounds: &[Sound], names: &[&str]| {
+            egui::Grid::new(id).num_columns(2).show(ui, |ui| {
+                for (pair, names) in sounds.chunks(2).zip(names.chunks(2)) {
+                    for (sound, name) in pair.iter().zip(names) {
+                        let mut on = a.sounds.contains(sound);
+                        let check = ui.checkbox(&mut on, *name);
+                        let check = if *sound == Sound::Wanted {
+                            check.on_hover_text(t.alert_wanted_tip)
+                        } else {
+                            check
+                        };
+                        if check.changed() {
+                            if on {
+                                a.sounds.insert(*sound);
+                            } else {
+                                a.sounds.remove(sound);
+                            }
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        };
+        boxes(ui, "alerts-new", &Sound::NEW, &t.alert_new);
+        ui.separator();
+        boxes(ui, "alerts-others", &Sound::OTHERS, &t.alert_others);
+    });
+    let test = ui.button(t.test).on_hover_text(t.test_alerts_tip).clicked();
+    ui.add_space(4.0);
+    for note in t.alert_notes {
+        ui.label(RichText::new(note).color(DIM));
+    }
+    test
 }
 
 /// WSJT-X's "Advanced", where its decoding parameters are: the program's own.

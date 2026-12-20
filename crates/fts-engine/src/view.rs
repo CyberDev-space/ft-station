@@ -23,6 +23,8 @@ pub const NOTICES: usize = 20;
 pub const LOGGED: usize = 20;
 /// Callsigns coloured for one period alone, kept.
 pub const HIGHLIGHTED_PERIODS: usize = 100;
+/// The lines of WSJT-Z's "Alerts log" kept.
+pub const ALERT_LOG: usize = 500;
 
 /// A line of the "Rx Frequency" window: a decode, or the station's own transmission.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,6 +63,9 @@ pub struct View {
     pub countries: Vec<Country>,
     /// WSJT-Z's ignore list.
     pub ignored: Vec<String>,
+    /// WSJT-Z's "Alerts log", the newest last.
+    #[serde(default)]
+    pub alert_log: VecDeque<String>,
     pub site: SiteStatus,
     /// The program's clock against the computer's.
     #[serde(default)]
@@ -100,6 +105,7 @@ impl Default for View {
             hidden: 0,
             countries: Vec::new(),
             ignored: Vec::new(),
+            alert_log: VecDeque::new(),
             site: SiteStatus::default(),
             clock: ClockStatus::default(),
             qrz: None,
@@ -168,7 +174,13 @@ impl View {
                     push(&mut self.band_activity, d.clone(), BAND_ACTIVITY_LINES);
                 }
             }
+            EngineEvent::AlertLog(lines) => {
+                for line in lines {
+                    push(&mut self.alert_log, line.clone(), ALERT_LOG);
+                }
+            }
             EngineEvent::Spectrum(_)
+            | EngineEvent::Alert(_)
             | EngineEvent::PlaybackDone
             | EngineEvent::Call3Has(_)
             | EngineEvent::Folder(_) => {}

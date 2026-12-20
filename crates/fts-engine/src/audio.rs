@@ -447,9 +447,116 @@ impl Output {
     }
 }
 
+/// Play `tones` (hertz and milliseconds, 0 Hz a pause) on the system's default output, on a
+/// thread of its own that ends with them: the audio alerts. Never on the output that feeds the
+/// transceiver, `tx` (`None`: the default one), where the alert would go on the air by VOX: then
+/// it says why not, as it does when there is no output.
+pub fn alert(tones: Vec<(u32, u32)>, tx: Option<&str>) -> Result<(), String> {
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| "no sound output".to_string())?;
+    let id = device.id().ok().map(|i| i.to_string());
+    if tx.is_none() || id.as_deref() == tx {
+        return Err("the system's default output is the transceiver's".into());
+    }
+    std::thread::Builder::new()
+        .name("alert".into())
+        .spawn(move || {
+            if let Err(e) = play_alert(&tones) {
+                eprintln!("audio alert: {e}");
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn play_alert(tones: &[(u32, u32)]) -> Result<(), String> {
+    let host = cpal::default_host();
+    let device = host
+        .default_output_device()
+        .ok_or_else(|| "no sound output".to_string())?;
+    let config = device.default_output_config().map_err(|e| e.to_string())?;
+    let rate = config.sample_rate();
+    let channels = config.channels().max(1) as usize;
+    let samples = Arc::new(synthesize(tones, rate));
+    let ms: u32 = tones.iter().map(|(_, ms)| ms).sum();
+    fn callback<T: SizedSample + FromSample<f32>>(
+        samples: Arc<Vec<f32>>,
+        channels: usize,
+    ) -> impl FnMut(&mut [T], &cpal::OutputCallbackInfo) + Send + 'static {
+        let mut at = 0;
+        move |data: &mut [T], _| {
+            for frame in data.chunks_mut(channels) {
+                let x = samples.get(at).copied().unwrap_or(0.0);
+                at += 1;
+                frame.fill(T::from_sample(x));
+            }
+        }
+    }
+    let c = config.config();
+    let err = |e: cpal::Error| eprintln!("audio alert: {e}");
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => {
+            device.build_output_stream(c, callback::<f32>(samples, channels), err, None)
+        }
+        SampleFormat::I16 => {
+            device.build_output_stream(c, callback::<i16>(samples, channels), err, None)
+        }
+        SampleFormat::I32 => {
+            device.build_output_stream(c, callback::<i32>(samples, channels), err, None)
+        }
+        SampleFormat::U16 => {
+            device.build_output_stream(c, callback::<u16>(samples, channels), err, None)
+        }
+        f => return Err(format!("sample format {f:?} is not supported")),
+    }
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    // What is still in the card's buffer plays out before the stream goes.
+    std::thread::sleep(std::time::Duration::from_millis(u64::from(ms) + 300));
+    Ok(())
+}
+
+/// The samples of `tones` at `rate`: sines at a quarter of full scale, each faded in and out over
+/// 5 ms so that none clicks.
+fn synthesize(tones: &[(u32, u32)], rate: u32) -> Vec<f32> {
+    let mut out = Vec::new();
+    for &(hz, ms) in tones {
+        let n = (rate as u64 * u64::from(ms) / 1000) as usize;
+        let fade = (rate as usize / 200).min(n / 2).max(1);
+        for i in 0..n {
+            if hz == 0 {
+                out.push(0.0);
+                continue;
+            }
+            let edge = i.min(n - 1 - i);
+            let gain = if edge < fade {
+                0.5 - 0.5 * (std::f32::consts::PI * edge as f32 / fade as f32).cos()
+            } else {
+                1.0
+            };
+            let phase = std::f32::consts::TAU * hz as f32 * i as f32 / rate as f32;
+            out.push(0.25 * gain * phase.sin());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An alert's tones: their lengths, the pause silent, no click at the edges.
+    #[test]
+    fn an_alert_is_made_of_its_tones() {
+        let s = synthesize(&[(1000, 10), (0, 5), (500, 20)], 8000);
+        assert_eq!(s.len(), 80 + 40 + 160);
+        assert!(s[80..120].iter().all(|&x| x == 0.0));
+        assert!(s[0].abs() < 1e-6 && s[79].abs() < 0.02);
+        assert!(s.iter().all(|x| x.abs() <= 0.25));
+        assert!(s[..80].iter().any(|x| x.abs() > 0.2));
+    }
 
     /// The input's trouble is told as cpal says it, but for the break WASAPI marks in the data
     /// of a card that runs fast.

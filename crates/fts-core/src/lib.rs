@@ -3,6 +3,7 @@
 //! machine.
 
 pub mod adif;
+pub mod alerts;
 pub mod cty;
 pub mod filter;
 pub mod filtering;

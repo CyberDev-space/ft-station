@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use fts_core::Mode;
+/// WSJT-Z's filtering, for an interface that sets it.
+pub use fts_core::alerts::{Alerts, Sound};
 /// A continent, for an interface that sets the country filter's.
 pub use fts_core::cty::Continent;
-/// WSJT-Z's filtering, for an interface that sets it.
 pub use fts_core::filtering::{CqTargets, Filtering, MIN_SIGNAL_OFF, News, Prefixes};
 use fts_core::grid::Grid;
 pub use fts_core::highlight::Highlighting;
@@ -105,6 +106,8 @@ pub struct Settings {
     /// WSJT-Z's filtering of Band Activity: its "Filtering", "Min Signal", and its tabs
     /// "Filtering" and "Prefixes".
     pub filtering: Filtering,
+    /// The audio alerts: the fork's settings tab "Alerts" and WSJT-Z's main tab ([`Alerts`]).
+    pub alerts: Alerts,
     /// WSJT-Z's ignore list.
     pub ignore: Ignore,
     /// RR73 rather than RRR in Tx4: WSJT-X's double-click on Tx4.
@@ -179,6 +182,7 @@ impl Default for Settings {
             mode_switch: ModeSwitch::default(),
             free_freq: FreeFreq::default(),
             filtering: Filtering::default(),
+            alerts: Alerts::default(),
             ignore: Ignore::default(),
             rr73: true,
             skip_tx1: false,

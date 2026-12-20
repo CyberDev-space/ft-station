@@ -184,6 +184,20 @@ impl Marker<'_> {
         }
     }
 
+    /// What is new about the sender of `message`, as [`Marker::marks`] colours a CQ by it.
+    pub fn news_of(&self, message: &Message) -> Vec<Kind> {
+        let (call, grid) = match message {
+            Message::Cq { from, grid, .. }
+            | Message::To {
+                from,
+                exchange: Exchange::Call(grid),
+                ..
+            } => (from, *grid),
+            Message::To { from, .. } | Message::DxPedition { from, .. } => (from, None),
+        };
+        self.news(call, grid, self.cty.lookup(call))
+    }
+
     /// What the log, `cty.dat`, the filter and the ignore list say of a message from `call` that
     /// carries `grid`, whatever the message: all of [`Marks`] but the colours and whom a CQ is
     /// for.

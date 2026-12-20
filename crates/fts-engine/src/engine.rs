@@ -2,7 +2,7 @@
 //! The engine's own thread: one loop that takes commands, audio, decodes and network messages in
 //! the order they come, and the one place the station's state changes.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, Write};
 use std::net::UdpSocket;
@@ -13,6 +13,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use fts_core::adif::{self, Qso, UtcTime, Worked};
+use fts_core::alerts;
 use fts_core::cty::Cty;
 use fts_core::filter::CountryFilter;
 use fts_core::ignore::IgnoreList;
@@ -34,7 +35,7 @@ use crate::qrz::Qrz;
 use crate::rig::RigThread;
 use crate::rx::{Assembler, Look, Spectrum, Timing};
 use crate::save::{self, Recording, Saver};
-use crate::settings::{self, LogWindow, PttMethod, RigKind, SavePeriods, Settings, Split};
+use crate::settings::{self, LogWindow, PttMethod, RigKind, SavePeriods, Settings, Sound, Split};
 use crate::site::{self, SiteServer};
 use crate::sntp;
 use crate::time::{now_ms, now_s};
@@ -74,6 +75,9 @@ pub struct Options {
     /// name none: beside the program and WSJT-X's ([`settings::cty_files`]) for the programs,
     /// nowhere for tests.
     pub cty_fallbacks: Vec<PathBuf>,
+    /// Whether the audio alerts are played on the computer's default output: by the programs,
+    /// not by tests.
+    pub speaker: bool,
 }
 
 /// The engine, running on its own thread until dropped.
@@ -165,10 +169,12 @@ impl Engine {
         };
         let inputs = in_tx.clone();
         let fallbacks = options.cty_fallbacks;
+        let speaker = options.speaker;
         let thread = std::thread::Builder::new()
             .name("engine".into())
             .spawn(move || {
                 let mut state = State::new(dir, inputs, events, fallbacks);
+                state.speaker = speaker;
                 state.run(in_rx);
             })?;
         Ok((
@@ -415,6 +421,12 @@ struct State {
     source_id: u64,
     /// What is heard is a recording: nothing goes out, no QSO goes into the log.
     simulating: bool,
+    /// The audio alerts are played on the computer's default output ([`Options::speaker`]).
+    speaker: bool,
+    /// What the audio alerts of the latest period have played.
+    alerting: Alerting,
+    /// The operator was told why the alerts cannot be played on this computer.
+    alert_refused: bool,
     /// `ALL.TXT` could not be written to: the operator was told once.
     all_txt_failed: bool,
     /// `CALL3.TXT` as last read, and the partner last looked up in it.
@@ -675,6 +687,15 @@ pub(crate) fn append_log(path: &Path, record: &str) -> io::Result<()> {
     writeln!(f, "{record}")
 }
 
+/// What the audio alerts of a period have played: each sound once a period, WSJT-Z's beep and
+/// the head of its lines in "Alerts log" once (`m_beeped`).
+#[derive(Default)]
+struct Alerting {
+    period: Option<i64>,
+    played: BTreeSet<Sound>,
+    beeped: bool,
+}
+
 /// A QSO no page of the site has had yet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Unsent {
@@ -745,6 +766,9 @@ impl State {
             source: Source::None,
             source_id: 0,
             simulating: false,
+            speaker: false,
+            alerting: Alerting::default(),
+            alert_refused: false,
             all_txt_failed: false,
             call3: String::new(),
             call3_looked: None,
@@ -1225,6 +1249,10 @@ impl State {
                     _ => Automation::AutoCq,
                 };
                 self.command(EngineCommand::Automation(next));
+            }
+            EngineCommand::TestAlert => {
+                self.alert_refused = false;
+                self.play(BTreeSet::from([Sound::Test]), true);
             }
             EngineCommand::FreeFrequency => {
                 let s = &self.settings;
@@ -2142,10 +2170,20 @@ impl State {
             highlighting: &s.highlighting,
             principal_prefix: s.display.principal_prefix,
         };
+        let also_73 = s.highlighting.also_73 || s.treat_73;
         let marked: Vec<_> = decodes
             .into_iter()
             .map(|d| {
                 let message = d.fields.as_ref().and_then(Message::from_fields);
+                // What is new about the sender of what WSJT-X colours as a CQ: what the audio
+                // alerts sound for.
+                let cq_like = message
+                    .as_ref()
+                    .is_some_and(|m| matches!(m, Message::Cq { .. }) || (also_73 && m.signs_off()));
+                let news = match &message {
+                    Some(m) if cq_like => marker.news_of(m),
+                    _ => Vec::new(),
+                };
                 let mut marks = d
                     .fields
                     .as_ref()
@@ -2156,14 +2194,13 @@ impl State {
                     let verdict = marker.filtered(&s.filtering, f, snr);
                     (marks.filtered, marks.preferred) = (verdict.filtered, verdict.preferred);
                 }
-                (d, message, marks)
+                (d, message, marks, news)
             })
             .collect();
         let start = self.timing.start_ms(period);
         let mode = self.settings.mode;
         let separator = separator(&self.settings.display, start, band, mode);
         let cq_only = self.settings.cq_only && !self.settings.hound;
-        let also_73 = self.settings.highlighting.also_73 || self.settings.treat_73;
         let dial = self.settings.dial_hz;
         let rx_hz = self.settings.rx_hz;
         let hound = self.settings.hound;
@@ -2174,7 +2211,9 @@ impl State {
         let mut heard = Vec::new();
         let mut all_txt = Vec::new();
         let hidden_before = self.hidden;
-        for (d, message, mut marks) in marked {
+        let mut sounds = BTreeSet::new();
+        let mut alert_lines = Vec::new();
+        for (d, message, mut marks, news) in marked {
             // A decode that was given its sender's callsign is no hearing of the station: a7, a9,
             // the hypotheses of a QSO past its first call (a3 to a6, a8) and the search for DX
             // Call (a10).
@@ -2242,6 +2281,27 @@ impl State {
                     .filter(|_| band_activity && self.separated != Some(period));
                 if separator.is_some() {
                     self.separated = Some(period);
+                }
+                // The audio alerts: not for an ignored station, nor for a decode most likely
+                // nobody sent.
+                if let Some(m) = message.as_ref().filter(|_| !marks.ignored && !held) {
+                    let partner = self.qso.partner();
+                    let dx_grid = partner.and_then(|p| p.grid).map(|g| g.to_string());
+                    sounds.extend(self.settings.alerts.sounds(&alerts::Heard {
+                        message: m,
+                        marks: &marks,
+                        news: &news,
+                        to_me,
+                        dx_call: partner.map(|p| p.call.as_str()),
+                        dx_grid: dx_grid.as_deref(),
+                    }));
+                    // WSJT-Z's: a CQ, or with "Treat 73's as CQ" a message that signs off, from a
+                    // station its filtering leaves in (`callsignFiltered`).
+                    let z_cq = cq || (self.settings.treat_73 && m.signs_off());
+                    if z_cq && !marks.filtered && self.settings.alerts.wsjtz(m.from(), &news) {
+                        let country = marks.country.as_deref().unwrap_or("");
+                        alert_lines.push(format!("{:<12}{country}", m.from()));
+                    }
                 }
                 let number = band_activity.then(|| {
                     let n = match self.numbered {
@@ -2320,7 +2380,75 @@ impl State {
             self.events.send(EngineEvent::Hidden(self.hidden));
         }
         self.all_txt(start, &all_txt);
+        self.alert(period, start, band, sounds, alert_lines);
         heard
+    }
+
+    /// The audio alerts of what a period's decodes brought: each sound once a period, and
+    /// WSJT-Z's beep with the head of its "Alerts log" before the first of its lines.
+    fn alert(
+        &mut self,
+        period: i64,
+        start: i64,
+        band: &str,
+        sounds: BTreeSet<Sound>,
+        lines: Vec<String>,
+    ) {
+        if self.alerting.period != Some(period) {
+            self.alerting = Alerting {
+                period: Some(period),
+                ..Alerting::default()
+            };
+        }
+        let mut new: BTreeSet<Sound> = sounds.difference(&self.alerting.played).copied().collect();
+        if !lines.is_empty() {
+            let mut log = Vec::new();
+            if !self.alerting.beeped {
+                self.alerting.beeped = true;
+                new.insert(Sound::Beep);
+                let t = UtcTime::from_unix(start.div_euclid(1000));
+                log.push(format!(
+                    "[{band}] {:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+                    t.year, t.month, t.day, t.hour, t.minute, t.second
+                ));
+            }
+            log.extend(lines);
+            self.events.send(EngineEvent::AlertLog(log));
+        }
+        if new.is_empty() {
+            return;
+        }
+        self.alerting.played.extend(&new);
+        // A recording's go to the pages alone, which play them as they would on the air.
+        let here = !self.simulating;
+        self.play(new, here);
+    }
+
+    /// Play `sounds` on the pages open on other machines and, when `here`, on the computer's
+    /// default output, unless it is the transceiver's. Why they cannot be played here is told
+    /// once.
+    fn play(&mut self, sounds: BTreeSet<Sound>, here: bool) {
+        let tones = alerts::tones(&sounds);
+        self.events.send(EngineEvent::Alert(Alert {
+            sounds: sounds.iter().copied().collect(),
+            tones: tones.clone(),
+        }));
+        if !here || !self.speaker {
+            return;
+        }
+        #[cfg(feature = "audio")]
+        {
+            let output = self.settings.audio.output.as_deref();
+            if let Err(why) = crate::audio::alert(tones, output)
+                && !self.alert_refused
+            {
+                self.alert_refused = true;
+                self.notice(
+                    Level::Warning,
+                    format!("Audio alerts are not played on this computer: {why}"),
+                );
+            }
+        }
     }
 
     /// Lines at `ms` at the end of `ALL.TXT`, or of the year's or the month's, unless writing it
@@ -6578,6 +6706,67 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.command(EngineCommand::Settings(Box::new(s)));
         heard(&mut state, period + 4);
         assert_eq!(told(&ev_rx), [(false, true), (true, true), (true, false)]);
+    }
+
+    /// The audio alerts: the fork's sounds once each a period, none for an ignored station;
+    /// WSJT-Z's beep and the head of its log once a period, its lines for each CQ it takes; the
+    /// fork's "Test" at once. Nothing is played on the speaker of the computer the tests run on.
+    #[test]
+    fn audio_alerts_sound_once_a_period() {
+        let mut s = Settings::default();
+        s.alerts.enabled = true;
+        s.alerts.sounds = [Sound::MyCall, Sound::Cq, Sound::Dxcc].into();
+        s.alerts.custom = vec!["DL".into()];
+        s.ignore.permanent = IgnoreList::new(["W1AW"]);
+        let filter = settings::Filter::default();
+        let (mut state, ev_rx, _dir) = filtering("engine-alerts", filter, s);
+        let _ = ev_rx.try_iter().count();
+        let told = |rx: &mpsc::Receiver<EngineEvent>| {
+            let (mut sounds, mut log) = (Vec::new(), Vec::new());
+            for e in rx.try_iter() {
+                match e {
+                    EngineEvent::Alert(a) => sounds.push(a.sounds),
+                    EngineEvent::AlertLog(lines) => log.extend(lines),
+                    _ => {}
+                }
+            }
+            (sounds, log)
+        };
+        let period = state.timing.period_at(now_ms() as i64);
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![
+                decode("CQ DL1ABC JO62", 1200.0, -5.0),
+                decode("CQ W1AW FN31", 900.0, -5.0),
+                decode("UR3PKI K1ABC -10", 600.0, -5.0),
+            ],
+        });
+        let (sounds, log) = told(&ev_rx);
+        let want = [Sound::MyCall, Sound::Dxcc, Sound::Cq, Sound::Beep];
+        assert_eq!(sounds, [want.to_vec()]);
+        assert_eq!(log.len(), 2, "{log:?}");
+        assert!(log[0].starts_with("[20m] "), "{log:?}");
+        assert_eq!(log[1], "DL1ABC      Germany");
+        // Later in the period: what played is not played again, and the log has no new head.
+        state.decoded(decoder::Output::Background {
+            generation: state.generation,
+            period,
+            decode: decode("CQ DL2XYZ JO62", 1500.0, -5.0),
+        });
+        assert_eq!(
+            told(&ev_rx),
+            (vec![], vec!["DL2XYZ      Germany".to_string()])
+        );
+        // An ignored station is heard in silence.
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period: period + 1,
+            decodes: vec![decode("CQ W1AW FN31", 900.0, -5.0)],
+        });
+        assert_eq!(told(&ev_rx), (vec![], vec![]));
+        state.command(EngineCommand::TestAlert);
+        assert_eq!(told(&ev_rx).0, [vec![Sound::Test]]);
     }
 
     /// WSJT-Z's ignore list: the permanent one to start with; a station put on it from a decode,

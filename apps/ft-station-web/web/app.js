@@ -87,6 +87,24 @@ const STRINGS = {
     free_freq_after: 'Find free freq after auto band/mode change', free_freq_wide: 'Wide (200-3000)', free_freq_narrow: 'Narrow (500-2000)',
     filtering: 'Filtering',
     filtering_tip: 'Leaves out of Band Activity and of Auto Call the stations that the tabs Filtering and Prefixes and Min Signal of the tab Others filter. A station calling us and the one in QSO are always shown.',
+    alerts_tab: 'Alerts', enable_alerts: 'Enable Audio Alerts',
+    enable_alerts_tip: 'Toggle Audio Alerts on/off. Alerts will be played on the default audio device. They are not played while the rig\'s output is that device.',
+    audio_alerts: 'Audio Alerts',
+    alert_continent: 'New Continent', alert_continent_band: 'New Continent on Band', alert_dxcc: 'New DXCC', alert_dxcc_band: 'New DXCC on Band',
+    alert_cq_zone: 'New CQ Zone', alert_cq_zone_band: 'New CQ Zone on Band', alert_itu_zone: 'New ITU Zone', alert_itu_zone_band: 'New ITU Zone on Band',
+    alert_grid: 'New Grid', alert_grid_band: 'New Grid on Band', alert_my_call: 'My Call',
+    alert_wanted: 'Wanted callsigns, grids, prefixes and directional calls', alert_dx_call: 'DX Call or DX Grid in message', alert_cq: 'CQ in message',
+    alert_wanted_tip: 'Wanted callsigns, grids, prefixes and directional calls. This alert category uses the entries from "Highlight orange" and "Highlight blue".',
+    test_alerts: 'Test', test_alerts_tip: 'Test the alert sounds.',
+    alert_note_1: 'Audio Alerts will be played on the default audio device (usually the loudspeaker of your PC).',
+    alert_note_2: 'Ensure that your rig is NOT connected via "Default Device": ft-station does not play them on the device the rig\'s output is.',
+    alert_note_3: 'Ensure that you have made meaningful settings on the Colors tab, so that you see which message triggered the alert.',
+    alert_note_4: '"Wanted callsigns, grids, prefixes and directional calls" uses the entries from "Highlight orange" and "Highlight blue".',
+    alert_note_page: 'This page plays them too while it is open on another computer than the program\'s.',
+    new_alerts_tip: 'If a station calling CQ matches the selection, a sound will be played and the station details will be added to the Alerts log.',
+    custom_alerts: 'Custom Alerts',
+    custom_alerts_tip: 'You can use this text area to define custom criteria for your alerts.\nComma separated strings entered here will be matched against the stations calling CQ.\nThese could be prefixes, suffixes or whole call signs.\nExample: SP,SQ,HF,SQ9FVE,FVE',
+    alerts_log: 'Alerts log', alerts_log_tip: 'This text area will show all your alert history.',
     prefixes_tab: 'Prefixes', new_on_band: 'New on band', new_any: 'New',
     new_on_band_tip: 'Only stations with new Call/DXCC/Continent... on band will be shown in the Band Activity window',
     new_any_tip: 'Only stations with new Call/DXCC/Continent... will be shown in the Band Activity window',
@@ -386,6 +404,24 @@ const STRINGS = {
     free_freq_after: 'Шукати вільну частоту після автоматичної зміни діапазону чи режиму', free_freq_wide: 'Широко (200–3000)', free_freq_narrow: 'Вузько (500–2000)',
     filtering: 'Фільтрування',
     filtering_tip: 'Прибирає з «Активності діапазону» й з автовиклику станції, які відсіюють вкладки «Фільтрування» й «Префікси» та «Найменший сигнал» на вкладці «Інше». Станцію, що кличе нас, і ту, з якою QSO, видно завжди.',
+    alerts_tab: 'Сповіщення', enable_alerts: 'Увімкнути звукові сповіщення',
+    enable_alerts_tip: 'Увімкнути або вимкнути звукові сповіщення. Вони відтворюватимуться на типовому звуковому пристрої. Поки на ньому вихід трансивера, вони не звучать.',
+    audio_alerts: 'Звукові сповіщення',
+    alert_continent: 'Новий континент', alert_continent_band: 'Новий континент на діапазоні', alert_dxcc: 'Нова країна', alert_dxcc_band: 'Нова країна на діапазоні',
+    alert_cq_zone: 'Нова зона CQ', alert_cq_zone_band: 'Нова зона CQ на діапазоні', alert_itu_zone: 'Нова зона ITU', alert_itu_zone_band: 'Нова зона ITU на діапазоні',
+    alert_grid: 'Новий локатор', alert_grid_band: 'Новий локатор на діапазоні', alert_my_call: 'My Call',
+    alert_wanted: 'Потрібні позивні, локатори, префікси й спрямовані виклики', alert_dx_call: 'Позивний або локатор DX у повідомленні', alert_cq: 'CQ у повідомленні',
+    alert_wanted_tip: 'Потрібні позивні, локатори, префікси й спрямовані виклики. Це сповіщення бере записи з полів виділення помаранчевим і синім.',
+    test_alerts: 'Test', test_alerts_tip: 'Перевірити звуки сповіщень.',
+    alert_note_1: 'Звукові сповіщення відтворюватимуться на типовому звуковому пристрої (зазвичай це динамік комп\'ютера).',
+    alert_note_2: 'Переконайтеся, що ваш трансивер НЕ під\'єднано через «Пристрій за замовчуванням»: на пристрої виходу трансивера ft-station їх не відтворює.',
+    alert_note_3: 'Переконайтеся, що на вкладці кольорів зроблено осмислені налаштування — тоді буде видно, яке саме повідомлення викликало звукове сповіщення.',
+    alert_note_4: '«Потрібні позивні, локатори, префікси й спрямовані виклики» бере записи з полів «Виділяти помаранчевим» і «Виділяти синім».',
+    alert_note_page: 'Ця сторінка відтворює їх і сама, поки відкрита на іншому комп\'ютері, ніж програма.',
+    new_alerts_tip: 'Якщо станція, що кличе CQ, відповідає вибраному, пролунає звук, а станція потрапить у журнал сповіщень.',
+    custom_alerts: 'Власні сповіщення',
+    custom_alerts_tip: 'Тут можна задати власні умови сповіщень.\nРядки через кому порівнюються з позивними станцій, що кличуть CQ.\nЦе можуть бути префікси, суфікси чи цілі позивні.\nПриклад: SP,SQ,HF,SQ9FVE,FVE',
+    alerts_log: 'Журнал сповіщень', alerts_log_tip: 'Тут видно всю історію сповіщень.',
     prefixes_tab: 'Префікси', new_on_band: 'Нові на діапазоні', new_any: 'Нові',
     new_on_band_tip: 'У вікні «Активність діапазону» буде видно лише станції з новим на цьому діапазоні позивним, DXCC, континентом…',
     new_any_tip: 'У вікні «Активність діапазону» буде видно лише станції з новим позивним, DXCC, континентом…',
@@ -682,6 +718,7 @@ function activity() {
 const BAND_ACTIVITY_LINES = 1000;
 const RX_FREQUENCY_LINES = 300;
 const HIGHLIGHTED_PERIODS = 100;
+const ALERT_LOG = 500;
 
 // One event of the engine, as `fts_engine::View::apply` takes it, and what it changes on the page.
 function event(msg) {
@@ -739,6 +776,12 @@ function event(msg) {
     case 'hidden': view.hidden = data; renderUaham(); break;
     case 'countries': view.countries = data; renderCountries(); break;
     case 'ignored': view.ignored = data; renderIgnored(); break;
+    case 'alert': playTones(data.tones); break;
+    case 'alert_log':
+      view.alert_log = (view.alert_log || []).concat(data);
+      trim(view.alert_log, ALERT_LOG);
+      renderAlertLog();
+      break;
     case 'site': view.site = data; renderUaham(); break;
     case 'clock': view.clock = data; renderClock(); break;
     case 'qrz': view.qrz = data; renderQrz(); break;
@@ -1202,6 +1245,7 @@ function renderAll() {
   renderClock();
   renderQrz();
   renderIgnored();
+  renderAlertLog();
   fillDevices();
   if (!view.settings.my_call) say(t('set_call'), 'warning');
   else if (view.notices.length) {
@@ -1757,6 +1801,59 @@ function renderOthers() {
   for (const id of ['ms-auto-call', 'ms-auto-cq', 'ms-alternate']) $(id).disabled = !ms.enabled;
   $('priority').value = s.priority;
   renderFiltering();
+  renderAlerts();
+}
+
+// WSJT-Z's tab "Alerts": its boxes and "Custom Alerts".
+function renderAlerts() {
+  const a = view.settings.alerts;
+  for (const group of document.querySelectorAll('#tab-alerts .news')) {
+    for (const box of group.querySelectorAll('input')) box.checked = a[group.dataset.news][box.dataset.kind];
+  }
+  setIfIdle($('custom-alerts'), a.custom.join(','));
+}
+
+function sendAlerts() {
+  const s = view.settings;
+  const a = structuredClone(s.alerts);
+  for (const group of document.querySelectorAll('#tab-alerts .news')) {
+    for (const box of group.querySelectorAll('input')) a[group.dataset.news][box.dataset.kind] = box.checked;
+  }
+  a.custom = $('custom-alerts').value.split(/[\s,;]+/).filter(Boolean).map((x) => x.toUpperCase());
+  send({ settings: { ...s, alerts: a } });
+}
+
+// WSJT-Z's "Alerts log", the newest at the bottom.
+function renderAlertLog() {
+  const log = $('alerts-log');
+  log.value = (view.alert_log || []).join('\n');
+  log.scrollTop = log.scrollHeight;
+}
+
+// The engine's audio alerts are played by it on its computer. A page open on another one plays
+// them there too, as tones of the hertz and milliseconds the engine gives (0 Hz a pause).
+const LOOPBACK = location.hostname === 'localhost' || location.hostname === '[::1]' || location.hostname.startsWith('127.');
+let sounds = null;
+function playTones(tones) {
+  if (LOOPBACK || !sounds) return;
+  let at = sounds.currentTime + 0.05;
+  for (const [hz, ms] of tones) {
+    const length = ms / 1000;
+    if (hz) {
+      const tone = sounds.createOscillator();
+      const gain = sounds.createGain();
+      tone.frequency.value = hz;
+      // Faded in and out over 5 ms, so that none clicks.
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(0.25, at + 0.005);
+      gain.gain.setValueAtTime(0.25, at + length - 0.005);
+      gain.gain.linearRampToValueAtTime(0, at + length);
+      tone.connect(gain).connect(sounds.destination);
+      tone.start(at);
+      tone.stop(at + length);
+    }
+    at += length;
+  }
 }
 
 // WSJT-Z's continents of "Ignore CQ DX from:", in its order after its blank, which is off.
@@ -1775,7 +1872,7 @@ function renderFiltering() {
   const f = view.settings.filtering;
   $('filtering').checked = f.enabled;
   $('filtering-box').classList.toggle('on', f.enabled);
-  for (const group of document.querySelectorAll('.news')) {
+  for (const group of document.querySelectorAll('#tab-filtering .news')) {
     for (const box of group.querySelectorAll('input')) box.checked = f[group.dataset.news][box.dataset.kind];
   }
   $('prefix-filter').value = f.prefixes;
@@ -1790,7 +1887,7 @@ function sendFiltering() {
   const s = view.settings;
   const f = structuredClone(s.filtering);
   f.enabled = $('filtering').checked;
-  for (const group of document.querySelectorAll('.news')) {
+  for (const group of document.querySelectorAll('#tab-filtering .news')) {
     for (const box of group.querySelectorAll('input')) f[group.dataset.news][box.dataset.kind] = box.checked;
   }
   f.prefixes = $('prefix-filter').value;
@@ -2423,6 +2520,8 @@ function openSettings() {
   testing = null;
   items = structuredClone(s.highlighting.items);
   renderHighlighting();
+  $('enable-alerts').setAttribute('aria-pressed', String(s.alerts.enabled));
+  for (const box of document.querySelectorAll('#set-alerts input[data-sound]')) box.checked = s.alerts.sounds.includes(box.dataset.sound);
   closeItemMenu();
   const { excluded, wanted, continents } = structuredClone(s.filter);
   lists = { excluded, wanted, continents };
@@ -2459,6 +2558,8 @@ function formSettings() {
   s.macros = [...macros.list];
   s.highlighting.items = items;
   Object.assign(s.filter, lists);
+  s.alerts.enabled = $('enable-alerts').getAttribute('aria-pressed') === 'true';
+  s.alerts.sounds = [...document.querySelectorAll('#set-alerts input[data-sound]:checked')].map((box) => box.dataset.sound);
   return s;
 }
 
@@ -2872,9 +2973,21 @@ function wire() {
     }
   });
   // WSJT-Z's filtering.
-  for (const el of document.querySelectorAll('#filtering, .news input, #tab-prefixes :is(select, input, textarea), #min-signal')) {
+  for (const el of document.querySelectorAll('#filtering, #tab-filtering .news input, #tab-prefixes :is(select, input, textarea), #min-signal')) {
     el.addEventListener('change', sendFiltering);
   }
+  // WSJT-Z's tab "Alerts", and the fork's settings tab.
+  for (const el of document.querySelectorAll('#tab-alerts .news input, #custom-alerts')) {
+    el.addEventListener('change', sendAlerts);
+  }
+  $('enable-alerts').addEventListener('click', (e) => {
+    e.currentTarget.setAttribute('aria-pressed', String(e.currentTarget.getAttribute('aria-pressed') !== 'true'));
+  });
+  $('test-alert').addEventListener('click', () => send('test_alert'));
+  // A browser plays nothing before the page is used: the first click lets it.
+  document.addEventListener('pointerdown', () => {
+    if (!LOOPBACK) (sounds ??= new AudioContext()).resume();
+  });
   // WSJT-Z's tab "Others".
   for (const id of ['ms-enabled', 'ms-auto-call', 'ms-auto-cq', 'ms-alternate', 'treat-73', 'priority']) {
     $(id).addEventListener('change', sendOthers);

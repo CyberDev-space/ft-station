@@ -107,6 +107,9 @@ pub enum EngineCommand {
     /// WSJT-Z's "Auto" by "Tx" (`on_pb_FreeFreq_clicked`): the Tx frequency nearest the one set
     /// that no station heard in the last three periods is near ([`fts_core::slots`]).
     FreeFrequency,
+    /// The fork's "Test" of its tab "Alerts" (`on_pb_test_alerts_clicked`): the test sound, on the
+    /// computer's default output and on the pages open on other machines.
+    TestAlert,
     /// Look into a folder of the machine the engine runs on, for WSJT-X's "Select" by "Save
     /// Directory" and its "Open" file dialog; the engine answers [`EngineEvent::Folder`]. `None`
     /// is the folder "Save" writes to, or the configuration folder while there is none; `wav`
@@ -246,6 +249,12 @@ pub enum EngineEvent {
     Call3Has(String),
     /// A folder looked into ([`EngineCommand::Browse`]).
     Folder(Folder),
+    /// Audio alerts to play now ([`crate::settings::Alerts`]): the engine plays them on its
+    /// computer's default output, and a page open on another machine plays them there.
+    Alert(Alert),
+    /// Lines for WSJT-Z's "Alerts log": `[20m] 2026-12-20 10:15:30` before the first alert of a
+    /// period, then a callsign in 12 characters and its country.
+    AlertLog(Vec<String>),
     /// The recordings given to [`EngineCommand::Playback`] have all been decoded.
     PlaybackDone,
     /// Something the operator should know.
@@ -724,6 +733,15 @@ pub struct QrzRecord {
 pub enum QrzAnswer {
     Found(QrzRecord),
     Failed { call: String, reason: String },
+}
+
+/// Audio alerts played.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Alert {
+    /// In the order they play.
+    pub sounds: Vec<crate::settings::Sound>,
+    /// What they are made of, one after another: hertz and milliseconds, 0 Hz a pause.
+    pub tones: Vec<(u32, u32)>,
 }
 
 /// A folder of the machine the engine runs on, as a file dialog shows it.

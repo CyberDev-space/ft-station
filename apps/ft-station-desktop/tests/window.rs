@@ -16,7 +16,7 @@ use ft_station_desktop::{Lang, Station};
 use fts_engine::api::*;
 use fts_engine::settings::{
     AllTxt, Continent, CqTargets, Depth, FreeFreq, Prefixes, Priority, PttMethod, RigKind,
-    SavePeriods, Split, Waterfall,
+    SavePeriods, Sound, Split, Waterfall,
 };
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options, Settings};
 
@@ -57,6 +57,7 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::Browse { .. } => "browse",
         EngineCommand::ModeNow => "mode_now",
         EngineCommand::FreeFrequency => "free_frequency",
+        EngineCommand::TestAlert => "test_alert",
         EngineCommand::AddToCall3 { .. } => "add_to_call3",
         EngineCommand::GenerateMessages => "generate_messages",
         EngineCommand::DxCall(_) => "dx_call",
@@ -84,7 +85,7 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 49] = [
+const FROM_THE_WINDOW: [&str; 50] = [
     "settings",
     "qrz_password",
     "list_devices",
@@ -117,6 +118,7 @@ const FROM_THE_WINDOW: [&str; 49] = [
     "browse",
     "mode_now",
     "free_frequency",
+    "test_alert",
     "generate_messages",
     "dx_call",
     "dx_grid",
@@ -694,6 +696,8 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         EngineCommand::HaltTx,
         EngineCommand::Tune(true),
         EngineCommand::Pounce(true),
+        // "Test" of the settings' "Alerts" ([`audio_alerts_are_set_from_the_window`]).
+        EngineCommand::TestAlert,
     ]);
 
     let given: BTreeSet<&str> = all.iter().map(kind).collect();
@@ -1661,6 +1665,62 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     );
     all.extend(saved);
     all
+}
+
+/// The fork's settings tab "Alerts": its toggle, its boxes, "Test" at once; WSJT-Z's main tab:
+/// its boxes, "Custom Alerts" and its log.
+#[test]
+fn audio_alerts_are_set_from_the_window() {
+    let log = EngineEvent::AlertLog(vec![
+        "[20m] 2026-12-20 10:00:00".into(),
+        "DL1ABC      Germany".into(),
+    ]);
+    let (mut h, sent) = window(Lang::En, &[log]);
+    h.run();
+    let last = |sent: &Sent| {
+        let mut settings = taken(sent).into_iter().filter_map(|c| match c {
+            EngineCommand::Settings(s) => Some(*s),
+            _ => None,
+        });
+        settings.next_back().expect("settings sent")
+    };
+    h.get(by().label("Alerts").role(Role::Button)).click();
+    h.run();
+    let field = h.get(by().label("Alerts log").role(Role::MultilineTextInput));
+    let text = field.accesskit_node().value().unwrap_or_default();
+    assert!(text.contains("DL1ABC      Germany"), "{text:?}");
+    h.get_all_by_label("DXCC").next().unwrap().click();
+    h.run();
+    assert!(last(&sent).alerts.new.dxcc);
+    h.get_all_by_label("Grid").last().unwrap().click();
+    h.run();
+    assert!(last(&sent).alerts.new_on_band.grid);
+    h.get_by_label("Custom Alerts").focus();
+    h.run();
+    h.get_by_label("Custom Alerts").type_text("sp, fve");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(last(&sent).alerts.custom, ["SP", "FVE"]);
+
+    h.key_press(Key::F2);
+    h.run();
+    h.get_all_by_label("Alerts").last().unwrap().click();
+    h.run();
+    h.get_by_label("Enable Audio Alerts").click();
+    h.run();
+    h.get_by_label("New DXCC").click();
+    h.get_by_label("CQ in message").click();
+    h.run();
+    h.get_by_label("Test").click();
+    h.run();
+    let now = taken(&sent);
+    assert!(now.contains(&EngineCommand::TestAlert), "at once: {now:?}");
+    h.get_by_label("OK").click();
+    h.run();
+    let saved = last(&sent).alerts;
+    assert!(saved.enabled);
+    assert_eq!(saved.sounds, [Sound::Dxcc, Sound::Cq].into());
 }
 
 /// WSJT-Z's filtering: "Filtering" by the frequencies, its tabs "Filtering" and "Prefixes", "Min
@@ -2736,6 +2796,7 @@ fn the_settings_window_stands_still() {
         "Reporting",
         "Colors",
         "Advanced",
+        "Alerts",
         "UaHam Filter",
         "UaHam Site",
         "Language",
@@ -2750,6 +2811,7 @@ fn the_settings_window_stands_still() {
         "Звітування",
         "Кольори",
         "Додатково",
+        "Сповіщення",
         "Фільтр країн",
         "Сайт UaHam",
         "Мова",
@@ -2770,9 +2832,10 @@ fn the_settings_window_stands_still() {
         h.run();
         h.key_press(Key::F2);
         h.run();
-        // Buttons all: "Трансивер" is a tab and, on it, a choice of "Split Operation" too.
+        // Buttons all: "Трансивер" is a tab and, on it, a choice of "Split Operation" too. The
+        // last of a name: "Alerts" is a tab of the main window as well, under the settings.
         let places = |h: &Harness<'_, Station>, labels: &[&str]| -> Vec<egui::Rect> {
-            let button = |l| h.get(by().label(l).role(Role::Button));
+            let button = |l| h.get_all(by().label(l).role(Role::Button)).last().unwrap();
             labels.iter().map(|l| button(l).rect()).collect()
         };
         let buttons = places(&h, &[ok, cancel, close]);
@@ -2780,7 +2843,7 @@ fn the_settings_window_stands_still() {
             assert!(screen.contains_rect(*button), "{name}: {button:?}");
         }
         for tab in tabs {
-            h.get_by_label(tab).click();
+            h.get_all_by_label(tab).last().unwrap().click();
             h.run();
             assert_eq!(places(&h, &[ok, cancel, close]), buttons, "{tab}");
             let row = places(&h, &tabs);
@@ -3407,6 +3470,11 @@ fn pictures_of_the_window() {
         let image = h.render().expect("a graphics adapter to draw with");
         image.save(dir.join(name)).unwrap();
     };
+    events.push(EngineEvent::AlertLog(vec![
+        "[20m] 2026-12-04 19:41:00".into(),
+        "JA1XYZ      Japan".into(),
+        "EA1ABC      Spain".into(),
+    ]));
     let (mut h, _) = window(Lang::En, &events);
     h.run();
     picture(&mut h, "window.png");
@@ -3419,6 +3487,9 @@ fn pictures_of_the_window() {
     h.get_by_label("Prefixes").click();
     h.run();
     picture(&mut h, "prefixes.png");
+    h.get(by().label("Alerts").role(Role::Button)).click();
+    h.run();
+    picture(&mut h, "alerts.png");
     // The tab, not the number of the first line of "Band Activity".
     h.get(by().label("1").role(Role::Button)).click();
     h.run();
@@ -3449,6 +3520,11 @@ fn pictures_of_the_window() {
         h.run_steps(5);
         picture(&mut h, name);
     }
+    // The fork's "Alerts", named as WSJT-Z's main tab is.
+    h.get_all_by_label("Alerts").last().unwrap().click();
+    h.run();
+    h.run_steps(5);
+    picture(&mut h, "settings-alerts.png");
     // "Select" by "Save Directory": the folder dialog over the settings.
     h.get_by_label("Audio").click();
     h.run();

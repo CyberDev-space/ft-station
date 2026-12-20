@@ -481,6 +481,24 @@ pub struct Text {
     pub highlight_orange_tip: &'static str,
     pub highlight_blue: &'static str,
     pub highlight_blue_tip: &'static str,
+    /// The fork's settings tab "Alerts" and WSJT-Z's main tab.
+    pub alerts_tab: &'static str,
+    pub enable_alerts: &'static str,
+    pub enable_alerts_tip: &'static str,
+    pub audio_alerts: &'static str,
+    /// The fork's boxes of what is new, as [`fts_engine::settings::Sound::NEW`] orders them.
+    pub alert_new: [&'static str; 10],
+    /// Its boxes under the line, as [`fts_engine::settings::Sound::OTHERS`].
+    pub alert_others: [&'static str; 4],
+    pub alert_wanted_tip: &'static str,
+    pub test: &'static str,
+    pub test_alerts_tip: &'static str,
+    pub alert_notes: [&'static str; 4],
+    pub new_alerts_tip: &'static str,
+    pub custom_alerts: &'static str,
+    pub custom_alerts_tip: &'static str,
+    pub alerts_log: &'static str,
+    pub alerts_log_tip: &'static str,
     pub advanced: &'static str,
     pub decoding: &'static str,
     pub depth: &'static str,
@@ -1070,6 +1088,51 @@ pub static EN: Text = Text {
         and/or grids must be separated by a comma, and there must be a comma after each \
         callsign.\nA prefix of two or three characters ends with a semicolon (SP;), and a CQ \
         target stands between commas (,EU,).",
+    alerts_tab: "Alerts",
+    enable_alerts: "Enable Audio Alerts",
+    enable_alerts_tip: "Toggle Audio Alerts on/off. Alerts will be played on the default audio \
+        device. They are not played while the rig's output is that device.",
+    audio_alerts: "Audio Alerts",
+    alert_new: [
+        "New Continent",
+        "New Continent on Band",
+        "New DXCC",
+        "New DXCC on Band",
+        "New CQ Zone",
+        "New CQ Zone on Band",
+        "New ITU Zone",
+        "New ITU Zone on Band",
+        "New Grid",
+        "New Grid on Band",
+    ],
+    alert_others: [
+        "My Call",
+        "Wanted callsigns, grids, prefixes and directional calls",
+        "DX Call or DX Grid in message",
+        "CQ in message",
+    ],
+    alert_wanted_tip: "Wanted callsigns, grids, prefixes and directional calls. This alert \
+        category uses the entries from \"Highlight orange\" and \"Highlight blue\".",
+    test: "Test",
+    test_alerts_tip: "Test the alert sounds.",
+    alert_notes: [
+        "Audio Alerts will be played on the default audio device (usually the loudspeaker of \
+         your PC).",
+        "Ensure that your rig is NOT connected via \"Default Device\": ft-station does not play \
+         them on the device the rig's output is.",
+        "Ensure that you have made meaningful settings on the Colors tab, so that you see which \
+         message triggered the alert.",
+        "\"Wanted callsigns, grids, prefixes and directional calls\" uses the entries from \
+         \"Highlight orange\" and \"Highlight blue\".",
+    ],
+    new_alerts_tip: "If a station calling CQ matches the selection, a sound will be played and \
+        the station details will be added to the Alerts log.",
+    custom_alerts: "Custom Alerts",
+    custom_alerts_tip: "You can use this text area to define custom criteria for your alerts.\n\
+        Comma separated strings entered here will be matched against the stations calling CQ.\n\
+        These could be prefixes, suffixes or whole call signs.\nExample: SP,SQ,HF,SQ9FVE,FVE",
+    alerts_log: "Alerts log",
+    alerts_log_tip: "This text area will show all your alert history.",
     advanced: "Advanced",
     decoding: "Decoding",
     depth: "Fast phase:",
@@ -1675,6 +1738,51 @@ pub static UK: Text = Text {
     highlight_blue_tip: "Виділяти позивні чи локатори синім тлом. Позивні й локатори \
         розділяйте комою, і після кожного позивного має стояти кома.\nПрефікс із двох чи трьох \
         знаків закінчується крапкою з комою (SP;), а ціль CQ стоїть між комами (,EU,).",
+    alerts_tab: "Сповіщення",
+    enable_alerts: "Увімкнути звукові сповіщення",
+    enable_alerts_tip: "Увімкнути або вимкнути звукові сповіщення. Вони відтворюватимуться на \
+        типовому звуковому пристрої. Поки на ньому вихід трансивера, вони не звучать.",
+    audio_alerts: "Звукові сповіщення",
+    alert_new: [
+        "Новий континент",
+        "Новий континент на діапазоні",
+        "Нова країна",
+        "Нова країна на діапазоні",
+        "Нова зона CQ",
+        "Нова зона CQ на діапазоні",
+        "Нова зона ITU",
+        "Нова зона ITU на діапазоні",
+        "Новий локатор",
+        "Новий локатор на діапазоні",
+    ],
+    alert_others: [
+        "My Call",
+        "Потрібні позивні, локатори, префікси й спрямовані виклики",
+        "Позивний або локатор DX у повідомленні",
+        "CQ у повідомленні",
+    ],
+    alert_wanted_tip: "Потрібні позивні, локатори, префікси й спрямовані виклики. Це сповіщення \
+        бере записи з полів виділення помаранчевим і синім.",
+    test: "Test",
+    test_alerts_tip: "Перевірити звуки сповіщень.",
+    alert_notes: [
+        "Звукові сповіщення відтворюватимуться на типовому звуковому пристрої (зазвичай це \
+         динамік комп'ютера).",
+        "Переконайтеся, що ваш трансивер НЕ під'єднано через «Пристрій за замовчуванням»: на \
+         пристрої виходу трансивера ft-station їх не відтворює.",
+        "Переконайтеся, що на вкладці кольорів зроблено осмислені налаштування — тоді буде \
+         видно, яке саме повідомлення викликало звукове сповіщення.",
+        "«Потрібні позивні, локатори, префікси й спрямовані виклики» бере записи з полів \
+         «Виділяти помаранчевим» і «Виділяти синім».",
+    ],
+    new_alerts_tip: "Якщо станція, що кличе CQ, відповідає вибраному, пролунає звук, а станція \
+        потрапить у журнал сповіщень.",
+    custom_alerts: "Власні сповіщення",
+    custom_alerts_tip: "Тут можна задати власні умови сповіщень.\nРядки через кому \
+        порівнюються з позивними станцій, що кличуть CQ.\nЦе можуть бути префікси, суфікси чи \
+        цілі позивні.\nПриклад: SP,SQ,HF,SQ9FVE,FVE",
+    alerts_log: "Журнал сповіщень",
+    alerts_log_tip: "Тут видно всю історію сповіщень.",
     advanced: "Додатково",
     decoding: "Декодування",
     depth: "Швидка фаза:",

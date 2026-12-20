@@ -282,6 +282,19 @@ dl.form dd { margin: 0; }
 #tab-ignore .row + .row, #tab-ignore textarea { margin-top: 6px; }
 #ignored { display: block; font-family: var(--mono); text-transform: uppercase; resize: vertical; }
 #tab-others > label, .turns { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+/* WSJT-Z's tab "Alerts" and the fork's settings tab. */
+#tab-alerts:not([hidden]) { display: flex; gap: 10px; align-items: start; }
+.alerts-side { display: flex; flex-direction: column; gap: 6px; }
+.alerts-side label.stack { display: flex; flex-direction: column; gap: 2px; }
+#alerts-log { width: 22em; font-family: var(--mono); resize: vertical; }
+.alert-sounds { display: grid; grid-template-columns: auto auto; gap: 4px 18px; justify-content: start; }
+.alert-sounds label { display: flex; align-items: center; gap: 6px; }
+#set-alerts > * { grid-column: 1 / -1; }
+#set-alerts > button { justify-self: start; }
+#set-alerts .alert-sounds, #set-alerts hr { grid-column: 1 / -1; }
+#set-alerts hr { width: 100%; border: none; border-top: 1px solid var(--line); margin: 2px 0; }
+#set-alerts > .hint { margin: 0; }
+#enable-alerts[aria-pressed=true] { background: #1d5a33; border-color: var(--rx); }
 /* The words the fork's "Highlight orange:" and "Highlight blue:" paint. */
 .wanted.orange { background: rgb(225, 75, 0); color: #fff; }
 .wanted.blue { background: rgb(0, 100, 255); color: #fff; }
@@ -344,7 +357,7 @@ dialog h3 { margin: 0 0 8px; }
 /* WSJT-X's settings dialog: tabs over pages of group boxes, as wide and as tall from tab to tab. */
 dialog#settings-dialog { width: min(940px, 95vw); }
 .settings-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); }
-.settings-tabs button { padding: 3px 6px; }
+.settings-tabs button { padding: 3px 5px; }
 .settings-pages { min-height: 26em; max-height: 65vh; overflow-y: auto; overflow-x: hidden; padding-top: 8px; }
 /* A tab: the names in a column, the fields in the next, in line from row to row and from group
    to group. */

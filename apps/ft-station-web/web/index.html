@@ -180,6 +180,7 @@
         <button class="tab" data-tab="tab-filtering" data-i18n="filtering">Filtering</button>
         <button class="tab" data-tab="tab-prefixes" data-i18n="prefixes_tab">Prefixes</button>
         <button class="tab" data-tab="tab-ignore" data-i18n="ignore_tab">Ignore</button>
+        <button class="tab" data-tab="tab-alerts" data-i18n="alerts_tab">Alerts</button>
         <button class="tab" data-tab="tab-others" data-i18n="others_tab">Others</button>
       </nav>
       <!-- Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up on the right. -->
@@ -292,6 +293,32 @@
             <option value="strongest" data-i18n="strongest">Signal strength</option>
             <option value="farthest" data-i18n="farthest">Distance</option>
           </select></label>
+      </div>
+      <!-- WSJT-Z's tab "Alerts": a beep and a line in its log for a station calling CQ that is new as
+           the boxes say, or whose callsign has one of the parts of "Custom Alerts" in it. -->
+      <div class="tab-page" id="tab-alerts" hidden>
+        <div class="news" role="group" aria-labelledby="alerts-new" data-news="new" data-i18n-title="new_alerts_tip">
+          <span class="legend" id="alerts-new" data-i18n="new_any">New</span>
+          <label><input type="checkbox" data-kind="call"> <span data-i18n="news_call">Call</span></label>
+          <label><input type="checkbox" data-kind="grid"> <span data-i18n="news_grid">Grid</span></label>
+          <label><input type="checkbox" data-kind="dxcc"> <span data-i18n="news_dxcc">DXCC</span></label>
+          <label><input type="checkbox" data-kind="cq_zone"> <span data-i18n="news_cq_zone">CQ zone</span></label>
+          <label><input type="checkbox" data-kind="continent"> <span data-i18n="news_continent">Continent</span></label>
+          <label><input type="checkbox" data-kind="itu_zone"> <span data-i18n="news_itu_zone">ITU zone</span></label>
+        </div>
+        <div class="news" role="group" aria-labelledby="alerts-new-on-band" data-news="new_on_band" data-i18n-title="new_alerts_tip">
+          <span class="legend" id="alerts-new-on-band" data-i18n="new_on_band">New on band</span>
+          <label><input type="checkbox" data-kind="call"> <span data-i18n="news_call">Call</span></label>
+          <label><input type="checkbox" data-kind="grid"> <span data-i18n="news_grid">Grid</span></label>
+          <label><input type="checkbox" data-kind="dxcc"> <span data-i18n="news_dxcc">DXCC</span></label>
+          <label><input type="checkbox" data-kind="cq_zone"> <span data-i18n="news_cq_zone">CQ zone</span></label>
+          <label><input type="checkbox" data-kind="continent"> <span data-i18n="news_continent">Continent</span></label>
+          <label><input type="checkbox" data-kind="itu_zone"> <span data-i18n="news_itu_zone">ITU zone</span></label>
+        </div>
+        <div class="alerts-side">
+          <label class="stack" data-i18n-title="custom_alerts_tip"><span data-i18n="custom_alerts">Custom Alerts</span> <input id="custom-alerts" autocomplete="off" spellcheck="false"></label>
+          <label class="stack" data-i18n-title="alerts_log_tip"><span data-i18n="alerts_log">Alerts log</span> <textarea id="alerts-log" rows="5" readonly spellcheck="false"></textarea></label>
+        </div>
       </div>
     </div>
     <div class="pwr">
@@ -434,6 +461,7 @@
       <button type="button" role="tab" aria-selected="false" data-page="set-reporting" data-i18n="reporting">Reporting</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-colors" data-i18n="colors">Colors</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-advanced" data-i18n="advanced">Advanced</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-alerts" data-i18n="alerts_tab">Alerts</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-filter" data-i18n="filter_tab">UaHam Filter</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-site" data-i18n="site_tab">UaHam Site</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-language" data-i18n="language_tab">Language</button>
@@ -703,6 +731,39 @@
           <label class="wide" data-i18n-title="time_servers_tip"><span data-i18n="time_servers">Time servers:</span> <input id="set-clock-servers" data-path="clock.servers" data-kind="names" name="clock.servers" autocomplete="off" spellcheck="false"></label>
           <p class="hint countries-wide" id="set-clock-state" hidden></p>
         </div>
+      </div>
+      <!-- The fork's tab "Alerts" (WSJT-X improved): its boxes of what is new in two columns, on any
+           band and on this one, a line, the others, "Test", and its notes. -->
+      <div class="settings-page" id="set-alerts" role="tabpanel" hidden>
+        <button type="button" id="enable-alerts" aria-pressed="false" data-i18n="enable_alerts" data-i18n-title="enable_alerts_tip">Enable Audio Alerts</button>
+        <div class="group" role="group" aria-labelledby="g-audio_alerts">
+          <span class="legend" id="g-audio_alerts" data-i18n="audio_alerts">Audio Alerts</span>
+          <div class="alert-sounds">
+          <label><input type="checkbox" data-sound="continent"> <span data-i18n="alert_continent">New Continent</span></label>
+          <label><input type="checkbox" data-sound="continent_band"> <span data-i18n="alert_continent_band">New Continent on Band</span></label>
+          <label><input type="checkbox" data-sound="dxcc"> <span data-i18n="alert_dxcc">New DXCC</span></label>
+          <label><input type="checkbox" data-sound="dxcc_band"> <span data-i18n="alert_dxcc_band">New DXCC on Band</span></label>
+          <label><input type="checkbox" data-sound="cq_zone"> <span data-i18n="alert_cq_zone">New CQ Zone</span></label>
+          <label><input type="checkbox" data-sound="cq_zone_band"> <span data-i18n="alert_cq_zone_band">New CQ Zone on Band</span></label>
+          <label><input type="checkbox" data-sound="itu_zone"> <span data-i18n="alert_itu_zone">New ITU Zone</span></label>
+          <label><input type="checkbox" data-sound="itu_zone_band"> <span data-i18n="alert_itu_zone_band">New ITU Zone on Band</span></label>
+          <label><input type="checkbox" data-sound="grid"> <span data-i18n="alert_grid">New Grid</span></label>
+          <label><input type="checkbox" data-sound="grid_band"> <span data-i18n="alert_grid_band">New Grid on Band</span></label>
+          </div>
+          <hr>
+          <div class="alert-sounds">
+          <label><input type="checkbox" data-sound="my_call"> <span data-i18n="alert_my_call">My Call</span></label>
+          <label data-i18n-title="alert_wanted_tip"><input type="checkbox" data-sound="wanted"> <span data-i18n="alert_wanted">Wanted callsigns, grids, prefixes and directional calls</span></label>
+          <label><input type="checkbox" data-sound="dx_call"> <span data-i18n="alert_dx_call">DX Call or DX Grid in message</span></label>
+          <label><input type="checkbox" data-sound="cq"> <span data-i18n="alert_cq">CQ in message</span></label>
+          </div>
+        </div>
+        <button type="button" id="test-alert" data-i18n="test_alerts" data-i18n-title="test_alerts_tip">Test</button>
+        <p class="hint" data-i18n="alert_note_1">Audio Alerts will be played on the default audio device (usually the loudspeaker of your PC).</p>
+        <p class="hint" data-i18n="alert_note_2">Ensure that your rig is NOT connected via "Default Device": ft-station does not play them on the device the rig's output is.</p>
+        <p class="hint" data-i18n="alert_note_3">Ensure that you have made meaningful settings on the Colors tab, so that you see which message triggered the alert.</p>
+        <p class="hint" data-i18n="alert_note_4">"Wanted callsigns, grids, prefixes and directional calls" uses the entries from "Highlight orange" and "Highlight blue".</p>
+        <p class="hint" data-i18n="alert_note_page">This page plays them too while it is open on another computer than the program's.</p>
       </div>
       <div class="settings-page" id="set-filter" role="tabpanel" hidden>
         <!-- The fork's "UaHam Filter", made of two lists: a country of cty.dat has a tick to exclude it and a tick to hunt it, and one of the two at most. -->
