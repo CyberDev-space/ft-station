@@ -64,12 +64,13 @@ fn find(host: &cpal::Host, id: Option<&str>, input: bool) -> Result<cpal::Device
     }
 }
 
-/// What the operator is told of the input's trouble after its start, as cpal says it. Not its
-/// "xrun": on Windows that is WASAPI's mark of a break in the data, which an input whose clock
-/// runs faster than the computer's gets every few seconds with nothing lost (an SDR Malamute:
-/// over 300 a minute). Audio that is lost is missed where the periods are put together
-/// ([`crate::rx::Assembler`]), and told from there.
-fn input_trouble(e: &cpal::Error) -> Option<String> {
+/// What the operator is told of a stream's trouble after its start, as cpal says it. Not its
+/// "xrun". For the input on Windows that is WASAPI's mark of a break in the data, which an input
+/// whose clock runs faster than the computer's gets every few seconds with nothing lost (an SDR
+/// Malamute: over 300 a minute); audio that is lost is missed where the periods are put together
+/// ([`crate::rx::Assembler`]), and told from there. For an alert it is a gap in a sound that
+/// plays on: cpal goes on with the stream after it.
+fn trouble(e: &cpal::Error) -> Option<String> {
     match e.kind() {
         cpal::ErrorKind::Xrun => None,
         _ => Some(e.to_string()),
@@ -231,7 +232,7 @@ impl Capture {
             };
             let mut on_error = on_error;
             let err = move |e: cpal::Error| {
-                if let Some(e) = input_trouble(&e) {
+                if let Some(e) = trouble(&e) {
                     on_error(e);
                 }
             };
@@ -509,7 +510,11 @@ fn play_alert(
     }
     let c = config.config();
     let failed = failed.clone();
-    let err = move |e: cpal::Error| failed(e.to_string());
+    let err = move |e: cpal::Error| {
+        if let Some(why) = trouble(&e) {
+            failed(why);
+        }
+    };
     let stream = match config.sample_format() {
         SampleFormat::F32 => {
             device.build_output_stream(c, callback::<f32>(samples, channels), err, None)
@@ -572,14 +577,14 @@ mod tests {
         assert!(s[..80].iter().any(|x| x.abs() > 0.2));
     }
 
-    /// The input's trouble is told as cpal says it, but for the break WASAPI marks in the data
-    /// of a card that runs fast.
+    /// A stream's trouble is told as cpal says it, but for the break WASAPI marks in the data
+    /// of a card that runs fast, which for an alert is an underrun in a sound that plays on.
     #[test]
     fn a_break_marked_in_the_input_is_not_lost_audio() {
         let xrun = cpal::Error::from(cpal::ErrorKind::Xrun);
-        assert_eq!(input_trouble(&xrun), None);
+        assert_eq!(trouble(&xrun), None);
         let gone = cpal::Error::from(cpal::ErrorKind::DeviceNotAvailable);
-        assert_eq!(input_trouble(&gone), Some(gone.to_string()));
+        assert_eq!(trouble(&gone), Some(gone.to_string()));
     }
 
     #[test]
