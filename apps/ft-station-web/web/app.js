@@ -1121,7 +1121,9 @@ let stamp = null;    // the stamp of the line that comes next, the first of a pe
 let graph = null;    // the latest spectrum under the waterfall
 let hoverX = null;   // where the mouse is over the picture
 const PICTURE = 180; // the height of the waterfall and the spectrum under it
-const STAMP_ROWS = 11; // the height of a stamp's text: drawn once that many lines are over its own
+const LINES_KEPT = PICTURE * 1.5; // enough for the most lines a screen's scale gives the waterfall
+const STAMP_PX = 11; // the height of a stamp's text
+let fall = { rows: PICTURE, k: 1 }; // the waterfall's lines, and how many of them to a CSS pixel
 let drawn = null;    // what the canvas shows
 let row = null;      // one line of the canvas, reused
 
@@ -1187,8 +1189,17 @@ function paint(data, at, values, pal) {
   }
 }
 
+// The waterfall's lines in `height` CSS pixels, each a whole number of the screen's own pixels
+// tall: on a screen scaled by 125 % one line in four would be two of its pixels tall and the
+// others one, and every line would grow and shrink on its way down. `k` lines to a CSS pixel.
+function fallRows(height) {
+  const dpr = window.devicePixelRatio || 1;
+  const tall = Math.max(1, Math.round(dpr));
+  return { rows: Math.floor(height * dpr / tall), k: dpr / tall };
+}
+
 // The canvas a column a pixel wide, all the lines drawn again when the start, compression,
-// palette or width is new; and the scale and the controls under it.
+// palette, width or the screen's scale is new; and the scale and the controls under it.
 function setupWaterfall() {
   if (!view) return;
   // "View" > "Wide Graph", one setting for the page and the window: hidden, the waterfall is not
@@ -1205,26 +1216,34 @@ function setupWaterfall() {
   // "Spec n %" of the picture for the spectrum under the waterfall.
   const specH = Math.round(PICTURE * Math.min(100, w.spec_percent || 0) / 100);
   const fallH = PICTURE - specH;
-  const key = JSON.stringify([sp, view.hz_per_bin, w.palette, !!palettes, fallH, w.timestamp]);
+  const f = fallRows(fallH);
+  const key = JSON.stringify([sp, view.hz_per_bin, w.palette, !!palettes, f, w.timestamp]);
   if (key !== drawn) {
     drawn = key;
+    fall = f;
     waterfall.width = sp.columns;
-    waterfall.height = fallH;
-    waterfall.style.height = `${fallH}px`;
+    waterfall.height = f.rows;
+    waterfall.style.height = `${f.rows / f.k}px`;
+    // Its top on a whole pixel of the screen too: across two of them, the screen would show some
+    // lines twice and others not at all.
+    const dpr = window.devicePixelRatio || 1;
+    waterfall.style.transform = '';
+    const top = waterfall.getBoundingClientRect().top * dpr;
+    waterfall.style.transform = `translateY(${(Math.round(top) - top) / dpr}px)`;
     spec2d.width = sp.columns;
     spec2d.height = specH;
     spec2d.style.height = `${specH}px`;
     spec2d.hidden = specH === 0;
     row = wctx.createImageData(sp.columns, 1);
-    const all = wctx.createImageData(sp.columns, Math.max(1, fallH));
+    const all = wctx.createImageData(sp.columns, Math.max(1, f.rows));
     const pal = colours();
     const dark = new Uint8Array(sp.columns);
-    for (let y = 0; y < fallH; y++) {
+    for (let y = 0; y < f.rows; y++) {
       const line = lines[lines.length - 1 - y];
       paint(all.data, y * sp.columns * 4, line ? columns(line.bins, sp, view.hz_per_bin) : dark, pal);
     }
     wctx.putImageData(all, 0, 0);
-    for (let y = 0; y < fallH; y++) {
+    for (let y = 0; y < f.rows; y++) {
       const line = lines[lines.length - 1 - y];
       if (line && line.stamp) drawStamp(line.stamp, y);
     }
@@ -1234,15 +1253,19 @@ function setupWaterfall() {
   renderWaterfallControls();
 }
 
-// "Time stamp": the start and band of a period, over its first line at `y`.
+// "Time stamp": the start and band of a period, over its first line at `y`. Its letters are
+// measured in CSS pixels, however many lines go to one.
 function drawStamp(text, y) {
   const where = view.settings.waterfall.timestamp;
   if (where === 'off') return;
-  wctx.font = '11px system-ui, sans-serif';
+  wctx.save();
+  wctx.scale(1, fall.k);
+  wctx.font = `${STAMP_PX}px system-ui, sans-serif`;
   wctx.fillStyle = '#fff';
   wctx.textBaseline = 'bottom';
   wctx.textAlign = where === 'right' ? 'right' : 'left';
-  wctx.fillText(text, where === 'right' ? waterfall.width - 5 : 5, y);
+  wctx.fillText(text, where === 'right' ? waterfall.width - 5 : 5, y / fall.k);
+  wctx.restore();
 }
 
 // The spectrum under the waterfall: green, "Linear Avg" yellow.
@@ -1319,7 +1342,7 @@ function spectrumLine(frame) {
   const bins = frame.subarray(1);
   lines.push({ bins, stamp });
   stamp = null;
-  if (lines.length > PICTURE) lines.shift();
+  if (lines.length > LINES_KEPT) lines.shift();
   // Hidden ("Wide Graph" off), the waterfall is not drawn; shown again, it is drawn anew.
   if ($('waterfall-box').hidden) return;
   if (!view || !row) return;
@@ -1328,8 +1351,9 @@ function spectrumLine(frame) {
   wctx.putImageData(row, 0, 0);
   // A stamp is written over the lines of its period once there are enough of them for its text;
   // then it moves down with them.
-  const stamped = lines[lines.length - 1 - STAMP_ROWS];
-  if (stamped && stamped.stamp) drawStamp(stamped.stamp, STAMP_ROWS);
+  const under = Math.round(STAMP_PX * fall.k);
+  const stamped = lines[lines.length - 1 - under];
+  if (stamped && stamped.stamp) drawStamp(stamped.stamp, under);
 }
 
 function hzAt(clientX, el) {
@@ -3448,6 +3472,19 @@ function wire() {
     el.addEventListener('dblclick', () => { if (view && !view.decoding) send('decode_again'); });
   }
   window.addEventListener('resize', setupWaterfall);
+  // A new scale of the screen, on another monitor, draws the waterfall anew even where the
+  // window keeps its size in CSS pixels.
+  const rescaled = () => {
+    matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener(
+      'change',
+      () => {
+        setupWaterfall();
+        rescaled();
+      },
+      { once: true },
+    );
+  };
+  rescaled();
   $('wf-controls').addEventListener('change', (e) => sendWaterfall({ controls: e.target.checked }));
   $('wide-graph').addEventListener('change', (e) => sendWaterfall({ hidden: !e.target.checked }));
   $('dark-style').addEventListener('change', (e) => send({ settings: { ...view.settings, dark_style: e.target.checked } }));
