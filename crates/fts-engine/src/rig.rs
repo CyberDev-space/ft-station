@@ -27,6 +27,9 @@
 //! Each status is told with how many of the engine's requests were carried out before it, as
 //! WSJT-X numbers its commands to the transceiver (`transceiver_command_number_`): one told before
 //! the latest request was carried out is no longer the transceiver's word on what it was asked.
+//! A transceiver may also read out its old dial a while after a command: another dial is believed
+//! once it has had as long as WSJT-X gives it, three of its half-second polls
+//! (`PollingTransceiver.cpp`).
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -219,6 +222,11 @@ pub fn hamlib_mode(mode: RigMode) -> Option<&'static str> {
     }
 }
 
+/// How long after a command a transceiver may still read out the dial it had: one it reads out
+/// otherwise is believed after this. WSJT-X waits three of its polls (`polls_to_stabilize`,
+/// `PollingTransceiver.cpp`), half a second each whatever the "Poll Interval" (`do_post_start`).
+const SETTLE: Duration = Duration::from_millis(1500);
+
 enum Request {
     Frequency(u64),
     /// The dial for when PTT is off: while it is on, the transceiver hears of no frequency.
@@ -346,6 +354,8 @@ fn run(
     // The engine's requests carried out. A status is told again with each, though nothing else
     // in it changed: the engine knows then that it is the state after its latest request.
     let mut done = 0;
+    // Until when the transceiver may still be on its way where it was asked.
+    let mut settling = Instant::now();
     let report = |s: &RigStatus, done: u64, last: &mut Option<(RigStatus, u64)>| {
         if last.as_ref().is_none_or(|(l, d)| (l, *d) != (s, done)) {
             on_status(s.clone(), done);
@@ -364,6 +374,15 @@ fn run(
                         && !ptt_only
                     {
                         let _ = r.set_mode(mode);
+                    }
+                    // Its dial, if it was not read yet, for what it reads out after the first
+                    // commands to be weighed against; one it cannot read out now, the next poll
+                    // finds out about.
+                    if !ptt_only
+                        && status.dial_hz == 0
+                        && let Ok(hz) = r.frequency()
+                    {
+                        status.dial_hz = hz;
                     }
                     status.connected = true;
                     status.error = None;
@@ -439,7 +458,13 @@ fn run(
                 if status.ptt && (status.split || split.dial_waits) {
                     Ok(())
                 } else {
-                    r.frequency().map(|hz| status.dial_hz = hz)
+                    r.frequency().map(|hz| {
+                        // A transceiver may read out where it was a while after a command: another
+                        // dial is believed once it has had the time to get where it was asked.
+                        if hz == status.dial_hz || Instant::now() >= settling {
+                            status.dial_hz = hz;
+                        }
+                    })
                 }
             }
             (None, Some(Request::Split(tx))) => {
@@ -464,8 +489,12 @@ fn run(
             }
         };
         match result {
-            // Done as asked: what was refused before is past.
-            Ok(()) if asked && rig.is_some() => status.error = None,
+            // Done as asked: what was refused before is past, and the transceiver has a while to
+            // get where it was asked.
+            Ok(()) if asked && rig.is_some() => {
+                status.error = None;
+                settling = Instant::now() + SETTLE;
+            }
             Ok(()) => {}
             Err(e) if refused(&e) => status.error = Some(e.to_string()),
             Err(e) => {
@@ -668,6 +697,12 @@ pub(crate) mod tests {
     /// split refuses it as Hamlib does (`RIG_ENAVAIL`). It reads output power and SWR, and no
     /// ALC.
     pub(crate) fn fake_rigctld(can_split: bool) -> (u16, Arc<Mutex<Vec<String>>>) {
+        fake_rigctld_lagging(can_split, 0)
+    }
+
+    /// The same, but given a dial it reads out the one it had for `lag` reads more, as a
+    /// transceiver still on its way there.
+    fn fake_rigctld_lagging(can_split: bool, lag: usize) -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -677,15 +712,22 @@ pub(crate) mod tests {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut out = stream;
             let mut freq = 14_074_000u64;
+            let (mut was, mut lagging) = (freq, 0);
             let mut ptt = false;
             let mut line = String::new();
             while reader.read_line(&mut line).unwrap_or(0) > 0 {
                 let cmd = line.trim().to_string();
                 l.lock().unwrap().push(cmd.clone());
                 let answer = match cmd.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    ["f"] if lagging > 0 => {
+                        lagging -= 1;
+                        format!("{was}\n")
+                    }
                     ["f"] => format!("{freq}\n"),
                     ["F", hz] => {
+                        was = freq;
                         freq = hz.parse().unwrap();
+                        lagging = lag;
                         "RPRT 0\n".into()
                     }
                     ["T", on @ ("0" | "1")] => {
@@ -1146,6 +1188,45 @@ pub(crate) mod tests {
             commands(&log)[1..],
             ["F 14075000", "T 1", "T 0", "F 14076000", "T 0", "T 0"]
         );
+    }
+
+    /// A transceiver that reads out its old dial a poll longer after it was given a new one is not
+    /// believed then, as WSJT-X waits for the state it asked for (`polls_to_stabilize`,
+    /// `PollingTransceiver.cpp`). One still elsewhere is, but only after as long as WSJT-X waits,
+    /// however often it is polled.
+    #[test]
+    fn a_dial_asked_for_is_waited_for() {
+        let (port, _log) = fake_rigctld_lagging(false, 1);
+        let (rig, rx) = thread(port, Split::None);
+        wait_for(&rx, |s| s.connected && s.dial_hz == 14_074_000);
+        rig.set_frequency(7_074_000);
+        wait_for(&rx, |s| s.dial_hz == 7_074_000);
+        // Told until it has nothing more to tell for several polls.
+        let wait = Duration::from_millis(600);
+        let told: Vec<_> = std::iter::from_fn(|| rx.recv_timeout(wait).ok())
+            .map(|s| s.dial_hz)
+            .collect();
+        assert!(!told.contains(&14_074_000), "{told:?}");
+
+        // Elsewhere for longer than the wait, read out every tenth of a second.
+        let (port, _log) = fake_rigctld_lagging(false, 30);
+        let (rig, rx) = thread(port, Split::None);
+        wait_for(&rx, |s| s.connected && s.dial_hz == 14_074_000);
+        rig.set_frequency(7_074_000);
+        wait_for(&rx, |s| s.dial_hz == 7_074_000);
+        let asked = Instant::now();
+        wait_for(&rx, |s| s.dial_hz == 14_074_000);
+        assert!(asked.elapsed() + Duration::from_millis(50) >= SETTLE);
+    }
+
+    /// The dial is read as the transceiver connects: what it reads out after the engine's first
+    /// requests is weighed against its own dial, not against none.
+    #[test]
+    fn the_dial_is_known_as_the_transceiver_connects() {
+        let (port, _log) = fake_rigctld(true);
+        let (rig, rx) = thread(port, Split::Rig);
+        rig.split(Some(14_074_500));
+        assert_eq!(wait_for(&rx, |s| s.connected).dial_hz, 14_074_000);
     }
 
     /// "Fake It" on the air has the VFO on the Tx dial, and a new Tx dial moves it, as WSJT-X's
