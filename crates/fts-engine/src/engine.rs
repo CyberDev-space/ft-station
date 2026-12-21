@@ -85,8 +85,8 @@ pub struct Options {
     /// ([`settings::default_config_dir`]).
     pub config_dir: Option<PathBuf>,
     /// Where else `cty.dat` is looked for when the configuration folder has none and the settings
-    /// name none: beside the program and the installed ones ([`settings::cty_files`]) for the
-    /// programs, nowhere for tests.
+    /// name none, the newest of them read: beside the program and the installed ones
+    /// ([`settings::cty_files`]) for the programs, nowhere for tests.
     pub cty_fallbacks: Vec<PathBuf>,
     /// Whether the audio alerts are played on the computer's default output: by the programs,
     /// not by tests.
@@ -993,29 +993,32 @@ impl State {
             .unwrap_or_else(|| self.dir.join(settings::LOG_FILE))
     }
 
-    /// `cty.dat`: the one the settings name, else the configuration folder's, else the first of
-    /// [`Options::cty_fallbacks`] there is.
+    /// `cty.dat`: the one the settings name, else the configuration folder's, else the newest of
+    /// [`Options::cty_fallbacks`] by the date AD1C marks it with, the earlier of the list among
+    /// files of one date: the one shipped beside the program grows old, and another program may
+    /// have downloaded a newer one since.
     fn load_cty(&mut self) {
         let own = self
             .settings
             .cty_file
             .clone()
             .unwrap_or_else(|| self.dir.join(settings::CTY_FILE));
-        let elsewhere = (self.settings.cty_file.is_none() && !own.exists())
-            .then(|| self.cty_fallbacks.iter().find(|f| f.is_file()).cloned())
-            .flatten();
-        if let Some(file) = &elsewhere {
+        if self.settings.cty_file.is_none()
+            && !own.exists()
+            && let Some((file, cty)) = self.newest_fallback()
+        {
             self.notices.push(Notice {
                 level: Level::Info,
                 text: format!("countries from {}", file.display()),
             });
+            self.cty = cty;
+            return;
         }
-        let path = elsewhere.unwrap_or(own);
-        self.cty = if let Ok(text) = fs::read_to_string(&path) {
+        self.cty = if let Ok(text) = fs::read_to_string(&own) {
             match Cty::parse(&text) {
                 Ok(cty) => cty,
                 Err(e) => {
-                    self.notice(Level::Error, format!("{}: {e:?}", path.display()));
+                    self.notice(Level::Error, format!("{}: {e:?}", own.display()));
                     Cty::default()
                 }
             }
@@ -1024,11 +1027,34 @@ impl State {
                 level: Level::Info,
                 text: format!(
                     "no {}: countries are not marked until a cty.dat is put there",
-                    path.display()
+                    own.display()
                 ),
             });
             Cty::default()
         };
+    }
+
+    /// The newest of the fallbacks there are, with where it lies; one that does not read is said
+    /// and passed over.
+    fn newest_fallback(&self) -> Option<(PathBuf, Cty)> {
+        let mut newest: Option<(PathBuf, Cty)> = None;
+        for file in self.cty_fallbacks.iter().filter(|f| f.is_file()) {
+            let Ok(text) = fs::read_to_string(file) else {
+                continue;
+            };
+            match Cty::parse(&text) {
+                Ok(cty) => {
+                    if newest
+                        .as_ref()
+                        .is_none_or(|(_, best)| cty.version() > best.version())
+                    {
+                        newest = Some((file.clone(), cty));
+                    }
+                }
+                Err(e) => self.notice(Level::Error, format!("{}: {e:?}", file.display())),
+            }
+        }
+        newest
     }
 
     fn load_worked(&mut self) {
@@ -5005,6 +5031,52 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(country(&mut state, "CQ K1ABC FN42").as_deref(), Some("K"));
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&installed);
+    }
+
+    /// Of the fallbacks the newest is read, by the date AD1C marks it with: the one shipped beside
+    /// the program grows old, and WSJT-X may have downloaded a newer one since. Among files of one
+    /// date the earlier of the list; one that does not read is said and passed over.
+    #[test]
+    fn the_newest_fallback_cty_dat_is_read() {
+        let germany = |version: &str| {
+            format!(
+                "Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:\n    \
+                 DA,DL,=VER{version};\n"
+            )
+        };
+        let fallbacks = temp_dir("engine-cty-newest-fallbacks");
+        let beside = fallbacks.join("beside.dat");
+        let broken = fallbacks.join("broken.dat");
+        let wsjtx = fallbacks.join("wsjtx.dat");
+        fs::write(&beside, germany("20250115")).unwrap();
+        fs::write(
+            &broken,
+            "Germany: 14: 28: EU: 51.00: -10.00: -1.0: DL:\n    DA,DL\n",
+        )
+        .unwrap();
+        fs::write(&wsjtx, germany("20261130")).unwrap();
+        let (mut state, ev_rx, dir) = ur3pki("engine-cty-newest", Settings::default());
+        state.cty_fallbacks = vec![beside.clone(), broken.clone(), wsjtx.clone()];
+        state.load_cty();
+        assert_eq!(
+            state.cty.version(),
+            Some("VER20261130"),
+            "the newer, later in the list"
+        );
+        let from = |file: &Path| format!("countries from {}", file.display());
+        assert!(state.notices.iter().any(|n| n.text == from(&wsjtx)));
+        let said = ev_rx.try_iter().any(|e| {
+            matches!(e, EngineEvent::Notice(n)
+                if n.level == Level::Error && n.text.starts_with(&broken.display().to_string()))
+        });
+        assert!(said, "the broken one is said");
+        // One date: the earlier of the list.
+        fs::write(&wsjtx, germany("20250115")).unwrap();
+        state.notices.clear();
+        state.load_cty();
+        assert!(state.notices.iter().any(|n| n.text == from(&beside)));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&fallbacks);
     }
 
     /// The "Colors" tab: the decodes coloured as the settings say, by what the log and `cty.dat`

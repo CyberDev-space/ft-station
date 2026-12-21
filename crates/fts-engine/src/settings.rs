@@ -33,14 +33,15 @@ pub use fts_core::qso::{ModeSwitch, Priority};
 pub const SETTINGS_FILE: &str = "settings.json";
 /// The log, unless the settings name another.
 pub const LOG_FILE: &str = "ft-station_log.adi";
-/// The country list, unless the settings name another. It is not shipped: another program's
-/// `cty.dat`, or the newest from country-files.com, goes here.
+/// The country list, unless the settings name another. One put here comes before those of
+/// [`cty_files`]: another program's `cty.dat`, or the newest from country-files.com.
 pub const CTY_FILE: &str = "cty.dat";
 /// Where "Save" writes, in the configuration folder unless the settings name another folder.
 pub const SAVE_DIR: &str = "save";
 
-/// Where `cty.dat` is looked for when the configuration folder has none: beside the program, then
-/// where another program keeps its own ([`installed_cty_files`]).
+/// Where `cty.dat` is looked for when the configuration folder has none: beside the program, where
+/// the releases put AD1C's, then where another program keeps its own ([`installed_cty_files`]).
+/// The engine reads the newest of them; this order settles files of one date.
 pub fn cty_files() -> Vec<PathBuf> {
     let exe = std::env::current_exe().ok();
     let beside = exe.and_then(|exe| Some(exe.parent()?.join(CTY_FILE)));
@@ -1144,7 +1145,7 @@ mod tests {
         assert_eq!(RigKind::Hamlib.omnirig(), None);
     }
 
-    /// `cty.dat` beside the program comes before another program's.
+    /// `cty.dat` beside the program comes before another program's of the same date.
     #[test]
     fn cty_dat_is_looked_for_beside_the_program_first() {
         let exe = std::env::current_exe().unwrap();
