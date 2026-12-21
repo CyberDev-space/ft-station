@@ -30,11 +30,17 @@ state() {
 # What the owner would look for in the diff, counted: the gate's last line.
 summary() {
     local d
+    # A suppression as it may be written: an attribute of its own, one given through cfg_attr on
+    # the same line, or on a line of its own where rustfmt has broken a long cfg_attr.
+    local attr='.*#!?\[(allow|expect)\('
+    local in_cfg_attr='.*cfg_attr\(.*[^.[:alnum:]_](allow|expect)\('
+    local on_its_line='[[:space:]]*(allow|expect)\(([[:space:]]*[a-z_]+(::[a-z_]+)*[[:space:]]*[,)]|[[:space:]]*$)'
     d=$(git diff HEAD -U0 -- "${PATHS[@]}" 2>/dev/null | grep -E '^[+-][^+-]' || true)
     count() { grep -cE -- "$1" <<<"$d" || true; }
     printf 'tests +%s -%s, suppressions +%s, #[ignore] +%s, unsafe +%s, new packages %s, untracked files %s' \
         "$(count '^\+[[:space:]]*#\[(tokio::)?test')" "$(count '^-[[:space:]]*#\[(tokio::)?test')" \
-        "$(count '^\+.*#!?\[(allow|expect)\(')" "$(count '^\+.*#\[ignore')" \
+        "$(count "^\\+($attr|$in_cfg_attr|$on_its_line)")" \
+        "$(count '^\+.*(#\[ignore|cfg_attr\(.*[^[:alnum:]_]ignore([^[:alnum:]_]|$))')" \
         "$(count '^\+.*\bunsafe\b')" \
         "$(git diff HEAD -U0 -- Cargo.lock 2>/dev/null | grep -c '^+name = ' || true)" \
         "$(git ls-files -o --exclude-standard -- "${PATHS[@]}" 2>/dev/null | wc -l)"
