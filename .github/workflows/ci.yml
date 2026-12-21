@@ -1,26 +1,32 @@
 name: CI
 
-# One platform on every commit: Linux x86_64, the machine the program is developed on.
-# The other five targets are in platforms.yml and run by hand only, until the program works
-# as planned.
+# Every push and pull request runs the gate of the machine of development, and builds, tests and
+# packs both programs for the six targets of the release: the archives, and the Windows
+# installers, installed and uninstalled on their own architecture. A tag vX.Y.Z, the version in
+# Cargo.toml, leaves a draft release of the files of its own run: what was tested is what is
+# given out, and publishing the draft is the owner's click.
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  linux-x86_64:
+  gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       # rustup reads rust-toolchain.toml: the compiler, Clippy and rustfmt are those of the machine
       # the program is developed on.
       - name: Rust, as rust-toolchain.toml names it
@@ -34,9 +40,239 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo-deny, for the gate's check of the dependencies
         run: cargo install --locked cargo-deny@0.22.3
-      # The gate of the machine of development: formatting, lints,
-      # dependencies, the page, tests, documentation. Without its pass over the code under
-      # cfg(windows), which needs mingw-w64: platforms.yml builds that code.
+      # The gate of the machine of development: formatting, lints, dependencies, the page, tests,
+      # documentation. Without its pass over the code under cfg(windows), which needs mingw-w64:
+      # the Windows targets below build and test that code on Windows itself.
       - run: scripts/gate.sh --ci
         env:
           FTS_HAMLIB_REQUIRED: 1
+
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 for its glibc 2.35: the programs run on it, on Debian 12 and on anything
+          # newer. The gate has run the tests of this target.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, test: true }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, test: true, setup: x64 }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, test: true, setup: arm64 }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, test: true }
+          - { os: macos-latest, target: aarch64-apple-darwin, test: true }
+    env:
+      TARGET: ${{ matrix.target }}
+      # No Visual C++ runtime to install beside the programs.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The files as the repository has them: Git for Windows would put CRLF into the text the
+      # programs embed, and into what the archives give out.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+      - name: The version, from Cargo.toml
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ -n "$version" ] || { echo "::error::Cargo.toml has no version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # The compiler rust-toolchain.toml names, for this runner's own system, without the
+      # components and targets the machine of development needs. The runner must be the target
+      # its label claims. Not `rustc -vV | grep -q`: grep closes the pipe at the first match,
+      # rustc dies of SIGPIPE on its next line, and pipefail makes that the step's failure.
+      - name: Rust
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel-$TARGET" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$channel-$TARGET" >> "$GITHUB_ENV"
+          rustc "+$channel-$TARGET" -vV
+          test "$(rustc "+$channel-$TARGET" -vV | sed -n 's/^host: //p')" = "$TARGET"
+      # On Linux cpal speaks ALSA, whose headers the build needs.
+      - name: ALSA headers for cpal
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+      # cty.dat, the licences, and on 64-bit Windows Hamlib's library, each checked by its SHA256.
+      - name: What goes beside the programs
+        run: python .github/scripts/bundle.py "$TARGET" "bundle/$TARGET"
+      # On 64-bit Windows the transceiver tests drive the Hamlib that goes beside the programs,
+      # loaded as the programs load it.
+      - name: Test
+        if: matrix.test
+        run: |
+          if [ -f "bundle/$TARGET/libhamlib-4.dll" ]; then
+            FTS_HAMLIB=$(cygpath -w "$PWD/bundle/$TARGET/libhamlib-4.dll")
+            export FTS_HAMLIB FTS_HAMLIB_REQUIRED=1
+          fi
+          cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET" -p ft-station-web -p ft-station-desktop
+      # The archives promise glibc 2.35, which Ubuntu 22.04 and Debian 12 have.
+      - name: Runs on glibc 2.35
+        if: runner.os == 'Linux'
+        run: |
+          for exe in "target/$TARGET/release/ft-station-web" "target/$TARGET/release/ft-station-desktop"; do
+            need=$(readelf -W -V "$exe" | grep -oE 'GLIBC_[0-9.]+' | sed 's/GLIBC_//' | sort -uV | tail -1)
+            echo "$exe needs glibc $need"
+            [ "$(printf '%s\n2.35\n' "$need" | sort -V | tail -1)" = 2.35 ] || { echo "::error::$exe needs glibc $need"; exit 1; }
+          done
+      # The programs start on their system: the window's says how it is used, and the web one
+      # serves its page; on Windows the installed one does, below.
+      - name: The programs start
+        run: |
+          ext=
+          [ "$RUNNER_OS" = Windows ] && ext=.exe
+          bin=target/$TARGET/release
+          code=0
+          out=$("$bin/ft-station-desktop$ext" --help 2>&1) || code=$?
+          echo "$out"
+          if [ "$code" != 2 ] || ! grep -q '^usage: ft-station-desktop' <<<"$out"; then
+            echo "::error::ft-station-desktop --help ended with $code"
+            exit 1
+          fi
+          [ "$RUNNER_OS" = Windows ] && exit 0
+          dir=$(mktemp -d)
+          "$bin/ft-station-web" --config "$dir" --listen 127.0.0.1:7099 --no-browser --no-monitor > "$dir/out.txt" 2>&1 &
+          pid=$!
+          for _ in $(seq 30); do
+            curl -fsS -o "$dir/page.html" http://127.0.0.1:7099/ && break
+            sleep 1
+          done
+          kill "$pid" || { cat "$dir/out.txt"; echo "::error::ft-station-web did not keep running"; exit 1; }
+          cat "$dir/out.txt"
+          grep -q '<title>FT Station' "$dir/page.html" || { echo "::error::ft-station-web served no page"; exit 1; }
+      - name: Pack
+        run: .github/scripts/package.sh "$TARGET" dist "bundle/$TARGET"
+
+      # Inno Setup is not on the Windows images. Its installer is checked against the SHA256
+      # that its GitHub release and its signature file on jrsoftware.org both state.
+      - name: Inno Setup 7.1.1
+        if: matrix.setup
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup-7.1.1-x64.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0") { throw "innosetup-7.1.1-x64.exe has the SHA256 $hash" }
+          Start-Process -Wait -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/ALLUSERS", "/DIR=$env:RUNNER_TEMP\InnoSetup"
+          if (-not (Test-Path "$env:RUNNER_TEMP\InnoSetup\ISCC.exe")) { throw "Inno Setup is not installed" }
+      - name: The installer
+        if: matrix.setup
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" "/DVersion=$env:VERSION" "/DArch=${{ matrix.setup }}" installer\ft-station.iss
+          if ($LASTEXITCODE) { throw "ISCC ended with $LASTEXITCODE" }
+      # The installer as an operator runs it, without its wizard: for this user alone, the window
+      # only, into a folder of their choice; then for all users, both programs, where it puts
+      # them, and once more over them as an update. Nothing is left after uninstalling.
+      - name: Install, update and uninstall
+        if: matrix.setup
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $machine = if ("${{ matrix.setup }}" -eq "x64") { "x86_64" } else { "aarch64" }
+          $setup = (Resolve-Path "dist\ft-station-windows-$machine-setup.exe").Path
+          $log = "$env:RUNNER_TEMP\setup.log"
+          $silent = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$log`"")
+          function Run($file, $arguments) {
+            $p = Start-Process -PassThru -FilePath $file -ArgumentList $arguments
+            $null = $p.Handle  # without it the exit code reads as nothing
+            $p.WaitForExit()
+            if ($p.ExitCode) { if (Test-Path $log) { Get-Content $log }; throw "$file ended with $($p.ExitCode)" }
+          }
+          function Present($paths) { foreach ($p in $paths) { if (-not (Test-Path -LiteralPath $p)) { throw "$p is not there" } } }
+          function Absent($paths) { foreach ($p in $paths) { if (Test-Path -LiteralPath $p) { throw "$p is there" } } }
+          # The uninstaller hands its work to a copy of itself and leaves at once.
+          function Uninstall($dir) {
+            Run "$dir\unins000.exe" @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+            for ($i = 0; (Test-Path -LiteralPath $dir) -and $i -lt 60; $i++) { Start-Sleep 1 }
+            if (Test-Path -LiteralPath $dir) { Get-ChildItem -Recurse $dir; throw "$dir is left behind" }
+          }
+          $files = @("ft-station-desktop.exe", "cty.dat", "LICENSE.txt", "ft-station.ico", "licenses\cty.dat.txt", "licenses\rust-crates.txt", "unins000.exe")
+          if ($machine -eq "x86_64") { $files += @("libhamlib-4.dll", "libusb-1.0.dll", "libwinpthread-1.dll", "licenses\hamlib\README.txt") }
+
+          $dir = "$env:RUNNER_TEMP\Radio programs\FT Station"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\FT Station"
+          $desktop = [Environment]::GetFolderPath("DesktopDirectory")
+          Run $setup ($silent + @("/CURRENTUSER", "/COMPONENTS=desktop", "/DIR=`"$dir`""))
+          Present ($files | ForEach-Object { Join-Path $dir $_ })
+          Present @("$menu\FT Station.lnk", "$desktop\FT Station.lnk")
+          Absent @("$dir\ft-station-web.exe", "$menu\FT Station Web.lnk")
+          Uninstall $dir
+          Absent @($menu, "$desktop\FT Station.lnk")
+
+          $dir = "$env:ProgramFiles\FT Station"
+          $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\FT Station"
+          $desktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+          Run $setup ($silent + @("/ALLUSERS"))
+          Present (($files + "ft-station-web.exe") | ForEach-Object { Join-Path $dir $_ })
+          Present @("$menu\FT Station.lnk", "$menu\FT Station Web.lnk", "$desktop\FT Station.lnk")
+          # the web program, as installed, serves its page
+          $config = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\ft-station-config"
+          $web = Start-Process -PassThru -FilePath "$dir\ft-station-web.exe" -ArgumentList @("--config", "`"$($config.FullName)`"", "--listen", "127.0.0.1:7098", "--no-browser", "--no-monitor")
+          $page = $null
+          for ($i = 0; -not $page -and $i -lt 30; $i++) {
+            try { $page = (Invoke-WebRequest -UseBasicParsing http://127.0.0.1:7098/).Content } catch { Start-Sleep 1 }
+          }
+          Stop-Process $web
+          if ($page -notmatch "<title>FT Station") { throw "the installed ft-station-web served no page" }
+          $web.WaitForExit()
+          Run $setup ($silent + @("/ALLUSERS"))
+          Present (($files + "ft-station-web.exe") | ForEach-Object { Join-Path $dir $_ })
+          Uninstall $dir
+          Absent @($menu, "$desktop\FT Station.lnk")
+      - name: The installer's SHA256
+        if: matrix.setup
+        run: cd dist && for f in ft-station-windows-*-setup.exe; do sha256sum "$f" > "$f.sha256"; done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [gate, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: The tag is the version in Cargo.toml
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "::error::tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # The Windows programs come with Hamlib and libusb, under the LGPL: their sources are given
+      # from the same place.
+      - name: The sources of Hamlib and libusb
+        run: python3 .github/scripts/bundle.py sources dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c ft-station-*.sha256
+          archives=(ft-station-*.zip ft-station-*.tar.gz)
+          setups=(ft-station-*-setup.exe)
+          [ "${#archives[@]}" = 12 ] && [ "${#setups[@]}" = 2 ] || { ls -l; echo "::error::not 12 archives and 2 installers"; exit 1; }
+          files=("${archives[@]}" "${setups[@]}" hamlib-*.tar.gz libusb-*.tar.bz2)
+          sha256sum "${files[@]}" > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "FT Station $GITHUB_REF_NAME" --notes "The notes are written before the draft is published." \
+            "${files[@]}" SHA256SUMS

@@ -46,7 +46,7 @@ Windows, Linux and macOS · a window or a page in the browser · free software u
 
 **Radio**
 - CAT through Hamlib, as a library or through `rigctld`, and OmniRig on Windows. PTT by CAT, DTR, RTS or VOX; split.
-- On 64-bit Windows, "Update Hamlib" downloads Hamlib's own release and checks it by its SHA256 before it is used.
+- On 64-bit Windows Hamlib comes with the program, and "Update Hamlib" downloads Hamlib's own release, checked by its SHA256 before it is used.
 - A click on the waterfall sets the receive or transmit frequency.
 
 **Log and network**
@@ -63,7 +63,11 @@ Windows, Linux and macOS · a window or a page in the browser · free software u
 
 ## Download
 
-A release has twelve archives, the two builds for each of six targets:
+Releases: [github.com/CyberDev-space/ft-station/releases](https://github.com/CyberDev-space/ft-station/releases).
+
+**Windows:** the installer, `ft-station-windows-x86_64-setup.exe`, or `ft-station-windows-aarch64-setup.exe` for Windows on ARM. It asks for the folder, whether to install for you alone or for every user of the computer, and which builds: the window, the page or both. It puts them in the Start menu and, if you like, on the desktop. "Apps" in Windows' settings uninstalls them and leaves your settings and log. The installer is not signed, so Windows may warn of an unknown publisher: "More info" → "Run anyway".
+
+**Every system**, Windows too if you would rather not install: an archive of one build for each of six targets. Unpack it and run the program.
 
 | | x86_64 | ARM64 |
 |---|---|---|
@@ -71,11 +75,14 @@ A release has twelve archives, the two builds for each of six targets:
 | Linux | `ft-station-desktop-linux-x86_64.tar.gz`, `ft-station-web-linux-x86_64.tar.gz` | `…-linux-aarch64.tar.gz` |
 | macOS | `ft-station-desktop-macos-x86_64.zip`, `ft-station-web-macos-x86_64.zip` | `…-macos-aarch64.zip` |
 
-Releases: [github.com/CyberDev-space/ft-station/releases](https://github.com/CyberDev-space/ft-station/releases).
+- The Linux builds need glibc 2.35 or newer: Ubuntu 22.04, Debian 12 and anything later.
+- The macOS builds are not signed by Apple, and macOS may refuse to start them: `xattr -dr com.apple.quarantine` on the unpacked folder lets them start.
 
-Each archive has a `.sha256` beside it, and `SHA256SUMS` lists them all. Check the archive before running it: `sha256sum -c ft-station-web-linux-x86_64.tar.gz.sha256`. The archive holds the program, this README and the license. Nothing is installed: unpack it and run the program.
+`SHA256SUMS` lists the SHA256 of every file of the release. Check what you downloaded before running it: `sha256sum -c --ignore-missing SHA256SUMS`, or `Get-FileHash` in PowerShell.
 
-**Tried so far:** Windows 10 x86_64, receiving and transmitting at the author's station, and Linux x86_64, where it is developed. The macOS builds and the ARM64 builds are made by the same workflow, but nobody has tried them yet.
+The program comes with what it needs: `cty.dat`, AD1C's list of countries, and on Windows x86_64 Hamlib's library. The `licenses` folder beside the program has their licences and those of the Rust crates built into it, and the release gives the sources of Hamlib and libusb beside the programs.
+
+**Tried so far:** Windows 10 x86_64, receiving and transmitting at the author's station, and Linux x86_64, where it is developed. The workflow that makes a release runs the tests on all six targets, starts both programs there, and installs and uninstalls the Windows installers on x86_64 and ARM64; at a station nobody has tried the macOS and ARM64 builds yet.
 
 ### Which build?
 
@@ -86,14 +93,15 @@ Each archive has a `.sha256` beside it, and `SHA256SUMS` lists them all. Check t
 | Other devices | can serve the same page to the local network | the page opens on a phone, a tablet or another computer of the local network |
 | Size | about 35 MB | about 13 MB |
 
-Both keep their settings, the log and `cty.dat` in the same place, the system's configuration folder, so you can run either on any day.
+Both keep their settings and the log in the same place, the system's configuration folder, so you can run either on any day. A `cty.dat` put there, such as the newest from [country-files.com](https://www.country-files.com/), is read instead of the one beside the program; without one, an installed WSJT-X's is read when it is newer.
 
 ## First start
 
 1. Run the program. The web build opens `http://127.0.0.1:7074/` in the browser and listens only there.
 2. In "Settings", "General": your callsign and grid square. "Audio": the sound card of the transceiver, in and out. "Radio": the rig.
 3. For CAT, the program needs Hamlib, which it loads when it runs:
-   - **Windows:** "Settings" → "Radio" → "Update Hamlib" downloads it. A `libhamlib-4.dll` beside the program, or the one of an installed WSJT-X, will do too. OmniRig works without Hamlib.
+   - **Windows x86_64:** Hamlib comes beside the program. "Settings" → "Radio" → "Hamlib library" can name another `libhamlib-4.dll`. OmniRig works without Hamlib.
+   - **Windows on ARM:** Hamlib makes no library for it. OmniRig and `rigctld` work, and so does the x86_64 build, which Windows 11 on ARM runs.
    - **Linux:** Hamlib 4 from the distribution's packages (`libhamlib.so.4`).
    - **macOS:** `libhamlib.4.dylib` from Homebrew or MacPorts, or the one inside an installed WSJT-X.
    - Without Hamlib the program still has `rigctld` over the network and VOX.
@@ -132,7 +140,7 @@ FT Station stands on the work of others:
 - [Hamlib](https://hamlib.github.io/), [OmniRig](https://www.dxatlas.com/OmniRig/) by VE3NEA, `cty.dat` by AD1C ([country-files.com](https://www.country-files.com/)).
 - [ft8_lib](https://github.com/kgoba/ft8_lib) by YL3JG (MIT): the recordings the tests decode.
 - Flags from the Noto Color Emoji font (SIL Open Font License 1.1), made from [region-flags](https://github.com/google/region-flags).
-- The Rust crates listed in `Cargo.lock`.
+- The Rust crates listed in `Cargo.lock`; their licences are in `licenses/rust-crates.txt` beside the program.
 
 FT Station is not WSJT-X, JTDX or WSJT-Z, and their authors do not endorse it.
 
