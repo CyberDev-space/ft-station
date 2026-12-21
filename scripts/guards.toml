@@ -1,0 +1,1055 @@
+# The guards of the rules: the lines of code that keep a rule of the project, what takes each of
+# them away, and the tests that fail when it is gone. scripts/guards.py reads this file: its
+# head says how; docs/invariants.md is the map made of it.
+#
+#   rule     the rule by its number; `page` for the checks of the page (Host, Origin,
+#            Reach, the policy), `more` for a guard of the transmitter or the automaton that is
+#            none of the thirteen rules
+#   breaks   what is wrong once the guard is away: its name
+#   file     where the guard is
+#   old      the guard as it is written, which has to be in the file exactly once
+#   new      what stands in its place when it is taken away
+#   suite    the tests to run then, one of `suites`
+#   tests    the tests that fail without the guard: each has to fail
+#   no_test  in place of `tests`: why no test can hold this one
+
+[suites]
+core = ["-p fts-core --lib"]
+engine = ["-p fts-engine --lib"]
+# The engine run whole, as the interfaces drive it: the tests of tests/engine.rs.
+engine-whole = ["-p fts-engine --lib", "-p fts-engine --test engine"]
+web = ["-p ft-station-web"]
+
+# ---- 3 ----
+
+[[guard]]
+rule = "3"
+breaks = "the reply deadline is after the transmission starts"
+file = "crates/fts-engine/src/rx.rs"
+suite = "engine"
+old = '        self.period_ms + self.tx_delay_ms - 150'
+new = '        self.period_ms + self.tx_delay_ms + 150'
+tests = ["a_period_goes_to_the_decoder_with_its_deadlines", "a_period_is_decoded_and_answered_at_wsjtxs_moments"]
+
+[[guard]]
+rule = "3"
+breaks = "FT8 is decoded later than WSJT-X decodes it"
+file = "crates/fts-engine/src/rx.rs"
+suite = "engine"
+old = '                decode_ms: 14_400,'
+new = '                decode_ms: 14_900,'
+tests = ["a_period_is_decoded_and_answered_at_wsjtxs_moments", "a_period_is_put_together_by_the_clock"]
+
+[[guard]]
+rule = "3"
+breaks = "FT4 is decoded later than WSJT-X decodes it"
+file = "crates/fts-engine/src/rx.rs"
+suite = "engine"
+old = '                decode_ms: 6_048,'
+new = '                decode_ms: 6_500,'
+tests = ["a_period_is_decoded_and_answered_at_wsjtxs_moments", "a_period_is_written_as_long_as_wsjtx_writes_it"]
+
+[[guard]]
+rule = "3"
+breaks = "the fast wave has no deadline"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '            fast_until: at(start + t.reply_deadline_ms() as f64),'
+new = '            fast_until: None,'
+tests = ["a_period_goes_to_the_decoder_with_its_deadlines"]
+
+[[guard]]
+rule = "3"
+breaks = "the background has no end"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '            background_until: at(start + (t.period_ms + t.decode_ms) as f64),'
+new = '            background_until: None,'
+tests = ["a_period_goes_to_the_decoder_with_its_deadlines"]
+
+[[guard]]
+rule = "3"
+breaks = "the fast wave has the background's deadline"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '            fast_until: at(start + t.reply_deadline_ms() as f64),'
+new = '            fast_until: at(start + (t.period_ms + t.decode_ms) as f64),'
+tests = ["a_period_goes_to_the_decoder_with_its_deadlines"]
+
+[[guard]]
+rule = "3"
+breaks = "the decoder's fast wave goes on past its deadline"
+file = "crates/fts-engine/src/decoder.rs"
+suite = "engine"
+old = 'let keep_going = move || !stop.load(Ordering::Relaxed) && before(fast_until);'
+new = 'let keep_going = move || !stop.load(Ordering::Relaxed) && before(None);'
+tests = ["the_fast_wave_ends_at_the_reply_deadline"]
+
+[[guard]]
+rule = "3"
+breaks = "the decoder's search goes on past its deadline"
+file = "crates/fts-engine/src/decoder.rs"
+suite = "engine"
+old = 'move || !stop.load(Ordering::Relaxed) && before(candidates_until);'
+new = 'move || !stop.load(Ordering::Relaxed) && before(candidates_until.and(None));'
+tests = ["the_fast_wave_ends_at_the_reply_deadline"]
+
+[[guard]]
+rule = "3"
+breaks = "the background goes on while a job waits"
+file = "crates/fts-engine/src/decoder.rs"
+suite = "engine"
+old = '''
+            pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed) && before(until)
+'''
+new = '''
+            !stop.load(Ordering::Relaxed) && before(until)
+'''
+tests = ["the_background_gives_way_and_a_band_left_drops_the_period"]
+
+[[guard]]
+rule = "3"
+breaks = "the background goes on past the next decoding"
+file = "crates/fts-engine/src/decoder.rs"
+suite = "engine"
+old = '''
+            pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed) && before(until)
+'''
+new = '''
+            pending.load(Ordering::SeqCst) == 0 && !stop.load(Ordering::Relaxed)
+'''
+tests = ["the_background_ends_when_the_next_period_is_due"]
+
+[[guard]]
+rule = "3"
+breaks = "the period in hand stays after the band changed"
+file = "crates/fts-engine/src/decoder.rs"
+suite = "engine"
+old = '''
+                    each!(&mut session, s => s.discard_period());
+'''
+new = ''
+tests = ["the_background_gives_way_and_a_band_left_drops_the_period"]
+
+[[guard]]
+rule = "3"
+breaks = "the fast wave of a band left is shown"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            } if generation == self.generation => {
+                self.decoding = false;'''
+new = '''
+            } if generation == self.generation || true => {
+                self.decoding = false;'''
+tests = ["decodes_of_a_band_left_are_not_shown"]
+
+[[guard]]
+rule = "3"
+breaks = "a dial moved leaves the fast wave under way to be shown"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            self.generation += 1;
+            self.decoding = false;
+            self.tell_busy();
+            self.decoder.send(Job::Discard);'''
+new = '''
+            self.decoding = false;
+            self.tell_busy();
+            self.decoder.send(Job::Discard);'''
+tests = ["decodes_of_a_band_left_are_not_shown"]
+
+[[guard]]
+rule = "3"
+breaks = "a dial moved leaves the period in hand with the decoder"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            self.tell_busy();
+            self.decoder.send(Job::Discard);'''
+new = '            self.tell_busy();'
+tests = ["decodes_of_a_band_left_are_not_shown"]
+
+# ---- 5 ----
+
+[[guard]]
+rule = "5"
+breaks = "a server's Reply allows transmitting"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+                if let Some(id) = found.map(|r| r.event.id) {
+                    self.call(id);
+                }'''
+new = '''
+                if let Some(id) = found.map(|r| r.event.id) {
+                    self.call(id);
+                    self.operator(Command::EnableTx);
+                }'''
+tests = ["a_double_click_on_a_call_allows_transmitting", "no_request_of_a_server_allows_transmitting"]
+
+[[guard]]
+rule = "5"
+breaks = "a server's Halt Tx is ignored"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            Incoming::HaltTx { .. } if accept => {
+                self.operator(Command::Stop);
+                self.halt();
+            }'''
+new = '            Incoming::HaltTx { .. } if accept => {}'
+tests = ["a_servers_halt_tx_stops_the_transmission"]
+
+[[guard]]
+rule = "5"
+breaks = "a server's free text with 'send' allows transmitting"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+                if send {
+                    self.now(Tx::Tx5);
+                }'''
+new = '''
+                if send {
+                    self.now(Tx::Tx5);
+                    self.operator(Command::EnableTx);
+                }'''
+tests = ["no_request_of_a_server_allows_transmitting"]
+
+[[guard]]
+rule = "5"
+breaks = "a server's Configure allows transmitting"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+                if generate_messages {
+                    self.command(EngineCommand::GenerateMessages);
+                }'''
+new = '''
+                if generate_messages {
+                    self.command(EngineCommand::GenerateMessages);
+                }
+                self.operator(Command::EnableTx);'''
+tests = ["no_request_of_a_server_allows_transmitting", "udp_configure_sets_what_the_operator_would"]
+
+[[guard]]
+rule = "5"
+breaks = "Halt Tx leaves PTT on"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if let Some(rig) = &self.rig {
+            rig.ptt(false);
+        }
+        self.end_tx();'''
+new = '        self.end_tx();'
+tests = ["ptt_stays_on_past_the_audio_as_in_wsjtx", "another_band_halts_the_transmission"]
+
+[[guard]]
+rule = "5"
+breaks = "Enable Tx is taken while Tune is on"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            EngineCommand::EnableTx if self.tune.is_some() => {}
+'''
+new = ''
+tests = ["tune_lasts_until_stopped_or_its_watchdog_runs_out"]
+
+[[guard]]
+rule = "5"
+breaks = "a double-click allows transmitting with its setting off"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '        if self.settings.quick_call && self.tune.is_none() {'
+new = '        if self.tune.is_none() {'
+tests = ["a_double_click_on_a_call_allows_transmitting"]
+
+[[guard]]
+rule = "5"
+breaks = "Tune leaves the permission to transmit"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if self.tune.is_some() {
+            return;
+        }
+        self.operator(Command::Stop);'''
+new = '''
+        if self.tune.is_some() {
+            return;
+        }'''
+tests = ["tune_lasts_until_stopped_or_its_watchdog_runs_out"]
+
+[[guard]]
+rule = "5"
+breaks = "the automaton starts with the permission given"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '''
+            tx_enabled: false,
+'''
+new = '''
+            tx_enabled: true,
+'''
+tests = ["nothing_goes_out_until_the_operator_allows_it"]
+
+[[guard]]
+rule = "5"
+breaks = "servers' requests are taken with 'Accept UDP requests' off"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '        let accept = self.settings.udp.accept_requests;'
+new = '        let accept = true;'
+tests = ["a_servers_halt_tx_stops_the_transmission", "udp_configure_sets_what_the_operator_would"]
+
+[[guard]]
+rule = "5"
+breaks = "the automaton transmits with no permission"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '''
+        if !self.tx_enabled || self.pounce {
+            // No countdown while transmitting is not allowed'''
+new = '''
+        if self.pounce {
+            // No countdown while transmitting is not allowed'''
+tests = ["nothing_goes_out_until_the_operator_allows_it", "the_operator_stops_in_the_middle_of_a_qso"]
+
+[[guard]]
+rule = "5"
+breaks = "Stop does not halt the transmission"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '''
+                self.tx_enabled = false;
+                out.push(Action::Halt);
+'''
+new = '''
+                self.tx_enabled = false;
+'''
+tests = ["nothing_goes_out_until_the_operator_allows_it", "the_operator_stops_in_the_middle_of_a_qso"]
+
+[[guard]]
+rule = "5"
+breaks = "Stop leaves the permission to transmit"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '''
+                self.tx_enabled = false;
+                out.push(Action::Halt);
+'''
+new = '''
+                out.push(Action::Halt);
+'''
+tests = ["nothing_goes_out_until_the_operator_allows_it", "the_operator_stops_in_the_middle_of_a_qso"]
+
+[[guard]]
+rule = "5"
+breaks = "a server's Halt Tx is taken with 'Accept UDP requests' off"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '            Incoming::HaltTx { .. } if accept => {'
+new = '            Incoming::HaltTx { .. } => {'
+tests = ["a_servers_halt_tx_stops_the_transmission"]
+
+[[guard]]
+rule = "5"
+breaks = "Pounce takes its station with Enable Tx off"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '''
+        if !self.pounce || !self.tx_enabled {
+            return false;
+        }'''
+new = '''
+        if !self.pounce {
+            return false;
+        }'''
+tests = ["pounce_waits_for_the_partner_to_call_cq"]
+
+# ---- 6 ----
+
+[[guard]]
+rule = "6"
+breaks = "a QSO is logged before our roger has gone out"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '        if p.logged || !p.acked || !p.rogered {'
+new = '        if p.logged || !p.acked {'
+tests = ["a_qso_runs_to_the_log_on_both_sides", "a_lost_rr73_is_sent_again"]
+
+[[guard]]
+rule = "6"
+breaks = "a QSO is logged without the partner's roger"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '        if p.logged || !p.acked || !p.rogered {'
+new = '        if p.logged || !p.rogered {'
+tests = ["a_qso_runs_to_the_log_on_both_sides", "whatever_is_lost_the_two_logs_never_disagree"]
+
+[[guard]]
+rule = "6"
+breaks = "a QSO is logged more than once"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '        if p.logged || !p.acked || !p.rogered {'
+new = '        if !p.acked || !p.rogered {'
+tests = ["a_qso_logged_by_hand_is_not_logged_again", "whatever_is_lost_the_two_logs_never_disagree"]
+
+[[guard]]
+rule = "6"
+breaks = "a QSO made with a recording goes to the log"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine-whole"
+old = '''
+        if !self.simulating {
+            self.record(qso, &adif, start_ms, end_ms);
+        }'''
+new = '        self.record(qso, &adif, start_ms, end_ms);'
+tests = ["a_qso_with_a_recording_is_complete_and_logged_nowhere"]
+
+# ---- 7 ----
+
+[[guard]]
+rule = "7"
+breaks = "the site's endpoint listens on every address"
+file = "crates/fts-engine/src/site.rs"
+suite = "engine"
+old = '            match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {'
+new = '            match TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)) {'
+tests = ["a_page_is_greeted_and_then_hears_the_qsos"]
+
+[[guard]]
+rule = "7"
+breaks = "a QSO goes to the site under another name"
+file = "crates/fts-engine/src/site.rs"
+suite = "engine"
+old = '        let message = json!({"type": "qso_logged", "payload": payload, "timestamp": now_iso});'
+new = '        let message = json!({"type": "qso", "payload": payload, "timestamp": now_iso});'
+tests = ["a_page_is_greeted_and_then_hears_the_qsos", "a_qso_goes_to_the_log_udp_and_the_site"]
+
+[[guard]]
+rule = "7"
+breaks = "the site's port is another from the start"
+file = "crates/fts-engine/src/settings.rs"
+suite = "engine"
+old = '            port: 8080,'
+new = '            port: 8081,'
+tests = ["the_port_is_the_one_the_site_tries_first"]
+
+[[guard]]
+rule = "7"
+breaks = "the site's endpoint is on a port the settings do not say"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '            match SiteServer::start(self.settings.site.port, move |n| {'
+new = '            match SiteServer::start(8080, move |n| {'
+tests = ["a_qso_goes_to_the_log_udp_and_the_site"]
+
+# ---- 8 ----
+
+[[guard]]
+rule = "8"
+breaks = "a line of the waterfall goes out under another first byte"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = 'pub const SPECTRUM_FRAME: u8 = 0x01;'
+new = 'pub const SPECTRUM_FRAME: u8 = 0x04;'
+tests = ["a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine"]
+
+[[guard]]
+rule = "8"
+breaks = "the spectrum under the waterfall goes out under another first byte"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = 'pub const GRAPH_FRAME: u8 = 0x02;'
+new = 'pub const GRAPH_FRAME: u8 = 0x05;'
+tests = ["a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine"]
+
+[[guard]]
+rule = "8"
+breaks = "the stamp of a period goes out under another first byte"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = 'pub const STAMP_FRAME: u8 = 0x03;'
+new = 'pub const STAMP_FRAME: u8 = 0x06;'
+tests = ["a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine"]
+
+[[guard]]
+rule = "8"
+breaks = "a line of the waterfall goes out as JSON as well"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+                let _ = self.spectrum.send(frame(GRAPH_FRAME, &row.graph));
+            }
+            return;
+        }'''
+new = '''
+                let _ = self.spectrum.send(frame(GRAPH_FRAME, &row.graph));
+            }
+        }'''
+tests = ["a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine"]
+
+[[guard]]
+rule = "8"
+breaks = "the waterfall has a line and a half a second"
+file = "crates/fts-engine/src/rx.rs"
+suite = "engine"
+old = 'pub const HOP: usize = 750;'
+new = 'pub const HOP: usize = 7500;'
+tests = ["a_tone_shows_in_its_bin_of_the_waterfall"]
+
+[[guard]]
+rule = "8"
+breaks = "a page may fall behind by any number of lines"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = 'const SPECTRUM_BUFFER: usize = 32;'
+new = 'const SPECTRUM_BUFFER: usize = 4096;'
+no_test = "the size is the rule's own number, and nothing a test can see depends on it: a page that falls behind misses the older lines at any size"
+
+# ---- 13 ----
+
+[[guard]]
+rule = "13"
+breaks = "an excluded station's decode is shown"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            if marks.hidden && !partners {
+                self.hidden += 1;'''
+new = '''
+            if marks.hidden && !partners && !marks.excluded {
+                self.hidden += 1;'''
+tests = ["an_excluded_country_takes_its_stations_away_from_home", "all_txt_is_what_was_heard_and_sent"]
+
+[[guard]]
+rule = "13"
+breaks = "a message to an excluded station goes out"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '        if let Some(to) = self.excluded_addressee(&text) {'
+new = '        if let Some(to) = self.excluded_addressee(&text).filter(|_| false) {'
+tests = ["no_message_goes_out_to_an_excluded_station"]
+
+[[guard]]
+rule = "13"
+breaks = "a double-click takes a decode of a station excluded since"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if self.excludes(heard.message.from()) {
+            self.refuse(heard.message.from());
+            return false;
+        }'''
+new = ''
+tests = ["an_excluded_station_is_not_made_the_partner"]
+
+[[guard]]
+rule = "13"
+breaks = "Next takes an excluded station out of the queue"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+                if self.excludes(&call) {
+                    self.refuse(&call);
+                } else {
+                    self.operator(Command::Caller(call.clone()));'''
+new = '''
+                if false {
+                    self.refuse(&call);
+                } else {
+                    self.operator(Command::Caller(call.clone()));'''
+tests = ["an_exclusion_takes_its_stations_out_of_the_queue"]
+
+[[guard]]
+rule = "13"
+breaks = "DX Call takes an excluded station"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+                } else if self.excludes(&call) {
+                    self.refuse(&call);
+                    // The partner is who it was'''
+new = '''
+                } else if false {
+                    self.refuse(&call);
+                    // The partner is who it was'''
+tests = ["an_excluded_station_is_not_made_the_partner"]
+
+[[guard]]
+rule = "13"
+breaks = "an exclusion set in the middle of a QSO leaves the partner"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if self.excludes(&call) {
+            self.refuse(&call);
+            self.stop();
+            self.operator(Command::DxCall(String::new()));
+        }'''
+new = ''
+tests = ["an_exclusion_set_in_the_middle_of_a_qso_ends_it"]
+
+[[guard]]
+rule = "13"
+breaks = "Log QSO logs an excluded station"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if self.excludes(&call) {
+            self.refuse(&call);
+            return;
+        }
+        // WSJT-X: "if (dateTimeQSOOff'''
+new = '        // WSJT-X: "if (dateTimeQSOOff'
+tests = ["a_qso_logged_by_hand_goes_where_a_completed_one_goes"]
+
+[[guard]]
+rule = "13"
+breaks = "Heard by shows an excluded station"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if self.filter.excluded_entity(&self.cty, &line.call).is_some() {
+            return false;
+        }'''
+new = ''
+tests = ["the_panel_heard_by_shows_who_hears_this_station"]
+
+[[guard]]
+rule = "13"
+breaks = "ALL.TXT leaves an excluded station's decode out"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            if !self.simulating {
+                all_txt.push(all_txt::rx('''
+new = '''
+            if !self.simulating && !excluded {
+                all_txt.push(all_txt::rx('''
+tests = ["a_message_the_automaton_does_not_read_is_marked_by_its_sender", "all_txt_is_what_was_heard_and_sent"]
+
+[[guard]]
+rule = "13"
+breaks = "an excluded partner's decodes are shown"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '            let partners = !marks.excluded && from_partner;'
+new = '            let partners = from_partner;'
+no_test = "defence in depth: an excluded station is never the partner (`State::transmit`, `leave_excluded`), so no test reaches the line with one"
+
+[[guard]]
+rule = "13"
+breaks = "a station is excluded by its whole callsign only, not by its home one"
+file = "crates/fts-core/src/filter.rs"
+suite = "core"
+old = '        [call, base_call(call)].into_iter().find_map(|call| {'
+new = '        [call, call].into_iter().find_map(|call| {'
+tests = ["a_station_is_excluded_by_where_it_works_and_by_its_home_callsign", "a_station_is_marked_by_the_log_the_country_list_and_the_filter"]
+
+[[guard]]
+rule = "13"
+breaks = "a filter that changes leaves the queue of callers as it was"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            self.leave_excluded();
+            self.forget_listed();
+'''
+new = '''
+            self.leave_excluded();
+'''
+tests = ["a_hunt_takes_the_stations_it_hides_out_of_the_queue", "an_exclusion_takes_its_stations_out_of_the_queue"]
+
+[[guard]]
+rule = "13"
+breaks = "the queue keeps a station of a country excluded since"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            filter.excluded_entity(cty, call).is_some()
+                || filter.hides(station)
+                || ignored.contains(call)'''
+new = '            filter.hides(station) || ignored.contains(call)'
+tests = ["an_exclusion_takes_its_stations_out_of_the_queue"]
+
+[[guard]]
+rule = "13"
+breaks = "the queue keeps a station a hunt has come to hide"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            filter.excluded_entity(cty, call).is_some()
+                || filter.hides(station)
+                || ignored.contains(call)'''
+new = '            filter.excluded_entity(cty, call).is_some() || ignored.contains(call)'
+tests = ["a_hunt_takes_the_stations_it_hides_out_of_the_queue"]
+
+[[guard]]
+rule = "13"
+breaks = "the queue keeps a station by the callsign it first called with"
+file = "crates/fts-core/src/qso/callers.rs"
+suite = "core"
+old = '            .retain(|c| stays(&c.call) && stays(c.heard.message.from()));'
+new = '            .retain(|c| stays(&c.call));'
+tests = ["a_station_is_forgotten_by_the_callsign_it_was_last_heard_with"]
+
+[[guard]]
+rule = "13"
+breaks = "the queue keeps a station by the callsign it was last heard with"
+file = "crates/fts-core/src/qso/callers.rs"
+suite = "core"
+old = '            .retain(|c| stays(&c.call) && stays(c.heard.message.from()));'
+new = '            .retain(|c| stays(c.heard.message.from()));'
+tests = ["a_station_is_forgotten_by_the_callsign_it_was_last_heard_with"]
+
+[[guard]]
+rule = "13"
+breaks = "the lists leave the latest period's decodes with the automaton"
+file = "crates/fts-core/src/qso/callers.rs"
+suite = "core"
+old = '''
+        self.heard.retain(|h| stays(h.message.from()));
+'''
+new = ''
+tests = ["a_station_the_lists_take_out_is_forgotten_and_the_partner_stays"]
+
+[[guard]]
+rule = "13"
+breaks = "the lists take the partner out of the queue"
+file = "crates/fts-core/src/qso/callers.rs"
+suite = "core"
+old = '        let stays = |call: &str| partner.is_some_and(|p| same_station(p, call)) || !gone(call);'
+new = '        let stays = |call: &str| !gone(call);'
+tests = ["a_station_the_lists_take_out_is_forgotten_and_the_partner_stays"]
+
+# ---- page ----
+
+[[guard]]
+rule = "page"
+breaks = "the guard does not ask who connects"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '    if !app.hub.reach.borrow().allows(peer.ip()) {'
+new = '    if false {'
+tests = ["the_page_is_served_as_far_as_it_is_open"]
+
+[[guard]]
+rule = "page"
+breaks = "the guard does not look at Host and Origin"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '    match app.access.refuse(request.headers(), &app.hub.names()) {'
+new = '    match app.access.refuse(request.headers(), &app.hub.names()).filter(|_| false) {'
+tests = ["only_the_programs_own_page_connects"]
+
+[[guard]]
+rule = "page"
+breaks = "any host name is allowed"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+        !name.is_empty()
+            && (name.parse::<IpAddr>().is_ok()'''
+new = '''
+        !name.is_empty()
+            || (name.parse::<IpAddr>().is_ok()'''
+tests = ["only_the_programs_own_page_connects", "the_page_is_served_only_by_address_and_only_to_itself"]
+
+[[guard]]
+rule = "page"
+breaks = "a page of another origin is let in"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '            Some(_) => Some("ft-station: not from a page of this program"),'
+new = '            Some(_) => None,'
+tests = ["only_the_programs_own_page_connects", "the_page_is_served_only_by_address_and_only_to_itself"]
+
+[[guard]]
+rule = "page"
+breaks = "the local network takes in public IPv4"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+                IpAddr::V4(a) => a.is_private() || a.is_link_local(),
+                IpAddr::V6(a) =>'''
+new = '''
+                IpAddr::V4(_) => true,
+                IpAddr::V6(a) =>'''
+tests = ["the_page_is_open_as_far_as_the_reach_says", "the_page_is_served_as_far_as_it_is_open"]
+
+[[guard]]
+rule = "page"
+breaks = "the local network takes in public IPv6"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '                IpAddr::V6(a) => a.is_unique_local() || a.is_unicast_link_local(),'
+new = '                IpAddr::V6(_) => true,'
+tests = ["the_page_is_open_as_far_as_the_reach_says"]
+
+[[guard]]
+rule = "page"
+breaks = "a page for this machine is served to others"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '            Reach::Machine => false,'
+new = '            Reach::Machine => true,'
+tests = ["the_page_is_open_as_far_as_the_reach_says", "the_page_is_served_as_far_as_it_is_open"]
+
+[[guard]]
+rule = "page"
+breaks = "a page for nobody is served"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '            Reach::Nobody => false,'
+new = '            Reach::Nobody => true,'
+tests = ["the_page_is_open_as_far_as_the_reach_says", "the_window_serves_its_page_while_the_setting_is_on"]
+
+[[guard]]
+rule = "page"
+breaks = "a session does not ask the reach as it starts"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+    if !reach.borrow_and_update().allows(peer) {
+        return;
+    }
+    let (view, mut events) = hub.join();'''
+new = '    let (view, mut events) = hub.join();'
+no_test = "a race between the guard and the upgrade that no test can stage: the guard asks the same reach a moment before"
+
+[[guard]]
+rule = "page"
+breaks = "a page stays open when the reach is taken back"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+            Ok(()) = reach.changed() => {
+                if !reach.borrow_and_update().allows(peer) {
+                    return;
+                }
+            }'''
+new = '            Ok(()) = reach.changed() => {}'
+tests = ["the_page_is_served_as_far_as_it_is_open", "the_window_serves_its_page_while_the_setting_is_on"]
+
+[[guard]]
+rule = "page"
+breaks = "a page ends the program"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+            Ok(EngineCommand::Shutdown) => Err("the program is not ended from a page".into()),
+'''
+new = ''
+tests = ["a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine"]
+
+[[guard]]
+rule = "page"
+breaks = "the page comes with no policy"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(SECURITY_POLICY),
+    );
+'''
+new = ''
+tests = ["the_page_is_served_with_its_policy"]
+
+[[guard]]
+rule = "page"
+breaks = "the policy lets the page into a frame"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''form-action 'none'; frame-ancestors 'none'";'''
+new = '''form-action 'none'";'''
+tests = ["the_page_is_served_with_its_policy"]
+
+[[guard]]
+rule = "page"
+breaks = "the policy lets the page connect anywhere"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''connect-src 'self';'''
+new = 'connect-src *;'
+tests = ["the_page_is_served_with_its_policy"]
+
+[[guard]]
+rule = "page"
+breaks = "the setting opens the page to anywhere"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+        let reach = if wanted && open {
+            Reach::LocalNetwork
+        } else {'''
+new = '''
+        let reach = if wanted && open {
+            Reach::Anywhere
+        } else {'''
+tests = ["a_page_that_cannot_be_opened_to_the_network_stays_on_this_machine", "the_setting_opens_the_page_to_the_local_network_and_closes_it"]
+
+[[guard]]
+rule = "page"
+breaks = "the window's page is open to anywhere"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+                    hub.set_reach(Reach::LocalNetwork);
+                    told = true;'''
+new = '''
+                    hub.set_reach(Reach::Anywhere);
+                    told = true;'''
+tests = ["the_window_serves_its_page_while_the_setting_is_on"]
+
+[[guard]]
+rule = "page"
+breaks = "the window's page stays open when the setting goes off"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''
+            // Closed before anything else, the pages that are open with it.
+            hub.set_reach(Reach::Nobody);
+'''
+new = ''
+tests = ["the_window_serves_its_page_while_the_setting_is_on"]
+
+[[guard]]
+rule = "page"
+breaks = "the policy lets the page load from anywhere"
+file = "apps/ft-station-web/src/lib.rs"
+suite = "web"
+old = '''"default-src 'self'; img-src'''
+new = '"default-src *; img-src'
+tests = ["the_page_is_served_with_its_policy"]
+
+[[guard]]
+rule = "page"
+breaks = "the page is on every address unless told otherwise"
+file = "apps/ft-station-web/src/main.rs"
+suite = "web"
+old = 'let own = SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT));'
+new = 'let own = SocketAddr::from((Ipv4Addr::UNSPECIFIED, DEFAULT_PORT));'
+tests = ["the_page_stays_on_this_machine_unless_told_otherwise"]
+
+# ---- more ----
+
+[[guard]]
+rule = "more"
+breaks = "a transceiver thread that goes leaves PTT on"
+file = "crates/fts-engine/src/rig.rs"
+suite = "engine"
+old = '''
+        // PTT off on the way out, whatever the state.
+        self.send(Request::Ptt(false));
+'''
+new = ''
+tests = ["a_transceiver_that_cannot_split_keeps_ptt_off", "ptt_stays_on_past_the_audio_as_in_wsjtx"]
+
+[[guard]]
+rule = "more"
+breaks = "a failing CAT does not halt the transmission"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '        if failed && self.keyed() {'
+new = '        if false && failed && self.keyed() {'
+tests = ["a_failing_cat_halts_the_transmission"]
+
+[[guard]]
+rule = "more"
+breaks = "a high SWR does not halt the transmission"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        } else if let Some(swr) = high {
+            self.operator(Command::Stop);
+            self.halt();'''
+new = '        } else if let Some(swr) = high {'
+tests = ["a_high_swr_halts_the_transmission"]
+
+[[guard]]
+rule = "more"
+breaks = "a dial moved to another band does not halt the transmission"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if hz != s.dial_hz && !band.contains(&on_air) && going {
+            self.command(EngineCommand::HaltTx);
+        }
+'''
+new = ''
+tests = ["another_band_halts_the_transmission", "ptt_stays_on_past_the_audio_as_in_wsjtx"]
+
+[[guard]]
+rule = "more"
+breaks = "a Hound's transmission is begun in the WSPR guard band and stopped only then"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        if self.wspr_band().is_some() {
+            self.wspr_guard();
+            return;
+        }
+'''
+new = ''
+tests = ["a_hounds_frequency_picked_in_the_wspr_part_of_30_m_does_not_go_out"]
+
+[[guard]]
+rule = "more"
+breaks = "the Tx watchdog leaves the permission to transmit"
+file = "crates/fts-core/src/qso.rs"
+suite = "core"
+old = '''
+            // `MainWindow::tx_watchdog (true)`: the permission goes, the QSO stays.
+            self.tx_enabled = false;
+'''
+new = ''
+tests = ["the_watchdog_stops_a_cq_nobody_answers"]
+
+[[guard]]
+rule = "more"
+breaks = "an ignore list that changes leaves the queue of callers as it was"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+        self.events.send(EngineEvent::Ignored(calls));
+        self.forget_listed();
+'''
+new = '''
+        self.events.send(EngineEvent::Ignored(calls));
+'''
+tests = ["a_station_ignored_while_it_waits_is_not_answered"]
+
+[[guard]]
+rule = "more"
+breaks = "the queue keeps a station ignored since"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+            filter.excluded_entity(cty, call).is_some()
+                || filter.hides(station)
+                || ignored.contains(call)'''
+new = '            filter.excluded_entity(cty, call).is_some() || filter.hides(station)'
+tests = ["a_station_ignored_while_it_waits_is_not_answered"]
+
+[[guard]]
+rule = "more"
+breaks = "the interfaces are not told that the lists took a station out of the queue"
+file = "crates/fts-engine/src/engine.rs"
+suite = "engine"
+old = '''
+                || ignored.contains(call)
+        });
+        self.qso_status();
+    }'''
+new = '''
+                || ignored.contains(call)
+        });
+    }'''
+tests = ["a_station_ignored_while_it_waits_is_not_answered"]

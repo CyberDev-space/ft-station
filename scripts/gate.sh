@@ -10,7 +10,8 @@
 #   scripts/gate.sh --stop-hook      hook: runs nothing; says once that a changed tree has not passed
 #
 # It needs cargo-deny (`cargo install --locked cargo-deny`), Node.js with npx for the page's checks,
-# jq for the hooks and, for the Windows pass, mingw-w64, as the lab's build does.
+# Python 3.11 for the guards of the rules (scripts/guards.py), jq for the hooks and, for the
+# Windows pass, mingw-w64, as the lab's build does.
 # Exit: 0 green, 1 a check failed, 2 the hook's "not passed" or a missing tool, 3 the bench is running.
 set -euo pipefail
 # The tree this script lies in, wherever it is called from: a hook runs where its session stands.
@@ -18,7 +19,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # What a gate run depends on. A change to anything else (documents, notes) needs no new run.
 PATHS=(Cargo.toml Cargo.lock clippy.toml deny.toml rust-toolchain.toml biome.jsonc
-       crates apps bench assets testdata scripts .github)
+       crates apps bench assets testdata scripts .github docs/invariants.md)
 STAMPS="$(git rev-parse --git-dir)/gate"
 BIOME=@biomejs/biome@2.6.11
 
@@ -116,7 +117,7 @@ case $mode in
     ;;
 esac
 
-for tool in cargo-deny node npx; do
+for tool in cargo-deny node npx python3; do
     command -v "$tool" >/dev/null || {
         echo "gate: $tool is not installed (the head of scripts/gate.sh says what the gate needs)" >&2
         exit 2
@@ -175,6 +176,19 @@ step fmt cargo fmt --all --check -- --color never
 step dependencies cargo deny --locked check bans licenses sources
 step page-syntax node --check apps/ft-station-web/web/app.js
 step page-lint npx --yes "$BIOME" lint --error-on-warnings apps/ft-station-web/web
+# Rule 11: the recordings are the ones testdata/SHA256SUMS names, and it names every file there
+# but itself and the account of where they come from.
+recordings() {
+    (cd testdata && sha256sum --check --quiet --strict SHA256SUMS) &&
+        diff <(git ls-files -c -o --exclude-standard -- testdata | sed 's|^testdata/||' |
+            grep -vxE 'SHA256SUMS|SOURCES\.md' | sort) \
+            <(cut -c67- testdata/SHA256SUMS | sort)
+}
+step recordings recordings
+# The guards of the rules are in their files as scripts/guards.toml writes them, and the tests it
+# and docs/invariants.md name exist. Whether the tests still fail without the guards is
+# scripts/guards.py with no argument: a quarter of an hour, not a step of the gate.
+step guards python3 scripts/guards.py --check
 
 if bench; then busy "Clippy, the tests and the documentation not run"; fi
 
