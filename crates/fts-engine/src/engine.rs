@@ -234,9 +234,10 @@ enum Input {
     /// one found.
     AudioRate(&'static str, u32, f64),
     Decoder(decoder::Output),
-    /// A transceiver thread's state, with the number of the thread: one that has been replaced
-    /// may still have told something.
-    Rig(u64, RigStatus),
+    /// A transceiver thread's state, with the number of the thread (one that has been replaced
+    /// may still have told something) and how many of the requests sent to it were carried out
+    /// before it ([`RigThread::sent`]).
+    Rig(u64, RigStatus, u64),
     Udp(wsjtx_udp::Incoming),
     Site(usize),
     Qrz(QrzAnswer),
@@ -1175,7 +1176,7 @@ impl State {
                 ),
             ),
             Input::Decoder(out) => self.decoded(out),
-            Input::Rig(n, status) if n == self.rig_number => self.rig_changed(status),
+            Input::Rig(n, status, done) if n == self.rig_number => self.rig_changed(status, done),
             Input::Rig(..) => {}
             Input::Udp(m) => self.udp_request(m),
             Input::Site(clients) => {
@@ -3998,8 +3999,8 @@ impl State {
         let number = self.rig_number;
         // The transceiver's frequency becomes the dial's, not the other way round: it may have
         // been tuned while the program was off.
-        self.rig = RigThread::start(&settings, hamlib, move |s| {
-            let _ = tx.send(Input::Rig(number, s));
+        self.rig = RigThread::start(&settings, hamlib, move |s, done| {
+            let _ = tx.send(Input::Rig(number, s, done));
         });
         self.update_split();
     }
@@ -4043,8 +4044,14 @@ impl State {
         self.events.send(EngineEvent::Rigs(rigs));
     }
 
-    fn rig_changed(&mut self, status: RigStatus) {
+    /// The transceiver's state, told after `done` of the requests sent to it were carried out.
+    fn rig_changed(&mut self, status: RigStatus, done: u64) {
         let dial = status.dial_hz;
+        // The dial follows a transceiver that has carried out all it was asked, as WSJT-X passes
+        // the transceiver's state on only then (`Configuration::impl::handle_transceiver_update`):
+        // before, it may still be where it was asked to leave. Not one that is gone either: its
+        // dial is the last it had.
+        let follow = status.connected && self.rig.as_ref().is_some_and(|r| r.sent() == done);
         // WSJT-X halts the transmission when CAT fails (`handle_transceiver_failure`): a
         // transceiver that did not take the Tx dial for split would transmit off the frequency.
         let failed = status.error.is_some() && status.error != self.rig_status.error;
@@ -4075,7 +4082,7 @@ impl State {
         }
         self.events.send(EngineEvent::Rig(status));
         // Turned on the transceiver: the dial follows it.
-        if dial != 0 && dial != self.settings.dial_hz {
+        if follow && dial != 0 && dial != self.settings.dial_hz {
             self.change(|s| s.dial_hz = dial);
         }
     }
@@ -6102,6 +6109,89 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             ["F 14075000", "T 0", "T 0", "F 7074000"],
             "{told:?}"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A report the transceiver made before it carried out the engine's latest request is no turn
+    /// of its knob: the dial picked does not go back, even for a moment. WSJT-X passes the
+    /// transceiver's state on only once its latest command is carried out
+    /// (`Configuration::impl::handle_transceiver_update`). On the air another band picked in the
+    /// middle of a transmission had the dial back on the old one while PTT went off.
+    #[test]
+    fn a_report_from_before_the_dial_was_asked_for_does_not_move_it_back() {
+        let dir = temp_dir("engine-rig-before");
+        settings::save(&dir, &Settings::default(), "").unwrap();
+        let (tx, inputs) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
+        // What the engine hears, taken in until the transceiver's state is as `until` wants: how
+        // many requests it had carried out then.
+        let take = |state: &mut State, until: &dyn Fn(&RigStatus) -> bool| loop {
+            let input = inputs.recv_timeout(Duration::from_secs(10)).unwrap();
+            let done = match &input {
+                Input::Rig(_, _, done) => Some(*done),
+                _ => None,
+            };
+            state.input(input);
+            if let Some(done) = done
+                && until(&state.rig_status)
+            {
+                break done;
+            }
+        };
+        let (port, _log) = crate::rig::tests::fake_rigctld(false);
+        let rig = settings::Rig {
+            kind: RigKind::Rigctld,
+            port,
+            ptt: PttMethod::Cat,
+            ..state.settings.rig.clone()
+        };
+        state.command(EngineCommand::Settings(Box::new(Settings {
+            rig,
+            ..state.settings.clone()
+        })));
+        take(&mut state, &|s| s.connected && s.dial_hz == 14_074_000);
+        // On the air: PTT on, a transmission under way.
+        state.command(EngineCommand::TestPtt(true));
+        take(&mut state, &|s| s.ptt);
+        let period = state.timing.period_at(now_ms() as i64);
+        state.tx = Some(keyed_run(period, 1500, 0));
+        let _ = ev_rx.try_iter().count();
+        // Another band: PTT off, and then the transceiver goes there.
+        state.command(EngineCommand::Dial(7_074_000));
+        let done = take(&mut state, &|s| s.dial_hz == 7_074_000);
+        let sent = state.rig.as_ref().map_or(0, RigThread::sent);
+        assert_eq!(done, sent, "all carried out");
+        let dials: Vec<_> = ev_rx
+            .try_iter()
+            .filter_map(|e| match e {
+                EngineEvent::Settings(s) => Some(s.dial_hz),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !dials.is_empty() && dials.iter().all(|&hz| hz == 7_074_000),
+            "{dials:?}"
+        );
+        // A turn of its knob moves the dial again, but not told before the latest request was
+        // carried out, nor by a transceiver that is gone: its dial is the last it had.
+        let base = state.rig_status.clone();
+        let at = |hz, connected| RigStatus {
+            dial_hz: hz,
+            connected,
+            ..base.clone()
+        };
+        let n = state.rig_number;
+        state.input(Input::Rig(n, at(7_076_000, true), sent - 1));
+        assert_eq!(state.settings.dial_hz, 7_074_000, "told before");
+        state.input(Input::Rig(n, at(7_076_000, false), sent));
+        assert_eq!(state.settings.dial_hz, 7_074_000, "gone");
+        state.input(Input::Rig(n, at(7_075_000, true), sent));
+        assert_eq!(state.settings.dial_hz, 7_075_000, "the knob turned");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -9209,16 +9299,17 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             error: Some("rigctld: I 14074500: RPRT -11".into()),
             ..RigStatus::default()
         };
-        state.rig_changed(refused.clone());
+        state.rig_changed(refused.clone(), 0);
         state.command(EngineCommand::EnableTx);
         state.tx = Some(keyed_run(period, 1500, 0));
-        state.rig_changed(refused.clone());
+        state.rig_changed(refused.clone(), 0);
         assert!(state.tx.is_some() && state.qso.tx_enabled(), "told before");
-        state.rig_changed(RigStatus {
+        let connected = RigStatus {
             connected: true,
             ..RigStatus::default()
-        });
-        state.rig_changed(refused);
+        };
+        state.rig_changed(connected, 0);
+        state.rig_changed(refused, 0);
         assert!(state.tx.is_none() && !state.qso.tx_enabled());
         let stopped = ev_rx.try_iter().any(|e| {
             matches!(e, EngineEvent::Notice(n)
@@ -9263,18 +9354,18 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 .count()
         };
         transmit(&mut state);
-        state.rig_changed(swr(Some(2.5)));
+        state.rig_changed(swr(Some(2.5)), 0);
         assert!(state.tx.is_some() && state.qso.tx_enabled());
-        state.rig_changed(swr(Some(3.1)));
+        state.rig_changed(swr(Some(3.1)), 0);
         assert!(state.tx.is_none() && !state.qso.tx_enabled());
         assert_eq!(halted(&ev_rx), 1);
-        state.rig_changed(swr(Some(3.1)));
+        state.rig_changed(swr(Some(3.1)), 0);
         assert_eq!(halted(&ev_rx), 0, "once");
-        state.rig_changed(swr(None));
+        state.rig_changed(swr(None), 0);
         transmit(&mut state);
-        state.rig_changed(swr(Some(3.1)));
+        state.rig_changed(swr(Some(3.1)), 0);
         assert_eq!(halted(&ev_rx), 1, "over it again");
-        state.rig_changed(swr(None));
+        state.rig_changed(swr(None), 0);
         let off = Settings {
             rig: settings::Rig {
                 halt_swr: false,
@@ -9284,7 +9375,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         };
         state.command(EngineCommand::Settings(Box::new(off)));
         transmit(&mut state);
-        state.rig_changed(swr(Some(3.1)));
+        state.rig_changed(swr(Some(3.1)), 0);
         assert!(state.tx.is_some() && halted(&ev_rx) == 0);
         let _ = fs::remove_dir_all(&dir);
     }

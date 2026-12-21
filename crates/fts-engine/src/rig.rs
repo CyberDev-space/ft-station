@@ -23,6 +23,10 @@
 //! others are read while PTT is on, at the poll interval, one at a time between whatever the
 //! engine asks, so that PTT off waits for one read at most. A meter that fails never stops a
 //! transmission: only a connection that is gone does.
+//!
+//! Each status is told with how many of the engine's requests were carried out before it, as
+//! WSJT-X numbers its commands to the transceiver (`transceiver_command_number_`): one told before
+//! the latest request was carried out is no longer the transceiver's word on what it was asked.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -31,6 +35,7 @@
     clippy::cast_possible_wrap
 )]
 
+use std::cell::Cell;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -227,16 +232,19 @@ enum Request {
 /// engine asks, PTT before anything else waiting.
 pub struct RigThread {
     requests: Option<mpsc::Sender<Request>>,
+    /// The requests sent so far.
+    sent: Cell<u64>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl RigThread {
     /// `None` when the settings say there is no CAT and the transceiver's VOX keys it. `hamlib`
-    /// is the library, or why there is none, for the settings that need it.
+    /// is the library, or why there is none, for the settings that need it. `on_status` hears
+    /// each status with the number of requests carried out before it.
     pub fn start(
         settings: &Rig,
         hamlib: Result<Arc<Hamlib>, String>,
-        on_status: impl Fn(RigStatus) + Send + 'static,
+        on_status: impl Fn(RigStatus, u64) + Send + 'static,
     ) -> Option<Self> {
         if settings.kind == RigKind::None && !settings.keys_ptt() {
             return None;
@@ -253,8 +261,15 @@ impl RigThread {
             .expect("a thread for the transceiver");
         Some(RigThread {
             requests: Some(tx),
+            sent: Cell::new(0),
             thread: Some(thread),
         })
+    }
+
+    /// How many requests were sent: a status told with as many carried out is the transceiver's
+    /// state after all of them.
+    pub fn sent(&self) -> u64 {
+        self.sent.get()
     }
 
     pub fn set_frequency(&self, hz: u64) {
@@ -279,8 +294,10 @@ impl RigThread {
     }
 
     fn send(&self, r: Request) {
-        if let Some(tx) = &self.requests {
-            let _ = tx.send(r);
+        if let Some(tx) = &self.requests
+            && tx.send(r).is_ok()
+        {
+            self.sent.set(self.sent.get() + 1);
         }
     }
 }
@@ -304,7 +321,7 @@ fn run(
     settings: Rig,
     hamlib: Result<Arc<Hamlib>, String>,
     requests: mpsc::Receiver<Request>,
-    on_status: impl Fn(RigStatus),
+    on_status: impl Fn(RigStatus, u64),
 ) {
     let timeout = Duration::from_secs(2);
     let poll = Duration::from_millis(settings.poll_ms.max(100));
@@ -326,10 +343,13 @@ fn run(
     let mut unkey = false;
     let mut next_poll = Instant::now();
     let mut next_connect = Instant::now();
-    let report = |s: &RigStatus, last: &mut Option<RigStatus>| {
-        if last.as_ref() != Some(s) {
-            on_status(s.clone());
-            *last = Some(s.clone());
+    // The engine's requests carried out. A status is told again with each, though nothing else
+    // in it changed: the engine knows then that it is the state after its latest request.
+    let mut done = 0;
+    let report = |s: &RigStatus, done: u64, last: &mut Option<(RigStatus, u64)>| {
+        if last.as_ref().is_none_or(|(l, d)| (l, *d) != (s, done)) {
+            on_status(s.clone(), done);
+            *last = Some((s.clone(), done));
         }
     };
     let mut last = None;
@@ -357,7 +377,7 @@ fn run(
                     next_connect = Instant::now() + Duration::from_secs(5);
                 }
             }
-            report(&status, &mut last);
+            report(&status, done, &mut last);
         }
         let request = if std::mem::take(&mut resplit) {
             Some(Request::Split(split.tx))
@@ -369,7 +389,11 @@ fn run(
                 Duration::ZERO
             };
             match requests.recv_timeout(wait) {
-                Ok(r) => Some(r),
+                // Carried out below, before anything is told.
+                Ok(r) => {
+                    done += 1;
+                    Some(r)
+                }
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -461,7 +485,7 @@ fn run(
             status.meters.iter_mut().for_each(|m| m.value = None);
         }
         if meters.due.is_empty() {
-            report(&status, &mut last);
+            report(&status, done, &mut last);
         }
     }
     // PTT off, the VFO back from the Tx dial, split off: WSJT-X takes the transceiver out of split
@@ -772,7 +796,7 @@ pub(crate) mod tests {
         hamlib: Result<Arc<Hamlib>, String>,
     ) -> (RigThread, mpsc::Receiver<RigStatus>) {
         let (tx, rx) = mpsc::channel();
-        let rig = RigThread::start(settings, hamlib, move |s| {
+        let rig = RigThread::start(settings, hamlib, move |s, _| {
             let _ = tx.send(s);
         })
         .unwrap();
@@ -1215,7 +1239,7 @@ pub(crate) mod tests {
         let (tx, rx) = mpsc::channel();
         let (requests, r) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            run(settings, Ok(hamlib), r, move |s| {
+            run(settings, Ok(hamlib), r, move |s, _| {
                 let _ = tx.send(s);
             });
         });
