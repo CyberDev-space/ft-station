@@ -95,7 +95,7 @@ fn main() -> ExitCode {
             .with_app_id("ft-station")
             .with_inner_size([1280.0, 860.0])
             .with_min_inner_size([980.0, 640.0])
-            .with_icon(Arc::new(icon())),
+            .with_icon(Arc::new(icon(128))),
         #[cfg(windows)]
         wgpu_options: direct3d(),
         ..Default::default()
@@ -113,6 +113,16 @@ fn main() -> ExitCode {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 ctx.request_repaint();
             });
+            // The title bar's icon drawn at the very size Windows shows it, 16 px at 100 % and
+            // 24 at 150 %: shrunk from 128 px it is out of focus. The taskbar, the desktop and
+            // Explorer show the exe's own, `assets/ft-station.ico`.
+            #[cfg(windows)]
+            {
+                let scale = cc.egui_ctx.input(|i| i.viewport().native_pixels_per_point);
+                let small = (16.0 * scale.unwrap_or(1.0)).round() as usize;
+                cc.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon(small)))));
+            }
             Ok(Box::new(Station::new(engine, events, Lang::of_system())))
         }),
     );
@@ -188,13 +198,12 @@ fn direct3d() -> eframe::WgpuConfiguration {
     options
 }
 
-/// The program's own icon, the window's: [`draw_icon`] at 128 px.
-fn icon() -> egui::IconData {
-    const N: usize = 128;
+/// The program's own icon, the window's: [`draw_icon`] at `n` px.
+fn icon(n: usize) -> egui::IconData {
     egui::IconData {
-        rgba: draw_icon(N),
-        width: N as u32,
-        height: N as u32,
+        rgba: draw_icon(n),
+        width: n as u32,
+        height: n as u32,
     }
 }
 
@@ -207,39 +216,67 @@ const YELLOW: [f32; 3] = [255.0, 213.0, 0.0];
 const GLOW: [f32; 3] = [255.0, 200.0, 0.0];
 
 /// The icon at `n` px, RGBA: "FT" in yellow over a row of bars, the tones of FT8, on a square of
-/// blue darkening downwards. It is drawn in units of 64 a side. The page's icon (`index.html`),
-/// `assets/ft-station.ico` and `assets/ft-station.png` are the same drawing.
+/// blue darkening downwards. It is drawn in units of 64 a side, its straight edges on whole
+/// pixels: an edge across a pixel leaves it part yellow, part blue, and at the 16 to 48 px of
+/// the title bar, the taskbar and the desktop the letters would look out of focus. So each stroke
+/// keeps one width in whole pixels and the bars one pitch; below 64 px the corners of the letters
+/// and the bars are square and nothing glows, and at 16 px, too small for seven bars apart, the
+/// letters take the bars' place. The page's icon (`index.html`), `assets/ft-station.ico` and
+/// `assets/ft-station.png` are the same drawing.
 fn draw_icon(n: usize) -> Vec<u8> {
-    // The letters and the bars, each a box with rounded corners: (x0, y0, x1, y1, radius).
+    let size = n as f32;
+    let scale = size / 64.0;
+    // A length or a place in units, in whole pixels.
+    let px = |units: f32| (units * scale).round();
+    let small = n < 64;
+    let corner = |units: f32| if small { 0.0 } else { units * scale };
+    let bars = n >= 20;
+    // The letters, each stroke a box with rounded corners: (x0, y0, x1, y1, radius), in pixels.
+    let stroke = px(7.0).max(1.0);
+    let top = px(10.0);
+    let bottom = if bars { px(40.0) } else { size - top };
+    let (f, arm, t0, t1) = (px(11.0), px(29.0), px(32.0), px(54.0));
+    // The F's middle bar, a little shorter and thinner than its top one.
+    let middle = top + ((bottom - top) * 0.4).round();
+    let (short, thin) = (px(26.0).min(arm - 1.0), px(6.3).max(1.0));
+    let stem = t0 + ((t1 - t0 - stroke) / 2.0).floor();
+    let r = corner(1.6);
     let mut boxes = vec![
-        (11.0, 10.0, 18.0, 40.0, 1.6),
-        (11.0, 10.0, 29.0, 17.0, 1.6),
-        (11.0, 22.0, 26.0, 28.3, 1.6),
-        (32.0, 10.0, 54.0, 17.0, 1.6),
-        (39.5, 10.0, 46.5, 40.0, 1.6),
+        (f, top, f + stroke, bottom, r),
+        (f, top, arm, top + stroke, r),
+        (f, middle, short, middle + thin, r),
+        (t0, top, t1, top + stroke, r),
+        (stem, top, stem + stroke, bottom, r),
     ];
-    let cell = 43.0 / 7.0;
-    for (k, tone) in COSTAS.iter().enumerate() {
-        let x0 = 11.0 + k as f32 * cell + 0.5;
-        let height = 2.2 + f32::from(*tone) * 1.05;
-        boxes.push((x0, 54.0 - height, x0 + cell - 1.2, 54.0, 0.9));
+    if bars {
+        // A whole pixel between the bars at least, the row of them under the letters.
+        let gap = px(1.2).max(1.0);
+        let pitch = px(43.0 / 7.0).max(gap + 1.0);
+        let left = f + ((t1 - f - (7.0 * pitch - gap)) / 2.0).floor();
+        let base = px(54.0);
+        for (k, tone) in COSTAS.iter().enumerate() {
+            let x0 = left + k as f32 * pitch;
+            let height = px(2.2 + f32::from(*tone) * 1.05).max(1.0);
+            boxes.push((x0, base - height, x0 + pitch - gap, base, corner(0.9)));
+        }
     }
-    let scale = n as f32 / 64.0;
+    let inset = px(2.0);
+    let square = (inset, inset, size - inset, size - inset, 13.0 * scale);
+    let shine = if small { 0.0 } else { 0.45 };
     let mut rgba = Vec::with_capacity(n * n * 4);
     for y in 0..n {
         for x in 0..n {
-            let p = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
-            let square =
-                (0.5 - rounded_box(p, (2.0, 2.0, 62.0, 62.0, 13.0)) * scale).clamp(0.0, 1.0);
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            let square = (0.5 - rounded_box(p, square)).clamp(0.0, 1.0);
             let d = boxes
                 .iter()
                 .map(|b| rounded_box(p, *b))
                 .fold(f32::MAX, f32::min);
-            let ink = (0.5 - d * scale).clamp(0.0, 1.0);
+            let ink = (0.5 - d).clamp(0.0, 1.0);
             // The yellow glows around the letters and the bars.
-            let glow = 0.45 * (-(d.max(0.0) / 1.6).powi(2)).exp();
+            let glow = shine * (-(d.max(0.0) / scale / 1.6).powi(2)).exp();
             let color = |c: usize| {
-                let blue = lerp(BLUE[0][c], BLUE[1][c], p.1 / 64.0);
+                let blue = lerp(BLUE[0][c], BLUE[1][c], p.1 / size);
                 lerp(lerp(blue, GLOW[c], glow), YELLOW[c], ink)
             };
             rgba.extend([color(0), color(1), color(2), square * 255.0].map(|v| v.round() as u8));
@@ -278,7 +315,7 @@ mod tests {
 
     #[test]
     fn the_icon_is_ft_in_yellow_over_the_tones_of_ft8_on_blue() {
-        let icon = icon();
+        let icon = icon(128);
         assert_eq!(icon.rgba.len(), 128 * 128 * 4);
         // At a point in the drawing's units of 64.
         let at = |x: usize, y: usize| &icon.rgba[(y * 2 * 128 + x * 2) * 4..][..4];
@@ -293,6 +330,35 @@ mod tests {
         // The fifth bar is the highest tone, the fourth the lowest.
         assert_eq!(at(38, 47), [255, 213, 0, 255]);
         assert!(at(32, 47)[2] > 60, "{:?}", at(32, 47));
+    }
+
+    /// At the sizes of the title bar, the taskbar and the desktop no pixel is part yellow and
+    /// part blue, and the seven bars stand apart: an edge across a pixel blurs it.
+    #[test]
+    fn the_small_icons_are_sharp() {
+        const INK: [u8; 3] = [255, 213, 0];
+        for n in [16, 20, 24, 32, 40, 48] {
+            let rgba = draw_icon(n);
+            let at = |x: usize, y: usize| &rgba[(y * n + x) * 4..][..4];
+            let ink = |x: usize, y: usize| at(x, y)[..3] == INK;
+            for y in 0..n {
+                for x in 0..n {
+                    // Inside the square, the yellow or the blue alone: no red in the blue.
+                    let p = at(x, y);
+                    assert!(
+                        p[3] < 255 || ink(x, y) || p[0] <= 21,
+                        "{n} px, ({x}, {y}): {p:?}"
+                    );
+                }
+            }
+            if n >= 20 {
+                let row = (0..n).rev().find(|y| (0..n).any(|x| ink(x, *y))).unwrap();
+                let bars = (0..n)
+                    .filter(|x| ink(*x, row) && (*x == 0 || !ink(x - 1, row)))
+                    .count();
+                assert_eq!(bars, 7, "{n} px");
+            }
+        }
     }
 
     const ICO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/ft-station.ico");
