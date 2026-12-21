@@ -5,9 +5,8 @@ name: Platforms
 # works as planned on Linux x86_64. Until then nobody is expected
 # to watch it or to fix what it finds.
 #
-# `-f systems=linux` (or windows, macos) runs one system's two targets alone: on the
-# organisation's free plan a private repository's minutes count twice on Windows and ten times
-# on macOS, so a run for one system should not pay for the other two.
+# `-f systems=linux` (or windows, macos) runs one system's two targets alone: a run for one
+# system need not wait for the other two.
 
 on:
   workflow_dispatch:
