@@ -487,6 +487,8 @@ mod tests {
         let changes = Arc::new(Mutex::new(Vec::new()));
         let c = changes.clone();
         let server = SiteServer::start(0, move |n| c.lock().unwrap().push(n)).unwrap();
+        // Rule 7: this machine alone, as `SiteServer.cpp` listens (`QHostAddress::LocalHost`).
+        assert!(server.addr.ip().is_loopback());
         let port = server.port();
         let (mut ws, _) =
             tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).expect("connect");
@@ -519,6 +521,13 @@ mod tests {
         assert_eq!(server.clients(), 0);
         drop(server);
         assert_eq!(changes.lock().unwrap().as_slice(), &[1, 0]);
+    }
+
+    /// Rule 7: the port asked for from the start is the one the site tries first, 8080
+    /// (`UaHamSitePort` of the fork's `Configuration.cpp`).
+    #[test]
+    fn the_port_is_the_one_the_site_tries_first() {
+        assert_eq!(crate::settings::Site::default().port, 8080);
     }
 
     #[test]

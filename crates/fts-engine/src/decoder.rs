@@ -161,6 +161,19 @@ impl Decoder {
         }
     }
 
+    /// A decoder that decodes nothing: the jobs it is sent are the test's to read.
+    #[cfg(test)]
+    pub(crate) fn watched() -> (Decoder, mpsc::Receiver<Job>) {
+        let (tx, rx) = mpsc::channel();
+        let decoder = Decoder {
+            jobs: Some(tx),
+            pending: Arc::default(),
+            stop: Arc::default(),
+            thread: None,
+        };
+        (decoder, rx)
+    }
+
     pub(crate) fn send(&self, job: Job) {
         self.pending.fetch_add(1, Ordering::SeqCst);
         if let Some(jobs) = &self.jobs {
@@ -309,5 +322,151 @@ fn run(
             background = None;
             out(Output::Idle { generation });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// One of three consecutive periods of one receiver on a busy band.
+    fn recording(n: i64) -> Vec<i16> {
+        let file = format!("../../testdata/ft8/ft8_lib/20m_busy/test_{n:02}.wav");
+        crate::playback::read_wav(Path::new(&file)).expect("a recording of testdata")
+    }
+
+    /// A decoder whose fast phase is as deep as `depth`, and what it gives out. The shallowest
+    /// leaves the background its work; the deepest looks in the list of what was heard too.
+    fn decoder(depth: FastDepth) -> (Decoder, mpsc::Receiver<Output>) {
+        let config = Config {
+            mode: Mode::Ft8,
+            band: fts_decode::DEFAULT_BAND,
+            depth,
+            preset: Preset::default(),
+        };
+        let (tx, rx) = mpsc::channel();
+        let decoder = Decoder::start(config, move |out| {
+            let _ = tx.send(out);
+        });
+        (decoder, rx)
+    }
+
+    fn context() -> Context {
+        Context {
+            rx_hz: 1500,
+            tx_hz: 1500,
+            my_call: "UR3PKI".into(),
+            my_grid: "KN29".into(),
+            dx_call: String::new(),
+            dx_grid: String::new(),
+            progress: QsoProgress::Calling,
+            ap: true,
+            cq_only: false,
+            dx_search: false,
+            agcc: false,
+        }
+    }
+
+    fn period(n: i64, fast_until: Option<Instant>, background_until: Option<Instant>) -> Job {
+        Job::Decode {
+            generation: 1,
+            period: n,
+            samples: recording(n),
+            fast_until,
+            background_until,
+            context: context(),
+        }
+    }
+
+    fn next(out: &mpsc::Receiver<Output>) -> Output {
+        out.recv_timeout(Duration::from_secs(120))
+            .expect("the decoder answers")
+    }
+
+    /// The messages of the fast wave of the period under way.
+    fn fast(out: &mpsc::Receiver<Output>) -> usize {
+        loop {
+            if let Output::Fast { decodes, .. } = next(out) {
+                return decodes.len();
+            }
+        }
+    }
+
+    /// The messages the background gives until it is over.
+    fn background(out: &mpsc::Receiver<Output>) -> usize {
+        let mut found = 0;
+        loop {
+            match next(out) {
+                Output::Background { .. } => found += 1,
+                Output::Idle { .. } => return found,
+                Output::Fast { .. } | Output::Again { .. } => {}
+            }
+        }
+    }
+
+    /// Rule 3: the fast wave ends at the reply deadline. A period that comes with the deadline
+    /// gone has nothing in its fast wave, from the search or from the list of what was heard two
+    /// periods before, and the background finds what the wave would have held.
+    #[test]
+    fn the_fast_wave_ends_at_the_reply_deadline() {
+        let (decoder, out) = decoder(FastDepth::Deep);
+        // Two periods heard whole: the list has what to look for in the third.
+        for n in 1..=2 {
+            decoder.send(period(n, None, None));
+            assert!(fast(&out) > 0, "period {n}");
+            background(&out);
+        }
+        decoder.send(period(3, Some(Instant::now()), None));
+        assert_eq!(fast(&out), 0, "the deadline had gone");
+        assert!(background(&out) > 0, "left to the background");
+    }
+
+    /// Rule 3: the background ends when the next period is to be decoded. A period that comes
+    /// with that moment gone is given its fast wave and nothing after it.
+    #[test]
+    fn the_background_ends_when_the_next_period_is_due() {
+        let (decoder, out) = decoder(FastDepth::Quick);
+        decoder.send(period(1, None, None));
+        assert!(fast(&out) > 0);
+        assert!(background(&out) > 0, "this recording leaves it work");
+        let (decoder, out) = self::decoder(FastDepth::Quick);
+        decoder.send(period(1, None, Some(Instant::now())));
+        assert!(fast(&out) > 0);
+        assert_eq!(background(&out), 0);
+    }
+
+    /// Rule 3: the background gives way to what is asked of the decoder next, and a band left
+    /// takes the period in hand with it: the background of a period is cut short by the word
+    /// that the band changed, and "Decode" has no period to decode again. The word comes as
+    /// the background begins its decode at full depth, which the shallowest fast phase leaves
+    /// it: the test has the time of that decode, most of a second, to give it, and gives it at
+    /// once.
+    #[test]
+    fn the_background_gives_way_and_a_band_left_drops_the_period() {
+        let (decoder, out) = decoder(FastDepth::Quick);
+        decoder.send(period(1, None, None));
+        fast(&out);
+        let whole = background(&out);
+        let (decoder, out) = self::decoder(FastDepth::Quick);
+        decoder.send(period(1, None, None));
+        fast(&out);
+        decoder.send(Job::Discard);
+        decoder.send(Job::Again {
+            generation: 1,
+            context: context(),
+        });
+        let mut found = 0;
+        let again = loop {
+            match next(&out) {
+                Output::Background { .. } => found += 1,
+                Output::Again { period, found, .. } => break (period, found),
+                Output::Fast { .. } | Output::Idle { .. } => {}
+            }
+        };
+        assert!(found < whole, "{found} of {whole}");
+        assert_eq!(again, (None, 0), "the period went with the band");
     }
 }

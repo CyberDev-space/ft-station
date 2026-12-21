@@ -4646,6 +4646,48 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Rule 3: what the decoder heard on one band says nothing of another. A dial moved tells
+    /// the decoder to drop the period in hand, and what it still gives of that period, the fast
+    /// wave under way and the background after it, is not shown.
+    #[test]
+    fn decodes_of_a_band_left_are_not_shown() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-band-left", Settings::default());
+        let (decoder, jobs) = Decoder::watched();
+        state.decoder = decoder;
+        let period = state.timing.period_at(now_ms() as i64);
+        let left = state.generation;
+        state.command(EngineCommand::Dial(7_074_000));
+        assert!(
+            jobs.try_iter().any(|job| matches!(job, Job::Discard)),
+            "the decoder is told"
+        );
+        let _ = ev_rx.try_iter().count();
+        state.decoded(decoder::Output::Fast {
+            generation: left,
+            period,
+            decodes: vec![decode("CQ K1ABC FN42", 1200.0, -5.0)],
+        });
+        state.decoded(decoder::Output::Background {
+            generation: left,
+            period,
+            decode: decode("CQ W9XYZ EN52", 1300.0, -5.0),
+        });
+        assert_eq!(shown(&ev_rx), [], "heard on the band left");
+        // The same of the band the station is on now is shown.
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![decode("CQ K1ABC FN42", 1200.0, -5.0)],
+        });
+        state.decoded(decoder::Output::Background {
+            generation: state.generation,
+            period,
+            decode: decode("CQ W9XYZ EN52", 1300.0, -5.0),
+        });
+        assert_eq!(shown(&ev_rx).len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// WSJT-X's "Decode" cannot be pressed while the decoder is busy (`decodeBusy`), and is free
     /// again when a new dial leaves the fast phase under way to an old generation.
     #[test]
@@ -5082,7 +5124,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             ..Settings::default()
         };
         s.udp.port = server.local_addr().unwrap().port();
-        s.site.port = 0;
+        // A port that was free a moment ago, far from the one of the settings a station starts
+        // with: the endpoint is where the settings say, or just past it if the port went since.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let free = free.local_addr().unwrap().port();
+        s.site.port = free;
         settings::save(&dir, &s, "").unwrap();
         let (tx, _rx) = mpsc::channel();
         let (ev_tx, _ev_rx) = mpsc::channel();
@@ -5094,6 +5140,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.start_udp();
         state.start_site();
         let port = state.site.as_ref().unwrap().port();
+        assert!((free..free.saturating_add(site::PORT_SCAN_SPAN)).contains(&port));
         let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).unwrap();
         let _hello = ws.read().unwrap();
         for _ in 0..100 {
@@ -5813,6 +5860,39 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         })));
         let c = state.context();
         assert!(!c.ap && c.agcc);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Rule 3: a period goes to the decoder with the reply deadline for its fast wave, 150 ms
+    /// before the next period's transmission starts, and with the moment the next period is
+    /// decoded for its background.
+    #[test]
+    fn a_period_goes_to_the_decoder_with_its_deadlines() {
+        let (mut state, _ev_rx, dir) = ur3pki("engine-deadlines", Settings::default());
+        let (decoder, jobs) = Decoder::watched();
+        state.decoder = decoder;
+        let t = state.timing;
+        let period = t.period_at(now_ms() as i64);
+        // The instant of a moment of the program's clock.
+        let (instant, ms) = (Instant::now(), now_ms());
+        let at = |unix_ms: i64| instant + Duration::from_secs_f64((unix_ms as f64 - ms) / 1000.0);
+        state.period_ready(period, vec![0; t.decode_samples()]);
+        let until = jobs.try_iter().find_map(|job| match job {
+            Job::Decode {
+                fast_until,
+                background_until,
+                ..
+            } => Some((fast_until, background_until)),
+            _ => None,
+        });
+        let (fast, background) = until.expect("the period went to the decoder");
+        let near = |a: Option<Instant>, b: Instant| {
+            let a = a.expect("a deadline");
+            a.max(b).duration_since(a.min(b)) < Duration::from_millis(100)
+        };
+        let start = t.start_ms(period);
+        assert!(near(fast, at(start + 15_350)), "FT8: 15.35 s");
+        assert!(near(background, at(start + 15_000 + 14_400)));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -8035,6 +8115,55 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A Hound's Tx frequency is picked as its transmission starts (`hound_tx`), after the look
+    /// at the WSPR guard band that every transmission has had by then. Over this dial the band
+    /// is 300–720 Hz: the Fox gives its report at 800 Hz, above it, the first R-report goes
+    /// there, and the second, 300 Hz off, would go out in the band. It does not, and "Enable Tx"
+    /// goes off.
+    #[test]
+    fn a_hounds_frequency_picked_in_the_wspr_part_of_30_m_does_not_go_out() {
+        let s = Settings {
+            hound: true,
+            dial_hz: 10_139_600,
+            tx_hz: 250,
+            rx_hz: 800,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-hound-wspr", s);
+        state.command(EngineCommand::DxCall("KH7Z".into()));
+        state.command(EngineCommand::EnableTx);
+        let mut period = state.timing.period_at(now_ms() as i64) + 1;
+        period += period.rem_euclid(2) ^ 1;
+        state.slot(period);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!(run.text, "KH7Z UR3PKI KN29");
+        assert!(run.freq >= 1000, "above the band: {}", run.freq);
+        let fast = |state: &mut State, period, decodes| {
+            state.decoded(decoder::Output::Fast {
+                generation: state.generation,
+                period,
+                decodes,
+            });
+        };
+        let report = decode("W9XYZ RR73; UR3PKI <KH7Z> -12", 800.0, -9.0);
+        fast(&mut state, period + 1, vec![report]);
+        let run = state.tx.as_ref().unwrap();
+        assert_eq!((run.text.as_str(), run.freq), ("KH7Z UR3PKI R-09", 800));
+        let _ = ev_rx.try_iter().count();
+        // The Fox answers another: the R-report again, at 500 Hz, 10 140 100 Hz on the air.
+        let others = decode("K1ABC RR73; W9XYZ <KH7Z> -10", 800.0, -11.0);
+        fast(&mut state, period + 3, vec![others]);
+        assert!(state.tx.is_none() && !state.qso.tx_enabled());
+        // Nothing was begun: the period is one the station hears, and it is decoded.
+        assert_eq!(state.tx_periods, [period, period + 2]);
+        let warned = ev_rx.try_iter().filter(|e| {
+            matches!(e, EngineEvent::Notice(n)
+                if n.level == Level::Warning && n.text.starts_with("WSPR Guard Band"))
+        });
+        assert_eq!(warned.count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// A Hound's QSO with the Fox, as WSJT-X makes it: calls above 1000 Hz, the R-report where the
     /// Fox gave the report and 300 Hz off it after, the Rx Frequency window for its own messages,
     /// the Fox's hashed callsign known to the decoder, the log on the Fox's RR73.
@@ -8152,6 +8281,89 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         free_text(&mut state, "", false);
         assert_eq!(state.qso.messages()[4], "");
         assert_eq!(state.qso.next(), Tx::Tx6);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A server's Halt Tx is "Halt Tx" from another program: the permission goes and the
+    /// transmission stops at once. WSJT-X lets a transmission under way end when the server
+    /// asks for `auto_only` (`MessageClient::halt_tx`); here it stops either way, which is the
+    /// safer of the two. Only with requests accepted.
+    #[test]
+    fn a_servers_halt_tx_stops_the_transmission() {
+        use wsjtx_udp::Incoming;
+        let (mut state, _ev_rx, dir) = ur3pki("engine-udp-halt", Settings::default());
+        let period = state.timing.period_at(now_ms() as i64);
+        let on_air = |state: &mut State| {
+            state.command(EngineCommand::EnableTx);
+            state.tx = Some(keyed_run(period, 1500, 0));
+        };
+        on_air(&mut state);
+        state.udp_request(Incoming::HaltTx { auto_only: false });
+        assert!(state.qso.tx_enabled() && state.tx.is_some(), "not asked");
+        let mut s = state.settings.clone();
+        s.udp.accept_requests = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        for auto_only in [false, true] {
+            on_air(&mut state);
+            state.udp_request(Incoming::HaltTx { auto_only });
+            assert!(!state.qso.tx_enabled() && state.tx.is_none(), "{auto_only}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Rule 5: no request of a server allows transmitting. A Reply to a CQ, free text with
+    /// "send" and Configure with a DX Call each do what the operator's own word would, with
+    /// "Double-click on call sets Tx enable" on as it is from the start, and "Enable Tx" stays
+    /// off: nothing goes out.
+    #[test]
+    fn no_request_of_a_server_allows_transmitting() {
+        use wsjtx_udp::Incoming;
+        let mut s = Settings::default();
+        s.udp.accept_requests = true;
+        let (mut state, ev_rx, dir) = ur3pki("engine-udp-allows-nothing", s);
+        assert!(state.settings.quick_call);
+        let period = state.timing.period_at(now_ms() as i64);
+        state.command(EngineCommand::TxFirst((period + 1).rem_euclid(2) == 0));
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![decode("CQ K1ABC FN42", 1200.0, -5.0)],
+        });
+        let id = shown(&ev_rx)[0].0;
+        let cq = state.recent.iter().find(|r| r.event.id == id).unwrap();
+        let cq = cq.udp.clone();
+        let requests = [
+            Incoming::Reply {
+                time_ms: cq.time_ms,
+                snr: cq.snr,
+                dt: cq.dt,
+                df: cq.df,
+                mode: cq.mode,
+                message: cq.message,
+                low_confidence: false,
+                modifiers: 0,
+            },
+            Incoming::FreeText {
+                text: "TNX 73 GL".into(),
+                send: true,
+            },
+            Incoming::Configure {
+                mode: String::new(),
+                rx_df: Some(900),
+                dx_call: "W9XYZ".into(),
+                dx_grid: "EN52".into(),
+                generate_messages: true,
+            },
+        ];
+        let partners = ["K1ABC", "K1ABC", "W9XYZ"];
+        for (request, partner) in requests.into_iter().zip(partners) {
+            state.udp_request(request.clone());
+            let now = state.qso.partner().map(|p| p.call.as_str());
+            assert_eq!(now, Some(partner), "taken: {request:?}");
+            assert!(!state.qso.tx_enabled(), "{request:?}");
+            state.slot(period + 1);
+            assert!(state.tx.is_none(), "{request:?}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

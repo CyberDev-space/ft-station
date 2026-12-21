@@ -10,7 +10,7 @@
     reason = "the console is where the program speaks to whoever started it"
 )]
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -40,6 +40,15 @@ struct Args {
     config_dir: Option<PathBuf>,
     browser: bool,
     monitor: bool,
+}
+
+impl Args {
+    /// The address the page is served on first: the one `--listen` names, or this machine's
+    /// own, where no other machine reaches it.
+    fn first(&self) -> SocketAddr {
+        let own = SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT));
+        self.listen.unwrap_or(own)
+    }
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -104,9 +113,7 @@ fn main() -> ExitCode {
 async fn run(args: Args) -> Result<(), String> {
     // The address first: if it is taken, the program is most likely running already, and a
     // second engine would fight the first for the sound card.
-    let first = args
-        .listen
-        .unwrap_or(SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)));
+    let first = args.first();
     let listener = tokio::net::TcpListener::bind(first).await.map_err(|e| {
         format!("{first}: {e}; is ft-station already running? --listen picks another address")
     })?;
@@ -313,6 +320,7 @@ mod tests {
     fn the_page_stays_on_this_machine_unless_told_otherwise() {
         let a = args(&[]).unwrap();
         assert_eq!(a.listen, None, "the settings say where");
+        assert!(a.first().ip().is_loopback(), "{}", a.first());
         assert!(a.browser && a.monitor);
         let a = args(&[
             "--listen",
@@ -323,6 +331,7 @@ mod tests {
         ])
         .unwrap();
         let listen = a.listen.unwrap();
+        assert_eq!(a.first(), listen);
         assert_eq!(listen.port(), 8000);
         assert_eq!(a.access.names, ["shack-pi"]);
         assert_eq!(local_address(listen).to_string(), "127.0.0.1:8000");

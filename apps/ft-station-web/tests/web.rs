@@ -611,6 +611,7 @@ async fn the_setting_opens_the_page_to_the_local_network_and_closes_it() {
         None => assert!(text.contains(&format!("on port {port}")), "{text}"),
     }
     assert!(text.contains("controls the station"), "{text}");
+    assert_eq!(hub.reach(), Reach::LocalNetwork, "and no further");
     assert_eq!(status(own).await, 200);
     hub.publish(&EngineEvent::Hidden(1));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 1 }));
@@ -626,6 +627,7 @@ async fn the_setting_opens_the_page_to_the_local_network_and_closes_it() {
     if let Some(network) = network {
         assert!(TcpStream::connect(network).await.is_err(), "{network}");
     }
+    assert_eq!(hub.reach(), Reach::Machine);
     assert_eq!(status(own).await, 200);
     hub.publish(&EngineEvent::Hidden(2));
     assert_eq!(next_json(&mut page).await, json!({ "hidden": 2 }));
@@ -675,6 +677,7 @@ async fn the_window_serves_its_page_while_the_setting_is_on() {
         None => assert!(text.contains(&format!("on port {port}")), "{text}"),
     }
     assert!(text.contains("controls the station"), "{text}");
+    assert_eq!(hub.reach(), Reach::LocalNetwork, "and no further");
     assert_eq!(status(own).await, 200);
     let mut page = open(own).await;
     assert!(next_json(&mut page).await.get("view").is_some());
@@ -690,6 +693,7 @@ async fn the_window_serves_its_page_while_the_setting_is_on() {
         None | Some(Err(_) | Ok(Message::Close(_))) => {}
         Some(Ok(other)) => panic!("{other:?}"),
     }
+    assert_eq!(hub.reach(), Reach::Nobody);
     assert!(TcpStream::connect(own).await.is_err(), "served once off");
 }
 
@@ -765,7 +769,11 @@ async fn the_page_is_served_with_its_policy() {
         let head = String::from_utf8_lossy(&answer[..end]).to_ascii_lowercase();
         assert!(head.starts_with("http/1.1 200"), "{path}: {head}");
         assert!(head.contains(&format!("content-type: {kind}")), "{head}");
-        assert!(head.contains("frame-ancestors 'none'"), "{head}");
+        // The policy word for word: whatever loosens it has to change this line as well.
+        let policy = "content-security-policy: default-src 'self'; img-src 'self' data:; \
+                      connect-src 'self'; base-uri 'none'; form-action 'none'; \
+                      frame-ancestors 'none'";
+        assert!(head.lines().any(|line| line == policy), "{head}");
         bodies.insert(path, answer[end + 4..].to_vec());
     }
     // The flags, and where each of them is: Ukraine's in the row of `u`, the column of `a`.

@@ -146,6 +146,11 @@ impl Hub {
         self.reach.send_replace(reach);
     }
 
+    /// From where the page may be opened now.
+    pub fn reach(&self) -> Reach {
+        *self.reach.borrow()
+    }
+
     /// An event of the engine, to every page.
     pub fn publish(&self, event: &EngineEvent) {
         if let EngineEvent::Spectrum(row) = event {

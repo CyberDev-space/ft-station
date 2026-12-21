@@ -720,6 +720,16 @@ fn polyfit(points: &[(f64, f64)], terms: usize) -> Vec<f64> {
 mod tests {
     use super::*;
 
+    /// Rule 3: a period is decoded at WSJT-X's moment, 14.4 s into FT8's and 6.048 s into FT4's,
+    /// and the fast wave ends 150 ms before the next period's transmission starts, 15.35 s and
+    /// 7.65 s after the start of the period decoded.
+    #[test]
+    fn a_period_is_decoded_and_answered_at_wsjtxs_moments() {
+        let (ft8, ft4) = (Timing::of(Mode::Ft8), Timing::of(Mode::Ft4));
+        assert_eq!((ft8.decode_ms, ft8.reply_deadline_ms()), (14_400, 15_350));
+        assert_eq!((ft4.decode_ms, ft4.reply_deadline_ms()), (6_048, 7_650));
+    }
+
     #[test]
     fn a_period_is_put_together_by_the_clock() {
         let t = Timing::of(Mode::Ft8);
