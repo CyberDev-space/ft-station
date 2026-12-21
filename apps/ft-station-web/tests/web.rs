@@ -16,8 +16,8 @@ use ft_station_web::{
     Access, Hub, Reach, lan_address, router, serve_by_setting, serve_to_network_by_setting,
 };
 use fts_engine::api::{
-    CatPort, Country, DecodeEvent, FreeBy, FreeCause, FreeChoice, Grid, Level, Marks, Mode,
-    QsoEntry, RigModel, Rigs, SpectrumRow, Tx, Wave,
+    CatPort, Country, DecodeEvent, FreeBy, FreeCause, FreeChoice, Grid, HamlibUpdate, Level, Marks,
+    Mode, QsoEntry, RigModel, Rigs, SpectrumRow, Tx, Wave,
 };
 use fts_engine::highlight::Highlighting;
 use fts_engine::settings::{
@@ -191,6 +191,11 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         }],
         serial_ports: vec!["COM5".into()],
         omnirig: true,
+        update: Some(HamlibUpdate {
+            version: "4.7.2".into(),
+            backed_up: Some(String::new()),
+            ..HamlibUpdate::default()
+        }),
     }));
     assert_eq!(
         next_json(&mut page).await,
@@ -206,7 +211,14 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
                 "mic_data": false
             }],
             "serial_ports": ["COM5"],
-            "omnirig": true
+            "omnirig": true,
+            "update": {
+                "version": "4.7.2",
+                "backed_up": "",
+                "downloading": false,
+                "restart": false,
+                "error": null
+            }
         }})
     );
     hub.publish(&EngineEvent::Spectrum(SpectrumRow {
@@ -244,6 +256,9 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""decode_again""#,
         // WSJT-X's "Radio": its lists, "Test CAT", "Test PTT" and the dialog closed.
         r#""list_rigs""#,
+        // "Update Hamlib" and "Revert Update".
+        r#""update_hamlib""#,
+        r#""revert_hamlib_update""#,
         r#"{"test_cat":{"kind":"hamlib","model":2028,"serial_port":"COM5","serial":{"baud":115200},"ptt":"cat"}}"#,
         r#"{"test_ptt":true}"#,
         r#"{"test_cat":null}"#,
@@ -295,7 +310,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"settings":{"psk_reporter":{"enabled":false,"antenna":"","heard_by":true}}}"#,
         // "Keep Tx on a quiet frequency" of the settings' tab "WSJT-Z".
         r#"{"settings":{"free_freq":{"after_switch":false,"wide":true,"follow":true}}}"#,
-        // What the "UaHam" tab's switches and the settings' "UaHam Filter" send.
+        // What the "UaHam" tab's switches and the settings' "Country Filter" send.
         r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
         // What the settings' "Web Interface" sends.
         r#"{"settings":{"web":{"lan":true}}}"#,
@@ -318,6 +333,8 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             EngineCommand::TxLevel(-12.5),
             EngineCommand::DecodeAgain,
             EngineCommand::ListRigs,
+            EngineCommand::UpdateHamlib,
+            EngineCommand::RevertHamlibUpdate,
             EngineCommand::TestCat(Some(Box::new(Rig {
                 kind: RigKind::Hamlib,
                 model: 2028,

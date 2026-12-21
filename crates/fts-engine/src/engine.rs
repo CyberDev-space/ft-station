@@ -32,6 +32,7 @@ use crate::browse;
 use crate::call3;
 use crate::decoder::{self, Decoder, Job};
 use crate::hamlib::{self, Hamlib};
+use crate::hamlib_update;
 use crate::heard_by;
 use crate::pskreporter;
 use crate::qrz::Qrz;
@@ -252,6 +253,8 @@ enum Input {
     /// What the time servers said, with the number of the thread that asked: one that has been
     /// replaced may still have told something.
     Clock(u64, Result<sntp::Measured, String>),
+    /// How "Update Hamlib" went.
+    HamlibUpdated(Result<(), String>),
 }
 
 struct Events {
@@ -525,6 +528,11 @@ struct State {
     rig_test: Option<settings::Rig>,
     /// The Hamlib library, once loaded, and where from.
     hamlib: Option<(String, Arc<Hamlib>)>,
+    /// "Update Hamlib": the update in use since the program started, which is loaded
+    /// while "Hamlib library" is empty; whether one is being downloaded, and why the last failed.
+    hamlib_update: Option<hamlib_update::Installed>,
+    hamlib_downloading: bool,
+    hamlib_update_error: Option<String>,
     udp: Option<Udp>,
     next_heartbeat: f64,
     psk: Option<Psk>,
@@ -800,6 +808,9 @@ impl State {
                 let _ = tx.send(Input::Qrz(a));
             },
         );
+        let hamlib_update = hamlib_update::OFFERED
+            .then(|| hamlib_update::installed(&dir.join(hamlib_update::FOLDER)))
+            .flatten();
         let mut state = State {
             inputs,
             events,
@@ -858,6 +869,9 @@ impl State {
             rig_number: 0,
             rig_test: None,
             hamlib: None,
+            hamlib_update,
+            hamlib_downloading: false,
+            hamlib_update_error: None,
             udp: None,
             next_heartbeat: 0.0,
             psk: None,
@@ -1199,6 +1213,11 @@ impl State {
             Input::AlertFailed(why) => self.alert_failed(&why),
             Input::Clock(id, found) if id == self.clock_id => self.clock_found(found),
             Input::Clock(..) => {}
+            Input::HamlibUpdated(done) => {
+                self.hamlib_downloading = false;
+                self.hamlib_update_error = done.err();
+                self.list_rigs();
+            }
             Input::PlaybackEnd(source) => {
                 if source == self.source_id {
                     self.stop_source();
@@ -1233,6 +1252,8 @@ impl State {
                     .credentials(&self.settings.qrz_user, &self.qrz_password);
             }
             EngineCommand::ListRigs => self.list_rigs(),
+            EngineCommand::UpdateHamlib => self.update_hamlib(),
+            EngineCommand::RevertHamlibUpdate => self.revert_hamlib_update(),
             EngineCommand::TestCat(rig) => {
                 // `None` with no test running changes nothing.
                 if rig.is_some() || self.rig_test.is_some() {
@@ -4004,16 +4025,29 @@ impl State {
         self.update_split();
     }
 
-    /// The Hamlib library at `path`, loaded once; one that could not be is tried again the
-    /// next time.
+    /// The library "Hamlib library" names: `path`, or while it is empty the update in use since
+    /// the program started, if there is one.
+    fn hamlib_path(&self, path: &str) -> String {
+        match &self.hamlib_update {
+            Some(update) if path.trim().is_empty() => {
+                let dir = self.dir.join(hamlib_update::FOLDER);
+                hamlib_update::library(&dir, update).display().to_string()
+            }
+            _ => path.to_string(),
+        }
+    }
+
+    /// The Hamlib library "Hamlib library" names as `path` ([`State::hamlib_path`]), loaded
+    /// once; one that could not be is tried again the next time.
     fn hamlib(&mut self, path: &str) -> Result<Arc<Hamlib>, String> {
+        let path = self.hamlib_path(path);
         if let Some((loaded, h)) = &self.hamlib
-            && loaded == path
+            && *loaded == path
         {
             return Ok(h.clone());
         }
-        let h = Hamlib::load(path)?;
-        self.hamlib = Some((path.to_string(), h.clone()));
+        let h = Hamlib::load(&path)?;
+        self.hamlib = Some((path, h.clone()));
         Ok(h)
     }
 
@@ -4023,6 +4057,7 @@ impl State {
         let mut rigs = Rigs {
             serial_ports: hamlib::serial_ports(),
             omnirig: cfg!(windows),
+            update: hamlib_update::OFFERED.then(|| self.hamlib_update_state()),
             ..Rigs::default()
         };
         let path = self.settings.rig.hamlib.clone();
@@ -4034,13 +4069,87 @@ impl State {
             }
             Err(e) => {
                 rigs.hamlib_error = Some(e);
-                rigs.library = match path.trim() {
+                rigs.library = match self.hamlib_path(&path).trim() {
                     "" => hamlib::default_library(),
                     given => given.to_string(),
                 };
             }
         }
         self.events.send(EngineEvent::Rigs(rigs));
+    }
+
+    /// "Update Hamlib" as it stands.
+    fn hamlib_update_state(&self) -> HamlibUpdate {
+        let installed = hamlib_update::installed(&self.dir.join(hamlib_update::FOLDER));
+        HamlibUpdate {
+            version: hamlib_update::HAMLIB.version.into(),
+            restart: installed != self.hamlib_update,
+            backed_up: installed.map(|i| i.replaced),
+            downloading: self.hamlib_downloading,
+            error: self.hamlib_update_error.clone(),
+        }
+    }
+
+    /// "Update Hamlib". The download goes on in a thread of its own, and how it went
+    /// comes back as [`Input::HamlibUpdated`].
+    fn update_hamlib(&mut self) {
+        if !hamlib_update::OFFERED {
+            self.notice(Level::Warning, hamlib_update::NOT_OFFERED);
+            return;
+        }
+        let dir = self.dir.join(hamlib_update::FOLDER);
+        // One at a time, and not over an update in use: "Backed up:" would name it.
+        if self.hamlib_downloading || hamlib_update::installed(&dir).is_some() {
+            return;
+        }
+        // What "Backed up:" names: the library in use now, or the one an update in use since the
+        // start, reverted since, replaced.
+        let path = self.settings.rig.hamlib.clone();
+        let replaced = match &self.hamlib_update {
+            Some(update) if path.trim().is_empty() => update.replaced.clone(),
+            _ => self
+                .hamlib(&path)
+                .map(|h| h.version().to_string())
+                .unwrap_or_default(),
+        };
+        let tx = self.inputs.clone();
+        let thread = std::thread::Builder::new()
+            .name("hamlib-update".into())
+            .spawn(move || {
+                let release = &hamlib_update::HAMLIB;
+                let done =
+                    hamlib_update::install(&dir, release, &replaced, hamlib_update::download);
+                let _ = tx.send(Input::HamlibUpdated(done));
+            });
+        match thread {
+            Ok(_) => {
+                self.hamlib_downloading = true;
+                self.hamlib_update_error = None;
+            }
+            Err(e) => self.hamlib_update_error = Some(e.to_string()),
+        }
+        self.list_rigs();
+    }
+
+    /// "Revert Update": the library the update replaced, from the next start.
+    fn revert_hamlib_update(&mut self) {
+        if !hamlib_update::OFFERED {
+            self.notice(Level::Warning, hamlib_update::NOT_OFFERED);
+            return;
+        }
+        // Not under a download, which would put its update in use after it.
+        if self.hamlib_downloading {
+            return;
+        }
+        match hamlib_update::revert(&self.dir.join(hamlib_update::FOLDER)) {
+            Ok(true) => self.hamlib_update_error = None,
+            Ok(false) => {
+                let text = "No Hamlib update is in use: there is nothing to revert.";
+                self.notice(Level::Warning, text);
+            }
+            Err(e) => self.hamlib_update_error = Some(e),
+        }
+        self.list_rigs();
     }
 
     /// The transceiver's state, told after `done` of the requests sent to it were carried out.
@@ -4629,6 +4738,74 @@ mod tests {
         assert!(!sound.quiet(14_900.0));
         // Nothing comes at all.
         assert!(sound.quiet(15_100.0));
+    }
+
+    /// "Update Hamlib". While "Hamlib library" is empty, the update in use since the
+    /// start is the library; "Backed up:" names what it replaced, and a change of the update in use
+    /// since the start asks for a restart. Where the update is not offered, the commands change
+    /// nothing and say so.
+    #[test]
+    fn the_hamlib_update_in_use_is_the_library() {
+        let dir = temp_dir("engine-hamlib-update");
+        let (tx, _rx) = mpsc::channel();
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let events = Events {
+            tx: ev_tx,
+            spectrum: Arc::default(),
+        };
+        let mut state = State::new(dir.clone(), tx, events, Vec::new());
+        let folder = dir.join(hamlib_update::FOLDER);
+        let update = hamlib_update::Installed {
+            version: "4.7.2".into(),
+            replaced: "Hamlib 4.6.5 2025-09-05".into(),
+        };
+        let offered = HamlibUpdate {
+            version: hamlib_update::HAMLIB.version.into(),
+            ..HamlibUpdate::default()
+        };
+        assert_eq!(state.hamlib_path(""), "");
+        assert_eq!(state.hamlib_update_state(), offered);
+
+        fs::create_dir_all(&folder).unwrap();
+        hamlib_update::put_in_use(&folder, &update).unwrap();
+        let installed = HamlibUpdate {
+            backed_up: Some("Hamlib 4.6.5 2025-09-05".into()),
+            restart: true,
+            ..offered
+        };
+        assert_eq!(
+            state.hamlib_update_state(),
+            installed,
+            "from the next start"
+        );
+
+        state.hamlib_update = Some(update);
+        let library = folder.join("4.7.2").join(hamlib_update::LIBRARY);
+        assert_eq!(state.hamlib_path(" "), library.display().to_string());
+        let own = "D:\\Radio\\libhamlib-4.dll";
+        assert_eq!(state.hamlib_path(own), own, "the operator's library first");
+        let in_use = HamlibUpdate {
+            restart: false,
+            ..installed
+        };
+        assert_eq!(state.hamlib_update_state(), in_use);
+
+        if !hamlib_update::OFFERED {
+            let _ = ev_rx.try_iter().count();
+            state.command(EngineCommand::UpdateHamlib);
+            state.command(EngineCommand::RevertHamlibUpdate);
+            let told: Vec<_> = ev_rx
+                .try_iter()
+                .filter_map(|e| match e {
+                    EngineEvent::Notice(n) => Some(n.text),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(told, [hamlib_update::NOT_OFFERED; 2]);
+            assert_eq!(hamlib_update::installed(&folder), state.hamlib_update);
+            assert!(!state.hamlib_downloading);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

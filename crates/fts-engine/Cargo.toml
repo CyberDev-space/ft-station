@@ -31,6 +31,10 @@ ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 cpal = { version = "0.18", optional = true, features = ["realtime"] }
 # Hamlib, loaded while the program runs rather than linked: building needs no Hamlib.
 libloading = "0.8"
+# "Update Hamlib": the SHA256 of what is downloaded, and the files deflated in Hamlib's
+# archive. Both were in the program already, under rustls and png.
+ring = { version = "0.17", default-features = false }
+miniz_oxide = "0.9"
 
 # OmniRig's COM object: Windows' own COM, through Microsoft's bindings.
 [target.'cfg(windows)'.dependencies]

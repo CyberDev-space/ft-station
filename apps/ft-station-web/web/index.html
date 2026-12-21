@@ -667,11 +667,22 @@
             <label data-i18n-title="halt_swr_tip"><input type="checkbox" data-path="rig.halt_swr" name="rig.halt_swr" id="halt-swr"> <span data-i18n="halt_swr">Halt Tx when SWR &gt; 2.5</span></label>
           </div>
         </div>
-        <!-- Not WSJT-X's, which has Hamlib built in: where the library is, and what it says. -->
+        <!-- Where the Hamlib library is, and what it says; where the engine offers it, "Update
+             Hamlib" too. -->
         <div class="group" role="group" aria-labelledby="g-hamlib">
           <span class="legend" id="g-hamlib">Hamlib</span>
           <label data-i18n-title="hamlib_library_tip"><span data-i18n="hamlib_library">Hamlib library:</span> <input class="long" data-path="rig.hamlib" name="rig.hamlib" id="hamlib-path" spellcheck="false"></label>
-          <p class="hint wide" id="hamlib-status"></p>
+          <div class="row"><span data-i18n="in_use">In use:</span> <p class="hint" id="hamlib-status"></p></div>
+          <div class="row" id="hamlib-update" hidden>
+            <span></span>
+            <span class="field">
+              <button type="button" id="update-hamlib" data-i18n="update_hamlib">Update Hamlib</button>
+              <button type="button" id="revert-hamlib" data-i18n="revert_update" data-i18n-title="revert_update_tip">Revert Update</button>
+              <span class="hint" id="hamlib-downloading" data-i18n="downloading" hidden>Downloading…</span>
+            </span>
+          </div>
+          <div class="row" id="hamlib-backed-up" hidden><span data-i18n="backed_up">Backed up:</span> <p class="hint" id="hamlib-replaced"></p></div>
+          <div class="row" id="hamlib-said-row" hidden><span></span> <p class="hint" id="hamlib-said" role="status"></p></div>
         </div>
       </div>
       <div class="settings-page" id="set-audio" role="tabpanel" hidden>

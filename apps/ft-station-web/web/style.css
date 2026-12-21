@@ -489,8 +489,9 @@ dialog#browse-dialog { width: min(640px, 95vw); }
 /* What cannot be changed with this transceiver, dimmed: a field and its name, a group's title. */
 #settings-form label:has(> select:disabled), #settings-form .row:has(:disabled) > span:first-child,
 #settings-form .off > .legend { opacity: var(--disabled); }
-#hamlib-status { grid-column: 2; margin: 0; }
-#hamlib-status.warning { color: var(--warning); }
+#hamlib-status, #hamlib-replaced, #hamlib-said { margin: 0; }
+#hamlib-status.warning, #hamlib-said.warning { color: var(--warning); }
+#hamlib-said.error { color: var(--error); }
 /* WSJT-X's "Test CAT": green when the transceiver answers, red when it does not. */
 #settings-form button:disabled { opacity: var(--disabled); cursor: default; }
 #test-error { align-self: center; color: var(--error); }

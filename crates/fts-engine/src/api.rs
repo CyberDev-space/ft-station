@@ -38,6 +38,12 @@ pub enum EngineCommand {
     /// Which transceivers Hamlib knows and which serial ports there are, for WSJT-X's "Rig:" and
     /// "Port:" lists: answered with [`EngineEvent::Rigs`].
     ListRigs,
+    /// "Update Hamlib", on 64-bit Windows: download the release of Hamlib the program
+    /// was tried with, check it, and use it from the next start while "Hamlib library" is empty.
+    /// How it goes comes as [`EngineEvent::Rigs`].
+    UpdateHamlib,
+    /// "Revert Update": the library the update replaced, from the next start.
+    RevertHamlibUpdate,
     /// WSJT-X's "Test CAT": the transceiver run with these settings, not kept yet, in place of
     /// the settings' own; how it goes comes as [`EngineEvent::Rig`]. `None` puts the settings'
     /// own back, as closing WSJT-X's settings does; new settings end the test too.
@@ -306,6 +312,26 @@ pub struct Rigs {
     pub serial_ports: Vec<String>,
     /// WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" can be chosen: on Windows.
     pub omnirig: bool,
+    /// "Update Hamlib", where the engine offers it: on 64-bit Windows
+    /// ([`crate::hamlib_update::OFFERED`]).
+    pub update: Option<HamlibUpdate>,
+}
+
+/// "Update Hamlib": the release the engine installs, the library it replaced, and how
+/// the last update went ([`EngineCommand::UpdateHamlib`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HamlibUpdate {
+    /// The release installed, "4.7.2".
+    pub version: String,
+    /// The update is in use: "Backed up:", the library in use before it, empty for none.
+    /// "Revert Update" goes back to it.
+    pub backed_up: Option<String>,
+    /// It is being downloaded.
+    pub downloading: bool,
+    /// The library to use changed since the program started: the next start uses it.
+    pub restart: bool,
+    /// Why the last update failed.
+    pub error: Option<String>,
 }
 
 /// A transceiver Hamlib knows, with what WSJT-X's settings need of it

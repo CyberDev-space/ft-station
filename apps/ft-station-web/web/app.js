@@ -256,9 +256,18 @@ const STRINGS = {
     audio_source: 'Transmit Audio Source',
     audio_source_tip: 'Some radios can select the audio input using a CAT command,\nthis setting allows you to select which audio input will be used\n(if it is available then generally the Rear/Data option is best).',
     hamlib_library: 'Hamlib library:',
-    hamlib_library_tip: "Where the Hamlib library is. Empty for where the system keeps it; WSJT-X's own will do (libhamlib-4.dll in its bin folder on Windows).",
+    hamlib_library_tip: "Where the Hamlib library is. Empty for the one Update Hamlib installed, or else where the system keeps it; WSJT-X's own will do (libhamlib-4.dll in its bin folder on Windows).",
     hamlib_missing: 'No Hamlib library (%1): Hamlib NET rigctl and VOX only.',
     hamlib_missing_omnirig: 'No Hamlib library (%1): Hamlib NET rigctl, OmniRig and VOX only.',
+    in_use: 'In use:',
+    update_hamlib: 'Update Hamlib',
+    update_hamlib_tip: "Download Hamlib %1, the release this program was tried with, from Hamlib's own releases, and check it by its SHA256. It is used from the program's next start, while Hamlib library is empty; the library in use now stays where it is.",
+    revert_update: 'Revert Update',
+    revert_update_tip: "Go back to the library the update replaced, from the program's next start.",
+    backed_up: 'Backed up:',
+    backed_up_none: 'none',
+    downloading: 'Downloading…',
+    after_restart: "Used from the program's next start.",
     colors: 'Colors', decode_highlighting: 'Decode Highlighting',
     kind_cq: 'CQ in message', kind_my_call: 'My Call in message', kind_tx: 'Transmitted message',
     kind_dxcc: 'New DXCC', kind_dxcc_band: 'New DXCC on Band',
@@ -597,9 +606,18 @@ const STRINGS = {
     audio_source: 'Джерело звуку на передачу',
     audio_source_tip: 'Деякі трансивери вміють обирати звуковий вхід командою CAT.\nЦей параметр задає, який вхід буде використано\n(якщо він доступний, зазвичай найкращий варіант — Rear/Data).',
     hamlib_library: 'Бібліотека Hamlib:',
-    hamlib_library_tip: 'Де лежить бібліотека Hamlib. Порожнє — там, де її тримає система; підійде й бібліотека WSJT-X (libhamlib-4.dll у теці bin на Windows).',
+    hamlib_library_tip: 'Де лежить бібліотека Hamlib. Порожнє — та, яку поставило «Оновити Hamlib», а без неї та, що її тримає система; підійде й бібліотека WSJT-X (libhamlib-4.dll у теці bin на Windows).',
     hamlib_missing: 'Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl і VOX.',
     hamlib_missing_omnirig: 'Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl, OmniRig і VOX.',
+    in_use: 'Використовується:',
+    update_hamlib: 'Оновити Hamlib',
+    update_hamlib_tip: 'Завантажити Hamlib %1, випуск, з яким цю програму перевірено, з випусків самого Hamlib і перевірити його за SHA256. Він діятиме після перезапуску програми, поки поле «Бібліотека Hamlib» порожнє; бібліотека, що використовується зараз, лишається на місці.',
+    revert_update: 'Скасувати оновлення',
+    revert_update_tip: 'Повернутися до бібліотеки, яку замінило оновлення, після перезапуску програми.',
+    backed_up: 'Резервна копія:',
+    backed_up_none: 'немає',
+    downloading: 'Завантаження…',
+    after_restart: 'Діятиме після перезапуску програми.',
     colors: 'Кольори', decode_highlighting: 'Виділення декодів',
     kind_cq: 'CQ у повідомленні', kind_my_call: 'Мій позивний у повідомленні', kind_tx: 'Передане повідомлення',
     kind_dxcc: 'Нова країна', kind_dxcc_band: 'Нова країна на діапазоні',
@@ -2508,6 +2526,23 @@ function renderRadio() {
   const missing = view.rigs?.omnirig ? 'hamlib_missing_omnirig' : 'hamlib_missing';
   status.textContent = !view.rigs ? '' : error ? t(missing, error) : view.rigs.hamlib;
   status.classList.toggle('warning', !!error);
+  // "Update Hamlib", where the engine offers it: one update at a time, and none over another in
+  // use.
+  const update = view.rigs?.update;
+  const inUse = update?.backed_up != null;
+  $('hamlib-update').hidden = !update;
+  $('hamlib-backed-up').hidden = !inUse;
+  $('hamlib-said-row').hidden = !update?.error && !update?.restart;
+  if (!update) return;
+  $('update-hamlib').disabled = update.downloading || inUse;
+  $('update-hamlib').title = t('update_hamlib_tip', update.version);
+  $('revert-hamlib').disabled = update.downloading || !inUse;
+  $('hamlib-downloading').hidden = !update.downloading;
+  $('hamlib-replaced').textContent = update.backed_up || t('backed_up_none');
+  const said = $('hamlib-said');
+  said.textContent = update.error || (update.restart ? t('after_restart') : '');
+  said.classList.toggle('error', !!update.error);
+  said.classList.toggle('warning', !update.error);
 }
 
 function testCat(rig) {
@@ -3213,6 +3248,9 @@ function wire() {
     if (!tested) testCat(rig);
     send({ test_ptt: !(tested && view.rig.ptt) });
   });
+  // "Update Hamlib" and "Revert Update" act at once, not by "OK".
+  $('update-hamlib').addEventListener('click', () => send('update_hamlib'));
+  $('revert-hamlib').addEventListener('click', () => send('revert_hamlib_update'));
   // Closed without "OK": the settings' own transceiver back.
   $('settings-dialog').addEventListener('close', () => {
     if (testing) send({ test_cat: null });
@@ -3449,7 +3487,7 @@ function wire() {
       }
     });
   }
-  // "UaHam Filter": the two lists of countries.
+  // "Country Filter": the two lists of countries.
   continentButtons($('set-continents'), (c) => { lists.continents = toggled(lists.continents, c); renderCountries(); });
   $('find-country').addEventListener('input', renderCountries);
   // Enter in a box of the dialog is its "OK": not in the one a country is looked for with.

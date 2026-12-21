@@ -25,9 +25,9 @@ use eframe::egui::{
 };
 use fts_engine::api::{
     AudioLevel, Automation, CatPort, ClockStatus, Country, DecodeEvent, Device, Doubt, FreeBy,
-    FreeCause, FreeChoice, Grid, HeardVia, Highlight, Level, Listening, Meter, MeterKind, Mode,
-    Notice, Partner, QrzAnswer, QsoEntry, RigModel, RigStatus, Rigs, Transmission, Tx, UtcTime,
-    Wave, band_of, is_callsign,
+    FreeCause, FreeChoice, Grid, HamlibUpdate, HeardVia, Highlight, Level, Listening, Meter,
+    MeterKind, Mode, Notice, Partner, QrzAnswer, QsoEntry, RigModel, RigStatus, Rigs, Transmission,
+    Tx, UtcTime, Wave, band_of, is_callsign,
 };
 use fts_engine::flags;
 use fts_engine::highlight::{self, Highlighting, Item, Kind, Rgb};
@@ -4613,7 +4613,8 @@ fn radio_tab(
             });
         });
     });
-    // Not WSJT-X's, which has Hamlib built in: where the library is, and what it says.
+    // Where the Hamlib library is, and what it says; where the engine offers it, "Update Hamlib"
+    // too.
     section(ui, "Hamlib", |ui| {
         let label = ui.label(t.hamlib_library);
         let library = rigs.map(|l| l.library.as_str()).unwrap_or_default();
@@ -4623,7 +4624,7 @@ fn radio_tab(
         let edit = ui.add(edit).labelled_by(label.id);
         edit.on_hover_text(t.hamlib_library_tip);
         ui.end_row();
-        ui.label("");
+        ui.label(t.in_use);
         match rigs {
             Some(Rigs {
                 hamlib_error: Some(e),
@@ -4641,7 +4642,55 @@ fn radio_tab(
             None => ui.label(""),
         };
         ui.end_row();
+        if let Some(update) = rigs.and_then(|l| l.update.as_ref()) {
+            hamlib_update(ui, update, commands, t);
+        }
     });
+}
+
+/// "Update Hamlib" and "Revert Update", with "Backed up:" while an update is in use: one update
+/// at a time, and none over another in use.
+fn hamlib_update(ui: &mut egui::Ui, u: &HamlibUpdate, commands: &mut Vec<EngineCommand>, t: &Text) {
+    let pal = palette(ui);
+    ui.label("");
+    ui.horizontal(|ui| {
+        let update = egui::Button::new(t.update_hamlib);
+        let update = ui.add_enabled(!u.downloading && u.backed_up.is_none(), update);
+        let tip = fill(t.update_hamlib_tip, &[&u.version]);
+        if update.on_hover_text(tip).clicked() {
+            commands.push(EngineCommand::UpdateHamlib);
+        }
+        let revert = egui::Button::new(t.revert_update);
+        let revert = ui.add_enabled(!u.downloading && u.backed_up.is_some(), revert);
+        if revert.on_hover_text(t.revert_update_tip).clicked() {
+            commands.push(EngineCommand::RevertHamlibUpdate);
+        }
+        if u.downloading {
+            ui.label(RichText::new(t.downloading).color(pal.dim));
+        }
+    });
+    ui.end_row();
+    if let Some(replaced) = &u.backed_up {
+        ui.label(t.backed_up);
+        let replaced = if replaced.is_empty() {
+            t.backed_up_none
+        } else {
+            replaced
+        };
+        ui.label(RichText::new(replaced).color(pal.dim));
+        ui.end_row();
+    }
+    let said = match &u.error {
+        Some(e) => Some(RichText::new(e).color(pal.error)),
+        None => u
+            .restart
+            .then(|| RichText::new(t.after_restart).color(pal.warning)),
+    };
+    if let Some(said) = said {
+        ui.label("");
+        ui.label(said);
+        ui.end_row();
+    }
 }
 
 /// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among

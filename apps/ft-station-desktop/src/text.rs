@@ -503,6 +503,18 @@ pub struct Text {
     pub hamlib_missing: &'static str,
     /// The same where there is OmniRig.
     pub hamlib_missing_omnirig: &'static str,
+    /// The group "Update Hamlib": its labels, and its buttons with what they do; `%1` is the
+    /// release the update installs.
+    pub in_use: &'static str,
+    pub update_hamlib: &'static str,
+    pub update_hamlib_tip: &'static str,
+    pub revert_update: &'static str,
+    pub revert_update_tip: &'static str,
+    pub backed_up: &'static str,
+    /// "Backed up:" when no library was in use before the update.
+    pub backed_up_none: &'static str,
+    pub downloading: &'static str,
+    pub after_restart: &'static str,
     pub colors: &'static str,
     pub decode_highlighting: &'static str,
     /// WSJT-X's names of its kinds of highlighting, in the order of its `Highlight` enum.
@@ -1124,10 +1136,22 @@ pub static EN: Text = Text {
                        to select which audio input will be used\n(if it is available then generally the \
                        Rear/Data option is best).",
     hamlib_library: "Hamlib library:",
-    hamlib_library_tip: "Where the Hamlib library is. Empty for where the system keeps it; WSJT-X's own will \
-                         do (libhamlib-4.dll in its bin folder on Windows).",
+    hamlib_library_tip: "Where the Hamlib library is. Empty for the one Update Hamlib installed, or else where \
+                         the system keeps it; WSJT-X's own will do (libhamlib-4.dll in its bin folder on \
+                         Windows).",
     hamlib_missing: "No Hamlib library (%1): Hamlib NET rigctl and VOX only.",
     hamlib_missing_omnirig: "No Hamlib library (%1): Hamlib NET rigctl, OmniRig and VOX only.",
+    in_use: "In use:",
+    update_hamlib: "Update Hamlib",
+    update_hamlib_tip: "Download Hamlib %1, the release this program was tried with, from Hamlib's own \
+                        releases, and check it by its SHA256. It is used from the program's next start, \
+                        while Hamlib library is empty; the library in use now stays where it is.",
+    revert_update: "Revert Update",
+    revert_update_tip: "Go back to the library the update replaced, from the program's next start.",
+    backed_up: "Backed up:",
+    backed_up_none: "none",
+    downloading: "Downloading…",
+    after_restart: "Used from the program's next start.",
     colors: "Colors",
     decode_highlighting: "Decode Highlighting",
     kinds: [
@@ -1827,10 +1851,23 @@ pub static UK: Text = Text {
                        який вхід буде використано\n(якщо він доступний, зазвичай найкращий варіант — \
                        Rear/Data).",
     hamlib_library: "Бібліотека Hamlib:",
-    hamlib_library_tip: "Де лежить бібліотека Hamlib. Порожнє — там, де її тримає система; підійде й \
-                         бібліотека WSJT-X (libhamlib-4.dll у теці bin на Windows).",
+    hamlib_library_tip: "Де лежить бібліотека Hamlib. Порожнє — та, яку поставило «Оновити Hamlib», а без \
+                         неї та, що її тримає система; підійде й бібліотека WSJT-X (libhamlib-4.dll у теці \
+                         bin на Windows).",
     hamlib_missing: "Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl і VOX.",
     hamlib_missing_omnirig: "Немає бібліотеки Hamlib (%1): лише Hamlib NET rigctl, OmniRig і VOX.",
+    in_use: "Використовується:",
+    update_hamlib: "Оновити Hamlib",
+    update_hamlib_tip: "Завантажити Hamlib %1, випуск, з яким цю програму перевірено, з випусків самого \
+                        Hamlib і перевірити його за SHA256. Він діятиме після перезапуску програми, поки поле \
+                        «Бібліотека Hamlib» порожнє; бібліотека, що використовується зараз, лишається на \
+                        місці.",
+    revert_update: "Скасувати оновлення",
+    revert_update_tip: "Повернутися до бібліотеки, яку замінило оновлення, після перезапуску програми.",
+    backed_up: "Резервна копія:",
+    backed_up_none: "немає",
+    downloading: "Завантаження…",
+    after_restart: "Діятиме після перезапуску програми.",
     colors: "Кольори",
     decode_highlighting: "Виділення декодів",
     kinds: [

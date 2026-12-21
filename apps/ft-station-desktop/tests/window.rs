@@ -36,6 +36,8 @@ fn kind(c: &EngineCommand) -> &'static str {
         EngineCommand::QrzPassword(_) => "qrz_password",
         EngineCommand::ListDevices => "list_devices",
         EngineCommand::ListRigs => "list_rigs",
+        EngineCommand::UpdateHamlib => "update_hamlib",
+        EngineCommand::RevertHamlibUpdate => "revert_hamlib_update",
         EngineCommand::TestCat(_) => "test_cat",
         EngineCommand::TestPtt(_) => "test_ptt",
         EngineCommand::Monitor(_) => "monitor",
@@ -91,11 +93,13 @@ fn kind(c: &EngineCommand) -> &'static str {
 /// All but `shutdown`, the window closing, which the engine ends with; `activity`, which every
 /// key and click sends ([`a_key_or_a_click_tells_the_engine_the_operator_is_there`]); and
 /// `notice`, which the server of the web page sends beside the window (`main.rs`).
-const FROM_THE_WINDOW: [&str; 50] = [
+const FROM_THE_WINDOW: [&str; 52] = [
     "settings",
     "qrz_password",
     "list_devices",
     "list_rigs",
+    "update_hamlib",
+    "revert_hamlib_update",
     "test_cat",
     "test_ptt",
     "monitor",
@@ -689,6 +693,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     );
     all.extend(rest);
     all.extend(radio_tab_driven());
+    all.extend(hamlib_update_driven());
     all.extend(tx_macros_driven());
     all.extend(keep_tx5_driven());
     all.extend(delete_saved_driven());
@@ -1227,7 +1232,83 @@ fn rigs() -> Rigs {
         ],
         serial_ports: vec!["/dev/ttyUSB0".into(), "/dev/ttyUSB1".into()],
         omnirig: false,
+        update: None,
     }
+}
+
+/// "Update Hamlib", where the engine offers it, driven: "Update Hamlib" while no update
+/// is in use, nothing while one is downloading, then "Backed up:" and "Revert Update", and what
+/// the next start will do. Where it is not offered, the group is not there.
+fn hamlib_update_driven() -> Vec<EngineCommand> {
+    let disabled =
+        |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
+    let offered = HamlibUpdate {
+        version: "4.7.2".into(),
+        ..HamlibUpdate::default()
+    };
+    let rigs = |update: Option<HamlibUpdate>| EngineEvent::Rigs(Rigs { update, ..rigs() });
+    let (mut h, sent) = window(Lang::En, &[rigs(None)]);
+    h.run();
+    h.key_press(Key::F2);
+    h.run();
+    h.get_by_label("Radio").click();
+    h.run();
+    h.get_by_label("In use:");
+    assert!(h.query_by_label("Update Hamlib").is_none(), "not offered");
+
+    h.state_mut().apply(&rigs(Some(offered.clone())));
+    h.run();
+    assert!(disabled(&h, "Revert Update"), "no update to revert");
+    assert!(h.query_by_label("Backed up:").is_none());
+    let opened = taken(&sent);
+    // At the foot of the tab, under what the window shows of it.
+    h.get_by_label("Update Hamlib").scroll_to_me();
+    h.run();
+    h.get_by_label("Update Hamlib").click();
+    h.run();
+    let mut given = taken(&sent);
+    assert_eq!(given, [EngineCommand::UpdateHamlib], "after {opened:?}");
+
+    let downloading = HamlibUpdate {
+        downloading: true,
+        ..offered.clone()
+    };
+    h.state_mut().apply(&rigs(Some(downloading)));
+    h.run();
+    h.get_by_label("Downloading…");
+    assert!(disabled(&h, "Update Hamlib") && disabled(&h, "Revert Update"));
+
+    let installed = HamlibUpdate {
+        backed_up: Some(String::new()),
+        restart: true,
+        ..offered
+    };
+    h.state_mut().apply(&rigs(Some(installed.clone())));
+    h.run();
+    h.get_by_label("Backed up:");
+    h.get_by_label("none");
+    h.get_by_label("Used from the program's next start.");
+    assert!(disabled(&h, "Update Hamlib"), "not over the update in use");
+    h.get_by_label("Revert Update").click();
+    h.run();
+    let reverted = taken(&sent);
+    assert_eq!(reverted, [EngineCommand::RevertHamlibUpdate]);
+    given.extend(reverted);
+
+    let failed = HamlibUpdate {
+        backed_up: Some("Hamlib 4.6.5 2025-09-05".into()),
+        error: Some("no answer".into()),
+        ..installed
+    };
+    h.state_mut().apply(&rigs(Some(failed)));
+    h.run();
+    h.get_by_label("Hamlib 4.6.5 2025-09-05");
+    h.get_by_label("no answer");
+    assert!(
+        h.query_by_label("Used from the program's next start.")
+            .is_none()
+    );
+    given
 }
 
 /// WSJT-X's "Radio", driven, and what the window sent: a transceiver of Hamlib's list, its
