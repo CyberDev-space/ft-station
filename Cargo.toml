@@ -60,6 +60,8 @@ cast_possible_truncation = "allow"   # 111: the DSP narrows on purpose
 cast_precision_loss = "allow"        # 130
 cast_sign_loss = "allow"             # 71
 cast_possible_wrap = "allow"         # 13
+# The three narrowing casts are on again in the modules that read or write what comes from outside
+# (`#![warn(...)]` at their top): a number from there is narrowed only where it is said why it fits.
 float_cmp = "allow"                  # an exact comparison is deliberate; float_cmp_const stays on
 manual_midpoint = "allow"            # rule 1: arithmetic stays as written
 must_use_candidate = "allow"         # 173 attributes of no use inside one application

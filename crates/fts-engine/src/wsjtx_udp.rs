@@ -9,6 +9,13 @@
 //! midnight; a `QDateTime` is the Julian day as `i64`, the `QTime`, and the time spec, `1` for
 //! UTC. Schemas 2 and 3 differ in nothing these messages carry.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 
@@ -192,6 +199,10 @@ impl Writer {
         self
     }
     fn utf8(&mut self, s: &str) -> &mut Self {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a datagram holds no more than 64 KiB, far below what a u32 counts"
+        )]
         self.u32(s.len() as u32);
         self.0.extend_from_slice(s.as_bytes());
         self
@@ -199,6 +210,10 @@ impl Writer {
     fn qtime(&mut self, ms: u32) -> &mut Self {
         self.u32(ms)
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the milliseconds of a day are below 86 400 000"
+    )]
     fn qdatetime(&mut self, unix_ms: i64) -> &mut Self {
         // 1970-01-01 is Julian day 2440588.
         self.i64(unix_ms.div_euclid(86_400_000) + 2_440_588)
@@ -323,7 +338,7 @@ impl Reader<'_> {
             .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
     }
     fn i32(&mut self) -> Option<i32> {
-        self.u32().map(|v| v as i32)
+        self.u32().map(u32::cast_signed)
     }
     fn f64(&mut self) -> Option<f64> {
         self.take(8)

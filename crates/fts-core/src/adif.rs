@@ -7,6 +7,13 @@
 //! an optional header up to `<EOH>`, then records up to `<EOR>`, and FT4, which ADIF files as a
 //! submode of MFSK, under its own name. Nothing here touches a file: the engine reads and appends.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -37,7 +44,7 @@ impl Record {
             Some(b.to_ascii_lowercase())
         } else {
             let mhz: f64 = self.get("freq")?.trim().parse().ok()?;
-            band_of((mhz * 1e6).round() as u64).map(str::to_string)
+            whole_hz(mhz * 1e6).and_then(band_of).map(str::to_string)
         }
     }
 
@@ -115,6 +122,18 @@ fn find_tag(chars: &[char], tag: &str) -> Option<usize> {
         .position(|w| w.iter().zip(&tag).all(|(a, b)| a.eq_ignore_ascii_case(b)))
 }
 
+/// `x` Hz to the nearest whole hertz, or `None` where it is no frequency: not a number, below
+/// zero, or more than a `u64` holds. A log file, a transceiver or rigctld may say anything.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a whole number from 0 to below 2^64, which a u64 holds"
+)]
+pub fn whole_hz(x: f64) -> Option<u64> {
+    let hz = x.round();
+    (0.0..2f64.powi(64)).contains(&hz).then_some(hz as u64)
+}
+
 /// The ADIF band (`20m`) of a frequency, by the ranges of the ADIF 3.1 band list from 2190 m to
 /// 23 cm.
 pub fn band_of(hz: u64) -> Option<&'static str> {
@@ -159,6 +178,11 @@ pub struct UtcTime {
 
 impl UtcTime {
     /// The moment `seconds` after 1970-01-01 00:00:00 UTC.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "civil_from_days keeps the day in 1 to 31 and the month in 1 to 12, and the time of day below 86 400 s; a year past an i32, two billion years away, wraps"
+    )]
     pub fn from_unix(seconds: i64) -> Self {
         let days = seconds.div_euclid(86_400);
         let of_day = seconds.rem_euclid(86_400);
@@ -527,6 +551,26 @@ Exported by some logger
         assert_eq!(r.get("call"), Some("K1ABC"));
         let r = &parse("<name:4>Νίκος <call:5>K1ABC<eor>")[0];
         assert_eq!(r.get("name"), Some("Νίκο"));
+    }
+
+    /// A frequency is a whole number of hertz, and what is no frequency is none.
+    #[test]
+    fn a_frequency_is_whole_hertz_or_none() {
+        assert_eq!(whole_hz(14_074_000.4), Some(14_074_000));
+        assert_eq!(whole_hz(14_074_000.5), Some(14_074_001));
+        assert_eq!(whole_hz(-0.4), Some(0));
+        let past_u64 = 2f64.powi(64);
+        assert_eq!(whole_hz(past_u64 - 2048.0), Some(u64::MAX - 2047));
+        for x in [
+            -1.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            past_u64,
+            1e30,
+        ] {
+            assert_eq!(whole_hz(x), None, "{x}");
+        }
     }
 
     #[test]

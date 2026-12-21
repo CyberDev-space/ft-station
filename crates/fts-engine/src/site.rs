@@ -8,6 +8,13 @@
 //! `frontend/src/hooks/useLocalBridge.ts` of UaHamAward. Objects go out with their keys in
 //! alphabetical order, as `QJsonObject` writes them.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -239,7 +246,8 @@ pub fn greeting(ws_port: u16, now_iso: &str) -> String {
 pub fn now_iso() -> String {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
         .unwrap_or(0);
     iso(ms.div_euclid(1000))
 }

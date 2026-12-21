@@ -2,6 +2,13 @@
 //! The settings: one JSON file in the operating system's configuration folder, shared by both
 //! builds, so the operator can move from one to the other and lose nothing.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -352,6 +359,11 @@ pub struct Decoding {
 }
 
 impl Default for Decoding {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "fts_decode::DEFAULT_BAND is 200 to 3000 Hz"
+    )]
     fn default() -> Self {
         Decoding {
             depth: Depth::Deep,

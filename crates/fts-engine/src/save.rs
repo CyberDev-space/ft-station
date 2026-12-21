@@ -5,6 +5,13 @@
 //! WSJT-X and this program's playback read it, so the bench's own series can come from the
 //! program itself.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -82,6 +89,10 @@ pub(crate) fn created(unix_ms: i64) -> String {
 
 /// The bytes of a file: the canonical 44-byte header, the samples, then the INFO list in
 /// WSJT-X's order. A reader that takes the header for 44 bytes, as `jt9` does, reads it too.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a recording is a period, 15 s of 12 kHz audio, and a few texts: RIFF's 32-bit sizes hold it"
+)]
 pub(crate) fn wav(samples: &[i16], info: &Info) -> Vec<u8> {
     let mut list = b"INFO".to_vec();
     for (id, text) in [
@@ -257,7 +268,7 @@ mod tests {
     fn a_file_reads_back_as_written() {
         let dir = temp_dir("save-wav");
         let samples: Vec<i16> = (0..12_000)
-            .map(|i| ((i * 37) % 6000 - 3000) as i16)
+            .map(|i| i16::try_from((i * 37) % 6000 - 3000).unwrap())
             .collect();
         let bytes = wav(&samples, &info());
         assert_eq!(&bytes[..4], b"RIFF");

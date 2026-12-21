@@ -3,6 +3,13 @@
 //! Both are plain data that `serde` turns into JSON, so the web build
 //! passes them through as they are and the desktop build reads them as Rust values.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -610,6 +617,11 @@ pub struct Bearing {
 }
 
 impl Bearing {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "grid::path gives an azimuth of 0 to 360 degrees and no more than 20 400 km"
+    )]
     pub fn between(from: Grid, to: Grid) -> Self {
         let path = fts_core::grid::path(from, to);
         Bearing {

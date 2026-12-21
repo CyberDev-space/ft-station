@@ -5,6 +5,13 @@
 //! of a compound callsign that names the entity from `Radio.cpp` (`effective_prefix`), and the
 //! entities DARC counts and ARRL does not from `widgets/displaytext.cpp`.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::collections::HashMap;
 use std::fmt;
 

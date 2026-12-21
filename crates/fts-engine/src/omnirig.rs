@@ -10,6 +10,13 @@
 //! What OmniRig is asked lives here, over [`Automation`], so that tests try it without Windows;
 //! the COM calls are in `com`, on Windows only.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -379,6 +386,10 @@ mod com {
             args.reverse();
             let put = flags == DISPATCH_PROPERTYPUT;
             let mut named = DISPID_PROPERTYPUT;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a call passes an argument or two"
+            )]
             let params = DISPPARAMS {
                 rgvarg: args.as_mut_ptr(),
                 rgdispidNamedArgs: if put { &raw mut named } else { null_mut() },

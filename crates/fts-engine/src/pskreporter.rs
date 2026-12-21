@@ -8,6 +8,13 @@
 //! report with no spots every 125th time, so that the collector keeps the receiver. The eclipse
 //! exception of that file (every spot through for HamSCI around an eclipse) is not ported.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 
@@ -68,6 +75,10 @@ fn pad(bytes: &mut Vec<u8>) {
 /// Pad to four bytes and write the length, padding included, at `offset`.
 fn set_length(bytes: &mut Vec<u8>) {
     pad(bytes);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a message is cut near MAX_UDP_PAYLOAD, 952 bytes, far below what a u16 holds"
+    )]
     let len = bytes.len() as u16;
     bytes[2..4].copy_from_slice(&len.to_be_bytes());
 }
@@ -86,7 +97,11 @@ fn bounded(s: &str, max: usize) -> &[u8] {
 }
 
 fn put_str(out: &mut Vec<u8>, s: &str, limit: usize) {
-    let b = bounded(s, limit);
+    let b = bounded(s, limit.min(255));
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "bounded to 255 bytes just above"
+    )]
     out.push(b.len() as u8);
     out.extend_from_slice(b);
 }
@@ -159,8 +174,13 @@ fn receiver_set(r: &Receiver) -> Vec<u8> {
 fn spot_record(s: &Spot) -> Vec<u8> {
     let mut d = Vec::new();
     put_str(&mut d, &s.callsign, CALLSIGN_LIMIT);
-    d.push((s.frequency >> 32) as u8);
-    put32(&mut d, s.frequency as u32);
+    // Five bytes: the low 40 bits.
+    d.extend_from_slice(&s.frequency.to_be_bytes()[3..]);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to what an i8 holds, and sent as its byte"
+    )]
     d.push(s.snr.clamp(-128, 127) as i8 as u8);
     put_str(&mut d, &s.mode, MODE_LIMIT);
     put_str(&mut d, &s.locator, LOCATOR_LIMIT);
@@ -226,6 +246,10 @@ pub fn build_packets(
         if !records.is_empty() && candidate > max_payload {
             let mut sets = base.clone();
             sets.extend_from_slice(&sender_set(&records));
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a packet holds a few dozen records, and IPFIX counts them modulo 2^32 anyway"
+            )]
             let count = records.len() as u32;
             packets.push((message(&sets, sequence, observation_id, export_time), count));
             sequence = sequence.wrapping_add(count);
@@ -238,6 +262,10 @@ pub fn build_packets(
     }
     let mut sets = base;
     sets.extend_from_slice(&sender_set(&records));
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a packet holds a few dozen records, and IPFIX counts them modulo 2^32 anyway"
+    )]
     let count = records.len() as u32;
     packets.push((message(&sets, sequence, observation_id, export_time), count));
     packets
@@ -317,6 +345,10 @@ impl Reporter {
         if include_descriptors {
             self.send_descriptors -= 1;
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "IPFIX's export time is the Unix time in 32 bits, as the protocol has it until 2106"
+        )]
         let packets = build_packets(
             receiver,
             &spots,
@@ -337,12 +369,16 @@ impl Reporter {
 }
 
 /// A random number from the standard library's per-process random keys.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the low 32 bits of a random hash are as random as the rest"
+)]
 fn random_u32() -> u32 {
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u64(
+    h.write_u128(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
+            .map(|d| d.as_nanos())
             .unwrap_or(0),
     );
     h.finish() as u32

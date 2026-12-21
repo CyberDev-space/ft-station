@@ -6,6 +6,13 @@
 //! (`Settings::clock`) and leaves the computer's clock alone: setting that needs the
 //! administrator, and other programs read it.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
@@ -187,6 +194,11 @@ fn address(server: &str) -> Result<SocketAddr, String> {
 
 /// NTP's 64-bit timestamp of `ms` since 1970: seconds since 1900 and their fraction, the
 /// seconds of the era it is in.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the seconds are taken into the era, below 2^32, and their fraction is below one"
+)]
 fn timestamp(ms: f64) -> [u8; 8] {
     let s = ms / 1000.0 + NTP_TO_UNIX_S;
     let s = s.rem_euclid(ERA_S);

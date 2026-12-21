@@ -10,6 +10,12 @@
 //! is set up by Hamlib's own configuration names (`rig_token_lookup`, `rig_set_conf`), and what a
 //! model can do is asked one thing at a time (`rig_get_caps_int`, Hamlib 4.2 on).
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
 #![expect(
     unsafe_code,
     reason = "Hamlib is a C library loaded at run time: every call into it is unsafe"
@@ -600,6 +606,11 @@ impl HamlibRig {
             return VFO_B;
         };
         let mut buf: [c_char; 256] = [0; 256];
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "the buffer is 256 bytes"
+        )]
         // SAFETY: the buffer's length is passed with it.
         let code = unsafe { list(self.handle, buf.as_mut_ptr(), buf.len() as c_int) };
         let vfos = text(buf.as_ptr());
@@ -649,7 +660,11 @@ impl RigController for HamlibRig {
         // SAFETY: the handle is open; `hz` outlives the call.
         let code = unsafe { (self.hamlib.api.get_freq)(self.handle, VFO_CURR, &raw mut hz) };
         self.check(code, "getting current VFO frequency")?;
-        Ok(hz.round().max(0.0) as u64)
+        fts_core::adif::whole_hz(hz).ok_or_else(|| {
+            io::Error::other(Refused(format!(
+                "Hamlib error: {hz} Hz is no frequency while getting current VFO frequency"
+            )))
+        })
     }
 
     fn set_frequency(&mut self, hz: u64) -> io::Result<()> {

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Recordings in place of the sound card: WSJT-X's "Save all" files, one period a file.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -159,6 +166,10 @@ fn play(
         std::thread::sleep(Duration::from_secs_f64((left / 1000.0).min(0.05)));
     };
     let block = RATE as usize / 50;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the clock's milliseconds since 1970 and its offset, which an NTP era bounds: far inside an i64"
+    )]
     let mut next = timing.period_at((now_ms() + offset_ms) as i64) + 1;
     for path in files {
         let mut samples = match read_wav(&path) {
@@ -253,9 +264,13 @@ mod tests {
     /// bytes.
     fn wav_file(fmt: &[u8], sound: &[u8], claimed: u32) -> Vec<u8> {
         let mut file = b"RIFF".to_vec();
-        file.extend((20 + fmt.len() as u32 + sound.len() as u32).to_le_bytes());
+        file.extend(
+            u32::try_from(20 + fmt.len() + sound.len())
+                .unwrap()
+                .to_le_bytes(),
+        );
         file.extend(b"WAVEfmt ");
-        file.extend((fmt.len() as u32).to_le_bytes());
+        file.extend(u32::try_from(fmt.len()).unwrap().to_le_bytes());
         file.extend(fmt);
         file.extend(b"data");
         file.extend(claimed.to_le_bytes());
@@ -286,7 +301,7 @@ mod tests {
             if whole {
                 let block = usize::from(channels.wrapping_mul(bits / 8)).max(1);
                 sound.truncate(sound.len() - sound.len() % block);
-                wav_file(&fmt, &sound, sound.len() as u32)
+                wav_file(&fmt, &sound, u32::try_from(sound.len()).unwrap())
             } else {
                 wav_file(&fmt, &sound, u32::MAX - 1)
             }

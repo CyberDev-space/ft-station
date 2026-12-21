@@ -7,6 +7,13 @@
 //! The query is the only thing this module does on the network; what the reports mean for the
 //! panel is put together by the engine, with the stations that answered on the air.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -170,7 +177,7 @@ pub fn sum_up(reports: &[HeardStation], now: i64) -> HeardBy {
         .filter_map(|s| s.km.map(|km| (s.call.clone(), km)))
         .max_by_key(|(_, km)| *km);
     HeardBy {
-        countries: countries.len() as u32,
+        countries: u32::try_from(countries.len()).unwrap_or(u32::MAX),
         farthest,
         stations,
         ..HeardBy::default()

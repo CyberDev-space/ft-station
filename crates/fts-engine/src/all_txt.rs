@@ -8,6 +8,13 @@
 //! this file is the record of what the decoder heard. A recording played back adds nothing, as
 //! it adds no QSO to the log.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;

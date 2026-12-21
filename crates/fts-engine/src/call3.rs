@@ -3,6 +3,13 @@
 //! WSJT-X 3.0.2 `widgets/mainwindow.cpp`). Only a source of locators (rule 4): the
 //! decoder does not look at it.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::fs;
 use std::io;
 use std::path::Path;

@@ -6,6 +6,13 @@
 //! says the old one ran out, QRZ's own words when it refuses. What QRZ answers is shown to the
 //! operator and goes nowhere else: its terms forbid passing it on.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;

@@ -2,6 +2,13 @@
 //! the engine lists it, so the window and the page show the folders of the machine the program
 //! runs on, and neither needs the system's file dialog (rules 9 and 10).
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

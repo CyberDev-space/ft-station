@@ -24,6 +24,13 @@
 //! engine asks, so that PTT off waits for one read at most. A meter that fails never stops a
 //! transmission: only a connection that is gone does.
 
+// The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
+#![warn(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -123,9 +130,12 @@ impl Rigctld {
 impl RigController for Rigctld {
     fn frequency(&mut self) -> io::Result<u64> {
         let line = self.command("f")?;
-        line.parse::<f64>()
-            .map(|f| f.round() as u64)
-            .map_err(|_| io::Error::other(format!("rigctld: frequency {line:?}")))
+        let hz = line
+            .parse::<f64>()
+            .map_err(|_| io::Error::other(format!("rigctld: frequency {line:?}")))?;
+        // A number, over a connection that is fine, though no frequency.
+        fts_core::adif::whole_hz(hz)
+            .ok_or_else(|| io::Error::other(Refused(format!("rigctld: frequency {line:?}"))))
     }
 
     fn set_frequency(&mut self, hz: u64) -> io::Result<()> {
@@ -998,6 +1008,18 @@ pub(crate) mod tests {
         fn a_frequency_of_rigctld_is_read_as_it_is(hz in 0u64..(1 << 53)) {
             let mut r = answered_with(vec![format!("{hz}\n").into_bytes()]);
             prop_assert_eq!(r.frequency().ok(), Some(hz));
+        }
+    }
+
+    /// A number that is no frequency is refused, not read as the most or the least a `u64`
+    /// holds, as `inf` and `NaN` were. It came over a connection that is fine, which stays.
+    #[test]
+    fn a_frequency_no_transceiver_can_be_on_is_refused() {
+        for answer in ["inf", "-inf", "NaN", "1e30", "-14074000"] {
+            let mut r = answered_with(vec![format!("{answer}\n").into_bytes()]);
+            let e = r.frequency().expect_err(answer);
+            assert_eq!(e.to_string(), format!("rigctld: frequency {answer:?}"));
+            assert!(refused(&e), "{answer}: taken for a lost connection");
         }
     }
 
