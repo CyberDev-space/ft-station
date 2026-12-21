@@ -1031,14 +1031,23 @@ function bandActivityLines(box, d) {
   append(box, decodeLine(d, true), BAND_ACTIVITY_LINES);
 }
 
-// Add a line at the bottom, following it down if the window was at its bottom.
+// Whether a window follows its new lines down: it does until the operator scrolls it up, and
+// again once they scroll it back to its bottom. Its scrolling says so, not where it stands when a
+// line comes: a window made lower, by the waterfall shown again or a smaller browser, is no longer
+// at its bottom, and still follows.
+const following = new WeakMap();
+
+function follow(box) {
+  following.set(box, box.scrollHeight - box.scrollTop - box.clientHeight < 8);
+}
+
+// Add a line at the bottom, following it down while the window follows.
 function append(box, el, limit) {
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 8;
   const last = box.lastElementChild;
   if (last && last.dataset.period !== el.dataset.period) el.classList.add('period-start');
   box.append(el);
   while (box.childElementCount > limit) box.firstElementChild.remove();
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  if (following.get(box) ?? true) box.scrollTop = box.scrollHeight;
 }
 
 function renderWindows() {
@@ -3394,7 +3403,17 @@ function wire() {
       send(e.altKey ? { now: row.radio.value } : { select: row.radio.value });
     }
   });
-  for (const box of [$('band-activity'), $('rx-frequency')]) box.addEventListener('scroll', closeMenu);
+  // A window that follows its lines stays at its bottom when it is made lower or higher.
+  const keepDown = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (following.get(target) ?? true) target.scrollTop = target.scrollHeight;
+    }
+  });
+  for (const box of [$('band-activity'), $('rx-frequency')]) {
+    box.addEventListener('scroll', closeMenu);
+    box.addEventListener('scroll', () => follow(box), { passive: true });
+    keepDown.observe(box);
+  }
   // "Lookup" and "Add" for CALL3.TXT. A right-click looks the callsign up on QRZ.com or
   // HamQTH, and so does a double-click on "Lookup" on QRZ.com.
   const site = (url) => (e) => {
