@@ -1616,6 +1616,7 @@ impl State {
         if old.filter != s.filter || old.cty_file != s.cty_file {
             self.warn_filter();
             self.leave_excluded();
+            self.forget_listed();
         }
         if old.cty_file != s.cty_file || old.log_file != s.log_file {
             self.load_worked();
@@ -2847,6 +2848,24 @@ impl State {
         }
     }
 
+    /// The country filter, `cty.dat` or the ignore list changed: the stations they now take out
+    /// leave the automaton's queue of callers and its decodes of the latest period, which keep
+    /// the marks they came with. None of these stations would have joined the queue, and the
+    /// automaton would answer a call it heard a moment before the change: with the country
+    /// excluded since, it made the station its partner (rule 13), and only the refusal of
+    /// `State::transmit` kept the answer off the air.
+    fn forget_listed(&mut self) {
+        let (filter, cty, ignored) = (&self.filter, &self.cty, &self.ignored);
+        self.qso.forget(|call| {
+            let place = cty.lookup(call);
+            let station = place.map(|p| (p.entity.primary_prefix.as_str(), p.continent));
+            filter.excluded_entity(cty, call).is_some()
+                || filter.hides(station)
+                || ignored.contains(call)
+        });
+        self.qso_status();
+    }
+
     /// A country filter that is on with no `cty.dat` to go by tells no country from another:
     /// nothing is excluded then, a hunt and the continents hide everything, and the operator has
     /// to know it.
@@ -3279,9 +3298,10 @@ impl State {
         }
     }
 
-    fn ignored_changed(&self) {
+    fn ignored_changed(&mut self) {
         let calls = self.ignored.calls().to_vec();
         self.events.send(EngineEvent::Ignored(calls));
+        self.forget_listed();
     }
 
     /// A Hound's Tx frequency, as WSJT-X's `guiUpdate` sets it when a transmission starts: the
@@ -6463,6 +6483,80 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The exclusions switched on while stations of an excluded country wait to be answered, one
+    /// at home and one in Germany, excluded by its home callsign: both are gone from the queue
+    /// of callers, the automaton does not answer the calls it heard while the country was let
+    /// through, and "Next" takes neither (rule 13).
+    #[test]
+    fn an_exclusion_takes_its_stations_out_of_the_queue() {
+        let s = Settings {
+            automation: Automation::AutoCq,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) =
+            filtering("engine-filter-queue", excluding(false, &["UA"]), s);
+        let period = state.timing.period_at(now_ms() as i64);
+        state.command(EngineCommand::TxFirst((period + 1).rem_euclid(2) == 0));
+        let calls = ["UR3PKI RA3XYZ KO85", "<UR3PKI> DL/UA1ABC"];
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: calls.map(|text| decode(text, 1500.0, -5.0)).into(),
+        });
+        assert_eq!(state.qso.callers().len(), 2);
+        let mut s = state.settings.clone();
+        s.filter.exclude = true;
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert!(state.qso.callers().is_empty(), "gone from the queue");
+        let _ = ev_rx.try_iter().count();
+        // The calls came in the latest period: the automaton would answer one now.
+        state.command(EngineCommand::EnableTx);
+        state.slot(period + 1);
+        assert_eq!(state.tx.as_ref().unwrap().text, "CQ UR3PKI KN29");
+        assert!(state.qso.partner().is_none() && state.qso.tx_enabled());
+        assert!(warnings(&ev_rx).is_empty());
+        // "Next" on a row of the queue that an interface still shows.
+        for call in ["RA3XYZ", "DL/UA1ABC"] {
+            state.command(EngineCommand::Caller(call.into()));
+            assert!(state.qso.partner().is_none(), "{call}");
+            assert_eq!(warnings(&ev_rx), [format!("{call}: {RUSSIA_EXCLUDED}")]);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A hunt switched on while a station it hides waits to be answered: the station is gone
+    /// from the queue and the automaton does not answer it, as it starts nothing with a station
+    /// a hunt hides. Nothing forbids it: the operator still takes it by DX Call.
+    #[test]
+    fn a_hunt_takes_the_stations_it_hides_out_of_the_queue() {
+        let s = Settings {
+            automation: Automation::AutoCq,
+            ..Settings::default()
+        };
+        let off = settings::Filter::default();
+        let (mut state, ev_rx, dir) = filtering("engine-hunt-queue", off, s);
+        let period = state.timing.period_at(now_ms() as i64);
+        state.command(EngineCommand::TxFirst((period + 1).rem_euclid(2) == 0));
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![decode("UR3PKI K1ABC FN42", 1500.0, -5.0)],
+        });
+        assert_eq!(state.qso.callers().len(), 1);
+        let mut s = state.settings.clone();
+        s.filter = hunting(&["UA"]);
+        state.command(EngineCommand::Settings(Box::new(s)));
+        assert!(state.qso.callers().is_empty(), "gone from the queue");
+        state.command(EngineCommand::EnableTx);
+        state.slot(period + 1);
+        assert_eq!(state.tx.as_ref().unwrap().text, "CQ UR3PKI KN29");
+        state.command(EngineCommand::DxCall("K1ABC".into()));
+        let partner = state.qso.partner().map(|p| p.call.as_str());
+        assert_eq!(partner, Some("K1ABC"));
+        assert!(warnings(&ev_rx).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// A hunt and the continents only hide. Switched on in the middle of a QSO with a station
     /// they hide, they leave it: the transmission goes on, what the partner sends is shown and
     /// moves the QSO on, and the operator may take such a station by hand. Every other station
@@ -7282,6 +7376,41 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             failed(&mut state);
             assert_eq!(warnings(&ev_rx).len(), 1);
         }
+    }
+
+    /// A station put on the ignore list while it waits to be answered is gone from the queue,
+    /// and the automaton does not answer the call it heard before: an ignored station is
+    /// neither called nor answered.
+    #[test]
+    fn a_station_ignored_while_it_waits_is_not_answered() {
+        let s = Settings {
+            automation: Automation::AutoCq,
+            ..Settings::default()
+        };
+        let (mut state, ev_rx, dir) = ur3pki("engine-ignore-queue", s);
+        let period = state.timing.period_at(now_ms() as i64);
+        state.command(EngineCommand::TxFirst((period + 1).rem_euclid(2) == 0));
+        state.decoded(decoder::Output::Fast {
+            generation: state.generation,
+            period,
+            decodes: vec![decode("UR3PKI K1ABC FN42", 1500.0, -5.0)],
+        });
+        assert_eq!(state.qso.callers().len(), 1);
+        let id = shown(&ev_rx)[0].0;
+        state.command(EngineCommand::IgnoreDecode(id));
+        assert_eq!(state.ignored.calls(), ["K1ABC"]);
+        assert!(state.qso.callers().is_empty(), "gone from the queue");
+        // The queue an interface shows is the queue there is.
+        let told = ev_rx.try_iter().filter_map(|e| match e {
+            EngineEvent::Qso(q) => Some(q.callers.len()),
+            _ => None,
+        });
+        assert_eq!(told.last(), Some(0), "the interfaces are told");
+        state.command(EngineCommand::EnableTx);
+        state.slot(period + 1);
+        assert_eq!(state.tx.as_ref().unwrap().text, "CQ UR3PKI KN29");
+        assert!(state.qso.partner().is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// WSJT-Z's ignore list: the permanent one to start with; a station put on it from a decode,

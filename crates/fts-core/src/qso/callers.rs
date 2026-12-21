@@ -269,6 +269,22 @@ impl QsoStateMachine {
         self.callers.retain(|c| c.last + KEPT >= period);
     }
 
+    /// The operator's lists changed under the stations that wait: those `gone` names are
+    /// forgotten, in the queue and among the latest period's decodes, as stations that never
+    /// called. Both keep the marks a decode came with, and the automaton would answer a call
+    /// heard a moment before its country was excluded (rule 13); the engine, which has the
+    /// lists, says whom they take out now. A station of the queue is asked about by both of its
+    /// callsigns: the one it first called with, which the queue shows, and the one it was last
+    /// heard with, which the automaton would answer (`DL/SP9XYZ` after `SP9XYZ`). The partner
+    /// stays: ending a QSO is the engine's.
+    pub fn forget(&mut self, gone: impl Fn(&str) -> bool) {
+        let partner = self.partner.as_ref().map(|p| p.call.as_str());
+        let stays = |call: &str| partner.is_some_and(|p| same_station(p, call)) || !gone(call);
+        self.callers
+            .retain(|c| stays(&c.call) && stays(c.heard.message.from()));
+        self.heard.retain(|h| stays(h.message.from()));
+    }
+
     /// Its QSO was left before it was logged: it waits its turn, unless it went to another.
     pub(super) fn postpone(&mut self, call: &str) {
         if let Some(c) = self
@@ -587,6 +603,45 @@ mod tests {
         filtered.marks.filtered = true;
         decodes(&mut m, 1, vec![hidden, ignored, filtered]);
         assert!(m.callers().is_empty());
+    }
+
+    /// The lists changed under the stations that wait (`QsoStateMachine::forget`): one they take
+    /// out is gone from the queue, and the call it sent in the latest period is not answered.
+    /// The partner stays, whatever is said of it.
+    #[test]
+    fn a_station_the_lists_take_out_is_forgotten_and_the_partner_stays() {
+        let mut m = allowed();
+        let calls = vec![
+            heard("K1ABC SP9XYZ KO09", -5),
+            heard("K1ABC DL1ABC JO62", -15),
+        ];
+        decodes(&mut m, 1, calls);
+        // The stronger would be answered first.
+        m.forget(|call| call == "SP9XYZ");
+        assert_eq!(standings(&m), owned(&[("DL1ABC", Standing::Calling)]));
+        assert_eq!(slot(&mut m, 2).as_deref(), Some("DL1ABC K1ABC -15"));
+        m.forget(|_| true);
+        assert_eq!(standings(&m), owned(&[("DL1ABC", Standing::Working)]));
+        assert_eq!(m.partner().map(|p| p.call.as_str()), Some("DL1ABC"));
+    }
+
+    /// A station in the queue goes by the callsign it first called with, and the automaton
+    /// answers what it sent last: the lists are asked about both. One that called as `SP9XYZ`
+    /// and then from Germany is forgotten when they take `DL/SP9XYZ` out, and so is one that
+    /// called from Germany first.
+    #[test]
+    fn a_station_is_forgotten_by_the_callsign_it_was_last_heard_with() {
+        for calls in [
+            ["K1ABC SP9XYZ KO09", "<K1ABC> DL/SP9XYZ"],
+            ["<K1ABC> DL/SP9XYZ", "K1ABC SP9XYZ KO09"],
+        ] {
+            let mut m = QsoStateMachine::new(Settings::new("K1ABC", None));
+            decodes(&mut m, 1, vec![heard(calls[0], -5)]);
+            decodes(&mut m, 3, vec![heard(calls[1], -5)]);
+            assert_eq!(m.callers().len(), 1, "one station: {calls:?}");
+            m.forget(|call| call == "DL/SP9XYZ");
+            assert!(m.callers().is_empty(), "{calls:?}");
+        }
     }
 
     /// "Auto Queue": the queue is worked through with the permission kept, and with nobody
