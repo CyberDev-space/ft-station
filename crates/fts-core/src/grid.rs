@@ -50,6 +50,10 @@ impl Grid {
     }
 
     /// The four characters of the square: what the log and the "new locator" mark compare.
+    #[expect(
+        clippy::expect_used,
+        reason = "only Grid::parse makes a Grid, of the ASCII letters and digits it has checked"
+    )]
     pub fn square(&self) -> &str {
         std::str::from_utf8(&self.chars[..4]).expect("ASCII by construction")
     }
@@ -71,6 +75,10 @@ impl Grid {
 }
 
 impl fmt::Display for Grid {
+    #[expect(
+        clippy::expect_used,
+        reason = "only Grid::parse makes a Grid, of the ASCII letters and digits it has checked"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = std::str::from_utf8(&self.chars[..self.len as usize]);
         f.write_str(text.expect("ASCII by construction"))

@@ -28,6 +28,10 @@ pub const VERSION: &str = concat!("ft-station ", env!("CARGO_PKG_VERSION"));
 type Clients = Arc<Mutex<Vec<(u64, mpsc::Sender<String>)>>>;
 
 /// The pages connected, under their lock.
+#[expect(
+    clippy::expect_used,
+    reason = "the lock is poisoned only by a thread that panicked holding it, and the pages are not served past that"
+)]
 fn pages(clients: &Clients) -> MutexGuard<'_, Vec<(u64, mpsc::Sender<String>)>> {
     clients.lock().expect("no thread panics holding the pages")
 }
@@ -385,9 +389,9 @@ fn worked_at(date: &str, time: &str) -> Option<String> {
     if s.len() != 14 || !s.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let n = |a: usize, b: usize| s[a..b].parse::<u32>().expect("digits, as checked above");
-    let (year, month, day) = (n(0, 4), n(4, 6), n(6, 8));
-    let (hour, minute, second) = (n(8, 10), n(10, 12), n(12, 14));
+    let n = |a: usize, b: usize| s[a..b].parse::<u32>().ok();
+    let (year, month, day) = (n(0, 4)?, n(4, 6)?, n(6, 8)?);
+    let (hour, minute, second) = (n(8, 10)?, n(10, 12)?, n(12, 14)?);
     let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let days = [
         31,

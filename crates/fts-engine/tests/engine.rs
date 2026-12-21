@@ -3,6 +3,7 @@
 
 #![expect(
     clippy::unwrap_used,
+    clippy::expect_used,
     reason = "what a test leans on fails the test, as in its body"
 )]
 
@@ -672,7 +673,7 @@ fn rigctld() -> (u16, Arc<Mutex<Vec<String>>>) {
 fn rig_status(events: &EngineEvents, f: impl Fn(&RigStatus) -> bool) -> RigStatus {
     match until(events, |e| matches!(e, EngineEvent::Rig(s) if f(s))).pop() {
         Some(EngineEvent::Rig(s)) => s,
-        _ => unreachable!(),
+        other => panic!("until() ends with the status awaited, not {other:?}"),
     }
 }
 

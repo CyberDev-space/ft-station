@@ -149,6 +149,10 @@ impl Decoder {
         let pending = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let (p, s) = (pending.clone(), stop.clone());
+        #[expect(
+            clippy::expect_used,
+            reason = "the system refuses a thread only when out of threads or memory: the engine stops then, and unwinding releases PTT"
+        )]
         let thread = std::thread::Builder::new()
             .name("decoder".into())
             .spawn(move || run(config, rx, p, s, out))
@@ -308,6 +312,10 @@ fn run(
         }
         // Background work, given way to any job that comes; taken up again after one that leaves
         // the period in hand, such as a callsign to learn.
+        #[expect(
+            clippy::expect_used,
+            reason = "the loop comes here without waiting for a job only while a period is in hand"
+        )]
         let b = background
             .as_ref()
             .expect("a period in hand: only then is no job waited for");

@@ -3,6 +3,7 @@
 # A crate's clippy.toml replaces the workspace's one, so the shared keys are repeated.
 avoid-breaking-exported-api = false
 allow-unwrap-in-tests = true
+allow-expect-in-tests = true
 allow-print-in-tests = true
 disallowed-methods = [
     { path = "std::time::Instant::now", reason = "no clock in this crate: the caller passes the time" },

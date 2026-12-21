@@ -66,6 +66,10 @@ fn table() -> &'static Table {
 
 /// Read the table. It is part of the program, so a fault in it is a fault of the build: the
 /// tests read it whole.
+#[expect(
+    clippy::expect_used,
+    reason = "the table is part of the program and the tests read it whole: a fault in it is a fault of the build"
+)]
 fn read(text: &'static str) -> Table {
     let mut table = Table {
         entities: HashMap::new(),

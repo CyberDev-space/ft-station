@@ -233,6 +233,10 @@ impl RigThread {
         }
         let settings = settings.clone();
         let (tx, rx) = mpsc::channel();
+        #[expect(
+            clippy::expect_used,
+            reason = "the system refuses a thread only when out of threads or memory: the engine stops then, and unwinding releases PTT"
+        )]
         let thread = std::thread::Builder::new()
             .name("rig".into())
             .spawn(move || run(settings, hamlib, rx, on_status))

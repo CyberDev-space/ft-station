@@ -98,7 +98,11 @@ allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
 
 # A panic or an exit in the engine can leave the transmitter keyed: it is `Drop` that releases PTT.
-unwrap_used = "warn"                 # `expect("what holds")` stays, for an invariant the code itself made
+unwrap_used = "warn"
+# `expect("what holds")` and `unreachable!` stay for an invariant the code itself made, each under
+# #[expect(clippy::expect_used, reason = "…")]: a new one is counted in the gate's last line.
+expect_used = "warn"
+unreachable = "warn"
 exit = "warn"
 mem_forget = "warn"
 fallible_impl_from = "warn"

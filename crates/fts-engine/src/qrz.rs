@@ -32,6 +32,10 @@ impl Qrz {
         on_answer: impl Fn(QrzAnswer) + Send + 'static,
     ) -> Qrz {
         let (tx, rx) = mpsc::channel();
+        #[expect(
+            clippy::expect_used,
+            reason = "the system refuses a thread only when out of threads or memory: the engine stops then, and unwinding releases PTT"
+        )]
         let thread = std::thread::Builder::new()
             .name("qrz".into())
             .spawn(move || run(user, password, rx, on_answer))

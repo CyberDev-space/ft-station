@@ -123,47 +123,63 @@ pub fn spawn_realtime(
     timing: Timing,
     offset_ms: f64,
     stop: Arc<AtomicBool>,
-    mut on_audio: impl FnMut(f64, Vec<i16>) + Send + 'static,
-    mut on_error: impl FnMut(String) + Send + 'static,
+    on_audio: impl FnMut(f64, Vec<i16>) + Send + 'static,
+    on_error: impl FnMut(String) + Send + 'static,
     on_end: impl FnOnce() + Send + 'static,
 ) -> JoinHandle<()> {
-    std::thread::Builder::new()
+    #[expect(
+        clippy::expect_used,
+        reason = "the system refuses a thread only when out of threads or memory: the engine stops then, and unwinding releases PTT"
+    )]
+    let thread = std::thread::Builder::new()
         .name("playback".into())
-        .spawn(move || {
-            let sleep_until = |t: f64| loop {
-                if stop.load(Ordering::Relaxed) {
-                    return false;
-                }
-                let left = t - (now_ms() + offset_ms);
-                if left <= 0.0 {
-                    return true;
-                }
-                std::thread::sleep(Duration::from_secs_f64((left / 1000.0).min(0.05)));
-            };
-            let block = RATE as usize / 50;
-            let mut next = timing.period_at((now_ms() + offset_ms) as i64) + 1;
-            for path in files {
-                let mut samples = match read_wav(&path) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        on_error(e);
-                        continue;
-                    }
-                };
-                samples.resize(timing.period_samples(), 0);
-                let start = timing.start_ms(next) as f64;
-                next += 1;
-                for (k, chunk) in samples.chunks(block).enumerate() {
-                    let t = start + k as f64 * 20.0;
-                    if !sleep_until(t + 20.0) {
-                        return;
-                    }
-                    on_audio(t, chunk.to_vec());
-                }
+        .spawn(move || play(files, timing, offset_ms, &stop, on_audio, on_error, on_end))
+        .expect("a thread for playback");
+    thread
+}
+
+/// The playback thread: `spawn_realtime`'s files played until they end or `stop` is set.
+fn play(
+    files: Vec<PathBuf>,
+    timing: Timing,
+    offset_ms: f64,
+    stop: &AtomicBool,
+    mut on_audio: impl FnMut(f64, Vec<i16>),
+    mut on_error: impl FnMut(String),
+    on_end: impl FnOnce(),
+) {
+    let sleep_until = |t: f64| loop {
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        let left = t - (now_ms() + offset_ms);
+        if left <= 0.0 {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs_f64((left / 1000.0).min(0.05)));
+    };
+    let block = RATE as usize / 50;
+    let mut next = timing.period_at((now_ms() + offset_ms) as i64) + 1;
+    for path in files {
+        let mut samples = match read_wav(&path) {
+            Ok(s) => s,
+            Err(e) => {
+                on_error(e);
+                continue;
             }
-            on_end();
-        })
-        .expect("a thread for playback")
+        };
+        samples.resize(timing.period_samples(), 0);
+        let start = timing.start_ms(next) as f64;
+        next += 1;
+        for (k, chunk) in samples.chunks(block).enumerate() {
+            let t = start + k as f64 * 20.0;
+            if !sleep_until(t + 20.0) {
+                return;
+            }
+            on_audio(t, chunk.to_vec());
+        }
+    }
+    on_end();
 }
 
 #[cfg(test)]

@@ -47,6 +47,10 @@ struct Table {
 impl Table {
     /// Read the table. It is part of the program, so a fault in it is a fault of the build: the
     /// tests read it whole.
+    #[expect(
+        clippy::expect_used,
+        reason = "the table is part of the program and the tests read it whole: a fault in it is a fault of the build"
+    )]
     fn read(text: &str) -> Table {
         let mut names: Vec<String> = Vec::new();
         let mut own: Vec<Vec<u16>> = Vec::new();

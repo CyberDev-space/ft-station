@@ -392,7 +392,7 @@ mod tests {
         let mut v = View::default();
         let out = |id| {
             let EngineEvent::Decode(mut d) = decode(id, 1500, true) else {
-                unreachable!()
+                panic!("decode() makes a decode")
             };
             d.band_activity = false;
             EngineEvent::Decode(d)

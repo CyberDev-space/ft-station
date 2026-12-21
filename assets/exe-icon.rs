@@ -7,6 +7,10 @@
     clippy::print_stdout,
     reason = "a build script speaks to Cargo through its output"
 )]
+#![expect(
+    clippy::expect_used,
+    reason = "a build script stops the build by panicking, and Cargo shows why"
+)]
 
 use std::path::PathBuf;
 

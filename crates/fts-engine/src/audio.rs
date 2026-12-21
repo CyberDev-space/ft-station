@@ -279,6 +279,10 @@ struct Play {
 }
 
 /// What plays, under its lock.
+#[expect(
+    clippy::expect_used,
+    reason = "the lock is poisoned only by a thread that panicked holding it, and what plays does not go on past that"
+)]
 fn held(play: &Mutex<Play>) -> MutexGuard<'_, Play> {
     play.lock().expect("no thread panics holding what plays")
 }

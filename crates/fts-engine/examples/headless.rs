@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use fts_engine::api::Level;
 use fts_engine::{Engine, EngineCommand, EngineEvent, Options};
 
-fn main() {
+fn main() -> std::io::Result<()> {
     let mut files = Vec::new();
     let mut realtime = false;
     let mut config_dir = None;
@@ -41,8 +41,7 @@ fn main() {
         config_dir,
         cty_fallbacks,
         speaker: false,
-    })
-    .expect("the engine starts");
+    })?;
     if files.is_empty() {
         engine.send(EngineCommand::Monitor(true));
     } else {
@@ -112,4 +111,5 @@ fn main() {
             _ => {}
         }
     }
+    Ok(())
 }

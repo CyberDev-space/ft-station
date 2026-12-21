@@ -3359,6 +3359,10 @@ fn line(
 
 /// The picture of the flags as a texture: it is part of the program, and `fts_core`'s tests
 /// read it, so a fault in it is a fault of the build.
+#[expect(
+    clippy::expect_used,
+    reason = "the picture is part of the program and fts_core's tests read it: a fault in it is a fault of the build"
+)]
 fn flags_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(flags::PICTURE));
     decoder.set_transformations(png::Transformations::EXPAND);
