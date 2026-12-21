@@ -273,7 +273,7 @@ fn has_two_designators(call: &str) -> bool {
 ///
 /// The library refuses such a message as implausible, where `jt9` prints it, and a signal that
 /// is not accepted is not subtracted, so the stations under it are lost with it. On the
-/// operator's recordings (`docs/bench/own-recordings.md`) the first shape is `R1941MB`, which
+/// operator's recordings the first shape is `R1941MB`, which
 /// `jt9` decodes at up to +13 dB: accepting it brings 171 messages on 362 periods of 20 m and 77
 /// on 151 of 80 m. The second is `EA3/F1UGD/P`: 61 messages on 268 periods of 15 m. Neither adds
 /// a false decode to the periods that hold no signal, 9777 of them for the second.
@@ -978,8 +978,7 @@ impl Mode for Ft4 {
             Unit::Fast(FastDepth::Normal) => Depth::Normal,
             // The residual pass keeps the decoder's own threshold, 1.18. On 2175 recordings a
             // lower one adds 9 messages to 15 507 at 0.9 and none below that, and from 0.8 down
-            // one false decode on 6525 periods that hold no signal
-            // (`docs/bench/own-recordings.md`).
+            // one false decode on 6525 periods that hold no signal.
             _ => Depth::Deep,
         };
         let extras = decoder.extras_mut();
@@ -1112,8 +1111,7 @@ impl<P: Mode> Session<P> {
     ///
     /// The band should lie inside the receiver's passband. Stretched to 5000 Hz over a filter
     /// that ends at 2.9 kHz, FT8's fast phase takes 1.2 s a period instead of 0.7 s; FT4, whose
-    /// noise baseline is one polynomial over the band, loses 6 % of its messages at 4000 Hz
-    /// (`docs/bench/own-recordings.md`).
+    /// noise baseline is one polynomial over the band, loses 6 % of its messages at 4000 Hz.
     pub fn with_band(band: (f32, f32)) -> Self {
         Self {
             decoder: Decoder::<P>::new(DecodeParams::for_band(band).ap(ApMode::Full)),

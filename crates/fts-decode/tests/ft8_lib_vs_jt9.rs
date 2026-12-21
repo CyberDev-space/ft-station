@@ -110,8 +110,8 @@ const ATTESTED: &[(&str, &str)] = &[
     // The answer to `K8JDC LZ3CQ -25` of the period before, and `jt9` decodes this same message
     // on the same frequency two periods later (`websdr_test13`).
     ("websdr_test11", "LZ3CQ K8JDC R-08"),
-    // Background, since a decode is subtracted where its waveform fits.
-    // `jt9` decodes these same two messages two periods before (`191111_110630`,
+    // Background, since a decode is subtracted where its waveform fits. `jt9` decodes these same
+    // two messages two periods before (`191111_110630`,
     // 1722 and 1695 Hz): both stations sent them again.
     ("191111_110700", "CQ SM7HZK JO76"),
     ("191111_110700", "JA2GQT F8NHF -10"),
