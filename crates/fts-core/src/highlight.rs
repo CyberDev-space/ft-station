@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! WSJT-X's decode highlighting: the kinds of decode its "Colors" tab colours, in the order of
-//! priority the operator gives them, the two lists it resets to
-//! (`models/DecodeHighlightingModel.cpp`), and the colours a line gets from them (`set_colours`
-//! in `widgets/displaytext.cpp`). What a decode is, a CQ or a new continent, the marks find
-//! ([`crate::marks`]).
+//! Data from WSJT-X `models/DecodeHighlightingModel.cpp`, algorithm from WSJT-X
+//! `widgets/displaytext.cpp` and WSJT-X improved `widgets/mainwindow.cpp` (GPL-3.0).
+//!
+//! Decode highlighting: the kinds of decode the "Colors" tab colours, in the order of priority
+//! the operator gives them, the two lists it resets to, and the colours a line gets from them.
+//! What a decode is, a CQ or a new continent, the marks find ([`crate::marks`]).
 
 use serde::{Deserialize, Serialize};
 
-/// A kind of decode WSJT-X colours, by its name in the list. WSJT-X's "LoTW User" is left
-/// out.
+/// A kind of decode that is coloured, by its name in the list. There is no "LoTW User".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -38,7 +38,7 @@ pub enum Kind {
 /// A colour: red, green, blue.
 pub type Rgb = [u8; 3];
 
-/// A line of WSJT-X's list.
+/// A line of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Item {
     pub kind: Kind,
@@ -55,7 +55,7 @@ pub struct Colours {
     pub background: Option<Rgb>,
 }
 
-/// WSJT-X's "Decode Highlighting" and the boxes under it.
+/// "Decode Highlighting" and the boxes under it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Highlighting {
@@ -70,8 +70,7 @@ pub struct Highlighting {
     pub also_73: bool,
     /// "Highlight by Mode": new in this mode, rather than in any.
     pub by_mode: bool,
-    /// The fork's "Highlight orange:" and "Highlight blue:" (from WSJT-X improved): their boxes
-    /// and lists ([`Wanted`]).
+    /// "Highlight orange:" and "Highlight blue:": their boxes and lists ([`Wanted`]).
     pub orange: bool,
     pub orange_list: String,
     pub blue: bool,
@@ -79,7 +78,7 @@ pub struct Highlighting {
 }
 
 impl Default for Highlighting {
-    /// As WSJT-X starts: Default 1, and only "Highlight also messages with 73 or RR73" checked.
+    /// Default 1, and only "Highlight also messages with 73 or RR73" checked.
     fn default() -> Self {
         Highlighting {
             items: default_1(),
@@ -95,11 +94,10 @@ impl Default for Highlighting {
     }
 }
 
-/// A word of a message the fork's "Highlight orange:" or "Highlight blue:" paints, white on its
-/// colour (`MainWindow::readFromStdout` of WSJT-X improved): the sender's callsign, its square, or
-/// the target of a CQ. A list names a callsign with a comma after it (`K1ABC,`), a prefix of two or
-/// three characters with a semicolon (`SP;`, `HB9;`), a square by itself (`FN42`), and a CQ's
-/// target between commas (`,EU,`).
+/// A word of a message "Highlight orange:" or "Highlight blue:" paints, white on its colour: the
+/// sender's callsign, its square, or the target of a CQ. A list names a callsign with a comma after
+/// it (`K1ABC,`), a prefix of two or three characters with a semicolon (`SP;`, `HB9;`), a square by
+/// itself (`FN42`), and a CQ's target between commas (`,EU,`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Wanted {
@@ -119,7 +117,7 @@ impl Wanted {
 
 impl Highlighting {
     /// The words of a message from `call`, with `grid` and, for a CQ, `cq_to`, that the lists
-    /// paint. Blue over orange, as WSJT-X improved paints blue after it.
+    /// paint. Blue over orange: blue is painted after it.
     pub fn wanted(
         &self,
         call: &str,
@@ -168,8 +166,8 @@ const fn item(kind: Kind, enabled: bool, foreground: Option<Rgb>, background: Op
     }
 }
 
-/// "Reset Highlighting to Default 1": WSJT-X's own colours and order, and what "Reset this item
-/// to defaults" gives an item.
+/// "Reset Highlighting to Default 1": the colours and order the program starts with, and what
+/// "Reset this item to defaults" gives an item.
 pub fn default_1() -> Vec<Item> {
     use Kind::*;
     vec![
@@ -215,8 +213,8 @@ pub fn default_2() -> Vec<Item> {
 }
 
 impl Highlighting {
-    /// Every kind once, as WSJT-X's list has it: a kind given twice keeps its first place, and
-    /// one missing goes to the end as Default 1 has it. A list from an older settings file, or
+    /// Every kind once: a kind given twice keeps its first place, and one missing goes to the end
+    /// as Default 1 has it. A list from an older settings file, or
     /// one written by hand, is then whole.
     pub fn tidy(&mut self) {
         let mut seen = Vec::new();
@@ -233,8 +231,8 @@ impl Highlighting {
     }
 
     /// `colours` with what `kinds` give a line: for the background and the foreground apart,
-    /// the colour of the enabled item of highest priority among them that sets it
-    /// (`set_colours`). Returns the kind of the enabled item of highest priority among them.
+    /// the colour of the enabled item of highest priority among them that sets it. Returns the
+    /// kind of the enabled item of highest priority among them.
     pub fn paint(&self, kinds: &[Kind], colours: &mut Colours) -> Option<Kind> {
         let mut top = None;
         for item in self.items.iter().rev() {
@@ -251,7 +249,7 @@ impl Highlighting {
         top
     }
 
-    /// The colours of this station's own transmission (`displayTransmittedText`).
+    /// The colours of this station's own transmission.
     pub fn transmitted(&self) -> Colours {
         let mut colours = Colours::default();
         self.paint(&[Kind::Tx], &mut colours);
@@ -263,7 +261,7 @@ impl Highlighting {
 mod tests {
     use super::*;
 
-    /// The fork's "Highlight orange:" and "Highlight blue:", as WSJT-X improved reads its lists.
+    /// "Highlight orange:" and "Highlight blue:", and how their lists are read.
     #[test]
     fn the_lists_paint_callsigns_prefixes_squares_and_targets() {
         let h = Highlighting {
@@ -374,7 +372,7 @@ mod tests {
             r#"{"kind":"my_call","enabled":true,"foreground":[170,0,0],"background":[0,255,255]}"#
         ));
         assert_eq!(serde_json::from_str::<Highlighting>(&json).unwrap(), h);
-        // A settings file from before the list: WSJT-X's defaults.
+        // A settings file from before the list: the defaults.
         assert_eq!(
             serde_json::from_str::<Highlighting>("{}").unwrap(),
             Highlighting::default()

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Recordings in place of the sound card: WSJT-X's "Save all" files, one period a file.
+//! Recordings in place of the sound card: the files of "Save all", one period a file.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -67,7 +67,7 @@ fn wav(file: impl std::io::Read) -> Result<Vec<i16>, String> {
 }
 
 /// The recordings named: a folder stands for its `.wav` files in the order of their names, which
-/// for WSJT-X's "Save all" files is the order they were made in.
+/// for the files of "Save all" is the order they were made in.
 pub fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for path in paths {
@@ -89,7 +89,7 @@ pub fn expand(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     out
 }
 
-/// The period a file of WSJT-X's "Save all" is named after, `YYMMDD_HHMMSS`, if it is.
+/// The period a file of "Save all" is named after, `YYMMDD_HHMMSS`, if it is.
 pub fn period_from_name(path: &Path, timing: Timing) -> Option<i64> {
     let stem = path.file_stem()?.to_str()?;
     let b = stem.as_bytes();

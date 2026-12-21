@@ -1,35 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X `Transceiver/TransceiverBase.cpp`, `Transceiver/PollingTransceiver.cpp`
+//! and `Transceiver/EmulateSplitTransceiver.cpp` (GPL-3.0).
+//!
 //! The transceiver: frequency, mode and PTT, through Hamlib, which the program does not
 //! rewrite: its `rigctld` over TCP, spoken to by the program itself, or
 //! the library, loaded while the program runs ([`crate::hamlib`]). On Windows, through OmniRig
-//! too, as WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" (`crate::omnirig`).
+//! too, as "OmniRig Rig 1" and "OmniRig Rig 2" (`crate::omnirig`).
 //!
 //! `rigctld` takes one command a line and answers each: a value a line for a query, `RPRT 0` for
 //! a command done, `RPRT -n` for an error.
 //!
-//! PTT is WSJT-X's "PTT Method": VOX keys nothing; CAT is the transceiver's command; DTR and RTS
-//! are lines of a serial port, which Hamlib keys. With no CAT ("None") Hamlib's "Dummy" keys
-//! them, and the dial stays what the operator says, as in WSJT-X.
+//! PTT is the settings' "PTT Method": VOX keys nothing; CAT is the transceiver's command; DTR and
+//! RTS are lines of a serial port, which Hamlib keys. With no CAT ("None") Hamlib's "Dummy" keys
+//! them, and the dial stays what the operator says.
 //!
-//! Split is WSJT-X's (`TransceiverBase::set`, `HamlibTransceiver::do_tx_frequency`,
-//! `EmulateSplitTransceiver`): "Rig" has the second VFO on the Tx dial, set again before each
-//! PTT; "Fake It" moves the one VFO to the Tx dial before PTT and back after it. A transceiver
-//! that refuses a command keeps its connection, and PTT does not go on if split could not be set.
+//! Split: "Rig" has the second VFO on the Tx dial, set again before each PTT; "Fake It" moves the
+//! one VFO to the Tx dial before PTT and back after it. A transceiver that refuses a command
+//! keeps its connection, and PTT does not go on if split could not be set.
 //!
-//! The meters, WSJT-X's "Read and display PWR and SWR" with ALC besides: output power, SWR and
-//! ALC, Hamlib's levels. WSJT-X asks for those the model's capabilities promise; here each is
-//! tried once a connection is made, while the transceiver receives, as one that cannot read it
-//! may take long to say so. One it could not read is not asked for again, and has no panel; the
-//! others are read while PTT is on, at the poll interval, one at a time between whatever the
-//! engine asks, so that PTT off waits for one read at most. A meter that fails never stops a
-//! transmission: only a connection that is gone does.
+//! The meters, "Read and display PWR and SWR" with ALC besides: output power, SWR and ALC,
+//! Hamlib's levels. Each is tried once a connection is made, while the transceiver receives, as
+//! one that cannot read it may take long to say so. One it could not read is not asked for again,
+//! and has no panel; the others are read while PTT is on, at the poll interval, one at a time
+//! between whatever the engine asks, so that PTT off waits for one read at most. A meter that
+//! fails never stops a transmission: only a connection that is gone does.
 //!
-//! Each status is told with how many of the engine's requests were carried out before it, as
-//! WSJT-X numbers its commands to the transceiver (`transceiver_command_number_`): one told before
-//! the latest request was carried out is no longer the transceiver's word on what it was asked.
-//! A transceiver may also read out its old dial a while after a command: another dial is believed
-//! once it has had as long as WSJT-X gives it, three of its half-second polls
-//! (`PollingTransceiver.cpp`).
+//! Each status is told with how many of the engine's requests were carried out before it: one
+//! told before the latest request was carried out is no longer the transceiver's word on what it
+//! was asked. A transceiver may also read out its old dial a while after a command: another dial
+//! is believed once it has had 1.5 s, three polls of half a second.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -186,8 +185,8 @@ impl RigController for Rigctld {
 }
 
 /// The transceiver of the settings, connected: `rigctld` spoken to by the program, or the
-/// library's, which keys DTR and RTS too (WSJT-X's "Hamlib NET rigctl" is a model of the
-/// library); or OmniRig's rig.
+/// library's, which keys DTR and RTS too ("Hamlib NET rigctl" is a model of the library); or
+/// OmniRig's rig.
 fn connect(
     settings: &Rig,
     hamlib: &Result<Arc<Hamlib>, String>,
@@ -223,8 +222,8 @@ pub fn hamlib_mode(mode: RigMode) -> Option<&'static str> {
 }
 
 /// How long after a command a transceiver may still read out the dial it had: one it reads out
-/// otherwise is believed after this. WSJT-X waits three of its polls (`polls_to_stabilize`,
-/// `PollingTransceiver.cpp`), half a second each whatever the "Poll Interval" (`do_post_start`).
+/// otherwise is believed after this. Three polls, half a second each, whatever the
+/// "Poll Interval".
 const SETTLE: Duration = Duration::from_millis(1500);
 
 enum Request {
@@ -285,9 +284,8 @@ impl RigThread {
     }
 
     /// The dial, of which the transceiver is to hear with PTT off: while PTT is on it waits, and
-    /// the transceiver goes there when PTT is released. WSJT-X's `setRig` sends no frequency
-    /// while transmitting unless its settings allow it, for the transceivers that take no CAT
-    /// command then.
+    /// the transceiver goes there when PTT is released. No frequency is sent while transmitting
+    /// unless the settings allow it, for the transceivers that take no CAT command then.
     pub fn set_frequency_after_ptt(&self, hz: u64) {
         self.send(Request::FrequencyAfterPtt(hz));
     }
@@ -517,8 +515,8 @@ fn run(
             report(&status, done, &mut last);
         }
     }
-    // PTT off, the VFO back from the Tx dial, split off: WSJT-X takes the transceiver out of split
-    // when monitoring stops (`Configuration::sync_transceiver`).
+    // PTT off, the VFO back from the Tx dial, split off: the thread does not leave the transceiver
+    // in split when it ends.
     if let Some(r) = &mut rig {
         let _ = split.key(&mut **r, false, &mut status);
         let _ = split.set(&mut **r, None, &mut status);
@@ -541,9 +539,8 @@ struct SplitState {
 
 impl SplitState {
     /// A new Tx dial, or none: "Rig" has the second VFO set there, or split off if it was on.
-    /// "Fake It" has nothing to set before PTT; it is split while the engine asks for it, as
-    /// WSJT-X shows it. On the air its VFO is the Tx dial, and follows a new one
-    /// (`EmulateSplitTransceiver::set`).
+    /// "Fake It" has nothing to set before PTT; it is split, as the status shows, while the engine
+    /// asks for it. On the air its VFO is the Tx dial, and follows a new one.
     fn set(
         &mut self,
         r: &mut dyn RigController,
@@ -571,10 +568,9 @@ impl SplitState {
         Ok(())
     }
 
-    /// PTT with split, as WSJT-X keys it (`TransceiverBase::set`): "Rig" has the second VFO set
-    /// again first, as some transceivers lose it; "Fake It" moves the VFO to the Tx dial first, and
-    /// back after PTT off and a pause, for transceivers that take no command while they switch.
-    /// If split cannot be set, PTT stays off.
+    /// PTT with split: "Rig" has the second VFO set again first, as some transceivers lose it;
+    /// "Fake It" moves the VFO to the Tx dial first, and back after PTT off and a pause, for
+    /// transceivers that take no command while they switch. If split cannot be set, PTT stays off.
     fn key(
         &mut self,
         r: &mut dyn RigController,
@@ -1160,9 +1156,9 @@ pub(crate) mod tests {
         assert!(!log.iter().any(|c| c.starts_with(['I', 'S'])));
     }
 
-    /// WSJT-X's `setRig` with "Allow Tx frequency changes while transmitting" off: a dial that
-    /// comes while PTT is on is the status's at once and the transceiver's when PTT goes off. The
-    /// frequency is not read out meanwhile, so the dial does not go back.
+    /// With "Allow Tx frequency changes while transmitting" off, a dial that comes while PTT is on
+    /// is the status's at once and the transceiver's when PTT goes off. The frequency is not read
+    /// out meanwhile, so the dial does not go back.
     #[test]
     fn a_dial_for_after_ptt_waits_for_it_to_go_off() {
         let (port, log) = fake_rigctld(true);
@@ -1191,9 +1187,8 @@ pub(crate) mod tests {
     }
 
     /// A transceiver that reads out its old dial a poll longer after it was given a new one is not
-    /// believed then, as WSJT-X waits for the state it asked for (`polls_to_stabilize`,
-    /// `PollingTransceiver.cpp`). One still elsewhere is, but only after as long as WSJT-X waits,
-    /// however often it is polled.
+    /// believed then: the state asked for is waited for. One still elsewhere is, but only after
+    /// `SETTLE`, however often it is polled.
     #[test]
     fn a_dial_asked_for_is_waited_for() {
         let (port, _log) = fake_rigctld_lagging(false, 1);
@@ -1229,8 +1224,8 @@ pub(crate) mod tests {
         assert_eq!(wait_for(&rx, |s| s.connected).dial_hz, 14_074_000);
     }
 
-    /// "Fake It" on the air has the VFO on the Tx dial, and a new Tx dial moves it, as WSJT-X's
-    /// `EmulateSplitTransceiver::set` does; a new dial is for after the transmission.
+    /// "Fake It" on the air has the VFO on the Tx dial, and a new Tx dial moves it; a new dial is
+    /// for after the transmission.
     #[test]
     fn fake_it_follows_a_new_tx_dial_on_the_air() {
         let (port, log) = fake_rigctld(true);

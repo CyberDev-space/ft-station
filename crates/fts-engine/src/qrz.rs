@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X, UaHam fork, `UaHam/QrzLookup.cpp` (GPL-3.0).
+//!
 //! Callsign lookups on QRZ.com's XML service.
 //!
-//! Ported from the owner's fork of WSJT-X 3.0.2, `UaHam/QrzLookup.cpp`: a session key bought
-//! with the account's name and password, a lookup with the key, one quiet new session when QRZ
-//! says the old one ran out, QRZ's own words when it refuses. What QRZ answers is shown to the
-//! operator and goes nowhere else: its terms forbid passing it on.
+//! A session key bought with the account's name and password, a lookup with the key, one quiet
+//! new session when QRZ says the old one ran out, QRZ's own words when it refuses. What QRZ
+//! answers is shown to the operator and goes nowhere else: its terms forbid passing it on.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X and WSJT-Z `widgets/mainwindow.cpp` (GPL-3.0).
+//!
 //! The QSO automaton: what goes out in the next period, and when a QSO is complete enough to log.
 //!
-//! The exchange follows WSJT-X 3.0.2 (`widgets/mainwindow.cpp`: `processMessage` answers a
-//! message, `auto_sequence` decides which messages are answered, `genStdMsgs` writes Tx1–Tx6).
-//! Auto-CQ and auto-call are WSJT-Z's (`widgets/mainwindow.cpp`), with the order of the project's
-//! plan: a new country first, then a new square, then distance, then signal. WSJT-Z's own orders
-//! ("Priority"), its mode switching between the two and its "Auto ignore" are there to choose.
+//! Auto-CQ and auto-call go by a new country first, then a new square, then distance, then
+//! signal; other orders ("Priority"), mode switching between the two and "Auto ignore" are there
+//! to choose.
 //!
 //! [`QsoStateMachine`] is a pure state machine: [`QsoStateMachine::handle`] takes an [`Event`],
 //! changes the state and returns [`Action`]s. It reads no clock (the engine numbers the periods)
@@ -15,64 +15,48 @@
 //! permission away (at the end of a QSO in manual mode, at an attempt limit, when the Tx watchdog
 //! runs out) and never gives it.
 //!
-//! The Tx watchdog is WSJT-X's (`MainWindow::tx_watchdog`): with transmitting allowed and nothing
-//! from the operator for [`Settings::watchdog`] periods, the permission goes. The operator's
-//! every command restarts it, as WSJT-X restarts it on every key and click, and so does a message
-//! that moves a QSO on, as WSJT-X restarts it on a new message (`m_msgSent0`). A call or a CQ does
-//! not, however often it changes: WSJT-X has no auto-call, and an auto-call that called one new
-//! station after another would never stop without the operator.
+//! The Tx watchdog: with transmitting allowed and nothing from the operator for
+//! [`Settings::watchdog`] periods, the permission goes. The operator's every command restarts it,
+//! and so does a message that moves a QSO on. A call or a CQ does not, however often it changes:
+//! an auto-call that called one new station after another would never stop without the operator.
 //!
-//! A Hound is WSJT-X's side of FT8's DXpedition mode ("Special operating activity: Hound",
-//! `SpecOp::HOUND`): it calls the Fox with Tx1 in the odd periods, answers the Fox's report, in a
-//! standard message or in its DXpedition message, with Tx3, and the Fox's RR73 ends the QSO with
-//! no 73. Only Tx1 and Tx3 go out, never a CQ, and only to the Fox the operator picked; the calls
-//! have no limit but the Hound watchdog's ([`HOUND_WATCHDOG`]), and the Fox's every report starts
-//! the count of R-reports afresh, as WSJT-X starts its Tx3 timeout afresh (`hound_reply`).
+//! A Hound is one side of FT8's DXpedition mode ("Special operating activity: Hound"): it calls
+//! the Fox with Tx1 in the odd periods, answers the Fox's report, in a standard message or in its
+//! DXpedition message, with Tx3, and the Fox's RR73 ends the QSO with no 73. Only Tx1 and Tx3 go
+//! out, never a CQ, and only to the Fox the operator picked; the calls have no limit but the
+//! Hound watchdog's ([`HOUND_WATCHDOG`]), and the Fox's every report starts the count of
+//! R-reports afresh.
 //!
-//! Where it differs from WSJT-X, on purpose:
+//! Rules it keeps on purpose:
 //! * a QSO is logged when the exchange is complete: both reports through and both acknowledged,
-//!   at whichever message completes it. WSJT-X logs when its first 73 goes out, and it sends one
-//!   to an RR73 that came instead of a report;
-//! * a 73 in answer to our R-report completes the QSO as an RR73 would; WSJT-X keeps sending the
-//!   R-report;
+//!   at whichever message completes it;
+//! * a 73 in answer to our R-report completes the QSO as an RR73 would;
 //! * a QSO left before it was logged, for another station or for the CQ, goes on where it was when
 //!   the operator picks the station's R-report, RRR or RR73, its double-click on the partner's own
 //!   included: what went over the air in it comes back with the station, and it is logged as it
-//!   went. WSJT-X logs the report of the last message that carried one, to whichever station it
-//!   went (`m_rptSent`);
+//!   went;
 //! * a station is called at most [`Limits::calls`] times, and one message goes to a partner at
 //!   most [`Limits::repeats`] times in a row; a station left at a limit is not started with again
-//!   until the operator picks it or changes the mode. WSJT-X has only its watchdog, by time;
-//! * a station the country filter hides is never answered when it starts a QSO, whatever it sends
-//!   (the case `wsjt-z/.uaham/CHANGELOG.md` describes); a QSO under way with it is carried on, as
-//!   a hunt and the continents only hide. A station of an excluded country is not answered at
-//!   all, wherever in an exchange its message belongs: it starts no QSO, takes up again none that
-//!   is over and moves none on. The engine sees to the rest: it takes no such station for the
-//!   partner, whoever names it, and sends no message to one;
+//!   until the operator picks it or changes the mode;
+//! * a station the country filter hides is never answered when it starts a QSO, whatever it
+//!   sends; a QSO under way with it is carried on, as a hunt and the continents only hide. A
+//!   station of an excluded country is not answered at all, wherever in an exchange its message
+//!   belongs: it starts no QSO, takes up again none that is over and moves none on. The engine
+//!   sees to the rest: it takes no such station for the partner, whoever names it, and sends no
+//!   message to one;
 //! * what a message gives the partner for the log, a report or a roger, is read from its text as
-//!   it went out, whichever box it was written in: free text in Tx3 acknowledges nothing. WSJT-X
-//!   goes by the box;
-//! * a callsign typed into DX Call is the partner at once, Tx1 its call; WSJT-X makes the messages
-//!   only when "Generate Std Msgs" is clicked;
-//! * WSJT-Z's "Pounce" waits with the permission the operator gave and calls only with it; WSJT-Z
-//!   gives the permission itself (`auto_tx_mode (true)`);
-//! * WSJT-Z's mode switching counts only while transmitting is allowed, and a switch leaves the Tx
-//!   watchdog running. In WSJT-Z the switch to Auto CQ restarts the watchdog, and its auto-call
-//!   turns transmitting on and off by itself;
+//!   it went out, whichever box it was written in: free text in Tx3 acknowledges nothing;
+//! * a callsign typed into DX Call is the partner at once, Tx1 its call;
+//! * "Pounce" waits with the permission the operator gave and calls only with it;
+//! * mode switching counts only while transmitting is allowed, and a switch leaves the Tx
+//!   watchdog running;
 //! * with "AutoCQ alternate even/odd" each Auto CQ turn that mode switching starts transmits in the
-//!   other periods than the last one did. WSJT-Z turns "Tx even/1st" over whenever Auto CQ is
-//!   checked, so its turns start one period late rather than alternate;
-//! * the Tx watchdog takes the permission in Auto CQ too; WSJT-Z goes back to its CQ and transmits
-//!   on;
-//! * a QSO starts, for the log, as `set_dateTimeQSO` has it: in the period of the call that our
-//!   report answers, or of our own call that their report answers, however long we called before.
-//!   WSJT-X keeps to that only for a station we call. When it picks a caller itself ("CQ: First"
-//!   and the like) it takes the period before, that of our CQ (`now - (m_ntx - 1)` periods); and
-//!   a double-click on a new caller loses the time as DX Call changes, so that the log counts it
-//!   back from the message picked then, to our report;
-//! * a Hound answers the Fox's report only with the permission the operator gave; WSJT-X turns
-//!   "Enable Tx" on itself (`hound_reply`). And the Fox's RR73 logs the QSO only once our R-report
-//!   went out, as for any QSO; WSJT-X logs on the RR73 alone.
+//!   other periods than the last one did;
+//! * the Tx watchdog takes the permission in Auto CQ too;
+//! * a QSO starts, for the log, in the period of the call that our report answers, or of our own
+//!   call that their report answers, however long we called before;
+//! * a Hound answers the Fox's report only with the permission the operator gave. And the Fox's
+//!   RR73 logs the QSO only once our R-report went out, as for any QSO.
 
 use std::collections::BTreeSet;
 
@@ -85,7 +69,7 @@ use crate::message::{
     report_text, same_station, standard_messages,
 };
 
-/// One of the six messages of WSJT-X's "1" tab.
+/// One of the six messages of the "1" tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tx {
     /// The call: `K1ABC UR3PKI KN29`.
@@ -122,8 +106,7 @@ pub enum Automation {
     AutoQueue,
 }
 
-/// Which of the stations calling CQ auto-call calls: WSJT-Z's "Priority" (`cb_autoCallPriority`,
-/// `callsignFiltered`), or the plan's order. Of equals, the first decoded.
+/// Which of the stations calling CQ auto-call calls: "Priority". Of equals, the first decoded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Priority {
@@ -138,10 +121,9 @@ pub enum Priority {
     Farthest,
 }
 
-/// WSJT-Z's "Mode switching" (`cb_autoModeSwitch`, `ZProcess`): auto-call for a turn, then Auto CQ
-/// for a turn, and over again. A turn is counted in the periods with no QSO under way and nothing
-/// going out: for auto-call those it finds nobody to call in, for Auto CQ those after a CQ nobody
-/// answered.
+/// "Mode switching": auto-call for a turn, then Auto CQ for a turn, and over again. A turn is
+/// counted in the periods with no QSO under way and nothing going out: for auto-call those it
+/// finds nobody to call in, for Auto CQ those after a CQ nobody answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModeSwitch {
@@ -152,15 +134,14 @@ pub struct ModeSwitch {
     pub auto_cq: u16,
     /// "AutoCQ alternate even/odd": each Auto CQ turn transmits in the other periods than the last.
     pub alternate: bool,
-    /// WSJT-Z's "Smart Mode Switching", its right-click on the group: auto-call's turn lets the
-    /// Tx frequency go where the station called is, Auto CQ's holds it, after a free one is found
-    /// (`on_cb_autoModeSwitch_customContextMenuRequested`). The engine does that on
-    /// [`Action::Turn`].
+    /// "Smart Mode Switching", a right-click on the group: auto-call's turn lets the Tx frequency
+    /// go where the station called is, Auto CQ's holds it, after a free one is found. The engine
+    /// does that on [`Action::Turn`].
     pub smart: bool,
 }
 
 impl Default for ModeSwitch {
-    /// WSJT-Z's: off, five periods each.
+    /// Off, five periods each.
     fn default() -> Self {
         ModeSwitch {
             enabled: false,
@@ -197,30 +178,30 @@ pub struct Settings {
     pub automation: Automation,
     /// RR73 rather than RRR in Tx4.
     pub rr73: bool,
-    /// WSJT-X's Tx1 disabled by a double-click on it: a QSO starts with the report (Tx2), not
-    /// with the call that gives the square. A Hound calls the Fox with Tx1 all the same.
+    /// Tx1 disabled by a double-click on it: a QSO starts with the report (Tx2), not with the
+    /// call that gives the square. A Hound calls the Fox with Tx1 all the same.
     pub skip_tx1: bool,
     pub limits: Limits,
     /// The Tx watchdog, in periods: this many with transmitting allowed and the operator away
-    /// take the permission. 0 is off. The engine makes it of WSJT-X's minutes.
+    /// take the permission. 0 is off. The engine makes it of the minutes the operator sets.
     pub watchdog: u32,
     /// Whom auto-call calls first.
     pub priority: Priority,
     pub mode_switch: ModeSwitch,
-    /// WSJT-Z's "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called
-    /// goes on the ignore list ([`Action::Ignore`]).
+    /// "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called goes on
+    /// the ignore list ([`Action::Ignore`]).
     pub auto_ignore: bool,
-    /// WSJT-Z's "Treat 73's as CQ": auto-call calls a station that has just signed off with 73 or
-    /// RR73 as it calls one calling CQ.
+    /// "Treat 73's as CQ": auto-call calls a station that has just signed off with 73 or RR73 as
+    /// it calls one calling CQ.
     pub treat_73: bool,
-    /// WSJT-X's Hound, of FT8's DXpedition mode: see the module's notes. A Hound has no Auto CQ
-    /// and no auto-call.
+    /// A Hound, of FT8's DXpedition mode: see the module's notes. A Hound has no Auto CQ and no
+    /// auto-call.
     pub hound: bool,
 }
 
 impl Settings {
-    /// Manual mode, RR73, the default limits, no watchdog, no Hound; WSJT-Z's defaults for its
-    /// options.
+    /// Manual mode, RR73, the default limits and priority, no watchdog, no Hound, no mode
+    /// switching; "Auto ignore" on, "Treat 73's as CQ" off.
     pub fn new(my_call: &str, my_grid: Option<Grid>) -> Self {
         Settings {
             my_call: my_call.trim().to_ascii_uppercase(),
@@ -239,8 +220,8 @@ impl Settings {
     }
 }
 
-/// WSJT-X's Hound watchdog, periods: a Hound still calling the Fox 300 s after the operator's
-/// "Enable Tx" loses the permission (`tHound`). Twenty periods of FT8, Hound's one mode.
+/// The Hound watchdog, periods: a Hound still calling the Fox 300 s after the operator's
+/// "Enable Tx" loses the permission. Twenty periods of FT8, Hound's one mode.
 pub const HOUND_WATCHDOG: u64 = 20;
 
 /// How many QSOs left before they were logged are remembered, the latest first, to be taken up
@@ -278,48 +259,47 @@ pub enum Command {
     /// CQ, and ends [`Command::Pounce`]. With no partner only a message the operator wrote can be
     /// picked, the others being empty. The message's attempts count afresh.
     Select(Tx),
-    /// WSJT-X's "Now" buttons (`on_txb1_clicked`…): [`Command::Select`], and when `under_way`
-    /// names the period of a transmission under way or decided on, the message goes out in it at
-    /// once, in place of the one there (`m_restart`).
+    /// The "Now" buttons: [`Command::Select`], and when `under_way` names the period of a
+    /// transmission under way or decided on, the message goes out in it at once, in place of the
+    /// one there.
     Now {
         tx: Tx,
         under_way: Option<u64>,
     },
-    /// The operator wrote one of Tx1–Tx6 (WSJT-X's `tx1`…`tx6` boxes): it goes out as
-    /// [`on_air`] makes it, and an empty one gives the standard message back. Texts in Tx1–Tx4 go
-    /// with the partner, the one in Tx5 when another callsign comes (`genStdMsgs`: "only update
-    /// tx5 when forced or callsign changes"); one in Tx6, a directed CQ, stays.
+    /// The operator wrote one of Tx1–Tx6: it goes out as [`on_air`] makes it, and an empty one
+    /// gives the standard message back. Texts in Tx1–Tx4 go with the partner, the one in Tx5 when
+    /// another callsign comes; one in Tx6, a directed CQ, stays.
     Message {
         tx: Tx,
         text: String,
     },
     /// "Generate Std Msgs": Tx1–Tx4 are the standard messages again, and with a partner Tx1 goes
-    /// next (`on_genStdMsgsPushButton_clicked`).
+    /// next.
     Generate,
-    /// WSJT-X's "DX Call", typed in: another callsign is a new partner, to be called with Tx1, and
-    /// the partner's own leaves the QSO as it is. An empty one ends the QSO as the end of one
-    /// does: no partner, Tx6 next, and in manual mode no permission to transmit.
+    /// "DX Call", typed in: another callsign is a new partner, to be called with Tx1, and the
+    /// partner's own leaves the QSO as it is. An empty one ends the QSO as the end of one does:
+    /// no partner, Tx6 next, and in manual mode no permission to transmit.
     DxCall(String),
-    /// WSJT-X's "DX Grid", typed in: the partner's square, for the log.
+    /// "DX Grid", typed in: the partner's square, for the log.
     DxGrid(Option<Grid>),
-    /// WSJT-X's "Report", dB: what our messages report to the partner, for the rest of the QSO;
-    /// Tx1–Tx4 are made again with it.
+    /// "Report", dB: what our messages report to the partner, for the rest of the QSO; Tx1–Tx4
+    /// are made again with it.
     Report(i8),
-    /// WSJT-Z's "Pounce": nothing goes out while it waits; once the partner calls CQ or signs off
-    /// to another station ([`QsoStateMachine::pounces_on`]), the engine calls it with
+    /// "Pounce": nothing goes out while it waits; once the partner calls CQ or signs off to
+    /// another station ([`QsoStateMachine::pounces_on`]), the engine calls it with
     /// [`Command::Call`], as a double-click would. Auto CQ and auto-call end it.
     Pounce(bool),
-    /// WSJT-X's right-click on Tx5 (`keepTx5`): the text in Tx5 stays when another station
-    /// becomes the partner. Like WSJT-X's, it is not kept over a restart.
+    /// A right-click on Tx5: the text in Tx5 stays when another station becomes the partner. It
+    /// is not kept over a restart.
     KeepTx5(bool),
-    /// Transmit in the even periods (`true`, WSJT-X's "Tx even/1st") or in the odd ones.
+    /// Transmit in the even periods (`true`, "Tx even/1st") or in the odd ones.
     TxFirst(bool),
     Automation(Automation),
-    /// The operator is at the station: a key or a click in the program (WSJT-X's
-    /// `MainWindow::eventFilter`). It restarts the Tx watchdog and allows nothing.
+    /// The operator is at the station: a key or a click in the program. It restarts the Tx
+    /// watchdog and allows nothing.
     Activity,
-    /// The operator logged a QSO with the station by hand (WSJT-X's "Log QSO"): the QSO with it
-    /// under way, just over or left is logged, and the automaton does not log it again.
+    /// The operator logged a QSO with the station by hand ("Log QSO"): the QSO with it under way,
+    /// just over or left is logged, and the automaton does not log it again.
     Logged(String),
 }
 
@@ -328,8 +308,7 @@ pub enum Event {
     /// What the decoder found in `period`. More can come for the same period later, from the
     /// background wave: it moves a QSO on but starts none. `under_way` is the period of our
     /// transmission under way or decided on, as the engine has it: a decode that comes late and
-    /// moves the QSO on puts the next message in its place, as WSJT-X restarts a transmission
-    /// from `processMessage` (`m_restart`).
+    /// moves the QSO on puts the next message in its place.
     Decodes {
         period: u64,
         heard: Vec<Heard>,
@@ -351,7 +330,7 @@ pub enum Action {
     Halt,
     /// A complete QSO, for the log.
     Log(Contact),
-    /// Put the station on the ignore list: WSJT-Z's "Auto ignore".
+    /// Put the station on the ignore list: "Auto ignore".
     Ignore(String),
     /// Mode switching gave the other mode its turn, before anything of the turn goes out.
     Turn(Automation),
@@ -365,8 +344,7 @@ pub struct Contact {
     /// The reports as they went over the air: `-10`, `+05`.
     pub rst_sent: String,
     pub rst_rcvd: String,
-    /// The period the QSO started in (WSJT-X's `m_dateTimeQSOOn`), and the one that completed
-    /// it.
+    /// The period the QSO started in, and the one that completed it.
     pub first: u64,
     pub last: u64,
 }
@@ -397,7 +375,7 @@ pub struct Partner {
     /// The last message that went to them, and how many times in a row.
     sent: Option<Tx>,
     repeats: u8,
-    /// The period the QSO started in, once Tx2 or Tx3 was picked: WSJT-X's `m_dateTimeQSOOn`.
+    /// The period the QSO started in, once Tx2 or Tx3 was picked.
     pub started: Option<u64>,
 }
 
@@ -422,10 +400,9 @@ impl Partner {
         }
     }
 
-    /// WSJT-X's `set_dateTimeQSO`: the QSO started when Tx2 was first picked, or a period before
-    /// Tx3 was, in the period our call went out that their report answers: "might have sat on
-    /// msg1 for a while". `now` is the period it is picked in; a message picked again changes
-    /// nothing.
+    /// The QSO started when Tx2 was first picked, or a period before Tx3 was, in the period our
+    /// call went out that their report answers, however long Tx1 went out before. `now` is the
+    /// period it is picked in; a message picked again changes nothing.
     fn start(&mut self, tx: Tx, now: u64) {
         let back = u64::from(tx == Tx::Tx3);
         self.started.get_or_insert(now.saturating_sub(back));
@@ -479,18 +456,17 @@ pub struct QsoStateMachine {
     /// kept.
     last_call: Option<String>,
     keep_tx5: bool,
-    /// WSJT-X's "Report" with no partner: what a callsign typed into DX Call starts with. Like
-    /// WSJT-X's box, it keeps the last partner's.
+    /// "Report" with no partner: what a callsign typed into DX Call starts with. It keeps the
+    /// last partner's.
     report: i8,
-    /// WSJT-Z's "Pounce" waits.
+    /// "Pounce" waits.
     pounce: bool,
     /// Mode switching: the periods left of the mode's turn.
     turn_left: u16,
     /// Whether the latest CQ of Auto CQ went out in the even periods: the next Auto CQ turn
     /// takes the other ones with "AutoCQ alternate even/odd".
     cq_first: Option<bool>,
-    /// The period the Hound watchdog counts from: the operator's latest "Enable Tx" (WSJT-X's
-    /// `m_tAutoOn`).
+    /// The period the Hound watchdog counts from: the operator's latest "Enable Tx".
     hound_from: Option<u64>,
     /// The Hound watchdog took the permission, and the operator has not been back since.
     hound_tripped: bool,
@@ -502,7 +478,7 @@ impl QsoStateMachine {
             settings.automation = Automation::Manual;
         }
         let mut machine = QsoStateMachine {
-            // "Hound must not transmit first" (`processMessage`).
+            // A Hound must not transmit first.
             tx_first: !settings.hound,
             settings,
             tx_enabled: false,
@@ -521,7 +497,7 @@ impl QsoStateMachine {
             texts: Default::default(),
             last_call: None,
             keep_tx5: false,
-            // WSJT-X's `rptSpinBox` starts at -15.
+            // "Report" starts at -15.
             report: -15,
             pounce: false,
             turn_left: 0,
@@ -534,8 +510,7 @@ impl QsoStateMachine {
         machine
     }
 
-    /// The message to go out with no partner: the CQ; a Hound, which never calls CQ, has Tx1
-    /// (WSJT-X's `clearDX`).
+    /// The message to go out with no partner: the CQ; a Hound, which never calls CQ, has Tx1.
     fn idle(&self) -> Tx {
         if self.settings.hound {
             Tx::Tx1
@@ -553,16 +528,15 @@ impl QsoStateMachine {
         }
     }
 
-    /// Whether a QSO starts with the report, Tx1 skipped; `None` where WSJT-X does not let Tx1 be
-    /// skipped (`elide_tx1_not_allowed`): a Hound, and my callsign other than a plain standard
-    /// one, which only Tx1 carries in full.
+    /// Whether a QSO starts with the report, Tx1 skipped; `None` where Tx1 cannot be skipped: a
+    /// Hound, and my callsign other than a plain standard one, which only Tx1 carries in full.
     pub fn tx1_skipped(&self) -> Option<bool> {
         let s = &self.settings;
         (!s.hound && is_plain_callsign(&s.my_call)).then_some(s.skip_tx1)
     }
 
     /// The partner just set is called: with Tx1, or with Tx2 when Tx1 is skipped, and the QSO
-    /// starts then, as with Tx2 picked (`on_txrb2_toggled`).
+    /// starts then, as with Tx2 picked.
     fn call_partner(&mut self) {
         self.next = self.first();
         if self.next == Tx::Tx2
@@ -595,7 +569,7 @@ impl QsoStateMachine {
     }
 
     /// The QSOs "Log QSO" can log, the one its window opens with first: the partner's, or with no
-    /// partner the QSO just over, as WSJT-X's DX Call keeps the station once the QSO is over;
+    /// partner the QSO just over, whose station is still the one to log once the QSO is over;
     /// then that one if it was not logged, and the QSOs left before they were logged, the latest
     /// first: those of them a report went or came in. A station comes once.
     pub fn to_log(&self) -> Vec<&Partner> {
@@ -615,7 +589,7 @@ impl QsoStateMachine {
         out
     }
 
-    /// WSJT-X's "WD:Nm" in periods: how many are left on the Tx watchdog, none while it is off.
+    /// "WD:Nm" in periods: how many are left on the Tx watchdog, none while it is off.
     /// It runs only while transmitting is allowed.
     pub fn watchdog_left(&self) -> Option<u64> {
         let limit = u64::from(self.settings.watchdog);
@@ -637,9 +611,9 @@ impl QsoStateMachine {
         self.watchdog_tripped
     }
 
-    /// WSJT-X's "HWD:Nm" in periods: while a Hound calls the Fox with transmitting allowed, how
-    /// many are left on the Hound watchdog; 0 once it has taken the permission, until the operator
-    /// is back; none otherwise.
+    /// "HWD:Nm" in periods: while a Hound calls the Fox with transmitting allowed, how many are
+    /// left on the Hound watchdog; 0 once it has taken the permission, until the operator is back;
+    /// none otherwise.
     pub fn hound_left(&self) -> Option<u64> {
         if !self.settings.hound {
             return None;
@@ -661,8 +635,9 @@ impl QsoStateMachine {
         self.settings.watchdog = periods;
     }
 
-    /// WSJT-Z's options anew: "Priority", "Mode switching", "Auto ignore". The QSO is not touched;
-    /// mode switching set anew starts the turn afresh.
+    /// The automation's options anew: "Priority", "Mode switching", "Auto ignore" and
+    /// "Treat 73's as CQ". The QSO is not touched; mode switching set anew starts the turn
+    /// afresh.
     pub fn set_options(
         &mut self,
         priority: Priority,
@@ -679,9 +654,9 @@ impl QsoStateMachine {
         }
     }
 
-    /// WSJT-X's double-clicks on Tx4 and on Tx1: RR73 or RRR, and whether a QSO starts with Tx1.
-    /// The QSO goes on: the standard messages are made anew (`genStdMsgs`), and a partner still to
-    /// be called with Tx1 is called with Tx2 (`on_txrb1_doubleClicked` clicks Tx2).
+    /// The double-clicks on Tx4 and on Tx1: RR73 or RRR, and whether a QSO starts with Tx1. The
+    /// QSO goes on: the standard messages are made anew, and a partner still to be called with
+    /// Tx1 is called with Tx2.
     pub fn set_messages(&mut self, rr73: bool, skip_tx1: bool) {
         if self.settings.rr73 != rr73 {
             self.settings.rr73 = rr73;
@@ -693,8 +668,7 @@ impl QsoStateMachine {
         }
     }
 
-    /// WSJT-Z's "MS n/N": while mode switching runs, the periods left of the mode's turn, and the
-    /// turn.
+    /// "MS n/N": while mode switching runs, the periods left of the mode's turn, and the turn.
     pub fn mode_switch(&self) -> Option<(u16, u16)> {
         let turn = self.turn();
         (self.settings.mode_switch.enabled && turn > 0).then_some((self.turn_left, turn))
@@ -729,19 +703,19 @@ impl QsoStateMachine {
         m
     }
 
-    /// WSJT-X's "Report": what our messages report to the partner; with none, what a callsign
-    /// typed into DX Call starts with.
+    /// "Report": what our messages report to the partner; with none, what a callsign typed into
+    /// DX Call starts with.
     pub fn report(&self) -> i8 {
         self.partner.as_ref().map_or(self.report, report_of)
     }
 
-    /// WSJT-Z's "Pounce" waits.
+    /// "Pounce" waits.
     pub fn pounce(&self) -> bool {
         self.pounce
     }
 
-    /// The partner's locator from a list of them, as WSJT-X's `lookup` fills DX Grid from
-    /// `CALL3.TXT`: the operator's word it is not, so the Tx watchdog runs on.
+    /// The partner's locator from a list of them, as `CALL3.TXT` fills DX Grid: the operator's
+    /// word it is not, so the Tx watchdog runs on.
     pub fn set_partner_grid(&mut self, grid: Grid) {
         if let Some(p) = &mut self.partner {
             p.grid = Some(grid);
@@ -754,10 +728,9 @@ impl QsoStateMachine {
     }
 
     /// Whether `heard` ends Pounce's wait: transmitting is allowed, and the partner calls CQ or
-    /// signs off to another station (WSJT-Z's `callsignFiltered`: "CQ or 73"). The engine then
-    /// calls it as a double-click on the decode would ([`Command::Call`]). Without the
-    /// permission Pounce waits on: WSJT-Z gives it (`auto_tx_mode (true)`), and here only the
-    /// operator does.
+    /// signs off to another station. The engine then calls it as a double-click on the decode
+    /// would ([`Command::Call`]). Without the permission Pounce waits on: only the operator gives
+    /// it.
     pub fn pounces_on(&self, heard: &Message) -> bool {
         let Some(p) = &self.partner else {
             return false;
@@ -848,7 +821,7 @@ impl QsoStateMachine {
                 }
             }
             Command::Report(report) => {
-                // `on_rptSpinBox_valueChanged`: the messages are made again with the new report.
+                // The messages are made again with the new report.
                 let report = report.clamp(-50, 49);
                 self.report = report;
                 if let Some(p) = &mut self.partner {
@@ -865,9 +838,9 @@ impl QsoStateMachine {
                 self.given_up.clear();
                 // The queue stays: it is who calls us, whatever the mode, and "Auto Queue" is
                 // ticked in the middle of a pile-up.
-                // WSJT-Z's `resetAutoSwitch`: the mode the operator picked starts its turn afresh.
+                // The mode the operator picked starts its turn afresh.
                 self.turn_left = self.turn();
-                // WSJT-Z: Pounce turns Auto CQ and Auto Call off, so they turn it off here.
+                // Pounce turns Auto CQ and Auto Call off, and they turn it off.
                 if automation != Automation::Manual {
                     self.pounce = false;
                 }
@@ -888,9 +861,9 @@ impl QsoStateMachine {
 
     /// The operator's choice of the next message ("Next", "Now"). Tx6 leaves the partner to call
     /// CQ and ends Pounce; another is taken if it has a text, and its attempts count afresh. A
-    /// Hound takes only Tx1 and Tx3: WSJT-X disables the others' buttons.
+    /// Hound takes only Tx1 and Tx3: the others' buttons are disabled.
     fn choose(&mut self, tx: Tx) {
-        // Tx1 skipped is not sent: Tx2 goes instead (`on_txb1_clicked`).
+        // Tx1 skipped is not sent: Tx2 goes instead.
         let tx = if tx == Tx::Tx1 { self.first() } else { tx };
         if self.settings.hound && !matches!(tx, Tx::Tx1 | Tx::Tx3) {
             return;
@@ -904,7 +877,7 @@ impl QsoStateMachine {
             let now = self.now;
             if let Some(p) = &mut self.partner {
                 p.repeats = 0;
-                // `on_txrb1_toggled`, `on_txrb2_toggled`, `on_txrb3_toggled`.
+                // Tx1 picked forgets when the QSO started; Tx2 and Tx3 set it.
                 match (tx, now) {
                     (Tx::Tx1, _) => p.started = None,
                     (Tx::Tx2 | Tx::Tx3, Some(now)) => p.start(tx, now),
@@ -955,10 +928,9 @@ impl QsoStateMachine {
         p
     }
 
-    /// A new partner. The text in Tx5 goes too if the callsign is another (`genStdMsgs`). With
-    /// `goes_on` its message continues a QSO: the one left with the station before it was
-    /// logged, if there is one, is taken up again ([`Partner::take_up`]), the partner's own just
-    /// dropped included.
+    /// A new partner. The text in Tx5 goes too if the callsign is another. With `goes_on` its
+    /// message continues a QSO: the one left with the station before it was logged, if there is
+    /// one, is taken up again ([`Partner::take_up`]), the partner's own just dropped included.
     fn set_partner(&mut self, mut p: Partner, goes_on: bool) {
         self.drop_partner();
         if let Some(i) = self
@@ -983,14 +955,14 @@ impl QsoStateMachine {
     }
 
     /// The operator is back, or a partner moved the QSO on: the watchdog counts afresh. The Hound
-    /// watchdog counts from "Enable Tx" alone, as WSJT-X's does.
+    /// watchdog counts from "Enable Tx" alone.
     fn restart_watchdog(&mut self) {
         self.watchdog_from = self.now;
         self.watchdog_tripped = false;
         self.hound_tripped = false;
     }
 
-    /// The operator picked a decode: `processMessage` after a double-click.
+    /// The operator picked a decode with a double-click.
     fn call(&mut self, heard: &Heard, period: u64, out: &mut Vec<Action>) {
         let from = heard.message.from().to_string();
         // A Fox whose callsign did not come through cannot be worked.
@@ -1104,10 +1076,10 @@ impl QsoStateMachine {
             }
         }
         // The reply came after the period after was decided on, and the transmission of it is
-        // under way: the message the QSO moved on to goes in its place, at once. WSJT-X's
-        // modulator carries on with the new tones (`m_restart`); a message to the same partner
-        // starts as the old one did, with the two callsigns, so up to the report it is the new
-        // one that goes out whole.
+        // under way: the message the QSO moved on to goes in its place, at once. The
+        // transmission carries on with the new tones; a message to the same partner starts as
+        // the old one did, with the two callsigns, so up to the report it is the new one that
+        // goes out whole.
         let now = period + 1;
         if answered
             && under_way == Some(now)
@@ -1120,7 +1092,7 @@ impl QsoStateMachine {
         }
     }
 
-    /// A message from the partner to us moves the exchange on: `processMessage`.
+    /// A message from the partner to us moves the exchange on.
     fn answer(&mut self, exchange: Exchange, snr: i32, period: u64, out: &mut Vec<Action>) {
         let hound = self.settings.hound;
         let Some(p) = &mut self.partner else {
@@ -1139,12 +1111,12 @@ impl QsoStateMachine {
                 p.rst_rcvd = Some(report);
                 self.next = Tx::Tx3;
                 p.start(Tx::Tx3, period);
-                // The Fox's every report starts a Hound's R-reports afresh (`hound_reply`).
+                // The Fox's every report starts a Hound's R-reports afresh.
                 if hound {
                     p.repeats = 0;
                 }
             }
-            // The Fox's RR73 ends a Hound's QSO, with no 73 (`stopTxButton`, `logQSOTimer`).
+            // The Fox's RR73 ends a Hound's QSO, with no 73.
             Exchange::Rrr | Exchange::Rr73 if hound && p.rogered => {
                 p.acked = true;
                 p.done = true;
@@ -1192,8 +1164,8 @@ impl QsoStateMachine {
             return;
         };
         p.logged = true;
-        // A start that neither Tx2 nor Tx3 set is counted back from the message picked now, as
-        // `on_logQSOButton_clicked` counts it: none for Tx2, a period for Tx3, two for Tx4.
+        // A start that neither Tx2 nor Tx3 set is counted back from the message picked now: none
+        // for Tx2, a period for Tx3, two for Tx4.
         let first = (p.started).unwrap_or((period + 1).saturating_sub(next as u64));
         out.push(Action::Log(Contact {
             call: p.call.clone(),
@@ -1211,9 +1183,8 @@ impl QsoStateMachine {
     fn slot(&mut self, period: u64, out: &mut Vec<Action>) {
         self.now = Some(period);
         if !self.tx_enabled || self.pounce {
-            // No countdown while transmitting is not allowed (`update_watchdog_label`), nor while
-            // Pounce waits with nothing going out: WSJT-Z waits with "Enable Tx" off, and turns it
-            // on when it calls, which starts the Hound watchdog too.
+            // No countdown while transmitting is not allowed, nor while Pounce waits with nothing
+            // going out: both watchdogs count from when it calls.
             self.watchdog_from = Some(period);
             self.hound_from = Some(period);
             return;
@@ -1221,11 +1192,11 @@ impl QsoStateMachine {
         let limit = u64::from(self.settings.watchdog);
         let from = *self.watchdog_from.get_or_insert(period);
         if limit > 0 && period >= from + limit {
-            // `MainWindow::tx_watchdog (true)`: the permission goes, the QSO stays.
+            // The permission goes, the QSO stays.
             self.tx_enabled = false;
             self.watchdog_tripped = true;
-            // WSJT-Z's "Auto ignore": the station auto-call went on calling goes on the ignore
-            // list, and the QSO with it ends (`clearDX`).
+            // "Auto ignore": the station auto-call went on calling goes on the ignore list, and
+            // the QSO with it ends.
             if self.settings.automation == Automation::AutoCall
                 && self.settings.auto_ignore
                 && let Some(p) = self.drop_partner()
@@ -1239,7 +1210,7 @@ impl QsoStateMachine {
         if hound && self.next == Tx::Tx1 {
             let from = *self.hound_from.get_or_insert(period);
             if period >= from + HOUND_WATCHDOG {
-                // WSJT-X: `auto_tx_mode(false)` and "HWD:0m".
+                // "Enable Tx" goes off, and "HWD:0m" shows.
                 self.tx_enabled = false;
                 self.hound_tripped = true;
                 return;
@@ -1349,8 +1320,8 @@ impl QsoStateMachine {
         true
     }
 
-    /// Our own message, in our period: one the operator wrote and picked goes out as it is, as
-    /// WSJT-X sends whichever box is picked; else the CQ, which auto-call never sends, nor a Hound.
+    /// Our own message, in our period: one the operator wrote and picked goes out as it is,
+    /// whichever box it is in; else the CQ, which auto-call never sends, nor a Hound.
     fn send_own(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
         if period.is_multiple_of(2) != self.tx_first {
             return false;
@@ -1365,10 +1336,10 @@ impl QsoStateMachine {
         true
     }
 
-    /// WSJT-Z's mode switching (`ZProcess`): a period with no QSO under way and nothing going out
-    /// counts against the mode's turn, and when the turn is over the other mode takes its turn,
-    /// from this period on; then this is true. Auto CQ's turn transmits at once, or with "AutoCQ
-    /// alternate even/odd" in the other periods than the last Auto CQ did.
+    /// Mode switching: a period with no QSO under way and nothing going out counts against the
+    /// mode's turn, and when the turn is over the other mode takes its turn, from this period on;
+    /// then this is true. Auto CQ's turn transmits at once, or with "AutoCQ alternate even/odd" in
+    /// the other periods than the last Auto CQ did.
     fn turn_over(&mut self, period: u64, out: &mut Vec<Action>) -> bool {
         let ms = self.settings.mode_switch;
         let other = match self.settings.automation {
@@ -1448,7 +1419,7 @@ impl QsoStateMachine {
                 && !h.marks.worked
                 && !h.marks.cq_elsewhere
         });
-        // WSJT-Z's "Prefer": a CQ to a target listed before any other.
+        // "Prefer": a CQ to a target listed before any other.
         let cqs: Vec<&Heard> = cqs.collect();
         let preferred = cqs.iter().any(|h| h.marks.preferred);
         let cqs: Vec<&Heard> = cqs
@@ -1599,7 +1570,7 @@ fn report_of(p: &Partner) -> i8 {
     p.report.unwrap_or(p.snr.clamp(-50, 49) as i8)
 }
 
-/// The station the plan's order puts first: a new country, a new square, the farther, the
+/// The station "New country first" puts first: a new country, a new square, the farther, the
 /// stronger. Of equals, the first decoded.
 fn best<'a>(heard: impl Iterator<Item = &'a Heard>) -> Option<&'a Heard> {
     first_max(heard, |h| {

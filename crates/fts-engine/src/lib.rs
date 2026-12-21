@@ -43,12 +43,12 @@ pub mod settings;
 pub mod site;
 pub mod sntp;
 mod time;
+pub mod udp;
 pub mod view;
-pub mod wsjtx_udp;
 
 pub use api::{EngineCommand, EngineEvent};
 pub use engine::{CommandSender, Engine, EngineEvents, Options};
-/// WSJT-X's decode highlighting: the kinds of decode, the defaults the "Colors" tab resets to.
+/// The decode highlighting: the kinds of decode, the defaults the "Colors" tab resets to.
 pub use fts_core::flags;
 pub use fts_core::highlight;
 pub use settings::Settings;

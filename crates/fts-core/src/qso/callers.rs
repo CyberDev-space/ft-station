@@ -1,8 +1,8 @@
 //! The queue of a pile-up: the stations that called us lately, and what became of each. Once
 //! several answer a CQ at once, the operator need not remember whom they answered: the queue says
 //! who waits, who is the partner, who was left and came back, who is logged and who went to
-//! another station. WSJT-X keeps no such queue outside a Fox's, nor do WSJT-Z and JTDX. The
-//! automaton takes the callers in its order ([`QsoStateMachine::queue_key`]).
+//! another station. The automaton takes the callers in its order
+//! ([`QsoStateMachine::queue_key`]).
 
 use std::cmp::Reverse;
 
@@ -206,8 +206,8 @@ impl QsoStateMachine {
 
     /// The queue takes in a period's decodes: who calls us, and who of it calls another now. A
     /// station of an excluded country never joins it (rule 13), nor one the filter hides, the
-    /// ignore list names or WSJT-Z's filtering leaves out (which it does to one that calls us
-    /// only with "Apply filtering to stations calling us").
+    /// ignore list names or the filtering leaves out (which it does to one that calls us only
+    /// with "Apply filtering to stations calling us").
     pub(super) fn note_callers(&mut self, period: u64, heard: &[Heard]) {
         for h in heard {
             if h.marks.excluded || h.marks.hidden || h.marks.ignored || h.marks.filtered {
@@ -590,8 +590,8 @@ mod tests {
         assert!(m.callers().is_empty());
     }
 
-    /// Nor does one the filter hides, the ignore list names or WSJT-Z's filtering leaves out,
-    /// each of them by that alone.
+    /// Nor does one the filter hides, the ignore list names or the filtering leaves out, each of
+    /// them by that alone.
     #[test]
     fn a_hidden_an_ignored_and_a_filtered_station_never_join_the_queue() {
         let mut m = QsoStateMachine::new(Settings::new("K1ABC", None));

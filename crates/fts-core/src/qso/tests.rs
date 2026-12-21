@@ -255,9 +255,8 @@ fn a_manual_qso_ends_with_the_permission_gone() {
     assert!(b.partner().is_none());
 }
 
-/// WSJT-X's `set_dateTimeQSO`: the QSO starts with the call that was answered, however long the
-/// station was called before ("might have sat on msg1 for a while"). Tx2 and Tx3 sent again leave
-/// it where it was, and Tx1 picked again starts it afresh.
+/// The QSO starts with the call that was answered, however long the station was called before.
+/// Tx2 and Tx3 sent again leave it where it was, and Tx1 picked again starts it afresh.
 #[test]
 fn a_qso_starts_with_the_call_that_was_answered() {
     let mut air = cq_and_caller();
@@ -477,8 +476,8 @@ fn a_station_hidden_since_its_qso_starts_no_new_one() {
 /// Whether the station just worked gets its RR73 again with `filter` set since that QSO, which
 /// took the first seven periods. Nothing else goes out to it either way.
 fn the_rr73_goes_again(filter: CountryFilter) -> bool {
-    // wsjt-z/.uaham/CHANGELOG.md: the partner shortcut answered a filtered station that came
-    // back with a bare report while the CQ went on.
+    // A station filtered out that comes back with a bare report while the CQ goes on is not
+    // answered: no shortcut takes it for the partner.
     let mut air = cq_and_caller();
     air.run(0..7, no_loss);
     air.stations[0].filter = filter;
@@ -777,9 +776,9 @@ fn cq(call: &str, snr: i32, marks: Marks) -> Heard {
     }
 }
 
-/// WSJT-Z's "Treat 73's as CQ": auto-call calls a station that has just signed off with another
-/// as it calls a CQ, with Tx1 in the next period; not without the box, not one that signs off
-/// with me, not one worked before.
+/// "Treat 73's as CQ": auto-call calls a station that has just signed off with another as it
+/// calls a CQ, with Tx1 in the next period; not without the box, not one that signs off with me,
+/// not one worked before.
 #[test]
 fn auto_call_calls_who_signed_off_with_treat_73s_as_cq() {
     let sent = |treat_73: bool, text: &str, marks: Marks| {
@@ -898,10 +897,10 @@ fn auto_call_goes_by_country_square_distance_signal() {
     assert_eq!(called(vec![cq("JA1XYZ", 10, new_entity), caller]), "W1AW");
 }
 
-/// WSJT-Z's "Priority": the latest CQ decoded, the strongest, the farthest; of equals the first.
+/// "Priority": the latest CQ decoded, the strongest, the farthest; of equals the first.
 /// Whatever the order, the filter, the ignore list and the log come first.
 #[test]
-fn auto_call_can_go_by_wsjtzs_priority() {
+fn auto_call_can_go_by_the_other_priorities() {
     let at = |km: f64| Marks {
         km: Some(km),
         ..Marks::default()
@@ -941,7 +940,7 @@ fn auto_call_can_go_by_wsjtzs_priority() {
     }
 }
 
-/// WSJT-Z's filtering: Auto Call calls no station filtered, and answers none that calls us when
+/// "Filtering": Auto Call calls no station filtered, and answers none that calls us when
 /// the engine leaves the mark on it ("Apply filtering to stations calling us"). With "Prefer" a CQ
 /// to a target listed goes before any other, by the priority among such.
 #[test]
@@ -980,8 +979,8 @@ fn auto_call_calls_no_station_filtered_and_one_preferred_first() {
     assert_eq!(called_by(Priority::Strongest, none), "K1ABC");
 }
 
-/// Auto Call calls one that heard us first (the tab "Heard by"; FT8UA's `heardBonus`), by the
-/// priority among such, after "Prefer"; none that heard us leaves the priority as it was.
+/// Auto Call calls one that heard us first (the tab "Heard by"), by the priority among such,
+/// after "Prefer"; none that heard us leaves the priority as it was.
 #[test]
 fn auto_call_calls_a_station_that_heard_us_first() {
     let heard_us = Marks {
@@ -1018,8 +1017,8 @@ fn auto_call_calls_a_station_that_heard_us_first() {
     assert_eq!(called_by(Priority::NewCountry, none), "JA1XYZ");
 }
 
-/// WSJT-Z's ignore list: the automaton neither calls an ignored station nor answers it, but a
-/// QSO under way goes on when its partner is ignored after it started.
+/// The ignore list: the automaton neither calls an ignored station nor answers it, but a QSO
+/// under way goes on when its partner is ignored after it started.
 #[test]
 fn an_ignored_station_is_neither_called_nor_answered() {
     let ignored = Marks {
@@ -1116,9 +1115,9 @@ fn a_station_in_doubt_is_called_by_the_operator_alone() {
     );
 }
 
-/// WSJT-Z's mode switching: auto-call's turn goes by in periods with nobody to call, Auto CQ's in
-/// periods after a CQ nobody answered, and then the other mode takes over at once. "MS n/N" counts
-/// down. Nothing counts while transmitting is off.
+/// Mode switching: auto-call's turn goes by in periods with nobody to call, Auto CQ's in periods
+/// after a CQ nobody answered, and then the other mode takes over at once. "MS n/N" counts down.
+/// Nothing counts while transmitting is off.
 #[test]
 fn mode_switching_takes_turns() {
     use Automation::{AutoCall, AutoCq};
@@ -1232,7 +1231,7 @@ fn a_caller_that_skips_tx1_gets_the_roger_at_once() {
         ]
     );
     // The QSO starts a period before Tx3 was picked, with the CQ their report answers; and for
-    // K1ABC in the period its operator picked Tx2 in (`set_dateTimeQSO`).
+    // K1ABC in the period its operator picked Tx2 in.
     assert_eq!(
         air.stations[0].log,
         [contact("K1ABC", "", "-12", "-15", 0, 3)]
@@ -1244,8 +1243,8 @@ fn a_caller_that_skips_tx1_gets_the_roger_at_once() {
     assert!(!air.stations[1].machine.tx_enabled());
 }
 
-/// WSJT-X's Tx1 disabled by a double-click: auto-call answers a CQ with the report, and calls
-/// with it as many times as with Tx1 before it leaves the station.
+/// Tx1 disabled by a double-click: auto-call answers a CQ with the report, and calls with it as
+/// many times as with Tx1 before it leaves the station.
 #[test]
 fn with_tx1_skipped_a_qso_starts_with_the_report() {
     let mut air = cq_and_caller();
@@ -1324,8 +1323,8 @@ fn the_double_clicks_on_tx1_and_tx4_leave_the_qso_going() {
     assert_eq!(hound.machine.next(), Tx::Tx1);
     assert_eq!(hound.machine.tx1_skipped(), None);
 
-    // WSJT-X's `elide_tx1_not_allowed`: my callsign other than a plain standard one goes in full
-    // only in Tx1, which is not skipped then.
+    // My callsign other than a plain standard one goes in full only in Tx1, which is not skipped
+    // then.
     for call in ["UR3PKI/P", "PJ4/UR3PKI"] {
         let mut settings = Settings::new(call, Grid::parse("KN29"));
         settings.skip_tx1 = true;
@@ -1492,7 +1491,7 @@ fn whatever_is_lost_the_two_logs_never_disagree() {
     assert!(outcomes.iter().all(|&n| n > 0), "{outcomes:?}");
 }
 
-/// WSJT-X's Tx watchdog: a CQ nobody answers goes out until the watchdog runs out, and then
+/// The Tx watchdog: a CQ nobody answers goes out until the watchdog runs out, and then
 /// transmitting is off until the operator allows it again; their being back alone allows nothing.
 #[test]
 fn the_watchdog_stops_a_cq_nobody_answers() {
@@ -1525,8 +1524,7 @@ fn the_watchdog_stops_a_cq_nobody_answers() {
     assert_eq!(air.said_from(12), [(12, "UR3PKI", cq), (14, "UR3PKI", cq)]);
 }
 
-/// A message that moves a QSO on restarts the watchdog, as a new message does in WSJT-X; the CQs
-/// after the QSO do not.
+/// A message that moves a QSO on restarts the watchdog; the CQs after the QSO do not.
 #[test]
 fn a_qso_that_moves_on_restarts_the_watchdog() {
     let mut air = cq_and_caller();
@@ -1559,8 +1557,8 @@ fn an_auto_call_nobody_answers_stops_with_the_watchdog() {
         .collect();
     assert_eq!(calls, [1, 3, 5], "the fourth call is the watchdog's");
     assert!(air.stations[1].machine.watchdog_tripped());
-    // WSJT-Z's "Auto ignore": the station called goes on the ignore list, and the QSO ends. Back
-    // on the air, auto-call does not call it again.
+    // "Auto ignore": the station called goes on the ignore list, and the QSO ends. Back on the
+    // air, auto-call does not call it again.
     let b = &air.stations[1];
     assert_eq!(b.ignored.calls(), ["UR3PKI"]);
     assert!(b.machine.partner().is_none());
@@ -1573,7 +1571,7 @@ fn an_auto_call_nobody_answers_stops_with_the_watchdog() {
     );
 }
 
-/// Without "Auto ignore" the watchdog leaves the QSO as it is, as WSJT-X does.
+/// Without "Auto ignore" the watchdog leaves the QSO as it is.
 #[test]
 fn without_auto_ignore_the_watchdog_leaves_the_qso() {
     let mut b = Station::new("K1ABC", "FN42", Automation::AutoCall, -15);
@@ -1624,7 +1622,7 @@ fn ur3pki() -> QsoStateMachine {
     QsoStateMachine::new(Settings::new("UR3PKI", Grid::parse("KN29")))
 }
 
-/// WSJT-X's DX Call and DX Grid typed in: the station is called with Tx1 and worked. The log
+/// DX Call and DX Grid typed in: the station is called with Tx1 and worked. The log
 /// has the square typed, and the QSO from the call that was answered.
 #[test]
 fn a_callsign_typed_into_dx_call_is_called_and_worked() {
@@ -1638,7 +1636,7 @@ fn a_callsign_typed_into_dx_call_is_called_and_worked() {
     let m = &b.machine;
     assert_eq!(m.next(), Tx::Tx1);
     assert_eq!(m.messages()[0], "K1ABC UR3PKI KN29");
-    assert_eq!(m.report(), -15, "WSJT-X's Report starts at -15");
+    assert_eq!(m.report(), -15, "Report starts at -15");
     let mut air = Air::new(vec![a, b]);
     air.run(0..8, no_loss);
     assert_eq!(
@@ -1871,8 +1869,8 @@ fn a_qso_logged_by_hand_is_not_logged_again() {
     );
 }
 
-/// With no partner, "Log QSO" opens with the QSO just over, logged or not, as WSJT-X's DX Call
-/// keeps the station; with a partner, the QSO just over comes after it only when not logged.
+/// With no partner, "Log QSO" opens with the QSO just over, logged or not; with a partner, the
+/// QSO just over comes after it only when not logged.
 #[test]
 fn log_qso_offers_the_qso_just_over() {
     let mut m = ur3pki();
@@ -1896,9 +1894,8 @@ fn log_qso_offers_the_qso_just_over() {
 }
 
 /// A reply that comes late, from the background wave, while the transmission of the period after
-/// is under way: the QSO moves on, and the next message goes out in place of the one under way,
-/// as WSJT-X restarts the transmission from `processMessage` (`m_restart`). Once the transmission
-/// is over, the message waits for our next period.
+/// is under way: the QSO moves on, and the next message goes out in place of the one under way.
+/// Once the transmission is over, the message waits for our next period.
 #[test]
 fn a_late_reply_changes_the_message_under_way() {
     let late = |m: &mut QsoStateMachine, text: &str, under_way: Option<u64>| {
@@ -1947,8 +1944,7 @@ fn a_late_reply_changes_the_message_under_way() {
     );
 }
 
-/// WSJT-X's "Now": the message goes out next, and in place of the one under way if there is one
-/// (`m_restart`).
+/// "Now": the message goes out next, and in place of the one under way if there is one.
 #[test]
 fn now_puts_the_message_in_place_of_the_one_under_way() {
     let mut m = ur3pki();
@@ -1974,8 +1970,8 @@ fn now_puts_the_message_in_place_of_the_one_under_way() {
     assert!(m.partner().is_none());
 }
 
-/// Free text in Tx5 with no partner goes out in the station's periods, as WSJT-X sends whichever
-/// box is picked, cut to its 13 characters; emptied, the CQ comes back.
+/// Free text in Tx5 with no partner, picked, goes out in the station's periods, cut to its 13
+/// characters; emptied, the CQ comes back.
 #[test]
 fn free_text_with_no_partner_goes_out_in_the_cq_periods() {
     let mut m = ur3pki();
@@ -2002,11 +1998,11 @@ fn free_text_with_no_partner_goes_out_in_the_cq_periods() {
     );
 }
 
-/// A written text stays as long as WSJT-X's box keeps it: Tx1–Tx4 until the messages are made
-/// again (another partner, "Generate Std Msgs", "Report"), Tx5 until another callsign, and a
-/// directed CQ in Tx6 until the operator writes another.
+/// A written text stays: Tx1–Tx4 until the messages are made again (another partner,
+/// "Generate Std Msgs", "Report"), Tx5 until another callsign, and a directed CQ in Tx6 until
+/// the operator writes another.
 #[test]
-fn written_texts_stay_as_long_as_wsjtx_keeps_them() {
+fn written_texts_stay_as_long_as_their_boxes_keep_them() {
     let mut m = ur3pki();
     operator(&mut m, Command::DxCall("K1ABC".into()));
     write(&mut m, Tx::Tx2, "K1ABC UR3PKI -01");
@@ -2061,7 +2057,7 @@ fn written_texts_stay_as_long_as_wsjtx_keeps_them() {
     assert_eq!(m.messages()[5], "CQ UR3PKI KN29");
 }
 
-/// WSJT-X's right-click on Tx5 keeps its text for the next station too, until it is let go.
+/// A right-click on Tx5 keeps its text for the next station too, until it is let go.
 #[test]
 fn a_kept_tx5_stays_with_another_station() {
     let mut m = ur3pki();
@@ -2076,8 +2072,8 @@ fn a_kept_tx5_stays_with_another_station() {
     assert_eq!(m.messages()[4], "K1ABC UR3PKI 73");
 }
 
-/// WSJT-Z's "Pounce": nothing goes out while it waits, and the watchdog rests. The partner's CQ,
-/// or its sign-off to another station, is what the engine calls it on.
+/// "Pounce": nothing goes out while it waits, and the watchdog rests. The partner's CQ, or its
+/// sign-off to another station, is what the engine calls it on.
 #[test]
 fn pounce_waits_for_the_partner_to_call_cq() {
     let mut settings = Settings::new("UR3PKI", Grid::parse("KN29"));
@@ -2206,7 +2202,7 @@ fn the_operators_pick_counts_its_attempts_afresh() {
     assert!(m.partner().is_none() && !m.tx_enabled());
 }
 
-/// UR3PKI as WSJT-X's Hound.
+/// UR3PKI as a Hound.
 fn hound() -> QsoStateMachine {
     let mut s = Settings::new("UR3PKI", Grid::parse("KN29"));
     s.hound = true;
@@ -2223,11 +2219,11 @@ fn decodes(m: &mut QsoStateMachine, period: u64, texts: &[(&str, i32)]) -> Vec<A
     })
 }
 
-/// The Hound's side of FT8's DXpedition mode, as WSJT-X's: Tx1 to the Fox in the odd periods
-/// through the Fox's work with others, Tx3 to its report in the DXpedition message, the log on
-/// its RR73 and no 73 after it.
+/// The Hound's side of FT8's DXpedition mode: Tx1 to the Fox in the odd periods through the Fox's
+/// work with others, Tx3 to its report in the DXpedition message, the log on its RR73 and no 73
+/// after it.
 #[test]
-fn a_hound_works_the_fox_as_wsjtx_does() {
+fn a_hound_works_the_fox() {
     let mut m = hound();
     assert_eq!(m.settings().automation, Automation::Manual, "no Auto CQ");
     assert!(!m.tx_first(), "Hound must not transmit first");
@@ -2321,7 +2317,7 @@ fn a_hound_sends_only_tx1_and_tx3() {
     );
 }
 
-/// WSJT-X's Hound watchdog: the calls go on past the four of an ordinary QSO, and 300 s after
+/// The Hound watchdog: the calls go on past the four of an ordinary QSO, and 300 s after
 /// "Enable Tx" the permission goes, with "HWD:0m" until the operator is back.
 #[test]
 fn the_hound_watchdog_stops_the_calls_after_300_s() {
@@ -2350,8 +2346,8 @@ fn the_hound_watchdog_stops_the_calls_after_300_s() {
     assert_eq!(m.hound_left(), None);
 }
 
-/// The Fox's report again, when it did not hear our R-report: the R-reports count afresh, as
-/// WSJT-X starts its Tx3 timeout afresh. Without it the Hound stops after six.
+/// The Fox's report again, when it did not hear our R-report: the R-reports count afresh.
+/// Without it the Hound stops after six.
 #[test]
 fn the_foxs_every_report_starts_the_r_reports_afresh() {
     let mut m = hound();
@@ -2370,8 +2366,8 @@ fn the_foxs_every_report_starts_the_r_reports_afresh() {
     assert!(m.partner().is_none() && !m.tx_enabled());
 }
 
-/// WSJT-Z's Pounce for a Hound waits for anything from the Fox; a Fox whose callsign did not come
-/// through is no one's.
+/// Pounce for a Hound waits for anything from the Fox; a Fox whose callsign did not come through
+/// is no one's.
 #[test]
 fn a_hound_pounces_on_whatever_the_fox_sends() {
     let mut m = hound();

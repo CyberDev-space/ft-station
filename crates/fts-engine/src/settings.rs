@@ -16,47 +16,46 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use fts_core::Mode;
-/// WSJT-Z's filtering, for an interface that sets it.
+/// The audio alerts, for an interface that sets them.
 pub use fts_core::alerts::{Alerts, Sound};
 /// A continent, for an interface that sets the country filter's.
 pub use fts_core::cty::Continent;
+/// The filtering, for an interface that sets it.
 pub use fts_core::filtering::{CqTargets, Filtering, MIN_SIGNAL_OFF, News, Prefixes};
 use fts_core::grid::Grid;
 pub use fts_core::highlight::Highlighting;
 pub use fts_core::ignore::IgnoreList;
 use fts_core::qso::{Automation, Limits};
-/// WSJT-Z's options of auto-call and Auto CQ, for an interface that sets them.
+/// The options of auto-call and Auto CQ, for an interface that sets them.
 pub use fts_core::qso::{ModeSwitch, Priority};
 
 /// The settings file in the configuration folder.
 pub const SETTINGS_FILE: &str = "settings.json";
 /// The log, unless the settings name another.
 pub const LOG_FILE: &str = "ft-station_log.adi";
-/// The country list, unless the settings name another. It is not shipped: WSJT-X's `cty.dat`, or
-/// the newest from country-files.com, goes here.
+/// The country list, unless the settings name another. It is not shipped: another program's
+/// `cty.dat`, or the newest from country-files.com, goes here.
 pub const CTY_FILE: &str = "cty.dat";
-/// Where WSJT-X's "Save" writes, in the configuration folder unless the settings name another
-/// folder: WSJT-X's `save` in its data folder.
+/// Where "Save" writes, in the configuration folder unless the settings name another folder.
 pub const SAVE_DIR: &str = "save";
 
 /// Where `cty.dat` is looked for when the configuration folder has none: beside the program, then
-/// where WSJT-X keeps its own ([`wsjtx_cty_files`]).
+/// where another program keeps its own ([`installed_cty_files`]).
 pub fn cty_files() -> Vec<PathBuf> {
     let exe = std::env::current_exe().ok();
     let beside = exe.and_then(|exe| Some(exe.parent()?.join(CTY_FILE)));
-    beside.into_iter().chain(wsjtx_cty_files()).collect()
+    beside.into_iter().chain(installed_cty_files()).collect()
 }
 
-/// Where WSJT-X keeps the `cty.dat` it reads (`AD1CCty`), in its order: the one downloaded into
-/// its data folder, then the one it was installed with.
-pub fn wsjtx_cty_files() -> Vec<PathBuf> {
-    // Qt's `DataLocation`: `%LOCALAPPDATA%\WSJT-X`, `~/.local/share/WSJT-X`,
-    // `~/Library/Application Support/WSJT-X`.
+/// Where another program keeps the `cty.dat` it reads, in its order: the one downloaded into its
+/// data folder, then the one it was installed with.
+pub fn installed_cty_files() -> Vec<PathBuf> {
+    // The one it downloaded, in its data folder.
     let mut files: Vec<PathBuf> = dirs::data_local_dir()
         .map(|d| d.join("WSJT-X").join(CTY_FILE))
         .into_iter()
         .collect();
-    // Its `share/wsjtx` beside `bin`, where its installer puts it.
+    // The one it was installed with.
     #[cfg(windows)]
     files.push(PathBuf::from(r"C:\WSJT\wsjtx\share\wsjtx").join(CTY_FILE));
     #[cfg(target_os = "macos")]
@@ -89,76 +88,76 @@ pub struct Settings {
     pub tx_hz: u32,
     /// "Hold Tx Freq": picking a decode moves the Rx frequency only.
     pub hold_tx: bool,
-    /// WSJT-X's "CQ only": Band Activity shows CQ and QRZ, and with "Highlight also messages with
-    /// 73 or RR73" or "Treat 73's as CQ" the messages that sign off ("CQ/73"); WSJT-Z keeps what
-    /// calls me there too. A Hound has no such box.
+    /// "CQ only": Band Activity shows CQ and QRZ, and with
+    /// "Highlight also messages with 73 or RR73" or "Treat 73's as CQ" the messages that sign off
+    /// ("CQ/73"); what calls me stays there too. A Hound has no such box.
     pub cq_only: bool,
-    /// WSJT-Z's "Treat 73's as CQ" ("CQonlyIncl73"): "CQ only" keeps the messages that sign off,
-    /// and auto-call calls the one who signed off as it calls a CQ. Turned on, it holds the Tx
-    /// frequency, as in WSJT-Z.
+    /// "Treat 73's as CQ": "CQ only" keeps the messages that sign off, and auto-call calls the one
+    /// who signed off as it calls a CQ. Turned on, it holds the Tx frequency.
     pub treat_73: bool,
-    /// WSJT-X's Hound ("Special operating activity: Hound", the "H" button): FT8's DXpedition
-    /// mode on the side of the stations that call the Fox. FT8 only, with no Auto CQ or auto-call.
+    /// Hound ("Special operating activity: Hound", the "H" button): FT8's DXpedition mode on the
+    /// side of the stations that call the Fox. FT8 only, with no Auto CQ or auto-call.
     pub hound: bool,
-    /// WSJT-X's "Rx All Freqs": a Hound decodes above 1000 Hz too, where the other Hounds call.
+    /// "Rx All Freqs": a Hound decodes above 1000 Hz too, where the other Hounds call.
     pub rx_all_freqs: bool,
     pub automation: Automation,
-    /// Whom auto-call calls first: the plan's order or one of WSJT-Z's "Priority".
+    /// Whom auto-call calls first: "New country first" or another order of "Priority".
     pub priority: Priority,
-    /// WSJT-Z's "Mode switching" between auto-call and Auto CQ.
+    /// "Mode switching" between auto-call and Auto CQ.
     pub mode_switch: ModeSwitch,
-    /// WSJT-Z's free Tx frequency: its "Auto" by "Tx", and its "Find free freq after auto
-    /// band/mode change".
+    /// The free Tx frequency: "Auto" by "Tx", and "Find free freq after auto band/mode change".
     pub free_freq: FreeFreq,
-    /// WSJT-Z's filtering of Band Activity: its "Filtering", "Min Signal", and its tabs
-    /// "Filtering" and "Prefixes".
+    /// The filtering of Band Activity: "Filtering", "Min Signal", and the tabs "Filtering" and
+    /// "Prefixes".
     pub filtering: Filtering,
-    /// The audio alerts: the fork's settings tab "Alerts" and WSJT-Z's main tab ([`Alerts`]).
+    /// The audio alerts: the settings tab "Alerts" and the main tab "Alerts" ([`Alerts`]).
     pub alerts: Alerts,
-    /// WSJT-Z's ignore list.
+    /// The ignore list.
     pub ignore: Ignore,
-    /// RR73 rather than RRR in Tx4: WSJT-X's double-click on Tx4.
+    /// RR73 rather than RRR in Tx4: a double-click on Tx4.
     pub rr73: bool,
-    /// WSJT-X's double-click on Tx1, which disables it: a QSO starts with the report (Tx2).
+    /// A double-click on Tx1, which disables it: a QSO starts with the report (Tx2).
     pub skip_tx1: bool,
-    /// WSJT-X's "Tx Macros": the free texts Tx5 offers, as they go out, each once.
+    /// "Tx Macros": the free texts Tx5 offers, as they go out, each once.
     pub macros: Vec<String>,
     pub limits: Limits,
-    /// WSJT-X's "Tx watchdog", minutes: this long with transmitting allowed and nothing from the
-    /// operator or a partner, and the permission goes. 0 is off; WSJT-X's default is 6.
+    /// "Tx watchdog", minutes: this long with transmitting allowed and nothing from the operator
+    /// or a partner, and the permission goes. 0 is off; 6 by default.
     pub tx_watchdog: u32,
-    /// WSJT-X's "Tune watchdog", seconds: Tune stops after this long. 0 is off; WSJT-X's default
-    /// is 90, and its field goes to 300.
+    /// "Tune watchdog", seconds: Tune stops after this long. 0 is off; 90 by default, and the
+    /// field goes to 300.
     pub tune_watchdog: u32,
-    /// WSJT-X's "Allow Tx frequency changes while transmitting". Off, as WSJT-X has it, the
-    /// transceiver hears of no frequency while PTT is on, and with split the Tx frequency is not
-    /// the operator's to change then: some transceivers take no CAT commands while transmitting.
+    /// "Allow Tx frequency changes while transmitting". Off, as it is by default, the transceiver
+    /// hears of no frequency while PTT is on, and with split the Tx frequency is not the
+    /// operator's to change then: some transceivers take no CAT commands while transmitting.
     pub tx_qsy_allowed: bool,
-    /// WSJT-X's "Double-click on call sets Tx enable" ("QuickCall", on by default): the
-    /// operator's double-click on a decode, or on a station in the queue, allows transmitting as
-    /// "Enable Tx" does. A server's Reply and Pounce never do (rule 5).
+    /// "Double-click on call sets Tx enable" (on by default): the operator's double-click on a
+    /// decode, or on a station in the queue, allows transmitting as "Enable Tx" does. A server's
+    /// Reply and Pounce never do (rule 5).
     pub quick_call: bool,
     /// The program's own clock, by time servers.
     pub clock: Clock,
     pub display: Display,
     pub decoding: Decoding,
-    /// WSJT-X's "Wide Graph": what the waterfall shows and how.
+    /// "Wide Graph": what the waterfall shows and how.
     pub waterfall: Waterfall,
-    /// WSJT-X's "Colors" tab: the colours of decodes.
+    /// The "Colors" tab: the colours of decodes.
     pub highlighting: Highlighting,
     /// The language of the window and the page, one for both; `None`: each takes its own, the
     /// system's or the browser's.
     pub lang: Option<Lang>,
-    /// WSJT-X's "View → Use Dark Style" ("DarkStyle"), the window's and the page's alike. On by
-    /// default, unlike WSJT-X's: the program was dark before it had the choice.
+    /// "View → Use Dark Style", the window's and the page's alike. On by default: the program was
+    /// dark before it had the choice.
     pub dark_style: bool,
-    /// WSJT-X's "File → Open": what was opened last, in the window or on the page.
+    /// "File → Open": what was opened last, in the window or on the page.
     pub recordings: Recordings,
     pub audio: Audio,
     pub save: Save,
     pub rig: Rig,
     pub udp: Udp,
-    pub n1mm: N1mm,
+    /// Kept on disk under its first name.
+    #[serde(rename = "n1mm")]
+    pub adif_broadcast: AdifBroadcast,
     pub psk_reporter: PskReporter,
     pub site: Site,
     /// The web build's page. The window build has none and keeps this as it finds it.
@@ -196,7 +195,6 @@ impl Default for Settings {
             ignore: Ignore::default(),
             rr73: true,
             skip_tx1: false,
-            // WSJT-X's.
             macros: vec!["TNX 73 GL".into()],
             limits: Limits::default(),
             tx_watchdog: 6,
@@ -215,7 +213,7 @@ impl Default for Settings {
             save: Save::default(),
             rig: Rig::default(),
             udp: Udp::default(),
-            n1mm: N1mm::default(),
+            adif_broadcast: AdifBroadcast::default(),
             psk_reporter: PskReporter::default(),
             site: Site::default(),
             web: Web::default(),
@@ -247,7 +245,7 @@ impl Default for Clock {
     }
 }
 
-/// WSJT-X's "Display" on its "General" tab: how "Band Activity" shows the decodes.
+/// "Display" on the "General" tab: how "Band Activity" shows the decodes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Display {
@@ -260,7 +258,7 @@ pub struct Display {
     pub principal_prefix: bool,
 }
 
-/// WSJT-X 3.0's: both lines on (`Configuration.cpp`, "InsertBlank" and "DetailedBlank").
+/// Both lines on.
 impl Default for Display {
     fn default() -> Self {
         Display {
@@ -283,8 +281,8 @@ impl Settings {
     }
 }
 
-/// WSJT-Z's free Tx frequency (`Configuration.cpp`: `autoTXFreq`, `autoFreqWide`): where its
-/// "Auto" by "Tx" looks ([`fts_core::slots`]), and whether mode switching's Auto CQ starts there.
+/// The free Tx frequency: where "Auto" by "Tx" looks ([`fts_core::slots`]), and whether mode
+/// switching's Auto CQ starts there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FreeFreq {
@@ -300,7 +298,7 @@ pub struct FreeFreq {
 }
 
 impl Default for FreeFreq {
-    /// WSJT-Z's: not after a switch, wide.
+    /// Not after a switch, wide.
     fn default() -> Self {
         FreeFreq {
             after_switch: false,
@@ -310,22 +308,21 @@ impl Default for FreeFreq {
     }
 }
 
-/// WSJT-Z's ignore list (`Configuration.cpp`: "Ignore List"; the main window's "Ignore" tab).
+/// The ignore list (the settings' "Ignore List"; the main window's "Ignore" tab).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ignore {
-    /// WSJT-Z's `permIgnoreList`: the stations put on the ignore list when the program starts and
-    /// when the list is cleared.
+    /// The stations put on the ignore list when the program starts and when the list is cleared.
     pub permanent: IgnoreList,
-    /// WSJT-Z's "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called
-    /// goes on the ignore list.
+    /// "Auto ignore": when the Tx watchdog runs out on auto-call, the station it called goes on
+    /// the ignore list.
     pub auto: bool,
-    /// WSJT-Z's "List reset interval", minutes: the ignore list is cleared this often. 0 is never.
+    /// "List reset interval", minutes: the ignore list is cleared this often. 0 is never.
     pub reset_minutes: u32,
 }
 
 impl Default for Ignore {
-    /// WSJT-Z's: "Auto ignore" on, no reset.
+    /// "Auto ignore" on, no reset.
     fn default() -> Self {
         Ignore {
             permanent: IgnoreList::default(),
@@ -346,15 +343,13 @@ pub struct Decoding {
     /// The audio band searched, Hz.
     pub low_hz: u32,
     pub high_hz: u32,
-    /// WSJT-X's "Enable AP" of FT8, in its menu "Decode": a-priori decoding, which finds the
-    /// partner's reply under the noise near Rx in time to answer it. On here, where WSJT-X starts
-    /// with it off. FT4 has no such switch in WSJT-X, its
-    /// decoder trying what the QSO allows whenever it decodes.
+    /// "Enable AP" of FT8, in the menu "Decode": a-priori decoding, which finds the partner's
+    /// reply under the noise near Rx in time to answer it. On by default. FT4 has no such switch,
+    /// its decoder trying what the QSO allows whenever it decodes.
     pub ap: bool,
-    /// JTDX's "AGCc": a receiver with its AGC on holds its gain raised from the end of one
-    /// period's transmissions until the next one's come up, and with this the start of each
-    /// period is evened out before the period is decoded, FT4's as FT8's. Off unless switched
-    /// on, as in JTDX.
+    /// "AGCc": a receiver with its AGC on holds its gain raised from the end of one period's
+    /// transmissions until the next one's come up, and with this the start of each period is
+    /// evened out before the period is decoded, FT4's as FT8's. Off unless switched on.
     pub agcc: bool,
 }
 
@@ -376,19 +371,17 @@ impl Default for Decoding {
     }
 }
 
-/// The width of a bin of WSJT-X's waterfall, Hz (`symspec.f90`: 12000 / 16384): "Bins/Pixel"
-/// counts these, so a number gives the span it gives in WSJT-X. Four make a bin of the engine's
-/// spectrum ([`crate::rx::FFT_LEN`]).
-pub const WSJTX_BIN_HZ: f32 = 12_000.0 / 16_384.0;
+/// The width, Hz, of the bins "Bins/Pixel" counts: 12000 / 16384. Four make a bin of the
+/// engine's spectrum ([`crate::rx::FFT_LEN`]).
+pub const SPECTRUM_BIN_HZ: f32 = 12_000.0 / 16_384.0;
 
-/// The controls of WSJT-X's "Wide Graph" (`widegraph.ui`), with its defaults (`widegraph.cpp`)
-/// but "N Avg": 1, for 16 lines a second.
+/// The controls of "Wide Graph". "N Avg" is 1 by default, for 16 lines a second.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Waterfall {
     /// "Start": the frequency at the left edge, Hz, 0–4900.
     pub start_hz: u32,
-    /// "Bins/Pixel": WSJT-X's bins, [`WSJTX_BIN_HZ`] wide, to a pixel, 1–1000.
+    /// "Bins/Pixel": bins, [`SPECTRUM_BIN_HZ`] wide, to a pixel, 1–1000.
     pub bins_per_pixel: u32,
     /// "N Avg": spectra averaged into a line, 1–500. The more, the slower the waterfall moves.
     pub average: u32,
@@ -402,9 +395,9 @@ pub struct Waterfall {
     /// The "Controls" box: the row of these under the waterfall is shown.
     pub controls: bool,
     /// "Spec n %": the share of the picture's height the spectrum takes under the waterfall,
-    /// 0–100. WSJT-X's is 30; here 0, the waterfall of the main window being low.
+    /// 0–100. 0 by default, the waterfall of the main window being low.
     pub spec_percent: u32,
-    /// What the spectrum shows: WSJT-X's list under it.
+    /// What the spectrum shows: the list under it.
     pub spec: Spec,
     /// "Spectrum gain" and "Spectrum zero", −50–50.
     pub spec_gain: i32,
@@ -417,8 +410,8 @@ pub struct Waterfall {
     pub freq: bool,
     /// "Time stamp": where the start and band of each period stand in the waterfall.
     pub timestamp: Stamp,
-    /// WSJT-X's "View" > "Wide Graph" unchecked: the waterfall is hidden in the window and on the
-    /// page alike, and its lines go nowhere (the owner, 2026-12-18).
+    /// "View" > "Wide Graph" unchecked: the waterfall is hidden in the window and on the page
+    /// alike, and its lines go nowhere (the owner, 2026-12-18).
     pub hidden: bool,
 }
 
@@ -446,8 +439,7 @@ impl Default for Waterfall {
     }
 }
 
-/// What WSJT-X's spectrum under the waterfall shows (`spec2dComboBox`). Its "Reference" (with "Ref
-/// Spec"), "Q65_Sync" and "Total power" are not here.
+/// What the spectrum under the waterfall shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Spec {
@@ -460,7 +452,7 @@ pub enum Spec {
     LinearAvg,
 }
 
-/// WSJT-X's "Time stamp": "Off", "Left", "Right".
+/// "Time stamp": "Off", "Left", "Right".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stamp {
@@ -480,8 +472,7 @@ pub enum Lang {
     Uk,
 }
 
-/// What "File → Open" opened last and how, kept as WSJT-X keeps its `MRUdir`: the window and the
-/// page offer it again.
+/// What "File → Open" opened last and how: the window and the page offer it again.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Recordings {
@@ -492,7 +483,8 @@ pub struct Recordings {
 }
 
 impl Waterfall {
-    /// Within the limits of WSJT-X's controls; a palette it does not have is its "Default".
+    /// Within the limits of the controls; a palette not among [`crate::palette::names`] is
+    /// "Default".
     pub fn clamp(&mut self) {
         self.start_hz = self.start_hz.min(4900);
         self.bins_per_pixel = self.bins_per_pixel.clamp(1, 1000);
@@ -510,7 +502,7 @@ impl Waterfall {
 
     /// Hz a pixel.
     pub fn hz_per_pixel(&self) -> f32 {
-        self.bins_per_pixel as f32 * WSJTX_BIN_HZ
+        self.bins_per_pixel as f32 * SPECTRUM_BIN_HZ
     }
 }
 
@@ -576,25 +568,25 @@ impl Default for Audio {
     }
 }
 
-/// WSJT-X's menu "Save": the periods heard on the air, as WAV files the way WSJT-X writes them.
+/// The menu "Save": the periods heard on the air, as WAV files.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Save {
     pub periods: SavePeriods,
-    /// WSJT-X's "Save Directory"; `None` is [`SAVE_DIR`] in the configuration folder.
+    /// "Save Directory"; `None` is [`SAVE_DIR`] in the configuration folder.
     pub dir: Option<PathBuf>,
-    /// WSJT-X's "Remove saved files after 30 days".
+    /// "Remove saved files after 30 days".
     pub remove_after_30_days: bool,
     /// The four items of the same menu after it: one `ALL.TXT`, one a year or a month, or none.
     pub all_txt: AllTxt,
 }
 
-/// WSJT-X's "Don't split ALL.TXT", "Split ALL.TXT yearly", "Split ALL.TXT monthly" and "Disable
-/// writing of ALL.TXT" (`MainWindow::write_all`).
+/// "Don't split ALL.TXT", "Split ALL.TXT yearly", "Split ALL.TXT monthly" and "Disable writing of
+/// ALL.TXT".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AllTxt {
-    /// "Don't split ALL.TXT", WSJT-X's default.
+    /// "Don't split ALL.TXT", the default.
     #[default]
     One,
     /// `2026-ALL.TXT`.
@@ -610,7 +602,7 @@ pub enum AllTxt {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SavePeriods {
-    /// WSJT-X's "None", its default.
+    /// "None", the default.
     #[default]
     None,
     /// "Save decoded": the periods anything was decoded in.
@@ -635,39 +627,37 @@ pub struct Rig {
     /// Where `rigctld` listens.
     pub host: String,
     pub port: u16,
-    /// The Hamlib model with [`RigKind::Hamlib`], `rig_model_t`, and its name as WSJT-X shows
+    /// The Hamlib model with [`RigKind::Hamlib`], `rig_model_t`, and its name as the list shows
     /// it, "Kenwood TS-480": the settings name it while the library is not there.
     pub model: u32,
     pub model_name: String,
-    /// WSJT-X's CAT "Port:", one for each kind the models take, as WSJT-X keeps them
-    /// (`CATSerialPort`, `CATNetworkPort`, `CATUSBPort`): a serial port, `host:port`, a USB
+    /// The CAT "Port:", one for each kind the models take: a serial port, `host:port`, a USB
     /// device. Empty leaves Hamlib's own.
     pub serial_port: String,
     pub network_port: String,
     pub usb_port: String,
-    /// WSJT-X's "Serial Port Parameters".
+    /// "Serial Port Parameters".
     pub serial: SerialParams,
-    /// WSJT-X's "PTT Method", and the serial port whose DTR or RTS keys the transmitter: the
-    /// CAT port when empty.
+    /// "PTT Method", and the serial port whose DTR or RTS keys the transmitter: the CAT port when
+    /// empty.
     pub ptt: PttMethod,
     pub ptt_port: String,
-    /// WSJT-X's "Transmit Audio Source": which input CAT PTT keys, where the transceiver can
-    /// choose.
+    /// "Transmit Audio Source": which input CAT PTT keys, where the transceiver can choose.
     pub audio_source: AudioSource,
     /// The Hamlib library, `libhamlib.so.4`, `libhamlib.4.dylib` or `libhamlib-4.dll`: where the
     /// system keeps it when empty.
     pub hamlib: String,
-    /// WSJT-X's "Poll Interval": how often the frequency is read, milliseconds; the meters too,
-    /// while PTT is on.
+    /// "Poll Interval": how often the frequency is read, milliseconds; the meters too, while PTT
+    /// is on.
     pub poll_ms: u64,
-    /// WSJT-X's "Read and display PWR and SWR", which reads ALC too: the transceiver's output
-    /// power, SWR and ALC are read while it transmits, the ones it can read (`crate::rig`).
+    /// "Read and display PWR and SWR", which reads ALC too: the transceiver's output power, SWR
+    /// and ALC are read while it transmits, the ones it can read (`crate::rig`).
     pub meters: bool,
-    /// WSJT-X's "Halt Tx when SWR > 2.5", with the meters read.
+    /// "Halt Tx when SWR > 2.5", with the meters read.
     pub halt_swr: bool,
     /// The mode the transceiver is put in.
     pub mode: RigMode,
-    /// WSJT-X's "Split Operation"; nothing without CAT.
+    /// "Split Operation"; nothing without CAT.
     pub split: Split,
 }
 
@@ -698,7 +688,7 @@ impl Default for Rig {
 
 impl Rig {
     /// Whether PTT keys the transmitter through CAT or a serial line rather than its VOX. With
-    /// no CAT, DTR or RTS still can, as WSJT-X's "None" does through Hamlib's "Dummy".
+    /// no CAT, DTR or RTS still can, through Hamlib's "Dummy".
     pub fn keys_ptt(&self) -> bool {
         match self.kind {
             RigKind::None => matches!(self.ptt, PttMethod::Dtr | PttMethod::Rts),
@@ -709,7 +699,7 @@ impl Rig {
     }
 }
 
-/// WSJT-X's "Serial Port Parameters" (`TransceiverFactory::ParameterPack`).
+/// "Serial Port Parameters".
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SerialParams {
@@ -736,7 +726,7 @@ impl Default for SerialParams {
     }
 }
 
-/// WSJT-X's "Data Bits": "Default" leaves the model's own.
+/// "Data Bits": "Default" leaves the model's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataBits {
@@ -745,7 +735,7 @@ pub enum DataBits {
     Eight,
 }
 
-/// WSJT-X's "Stop Bits".
+/// "Stop Bits".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopBits {
@@ -754,7 +744,7 @@ pub enum StopBits {
     Two,
 }
 
-/// WSJT-X's "Handshake".
+/// "Handshake".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Handshake {
@@ -764,7 +754,7 @@ pub enum Handshake {
     Hardware,
 }
 
-/// A line of WSJT-X's "Force Control Lines": left alone, or held high or low.
+/// A line of "Force Control Lines": left alone, or held high or low.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlLine {
@@ -773,7 +763,7 @@ pub enum ControlLine {
     Low,
 }
 
-/// WSJT-X's "PTT Method".
+/// "PTT Method".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PttMethod {
@@ -787,7 +777,7 @@ pub enum PttMethod {
     Rts,
 }
 
-/// WSJT-X's "Transmit Audio Source".
+/// "Transmit Audio Source".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioSource {
@@ -797,9 +787,9 @@ pub enum AudioSource {
     Front,
 }
 
-/// WSJT-X's "Split Operation" (`TransceiverFactory::SplitMode`): with split, the transmission's
-/// audio stays in 1500–2000 Hz, where the transceiver's filters pass it cleanest, and the
-/// transceiver transmits off its dial by the difference (`MainWindow::setXIT`).
+/// "Split Operation": with split, the transmission's audio stays in 1500–2000 Hz, where the
+/// transceiver's filters pass it cleanest, and the transceiver transmits off its dial by the
+/// difference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Split {
@@ -817,13 +807,13 @@ pub enum RigKind {
     /// No CAT: the dial frequency is what the operator says, PTT the transceiver's VOX or a
     /// serial line.
     None,
-    /// WSJT-X's "Hamlib NET rigctl": Hamlib's `rigctld` over TCP, spoken to by the program
-    /// itself, with no Hamlib library.
+    /// "Hamlib NET rigctl": Hamlib's `rigctld` over TCP, spoken to by the program itself, with no
+    /// Hamlib library.
     Rigctld,
     /// A transceiver through the Hamlib library: [`Rig::model`].
     Hamlib,
-    /// WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2", on Windows: the transceiver OmniRig keeps
-    /// as its rig 1 or 2, through its COM object.
+    /// "OmniRig Rig 1" and "OmniRig Rig 2", on Windows: the transceiver OmniRig keeps as its rig
+    /// 1 or 2, through its COM object.
     OmniRig1,
     OmniRig2,
 }
@@ -839,7 +829,7 @@ impl RigKind {
     }
 }
 
-/// WSJT-X's "Mode" in the radio settings.
+/// "Mode" in the radio settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RigMode {
@@ -850,7 +840,7 @@ pub enum RigMode {
     Data,
 }
 
-/// WSJT-X's UDP messages, to GridTracker, JTAlert, Log4OM, N1MM and the like.
+/// The UDP messages, to the programs that listen for them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Udp {
@@ -858,7 +848,7 @@ pub struct Udp {
     /// Where the server listens: an address, a host name or a multicast group.
     pub server: String,
     pub port: u16,
-    /// How this program names itself in every message. WSJT-X names itself `WSJT-X`.
+    /// How this program names itself in every message.
     pub id: String,
     /// Act on what the servers ask: answer a CQ (it never allows transmitting), halt, clear.
     pub accept_requests: bool,
@@ -876,18 +866,18 @@ impl Default for Udp {
     }
 }
 
-/// N1MM Logger+'s own UDP port, which takes a logged QSO as an ADIF record.
+/// "Secondary UDP Server": a logger's own UDP port, which takes a logged QSO as an ADIF record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct N1mm {
+pub struct AdifBroadcast {
     pub enabled: bool,
     pub server: String,
     pub port: u16,
 }
 
-impl Default for N1mm {
+impl Default for AdifBroadcast {
     fn default() -> Self {
-        N1mm {
+        AdifBroadcast {
             enabled: false,
             server: "127.0.0.1".into(),
             port: 2333,
@@ -924,8 +914,8 @@ impl Default for Site {
     }
 }
 
-/// What WSJT-X's "Log QSO" window keeps from one QSO to the next: "Tx power" and "Comments" with
-/// "Retain" checked beside them (`LogQSO::m_txPower`, `m_comments`).
+/// What the "Log QSO" window keeps from one QSO to the next: "Tx power" and "Comments" with
+/// "Retain" checked beside them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LogWindow {
@@ -952,8 +942,7 @@ pub struct Web {
 
 /// The country filter (`fts_core::filter`): two lists of DXCC entities, by primary prefix (`UR`,
 /// `JA`, `K`), each with its switch, so that one is set once and the other turned on and off
-/// beside it; and the continents. A country is on one list at most ([`Filter::tidy`]). The fork
-/// has one list and what to do with it, "Block" or "Only" (`wsjtx/UaHam/CountryFilter.hpp`).
+/// beside it; and the continents. A country is on one list at most ([`Filter::tidy`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Filter {
@@ -1139,7 +1128,7 @@ mod tests {
     use super::*;
     use crate::tests::temp_dir;
 
-    /// OmniRig's rigs by the names the page gives them, 1 and 2 as WSJT-X numbers them.
+    /// OmniRig's rigs by the names the page gives them, numbered 1 and 2.
     #[test]
     fn omnirigs_rigs_are_named_for_the_page() {
         let names =
@@ -1155,13 +1144,13 @@ mod tests {
         assert_eq!(RigKind::Hamlib.omnirig(), None);
     }
 
-    /// `cty.dat` beside the program comes before WSJT-X's.
+    /// `cty.dat` beside the program comes before another program's.
     #[test]
     fn cty_dat_is_looked_for_beside_the_program_first() {
         let exe = std::env::current_exe().unwrap();
         let files = cty_files();
         assert_eq!(files[0], exe.parent().unwrap().join(CTY_FILE));
-        assert_eq!(files[1..], wsjtx_cty_files());
+        assert_eq!(files[1..], installed_cty_files());
     }
 
     #[test]
@@ -1229,16 +1218,33 @@ mod tests {
         assert_eq!(
             loaded.settings.save.periods,
             SavePeriods::None,
-            "WSJT-X's default"
+            "the default"
         );
         let s = &loaded.settings;
-        assert!(s.ignore.auto && !s.mode_switch.enabled, "WSJT-Z's defaults");
-        assert_eq!(s.rig.ptt, PttMethod::Vox, "WSJT-X's default");
+        assert!(s.ignore.auto && !s.mode_switch.enabled, "the defaults");
+        assert_eq!(s.rig.ptt, PttMethod::Vox, "the default");
         assert!(!s.web.lan, "the page stays on this machine");
         assert!(
             s.dark_style,
             "the look the program had before it had a choice"
         );
+    }
+
+    /// The ADIF broadcast keeps the key it was first written under, so a file of an earlier
+    /// version keeps it and an earlier version reads this one's.
+    #[test]
+    fn the_adif_broadcast_keeps_its_key_in_the_file() {
+        let dir = temp_dir("settings-adif");
+        fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"n1mm":{"enabled":true,"server":"192.168.1.5","port":2334}}"#,
+        )
+        .unwrap();
+        let b = load(&dir).settings.adif_broadcast;
+        assert!(b.enabled);
+        assert_eq!((b.server.as_str(), b.port), ("192.168.1.5", 2334));
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(json["n1mm"]["port"], 2333);
     }
 
     /// `rigctld` keyed PTT by CAT before the PTT method was a setting: an older file keeps it.

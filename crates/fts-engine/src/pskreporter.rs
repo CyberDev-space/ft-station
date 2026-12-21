@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Protocol of WSJT-X `Network/PSKReporter.cpp` and `Network/PSKReporterIPFIX.cpp` (GPL-3.0).
+//!
 //! Spots to PSK Reporter (pskreporter.info) over UDP, in IPFIX.
 //!
-//! The packets are ported from the owner's fork of WSJT-X 3.0.2, `Network/PSKReporterIPFIX.cpp`;
-//! when they go and which spots wait or are dropped, from `Network/PSKReporter.cpp`: a report
-//! every 121 s, the templates in the first three and in three more after each hour, a station
-//! spotted again only after 5 minutes (except above 49 MHz), at most 2048 spots waiting, and a
-//! report with no spots every 125th time, so that the collector keeps the receiver. The eclipse
-//! exception of that file (every spot through for HamSCI around an eclipse) is not ported.
+//! A report every 121 s, the templates in the first three and in three more after each hour, a
+//! station spotted again only after 5 minutes (except above 49 MHz), at most 2048 spots waiting,
+//! and a report with no spots every 125th time, so that the collector keeps the receiver. There
+//! is no exception around an eclipse (every spot through, for HamSCI).
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -20,7 +20,7 @@ use std::hash::{BuildHasher, Hasher};
 
 pub const HOST: &str = "report.pskreporter.info";
 pub const PORT: u16 = 4739;
-/// Seconds between reports: `MIN_SEND_INTERVAL + 1`.
+/// Seconds between reports: the minimum send interval, 120 s, and one more.
 pub const REPORT_SECONDS: u64 = 121;
 /// Seconds between the hourly sends of the templates.
 const DESCRIPTOR_SECONDS: u64 = 3600;

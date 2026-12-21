@@ -1,10 +1,11 @@
-//! WSJT-Z's filtering of Band Activity: its switch "Filtering" by the frequencies, "Min Signal" of
-//! its tab "Others", and its tabs "Filtering" and "Prefixes" (`MainWindow::callsignFiltered` of
-//! WSJT-Z's `widgets/mainwindow.cpp`). Band Activity leaves a filtered station out unless it calls
-//! me, and Auto Call does not call it, as with one on the ignore list.
+//! Algorithm from WSJT-Z `widgets/mainwindow.cpp` (GPL-3.0).
 //!
-//! WSJT-Z's continents are the country filter's here, and its "LOTW Only" is left out: the program
-//! keeps no list of LoTW's users.
+//! The filtering of Band Activity: the switch "Filtering" by the frequencies, "Min Signal" of the
+//! tab "Others", and the tabs "Filtering" and "Prefixes". Band Activity leaves a filtered station
+//! out unless it calls me, and Auto Call does not call it, as with one on the ignore list.
+//!
+//! The continents are left to the country filter, and there is no "LOTW Only": the program keeps
+//! no list of LoTW's users.
 
 use mfsk_core::msg::wsjt77::Wsjt77Fields;
 use serde::{Deserialize, Serialize};
@@ -14,10 +15,10 @@ use crate::highlight::Kind;
 use crate::marks::{Marker, sender};
 use crate::message::Message;
 
-/// "Min Signal" at this is off: WSJT-Z's spin box goes no lower.
+/// "Min Signal" at this is off: its spin box goes no lower.
 pub const MIN_SIGNAL_OFF: i32 = -30;
 
-/// What WSJT-Z's filtering is set to.
+/// What the filtering is set to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Filtering {
@@ -40,13 +41,13 @@ pub struct Filtering {
     pub cq_targets: CqTargets,
     /// The CQ targets: `NA`, `JA`, `TEST`.
     pub cq_target_list: Vec<String>,
-    /// "Apply filtering to stations calling us", of WSJT-Z's settings: the automaton does not
-    /// answer a station filtered that calls me. Off, it does.
+    /// "Apply filtering to stations calling us", of the settings: the automaton does not answer a
+    /// station filtered that calls me. Off, it does.
     pub callers: bool,
 }
 
 impl Default for Filtering {
-    /// As WSJT-Z starts: "Filtering" checked, with nothing to filter.
+    /// "Filtering" checked, with nothing to filter.
     fn default() -> Self {
         Filtering {
             enabled: true,
@@ -63,7 +64,7 @@ impl Default for Filtering {
     }
 }
 
-/// WSJT-Z's boxes "Call", "DXCC", "Continent", "Grid", "CQ zone" and "ITU zone".
+/// The boxes "Call", "DXCC", "Continent", "Grid", "CQ zone" and "ITU zone".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct News {
@@ -109,7 +110,7 @@ impl News {
     }
 }
 
-/// WSJT-Z's "Off", "Include" and "Exclude" of the prefixes.
+/// "Off", "Include" and "Exclude" of the prefixes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Prefixes {
@@ -121,7 +122,7 @@ pub enum Prefixes {
     Exclude,
 }
 
-/// WSJT-Z's "Off", "Include", "Exclude", "Show only" and "Prefer" of the CQ targets.
+/// "Off", "Include", "Exclude", "Show only" and "Prefer" of the CQ targets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CqTargets {
@@ -172,7 +173,7 @@ impl Marker<'_> {
         if f.new != News::default() || f.new_on_band != News::default() {
             let new = self.news(&call, grid, place);
             // A box is about something worked when what it is about is not new. A message with no
-            // square says nothing of a square, as WSJT-Z finds no square in it worked.
+            // square says nothing of a square: no square of it is worked.
             let worked = |(on, kind): (bool, Kind)| {
                 let grid_kind = matches!(kind, Kind::Grid | Kind::GridBand);
                 on && !new.contains(&kind) && (grid.is_some() || !grid_kind)
@@ -252,8 +253,7 @@ impl Filtering {
             return false;
         }
         let call = call.to_ascii_uppercase();
-        // A name by a part of it, as WSJT-Z looks in `entity_name`: of the DXCC entity, or of
-        // DARC's WAE entity it lies in.
+        // A name by a part of it: of the DXCC entity, or of DARC's WAE entity it lies in.
         let named = |part: &str| {
             let part = part.to_lowercase();
             place.is_some_and(|p| {
@@ -288,7 +288,7 @@ mod tests {
     use crate::marks::tests::on_air;
 
     #[test]
-    fn wsjt_z_filters_band_activity() {
+    fn the_filtering_leaves_stations_out_of_band_activity() {
         let cty = Cty::parse(EXCERPT).unwrap();
         let log = "<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <band:3>20m <eor>\
                    <call:6>DL1ABC <gridsquare:4>JO62 <mode:3>FT8 <band:3>40m <eor>";
@@ -313,7 +313,7 @@ mod tests {
         };
         let out = |f: &Filtering, text: &str| verdict(f, text, 0).0;
         let mut f = Filtering::default();
-        // As WSJT-Z starts: nothing filtered.
+        // By default: nothing filtered.
         assert!(!out(&f, "CQ K1ABC FN42"));
         // "Min Signal".
         f.min_db = -10;
@@ -344,7 +344,7 @@ mod tests {
         assert!(out(&f, "CQ W1AW FN42") && !out(&f, "CQ W1AW FN31"));
         assert!(!out(&f, "UR3PKI W1AW -10"));
         // North America is worked, Asia is not; a station of no country is worked as far as its
-        // country goes, as in WSJT-Z.
+        // country goes.
         let mut f = Filtering::default();
         f.new.continent = true;
         assert!(out(&f, "CQ W9XYZ EN52") && !out(&f, "CQ JA1XYZ PM95"));

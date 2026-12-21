@@ -1,12 +1,12 @@
-//! WSJT-X's `ALL.TXT`: a line for each message decoded and each transmission begun, at the end
-//! of the file in the folder of the settings, as `MainWindow::write_all` writes them (WSJT-X
-//! 3.0.2, `widgets/mainwindow.cpp`). With the same lines the file reads next to those of WSJT-X,
-//! WSJT-Z and JTDX, period by period.
+//! Format of WSJT-X `widgets/mainwindow.cpp` and `lib/decoder.f90` (GPL-3.0).
 //!
-//! Every decode goes in, those the window hides too, as WSJT-X writes its own before its filters:
-//! the country filter, a hunt and the ignore list decide what the operator sees and works, and
-//! this file is the record of what the decoder heard. A recording played back adds nothing, as
-//! it adds no QSO to the log.
+//! `ALL.TXT`: a line for each message decoded and each transmission begun, at the end of the
+//! file in the folder of the settings. Its lines are the ones other programs write, so the file
+//! reads next to theirs, period by period.
+//!
+//! Every decode goes in, those the window hides too, before the filters: the country filter, a
+//! hunt and the ignore list decide what the operator sees and works, and this file is the record
+//! of what the decoder heard. A recording played back adds nothing, as it adds no QSO to the log.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -26,8 +26,8 @@ use crate::settings::AllTxt;
 
 pub(crate) const FILE: &str = "ALL.TXT";
 
-/// The file a line at `ms` goes to: `ALL.TXT`, or split by the year or the month of the line as
-/// WSJT-X splits it (`2026-ALL.TXT`, `2026-12-ALL.TXT`); none when writing is off.
+/// The file a line at `ms` goes to: `ALL.TXT`, or split by the year or the month of the line
+/// (`2026-ALL.TXT`, `2026-12-ALL.TXT`); none when writing is off.
 pub(crate) fn file(split: AllTxt, ms: i64) -> Option<String> {
     let t = UtcTime::from_unix(ms.div_euclid(1000));
     match split {
@@ -38,9 +38,9 @@ pub(crate) fn file(split: AllTxt, ms: i64) -> Option<String> {
     }
 }
 
-/// A decode: the period's start and the dial, then the message as WSJT-X's decoder prints it
-/// (`ft8_decoded` of `lib/decoder.f90`: `i4,f5.1,i5`, the message in 37 columns with `?` in the
-/// last of them, and the a-priori number), the spaces at the end cut off.
+/// A decode: the period's start and the dial, then the SNR, DT and frequency (`i4,f5.1,i5`), the
+/// message in 37 columns with `?` in the last of them, and the a-priori number, the spaces at the
+/// end cut off.
 #[expect(
     clippy::too_many_arguments,
     reason = "a line of ALL.TXT has this many fields"
@@ -68,8 +68,8 @@ pub(crate) fn rx(
     line.trim_end().to_string()
 }
 
-/// A transmission, at the second it began: the zeros WSJT-X writes for the SNR and DT, the Tx
-/// frequency and the message.
+/// A transmission, at the second it began: zeros for the SNR and DT, the Tx frequency and the
+/// message.
 pub(crate) fn tx(at_ms: i64, dial_hz: u64, mode: Mode, freq: u32, text: &str) -> String {
     let head = head(at_ms, dial_hz, "Tx", mode);
     format!("{head}   0  0.0{freq:5} {text}")
@@ -126,11 +126,11 @@ mod tests {
         t.to_unix() * 1000
     }
 
-    /// Lines WSJT-X 3.0.2 wrote into `ALL.TXT` at the lab, 4 and 17 December 2026, come out the
-    /// same to the byte: an AP decode that fits poorly, FT4's period that starts half a second
-    /// into one, a dial that rounds, and a transmission begun three seconds into its period.
+    /// Lines written into `ALL.TXT` at the lab, 4 and 17 December 2026, come out the same to the
+    /// byte: an AP decode that fits poorly, FT4's period that starts half a second into one, a
+    /// dial that rounds, and a transmission begun three seconds into its period.
     #[test]
-    fn the_lines_are_those_wsjtx_writes() {
+    fn the_lines_are_those_written_at_the_lab() {
         assert_eq!(
             rx(
                 ms(2026, 12, 17, 8, 25, 0),
@@ -199,7 +199,7 @@ mod tests {
         );
     }
 
-    /// WSJT-X's names: `yyyy-ALL.TXT` and `yyyy-MM-ALL.TXT` by the time of the line.
+    /// `yyyy-ALL.TXT` and `yyyy-MM-ALL.TXT`, by the time of the line.
     #[test]
     fn the_file_is_split_by_the_year_or_the_month() {
         let at = ms(2026, 1, 31, 23, 59, 59);

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X `widgets/mainwindow.cpp` (GPL-3.0).
+//!
 //! The engine's own thread: one loop that takes commands, audio, decodes and network messages in
 //! the order they come, and the one place the station's state changes.
 
@@ -43,7 +45,7 @@ use crate::settings::{self, LogWindow, PttMethod, RigKind, SavePeriods, Settings
 use crate::site::{self, SiteServer};
 use crate::sntp;
 use crate::time::{now_ms, now_s};
-use crate::wsjtx_udp;
+use crate::udp;
 use fts_decode::QsoProgress;
 
 /// The program, as it names itself to other programs.
@@ -52,19 +54,18 @@ const PROGRAM: &str = "ft-station";
 const MAX_SPECTRUM_PENDING: usize = 32;
 /// Decodes kept for a double-click and for a server's replay.
 const RECENT: usize = 2000;
-/// A transmission starts only in the first three quarters of its period, as in WSJT-X
-/// (`MainWindow::guiUpdate`, `fTR < 0.75`); what is late of it is left out.
+/// A transmission starts only in the first three quarters of its period; what is late of it is
+/// left out.
 const LATE_START: f64 = 0.75;
-/// PTT stays on this long, ms, past the end of the time to transmit, as WSJT-X's does: its
-/// end-of-transmission sequencer delay (`stopTx`, `ptt0Timer`, `stopTx2`).
+/// PTT stays on this long, ms, past the end of the time to transmit: the end-of-transmission
+/// sequencer delay.
 const PTT_TAIL_MS: f64 = 200.0;
-/// WSJT-X's "Halt Tx when SWR > 2.5".
+/// "Halt Tx when SWR > 2.5".
 const SWR_LIMIT: f32 = 2.5;
 /// A Hound decodes up to here unless "Rx All Freqs": the Fox sends below it, the Hounds call
-/// above it (WSJT-X's `nfb=1000`).
+/// above it.
 const HOUND_TOP_HZ: u32 = 1000;
-/// For how long after "Enable Tx" was on the decoder still takes the QSO as known, ms: WSJT-X's
-/// 300 s (`isecs_since_tx > 300`, `MainWindow::decode`).
+/// For how long after "Enable Tx" was on the decoder still takes the QSO as known, ms: 300 s.
 const LISTENING_AFTER_MS: f64 = 300_000.0;
 /// The QSOs logged while no page of the site was connected, in the configuration folder.
 const SITE_UNSENT: &str = "site_unsent.json";
@@ -84,8 +85,8 @@ pub struct Options {
     /// ([`settings::default_config_dir`]).
     pub config_dir: Option<PathBuf>,
     /// Where else `cty.dat` is looked for when the configuration folder has none and the settings
-    /// name none: beside the program and WSJT-X's ([`settings::cty_files`]) for the programs,
-    /// nowhere for tests.
+    /// name none: beside the program and the installed ones ([`settings::cty_files`]) for the
+    /// programs, nowhere for tests.
     pub cty_fallbacks: Vec<PathBuf>,
     /// Whether the audio alerts are played on the computer's default output: by the programs,
     /// not by tests.
@@ -239,7 +240,7 @@ enum Input {
     /// may still have told something) and how many of the requests sent to it were carried out
     /// before it ([`RigThread::sent`]).
     Rig(u64, RigStatus, u64),
-    Udp(wsjtx_udp::Incoming),
+    Udp(udp::Incoming),
     Site(usize),
     Qrz(QrzAnswer),
     /// PSK Reporter's answer to the panel "Heard by".
@@ -392,15 +393,15 @@ struct TuneRun {
 struct Recent {
     event: DecodeEvent,
     heard: Option<Heard>,
-    udp: wsjtx_udp::Decode,
+    udp: udp::Decode,
 }
 
 struct Udp {
-    client: wsjtx_udp::Client,
+    client: udp::Client,
     stop: Arc<AtomicBool>,
 }
 
-/// Gone with a Close to the server, as WSJT-X says goodbye, and the receiving thread stopped.
+/// Gone with a Close to the server, to say goodbye, and the receiving thread stopped.
 impl Drop for Udp {
     fn drop(&mut self) {
         self.client.close();
@@ -432,7 +433,7 @@ struct State {
     dir: PathBuf,
     /// Where else `cty.dat` is looked for ([`Options::cty_fallbacks`]).
     cty_fallbacks: Vec<PathBuf>,
-    /// The period "Band Activity" last had a separator line for (WSJT-X's `m_tBlankLine`).
+    /// The period "Band Activity" last had a separator line for.
     separated: Option<i64>,
     /// The period of the last line "Band Activity" was given, and that line's number.
     numbered: Option<(i64, u32)>,
@@ -489,8 +490,8 @@ struct State {
     output: Option<crate::audio::Output>,
     tx: Option<TxRun>,
     tx_periods: VecDeque<i64>,
-    /// The frequencies of the decodes of the last three periods, by period: where WSJT-Z's "Auto"
-    /// finds a Tx frequency nobody is near (`busySlots`).
+    /// The frequencies of the decodes of the last three periods, by period: where "Auto" finds a
+    /// Tx frequency nobody is near.
     busy: VecDeque<(i64, Vec<u32>)>,
     /// The spectra of the last periods heard whole without transmitting, by half-minute (even
     /// periods first): where "Auto" finds the quietest Tx frequency.
@@ -516,15 +517,13 @@ struct State {
     /// The dial moved while PTT was on and the transceiver was to hear of no frequency: the Tx
     /// dial of split waits for PTT to go off, as the dial itself does in the transceiver's thread.
     dial_held: bool,
-    /// The frequency on the air the operator was last told is in the WSPR guard band (WSJT-X's
-    /// `m_onAirFreq0`).
+    /// The frequency on the air the operator was last told is in the WSPR guard band.
     wspr_warned: u64,
     rig: Option<RigThread>,
     rig_status: RigStatus,
     /// The transceiver thread now running, counted from the program's start.
     rig_number: u64,
-    /// WSJT-X's "Test CAT": settings not kept yet, the transceiver runs with in place of the
-    /// settings' own.
+    /// "Test CAT": settings not kept yet, the transceiver runs with in place of the settings' own.
     rig_test: Option<settings::Rig>,
     /// The Hamlib library, once loaded, and where from.
     hamlib: Option<(String, Arc<Hamlib>)>,
@@ -549,17 +548,17 @@ struct State {
     doubts: Doubts,
     /// Whether the sound card gives sound, while it is the source.
     sound: Option<SoundWatch>,
-    /// WSJT-Z's ignore list: the permanent one of the settings, and what the session added.
+    /// The ignore list: the permanent one of the settings, and what the session added.
     ignored: IgnoreList,
-    /// When the ignore list was last the permanent one again: WSJT-Z's "List reset interval"
-    /// counts from then.
+    /// When the ignore list was last the permanent one again: "List reset interval" counts
+    /// from then.
     ignored_since: f64,
-    /// When "Enable Tx" was last on, or the station transmitted or tuned, ms: WSJT-X's
-    /// `m_dateTimeLastTX`. `None` until the first time.
+    /// When "Enable Tx" was last on, or the station transmitted or tuned, ms. `None` until the
+    /// first time.
     went: Option<f64>,
     last_qso: Option<QsoStatus>,
     last_listening: Listening,
-    /// WSJT-X's "Save": the period that waits for a decode to be written.
+    /// "Save": the period that waits for a decode to be written.
     saver: Saver,
     /// The UTC day old saved files were last looked for.
     save_cleaned: Option<i64>,
@@ -569,12 +568,11 @@ struct State {
     learned: Option<String>,
     /// The Tx dial with split the transceiver was last told of.
     split_sent: Option<u64>,
-    /// WSJT-X's `m_bWarnedSplit`: a Hound with no split is warned once.
+    /// A Hound with no split is warned once.
     warned_split: bool,
 }
 
-/// Where the Fox gave a Hound its report, and how many R-reports went out since (WSJT-X's
-/// `m_nFoxFreq`, `m_nSentFoxRrpt`).
+/// Where the Fox gave a Hound its report, and how many R-reports went out since.
 struct Fox {
     hz: u32,
     sent: u32,
@@ -602,8 +600,7 @@ fn watchdog_periods(s: &Settings) -> u32 {
     (ms / Timing::of(s.mode).period_ms) as u32
 }
 
-/// Whole seconds left until `until`, as WSJT-X writes them on its "Tune" button: 0 once it is
-/// past.
+/// Whole seconds left until `until`, as the "Tune" button shows them: 0 once it is past.
 fn seconds_left(until: Option<f64>, now: f64) -> Option<u32> {
     until.map(|u| ((u - now) / 1000.0).ceil().max(0.0) as u32)
 }
@@ -622,8 +619,8 @@ fn tone(rate: u32, hz: u32, level: f32) -> Vec<f32> {
         .collect()
 }
 
-/// The automaton's periods left on the watchdog as WSJT-X's whole minutes: 6 until a minute has
-/// gone, 1 in the last minute, 0 when it has run out.
+/// The automaton's periods left on the watchdog as whole minutes: 6 until a minute has gone, 1
+/// in the last minute, 0 when it has run out.
 fn watchdog_minutes(periods: u64, t: Timing) -> u32 {
     (periods * t.period_ms as u64).div_ceil(60_000) as u32
 }
@@ -649,9 +646,8 @@ fn country_filter(filter: &settings::Filter) -> CountryFilter {
         .on_continents(filter.continents.iter().copied())
 }
 
-/// WSJT-X's Hound is FT8's: "H" goes to FT8 (`on_houndButton_clicked`), and FT4 turns it off
-/// (`on_actionFT4_triggered`), as it does when WSJT-X starts in FT4. Auto CQ and auto-call are
-/// not a Hound's.
+/// A Hound is FT8's: "H" goes to FT8, and FT4 turns it off, as it does when the program starts
+/// in FT4. Auto CQ and auto-call are not a Hound's.
 fn hound_rules(s: &mut Settings, was_hound: bool) {
     if s.hound && s.mode != Mode::Ft8 {
         if was_hound {
@@ -665,16 +661,15 @@ fn hound_rules(s: &mut Settings, was_hound: bool) {
     }
 }
 
-/// Where a Hound calls when Tx is below 1000 Hz: at random in 1000–2998 Hz, as WSJT-X's
-/// `QRandomGenerator::bounded (1000, 2999)`.
+/// Where a Hound calls when Tx is below 1000 Hz: at random in 1000–2998 Hz.
 fn random_hound_hz() -> u32 {
     use std::hash::BuildHasher;
     let r = std::collections::hash_map::RandomState::new().hash_one(now_ms().to_bits());
     1000 + (r % 1999) as u32
 }
 
-/// WSJT-X's XIT with split for a Tx frequency (`MainWindow::setXIT`): the transceiver transmits
-/// this far off the dial, so that the audio goes out in 1500–1999 Hz.
+/// The XIT with split for a Tx frequency: the transceiver transmits this far off the dial, so
+/// that the audio goes out in 1500–1999 Hz.
 fn xit_of(tx_hz: u32) -> i64 {
     i64::from(tx_hz / 500 * 500) - 1500
 }
@@ -692,18 +687,16 @@ fn mfsk_mode(mode: Mode) -> mfsk_core::Mode {
 }
 
 /// `text` as it goes out in `mode`. The RR73 that ends a standard message is sent as the square
-/// RR73: so WSJT-X up to 3.2, JTDX and the programs on their code send it (`pack77_1`,
-/// `lib/77bit/packjt77.f90`), of 120 RR73 in 91 periods of 20 m 118, and that is the one their
-/// decoders take as known when they wait for it (`mrr73`, `lib/ft8/ft8b.f90`) and have in their
-/// lists (`lib/ft8/ft8_a7.f90`). WSJT-X 3.3 sends an acknowledgment in its place, as the library
-/// does unless told (`grid_rr73`, a change of the fork). Every decoder reads both as RR73.
+/// RR73, as nearly every station sends it (of 120 RR73 in 91 periods of 20 m 118), and that is
+/// the one their decoders take as known when they wait for it and have in their lists. The
+/// library sends an acknowledgment in its place unless told (`grid_rr73`, our change to it).
+/// Every decoder reads both as RR73.
 fn encoded(mode: Mode, text: &str) -> Result<Encoded, EncodeError> {
     encode_with(mfsk_mode(mode), text, &EncodeOptions::new().grid_rr73(true))
 }
 
-/// WSJT-X's "Blank line between decoding periods" (`MainWindow::readFromStdout`): the band
-/// right-aligned in 40 dashes, or with "Show blank line with time stamp" the period's start, the
-/// band and the mode. WSJT-X closes the line with dashes when it shows the country, as here.
+/// "Blank line between decoding periods": the band right-aligned in 40 dashes, or with
+/// "Show blank line with time stamp" the period's start, the band and the mode between dashes.
 fn separator(display: &settings::Display, start_ms: i64, band: &str, mode: Mode) -> Option<String> {
     if !display.blank_line {
         return None;
@@ -750,8 +743,8 @@ pub(crate) fn append_log(path: &Path, record: &str) -> io::Result<()> {
     writeln!(f, "{record}")
 }
 
-/// What the audio alerts of a period have played: each sound once a period, WSJT-Z's beep and
-/// the head of its lines in "Alerts log" once (`m_beeped`).
+/// What the audio alerts of a period have played: each sound once a period, the beep and the
+/// head of its lines in "Alerts log" once.
 #[derive(Default)]
 struct Alerting {
     period: Option<i64>,
@@ -1089,7 +1082,7 @@ impl State {
             && let Some(u) = &mut self.udp
         {
             u.client.heartbeat(crate::VERSION, "");
-            self.next_heartbeat = now + wsjtx_udp::PULSE_SECONDS as f64 * 1000.0;
+            self.next_heartbeat = now + udp::PULSE_SECONDS as f64 * 1000.0;
         }
         self.remove_old_saves(now);
         if self.going() {
@@ -1152,7 +1145,7 @@ impl State {
         if let Some(run) = &mut self.tune {
             let left = seconds_left(run.until, now);
             if left == Some(0) {
-                // WSJT-X's `stopTuneATU`.
+                // The watchdog has run out: Tune ends.
                 tuned = true;
             } else if left != run.left_s {
                 run.left_s = left;
@@ -1230,12 +1223,12 @@ impl State {
     fn command(&mut self, c: EngineCommand) {
         match c {
             EngineCommand::Settings(s) => {
-                // The operator's settings end WSJT-X's "Test CAT": the transceiver is theirs
-                // again, started afresh if they did not change it.
+                // The operator's settings end "Test CAT": the transceiver is theirs again,
+                // started afresh if they did not change it.
                 let tested = self.rig_test.take().is_some();
                 let same_rig = s.rig == self.settings.rig;
                 let mut s = *s;
-                // WSJT-X's "Tx" field and "Hold Tx Freq" are disabled then (`transmitDisplay`).
+                // The "Tx" field and "Hold Tx Freq" are disabled then.
                 if !self.qsy_allowed() {
                     s.tx_hz = self.settings.tx_hz;
                     s.hold_tx = self.settings.hold_tx;
@@ -1279,7 +1272,7 @@ impl State {
             EngineCommand::Monitor(true) => self.start_live(),
             EngineCommand::Monitor(false) => self.stop_source(),
             EngineCommand::Playback { files, realtime } => {
-                // Offered again by the window and the page alike, as WSJT-X keeps its `MRUdir`.
+                // Offered again by the window and the page alike.
                 if let Some(path) = files.first().cloned() {
                     self.change(|s| s.recordings = settings::Recordings { path, realtime });
                 }
@@ -1295,7 +1288,6 @@ impl State {
             }
             EngineCommand::Automation(a) => self.change(|s| s.automation = a),
             EngineCommand::Waterfall(w) => self.change(|s| s.waterfall = w),
-            // WSJT-X's words for it (`MainWindow`, `LogBook::finished_loading`).
             EngineCommand::RescanLog => {
                 self.load_worked();
                 let mut said = format!(
@@ -1307,7 +1299,7 @@ impl State {
                 }
                 self.notice(Level::Info, said);
             }
-            // WSJT-X refuses "Enable Tx" while tuning (`on_autoButton_clicked`).
+            // "Enable Tx" is refused while tuning.
             EngineCommand::EnableTx if self.tune.is_some() => {}
             EngineCommand::EnableTx => {
                 self.operator(Command::EnableTx);
@@ -1406,7 +1398,7 @@ impl State {
             EngineCommand::DxGrid(grid) => self.operator(Command::DxGrid(grid)),
             EngineCommand::Report(report) => self.operator(Command::Report(report)),
             EngineCommand::Pounce(on) => {
-                // WSJT-Z: Pounce turns Auto CQ and Auto Call off (`on_cb_autoCallNext_toggled`).
+                // Pounce turns Auto CQ and Auto Call off.
                 if on {
                     self.change(|s| s.automation = Automation::Manual);
                 }
@@ -1422,7 +1414,7 @@ impl State {
                 }
                 self.events.send(EngineEvent::Cleared(window));
             }
-            // WSJT-X's button cannot be pressed while the decoder is busy (`decodeBusy`).
+            // The button cannot be pressed while the decoder is busy.
             EngineCommand::DecodeAgain if self.busy() => {}
             EngineCommand::DecodeAgain => {
                 self.again = true;
@@ -1472,7 +1464,6 @@ impl State {
                 if s.ignore.permanent.merge(&self.ignored) {
                     self.apply_settings(s);
                 }
-                // WSJT-Z's words for it.
                 let said = "Added current ignore list to permanent ignore list";
                 self.notice(Level::Info, said);
             }
@@ -1494,15 +1485,14 @@ impl State {
     fn apply_settings(&mut self, mut new: Settings) {
         hound_rules(&mut new, self.settings.hound);
         new.filter.tidy();
-        // WSJT-Z's `on_cbCQonlyIncl73_toggled`: calling who has just signed off, not on the
-        // frequency of the QSO that ends.
+        // "Treat 73's as CQ" turned on holds the Tx frequency: calling who has just signed off,
+        // not on the frequency of the QSO that ends.
         if new.treat_73 && !self.settings.treat_73 {
             new.hold_tx = true;
         }
-        // WSJT-Z's "Smart Mode Switching" turns mode switching on, which holds the Tx frequency
-        // but for auto-call under it (`on_cb_autoModeSwitch_customContextMenuRequested`,
-        // `on_cb_autoModeSwitch_toggled`); under it Auto CQ picked holds the Tx frequency and
-        // auto-call lets it go (`on_cbAutoCQ_toggled`, `on_cbAutoCall_toggled`).
+        // "Smart Mode Switching" turns mode switching on, which holds the Tx frequency but for
+        // auto-call under it; under it Auto CQ picked holds the Tx frequency and auto-call lets
+        // it go.
         let (was, ms) = (self.settings.mode_switch, &mut new.mode_switch);
         if ms.smart && !was.smart {
             ms.enabled = true;
@@ -1525,7 +1515,7 @@ impl State {
         }
         new.waterfall.clamp();
         new.highlighting.tidy();
-        // Macros as they go out, each once (WSJT-X's Tx5 box takes no duplicate).
+        // Macros as they go out, each once (the Tx5 box takes no duplicate).
         let mut macros: Vec<String> = Vec::new();
         for text in new.macros.iter().map(|m| on_air(m)) {
             if !text.is_empty() && !macros.contains(&text) {
@@ -1568,14 +1558,13 @@ impl State {
             self.qso
                 .set_options(s.priority, s.mode_switch, s.ignore.auto, s.treat_73);
         }
-        // WSJT-X's double-clicks on Tx4 and Tx1 change the messages of the QSO under way.
+        // RR73 in Tx4 and a skipped Tx1 change the messages of the QSO under way.
         let messages = |s: &Settings| (s.rr73, s.skip_tx1);
         if old.mode == s.mode && !station && messages(&old) != messages(&s) {
             self.qso.set_messages(s.rr73, s.skip_tx1);
             self.qso_status();
         }
-        // A station made permanent is ignored at once; WSJT-Z takes the permanent list only when
-        // it starts and on "Clear".
+        // A station made permanent is ignored at once.
         let made_permanent = s
             .ignore
             .permanent
@@ -1598,10 +1587,9 @@ impl State {
             && self.rig_status.dial_hz != s.dial_hz
             && let Some(rig) = &self.rig
         {
-            // WSJT-X's `setRig`: while PTT is on the transceiver hears of no frequency, unless
-            // the settings allow it, and with split of the Tx dial alone then. Here it hears of
-            // the dial when PTT is off; WSJT-X leaves it where it was until the next
-            // transmission.
+            // While PTT is on the transceiver hears of no frequency, unless the settings allow
+            // it, and with split of the Tx dial alone then. It hears of the dial as soon as PTT
+            // is off.
             let ptt = self.ptt_on();
             let held = ptt && !s.tx_qsy_allowed;
             if held || (ptt && self.split()) {
@@ -1622,7 +1610,7 @@ impl State {
                 self.start_live();
             }
         }
-        // WSJT-X's `setXIT` where it may retune while transmitting: Tune's tone stays in
+        // Where the transceiver may be retuned while transmitting: Tune's tone stays in
         // 1500–2000 Hz, and the transceiver hears of the new Tx dial below.
         if old.tx_hz != s.tx_hz && s.tx_qsy_allowed {
             let xit = self.fresh_xit();
@@ -1694,9 +1682,8 @@ impl State {
         self.learn_partner();
     }
 
-    /// The decoder knows the station in DX Call in full, as WSJT-X's does (`ft8apset`,
-    /// `save_hash_call`): a Fox sends its own callsign hashed, `<KH7Z>`, and a Hound that never
-    /// heard its CQ still tells it.
+    /// The decoder knows the station in DX Call in full: a Fox sends its own callsign hashed,
+    /// `<KH7Z>`, and a Hound that never heard its CQ still tells it.
     fn learn_partner(&mut self) {
         let call = self.qso.partner().map(|p| p.call.clone());
         if call != self.learned {
@@ -1929,10 +1916,9 @@ impl State {
         }
     }
 
-    /// What the decoder is told each time it decodes, as WSJT-X's `decode()` fills the params
-    /// block from the window. Where the QSO stands follows the message that goes out next, as
-    /// WSJT-X's `m_QSOProgress` follows `m_ntx` (`guiUpdate`): Tx1, the call, waits for a
-    /// report; Tx3, the R-report, for the rogers; Tx6, the CQ, for a reply.
+    /// What the decoder is told each time it decodes. Where the QSO stands follows the message
+    /// that goes out next: Tx1, the call, waits for a report; Tx3, the R-report, for the rogers;
+    /// Tx6, the CQ, for a reply.
     fn context(&self) -> decoder::Context {
         let s = &self.settings;
         let q = self.qso.settings();
@@ -1957,26 +1943,23 @@ impl State {
             },
             ap: s.decoding.ap,
             cq_only: self.only_listens(),
-            // JTDX's search for the DX call (`lenabledxcsearch`, `MainWindow::decode`): DX Call
-            // holds a station not logged yet, and the operator is not in a QSO with it:
-            // "Enable Tx" is off, or WSJT-Z's Pounce waits for the station with nothing going
-            // out, for its CQ or the end of its QSO with another.
+            // The search for the DX call: DX Call holds a station not logged yet, and the
+            // operator is not in a QSO with it: "Enable Tx" is off, or Pounce waits for the
+            // station with nothing going out, for its CQ or the end of its QSO with another.
             dx_search: partner.is_some_and(|p| !p.logged)
                 && (!self.qso.tx_enabled() || self.qso.pounce()),
             agcc: s.decoding.agcc,
         }
     }
 
-    /// WSJT-X's `m_transmitting or m_auto or m_tune`: "Enable Tx" is on, or the station transmits
-    /// or tunes.
+    /// "Enable Tx" is on, or the station transmits or tunes.
     fn going(&self) -> bool {
         self.qso.tx_enabled() || self.tx.is_some() || self.tune.is_some()
     }
 
-    /// WSJT-X's `lapcqonly` (`MainWindow::decode`): the station has not been going for
-    /// [`LISTENING_AFTER_MS`], or not at all since the program started, so nobody is calling it
-    /// and the decoder takes nothing of the QSO as known. Never for a recording played back
-    /// (`m_diskData`).
+    /// The station has not been going for [`LISTENING_AFTER_MS`], or not at all since the
+    /// program started, so nobody is calling it and the decoder takes nothing of the QSO as
+    /// known. Never for a recording played back.
     fn only_listens(&self) -> bool {
         let recording = matches!(self.source, Source::Realtime { .. } | Source::Files { .. });
         !recording
@@ -1995,7 +1978,7 @@ impl State {
         }
     }
 
-    /// The folder WSJT-X's "Save" writes to.
+    /// The folder "Save" writes to.
     fn save_dir(&self) -> PathBuf {
         let s = &self.settings.save;
         s.dir
@@ -2003,8 +1986,8 @@ impl State {
             .unwrap_or_else(|| self.dir.join(settings::SAVE_DIR))
     }
 
-    /// WSJT-X's "Save": a period heard on the air goes to a file now ("Save all"), or once
-    /// anything is decoded in it ("Save decoded").
+    /// "Save": a period heard on the air goes to a file now ("Save all"), or once anything is
+    /// decoded in it ("Save decoded").
     fn heard_for_save(&mut self, period: i64, samples: &[i16]) {
         let periods = self.settings.save.periods;
         if periods == SavePeriods::None {
@@ -2023,8 +2006,7 @@ impl State {
         }
     }
 
-    /// The file of a period, said of itself as WSJT-X says it: the station, the mode, the dial,
-    /// the partner.
+    /// The file of a period, said of itself: the station, the mode, the dial, the partner.
     fn recording(&self, period: i64, samples: &[i16]) -> Recording {
         let s = &self.settings;
         let partner = self.qso.partner();
@@ -2061,8 +2043,7 @@ impl State {
         });
     }
 
-    /// WSJT-X's "Remove saved files after 30 days": when the program starts, as in WSJT-X, and
-    /// then each day it runs on.
+    /// "Remove saved files after 30 days": when the program starts, and then each day it runs on.
     fn remove_old_saves(&mut self, now: f64) {
         let day = (now / 86_400_000.0).floor() as i64;
         if !self.settings.save.remove_after_30_days || self.save_cleaned == Some(day) {
@@ -2090,7 +2071,7 @@ impl State {
             self.notice(Level::Info, "sound: coming in again");
         }
         // A period begun: the spectrum's means start afresh, and its first line is stamped with
-        // its start and band, as WSJT-X writes them in the waterfall.
+        // its start and band, to be written in the waterfall.
         let period = self.timing.period_at(t0_ms as i64);
         if self.spectrum_period != Some(period) {
             let (power, spectra) = self.spectrum.take_heard();
@@ -2143,8 +2124,8 @@ impl State {
             start_ms: t.start_ms(period),
             transmitted,
         }));
-        // As WSJT-X, "Save all" keeps the periods of a transmission too: what the receiver hears
-        // then, RF in the sound path among it.
+        // "Save all" keeps the periods of a transmission too: what the receiver hears then, RF in
+        // the sound path among it.
         if self.on_the_air() {
             self.heard_for_save(period, &samples);
         }
@@ -2226,8 +2207,7 @@ impl State {
                 }
             }
             // Of any generation, so that the button does not stay lit; what it found was shown
-            // as it came. WSJT-X says nothing, but shows what it decodes again a second time,
-            // so its button never seems to do nothing.
+            // as it came. How much it found is told, so the button never seems to do nothing.
             decoder::Output::Again {
                 generation,
                 rx_hz,
@@ -2264,9 +2244,8 @@ impl State {
         }
     }
 
-    /// The decoder is busy with the fast phase of a period or a decode again: WSJT-X's
-    /// `m_decoderBusy`. The background phase does not count: WSJT-X has none, and a decode again
-    /// steps in before it.
+    /// The decoder is busy with the fast phase of a period or a decode again. The background
+    /// phase does not count: a decode again steps in before it.
     fn busy(&self) -> bool {
         self.decoding || self.again
     }
@@ -2304,8 +2283,8 @@ impl State {
             .into_iter()
             .map(|d| {
                 let message = d.fields.as_ref().and_then(Message::from_fields);
-                // What is new about the sender of what WSJT-X colours as a CQ: what the audio
-                // alerts sound for.
+                // What is new about the sender of what is coloured as a CQ: what the audio alerts
+                // sound for.
                 let cq_like = message
                     .as_ref()
                     .is_some_and(|m| matches!(m, Message::Cq { .. }) || (also_73 && m.signs_off()));
@@ -2355,10 +2334,9 @@ impl State {
                 marks.held = self.doubts.holds_unread(f, marks.doubt, found_itself);
             }
             // A doubt that holds keeps the station from PSK Reporter and goes to the programs on
-            // UDP as WSJT-X's `?` does (`Verdict::lowConfidence` of JTDX_CONTEST's
-            // `phantomdecodes.h`).
-            // WSJT-Z's filtering leaves the partner of the QSO under way be (`callsignFiltered`),
-            // and one who calls me unless "Apply filtering to stations calling us".
+            // UDP as the decoder's `?` does.
+            // The filtering leaves the partner of the QSO under way be, and one who calls me
+            // unless "Apply filtering to stations calling us".
             let from_partner = partner.as_deref().is_some_and(|partner| {
                 let from = message.as_ref().map(Message::from);
                 from.is_some_and(|from| same_station(from, partner))
@@ -2409,16 +2387,14 @@ impl State {
             if marks.hidden && !partners {
                 self.hidden += 1;
             } else {
-                // WSJT-X's `?`: kept from PSK Reporter (`MainWindow::pskPost`) and told to
-                // the programs on UDP (`MainWindow::postDecode`).
+                // The decoder's `?`: kept from PSK Reporter and told to the programs on UDP.
                 let low_confidence = d.low_confidence;
                 let to_me = message.as_ref().is_some_and(|m| m.is_to(&my_call));
                 let cq = matches!(message, Some(Message::Cq { .. }));
-                // What WSJT-X colours as a CQ, which is what its "CQ only" keeps, and WSJT-Z's
-                // "Treat 73's as CQ".
+                // What is coloured as a CQ, which is what "CQ only" keeps, and "Treat 73's as CQ".
                 let cq_like = cq || (also_73 && message.as_ref().is_some_and(Message::signs_off));
-                // WSJT-Z leaves an ignored station and one its filtering leaves out of Band
-                // Activity unless it calls me, and keeps what calls me with "CQ only".
+                // An ignored station and one the filtering leaves out stay out of Band Activity
+                // unless they call me, and what calls me stays with "CQ only".
                 let band_activity =
                     to_me || (!marks.ignored && !marks.filtered && (!cq_only || cq_like));
                 let separator = separator
@@ -2440,10 +2416,13 @@ impl State {
                         dx_call: partner.map(|p| p.call.as_str()),
                         dx_grid: dx_grid.as_deref(),
                     }));
-                    // WSJT-Z's: a CQ, or with "Treat 73's as CQ" a message that signs off, from a
-                    // station its filtering leaves in (`callsignFiltered`).
-                    let z_cq = cq || (self.settings.treat_73 && m.signs_off());
-                    if z_cq && !marks.filtered && self.settings.alerts.wsjtz(m.from(), &news) {
+                    // "Alerts log": a CQ, or with "Treat 73's as CQ" a message that signs off,
+                    // from a station the filtering leaves in.
+                    let cq_or_73 = cq || (self.settings.treat_73 && m.signs_off());
+                    if cq_or_73
+                        && !marks.filtered
+                        && self.settings.alerts.tab_takes(m.from(), &news)
+                    {
                         let country = marks.country.as_deref().unwrap_or("");
                         alert_lines.push(format!("{:<12}{country}", m.from()));
                     }
@@ -2477,13 +2456,13 @@ impl State {
                         .filter(|_| to_me)
                         .map(|m| m.from().to_string()),
                     cq,
-                    // A Hound's Rx Frequency shows only what is for it (`readFromStdout`).
+                    // A Hound's Rx Frequency shows only what is for it.
                     rx_window: to_me || (!hound && freq.abs_diff(rx_hz) <= 10),
                     band_activity,
                     number,
                     separator,
                 };
-                let udp = wsjtx_udp::Decode {
+                let udp = udp::Decode {
                     new: true,
                     time_ms: start.rem_euclid(86_400_000) as u32,
                     snr,
@@ -2537,8 +2516,8 @@ impl State {
         heard
     }
 
-    /// The audio alerts of what a period's decodes brought: each sound once a period, and
-    /// WSJT-Z's beep with the head of its "Alerts log" before the first of its lines.
+    /// The audio alerts of what a period's decodes brought: each sound once a period, and the
+    /// beep with the head of "Alerts log" before the first of its lines.
     fn alert(
         &mut self,
         period: i64,
@@ -2641,8 +2620,7 @@ impl State {
         }
     }
 
-    /// A station heard, to PSK Reporter: `MainWindow::pskPost` and the fork's rule of the
-    /// stations that give a locator or call CQ.
+    /// A station heard, to PSK Reporter: one that gives a locator or calls CQ.
     fn spot(&mut self, m: &Message, snr: i32, freq: u64, mode: Mode, my_call: &str) {
         let (from, grid) = match m {
             Message::Cq { from, grid, .. } => (from, *grid),
@@ -2853,10 +2831,10 @@ impl State {
         self.wspr_guard();
         let actions = self.qso.handle(event);
         self.apply(actions);
-        // WSJT-X presses "Halt Tx" as soon as the message picked to go next is empty, with
-        // "Enable Tx" on or a transmission under way (`guiUpdate`: `msgLength==0`). Here a
-        // message with no text cannot be picked, which leaves a Hound's Tx1 with no Fox in DX
-        // Call. Tune, which WSJT-X leaves alone, holds neither the permission nor a transmission.
+        // "Halt Tx" is pressed as soon as the message picked to go next is empty, with
+        // "Enable Tx" on or a transmission under way. A message with no text cannot be picked,
+        // which leaves a Hound's Tx1 with no Fox in DX Call. Tune is left alone: it holds
+        // neither the permission nor a transmission.
         if (self.qso.tx_enabled() || self.tx.is_some())
             && self.qso.messages()[self.qso.next() as usize].is_empty()
         {
@@ -2972,15 +2950,15 @@ impl State {
     }
 
     /// Whether the dial and the Tx frequency put a transmission in the WSPR part of 30 m:
-    /// between 10 139 900 and 10 140 320 Hz on the air (`guiUpdate`, `onAirFreq`).
+    /// between 10 139 900 and 10 140 320 Hz on the air.
     fn wspr_band(&self) -> Option<u64> {
         let on_air = self.settings.dial_hz + u64::from(self.settings.tx_hz);
         (10_139_900 < on_air && on_air < 10_140_320).then_some(on_air)
     }
 
-    /// WSJT-X's "WSPR Guard Band" (`guiUpdate`): nothing but WSPR is sent in the WSPR part of
-    /// 30 m. "Enable Tx" goes off there and a transmission stops; Tune goes on, as WSJT-X leaves
-    /// it. The operator is told once for a frequency (`m_onAirFreq0`).
+    /// The WSPR guard band: nothing but WSPR is sent in the WSPR part of 30 m. "Enable Tx" goes
+    /// off there and a transmission stops; Tune goes on. The operator is told once for a
+    /// frequency.
     fn wspr_guard(&mut self) {
         let Some(on_air) = self.wspr_band() else {
             return;
@@ -3000,8 +2978,8 @@ impl State {
         }
     }
 
-    /// WSJT-Z's mode switching turned auto-call into Auto CQ, or back: the settings follow, and
-    /// the interfaces see it there.
+    /// Mode switching turned auto-call into Auto CQ, or back: the settings follow, and the
+    /// interfaces see it there.
     fn follow_automation(&mut self) {
         let automation = self.qso.settings().automation;
         if automation != self.settings.automation {
@@ -3031,8 +3009,7 @@ impl State {
     }
 
     /// After the operator's word, the period under way may still be the station's to transmit
-    /// in, as in WSJT-X, where "Enable Tx" or a double-click early in the period starts the
-    /// transmission at once.
+    /// in: "Enable Tx" or a double-click early in the period starts the transmission at once.
     fn late_start(&mut self) {
         if !self.qso.tx_enabled() || self.tx.is_some() {
             return;
@@ -3048,14 +3025,14 @@ impl State {
         }
     }
 
-    /// WSJT-X's "Now": the message goes in place of the transmission under way or decided on.
+    /// "Now": the message goes in place of the transmission under way or decided on.
     fn now(&mut self, tx: Tx) {
         let under_way = self.tx.as_ref().map(|r| r.period as u64);
         self.operator(Command::Now { tx, under_way });
     }
 
-    /// The operator wrote one of Tx1–Tx6. What is not a message goes as free text, cut as WSJT-X
-    /// cuts it, and the operator is told.
+    /// The operator wrote one of Tx1–Tx6. What is not a message goes as free text, cut to 13
+    /// characters, and the operator is told.
     fn message(&mut self, tx: Tx, text: &str) {
         let written = text
             .split_whitespace()
@@ -3072,8 +3049,8 @@ impl State {
         self.operator(Command::Message { tx, text: sent });
     }
 
-    /// WSJT-Z's "Pounce": the station in DX Call called CQ or signed off in `period`, and is
-    /// called as a double-click on that decode calls it.
+    /// "Pounce": the station in DX Call called CQ or signed off in `period`, and is called as a
+    /// double-click on that decode calls it.
     fn pounce(&mut self, period: i64) {
         let found = self
             .recent
@@ -3091,9 +3068,9 @@ impl State {
         }
     }
 
-    /// WSJT-X's "Tx" frequency from the operator: typed in, or with `now` picked on the waterfall
-    /// (`setFreq4`), when the transmission of the period moves there at once, its waveform made
-    /// anew (`m_restart`). Nothing while the frequency is not the operator's to change.
+    /// The "Tx" frequency from the operator: typed in, or with `now` picked on the waterfall,
+    /// when the transmission of the period moves there at once, its waveform made anew. Nothing
+    /// while the frequency is not the operator's to change.
     fn tx_frequency(&mut self, hz: u32, now: bool) {
         if !self.qsy_allowed() {
             return;
@@ -3105,11 +3082,10 @@ impl State {
         }
     }
 
-    /// The operator's dial: a band picked or a frequency typed. As WSJT-X's `band_changed` for a
-    /// band edited (`m_bandEdited`): when the Tx frequency on the air leaves the band at the new
-    /// dial, "Halt Tx" is pressed, and the transceiver does not carry the transmission, or the
-    /// QSO, to another band. WSJT-X asks whether it is still on the waterfall, whose width only an
-    /// interface knows; here the band is the one the decoder searches.
+    /// The operator's dial: a band picked or a frequency typed. When the Tx frequency on the air
+    /// leaves the band at the new dial, "Halt Tx" is pressed, and the transceiver does not carry
+    /// the transmission, or the QSO, to another band. The band is the one the decoder searches,
+    /// not the waterfall, whose width only an interface knows.
     fn dial(&mut self, hz: u64) {
         let s = &self.settings;
         let on_air = s.dial_hz + u64::from(s.tx_hz);
@@ -3123,9 +3099,8 @@ impl State {
         self.change(|s| s.dial_hz = hz);
     }
 
-    /// WSJT-X's "Double-click on call sets Tx enable": the operator's double-click that picked a
-    /// station allows transmitting, as "Enable Tx" does (`MainWindow::processMessage`), unless
-    /// Tune is on, which refuses "Enable Tx".
+    /// "Double-click on call sets Tx enable": the operator's double-click that picked a station
+    /// allows transmitting, as "Enable Tx" does, unless Tune is on, which refuses "Enable Tx".
     fn quick_call(&mut self) {
         if self.settings.quick_call && self.tune.is_none() {
             self.operator(Command::EnableTx);
@@ -3145,14 +3120,13 @@ impl State {
             self.refuse(heard.message.from());
             return false;
         }
-        // A Hound picks nothing the other Hounds send (`MainWindow::doubleClickOnCall`: "ignore
-        // stations calling in the wrong time slot").
+        // A Hound picks nothing the other Hounds send: they call in the wrong time slot.
         if self.settings.hound && period.rem_euclid(2) == 1 {
             return false;
         }
-        // As WSJT-X does (`MainWindow::processMessage`): Rx goes to the station, and Tx with it,
-        // unless "Hold Tx Freq" holds it or the station is calling us, which is answered where
-        // we are. A Hound's Tx is held as WSJT-X holds it, and goes where the Fox wants it.
+        // Rx goes to the station, and Tx with it, unless "Hold Tx Freq" holds it or the station
+        // is calling us, which is answered where we are. A Hound's Tx is held, and goes where
+        // the Fox wants it.
         let hold = self.settings.hold_tx || self.settings.hound || r.event.to_me;
         let freq = r.event.freq;
         self.change(|s| {
@@ -3191,10 +3165,10 @@ impl State {
         }
     }
 
-    /// WSJT-Z's mode switching gave the other mode its turn (`ZProcess`), and nothing of the
-    /// turn has gone out yet: the settings follow. Under "Smart Mode Switching" Auto CQ holds
-    /// the Tx frequency and auto-call lets it go; with "Find free freq after auto band/mode
-    /// change" Auto CQ's turn starts on a free frequency, or where it was when none is free.
+    /// Mode switching gave the other mode its turn, and nothing of the turn has gone out yet:
+    /// the settings follow. Under "Smart Mode Switching" Auto CQ holds the Tx frequency and
+    /// auto-call lets it go; with "Find free freq after auto band/mode change" Auto CQ's turn
+    /// starts on a free frequency, or where it was when none is free.
     fn turn(&mut self, automation: Automation) {
         let mut s = self.settings.clone();
         s.automation = automation;
@@ -3236,7 +3210,7 @@ impl State {
     /// A free Tx frequency for these settings: the quietest place in the spectra of the
     /// half-minute the station transmits in, while it heard one of them in the last ten
     /// minutes, the current one kept while its place has no more than `hold_db` more power
-    /// (`slots::quietest`); else WSJT-Z's, from the decodes of the last three periods.
+    /// (`slots::quietest`); else one from the decodes of the last three periods.
     fn free_frequency(&self, s: &Settings, hold_db: f32) -> (FreeBy, Option<u32>) {
         let spectra = self.quiet_spectra();
         if !spectra.is_empty() {
@@ -3310,8 +3284,7 @@ impl State {
     /// moves to the quietest place of its half-minute when its own has [`FOLLOW_HOLD_DB`] more
     /// power, and the status bar says so. Not with "Hold Tx Freq", nor as a Hound, nor from the
     /// decodes alone: only the spectra say where it is quiet. With Tx off the frequency stays, as
-    /// FT8UA learnt from its testers (`TxFreq.java`: seven moves in nine minutes with nothing
-    /// sent).
+    /// was learnt from testers: seven moves in nine minutes with nothing sent.
     fn keep_quiet(&mut self) {
         let s = &self.settings;
         if !s.free_freq.follow
@@ -3342,8 +3315,8 @@ impl State {
         }
     }
 
-    /// A decode of `period` heard at `hz`, for WSJT-Z's "Auto"; the periods before the last three
-    /// are forgotten.
+    /// A decode of `period` heard at `hz`, for "Auto" from the decodes; the periods before the
+    /// last three are forgotten.
     fn heard_at(&mut self, period: i64, hz: u32) {
         match self.busy.iter_mut().find(|(p, _)| *p == period) {
             Some((_, f)) => f.push(hz),
@@ -3353,14 +3326,14 @@ impl State {
         self.busy.retain(|(p, _)| *p > newest - 3);
     }
 
-    /// WSJT-Z's ignore list takes a station, unless it is there already or it is this one.
+    /// The ignore list takes a station, unless it is there already or it is this one.
     fn ignore(&mut self, call: &str) {
         if !same_station(call, &self.settings.call()) && self.ignored.add(call) {
             self.ignored_changed();
         }
     }
 
-    /// WSJT-Z's "Clear": the ignore list is the permanent one again.
+    /// "Clear": the ignore list is the permanent one again.
     fn clear_ignored(&mut self, now: f64) {
         self.ignored_since = now;
         if self.ignored != self.settings.ignore.permanent {
@@ -3375,10 +3348,10 @@ impl State {
         self.forget_listed();
     }
 
-    /// A Hound's Tx frequency, as WSJT-X's `guiUpdate` sets it when a transmission starts: the
-    /// calls go above 1000 Hz, where the Fox listens for them, at random unless the operator put
-    /// Tx there; the first R-report goes where the Fox gave the report (`hound_reply`), the next
-    /// ones 300 Hz off it, below 900 Hz.
+    /// A Hound's Tx frequency, set when a transmission starts: the calls go above 1000 Hz, where
+    /// the Fox listens for them, at random unless the operator put Tx there; the first R-report
+    /// goes where the Fox gave the report (`hound_reply`), the next ones 300 Hz off it, below
+    /// 900 Hz.
     fn hound_tx(&mut self) {
         if !self.settings.hound {
             return;
@@ -3416,7 +3389,7 @@ impl State {
         })
     }
 
-    /// WSJT-X's `hound_reply`: the R-report goes where the Fox gave the report.
+    /// The R-report goes where the Fox gave the report.
     fn hound_reply(&mut self, hz: Option<u32>) {
         if let Some(hz) = hz {
             self.fox = Some(Fox { hz, sent: 0 });
@@ -3434,8 +3407,8 @@ impl State {
             self.qso_status();
             return;
         }
-        // WSJT-X sets a Hound's Tx frequency when a transmission starts, not when one under way
-        // takes another message or frequency (`m_restart`).
+        // A Hound's Tx frequency is set when a transmission starts, not when one under way takes
+        // another message or frequency.
         if self.tx.as_ref().is_none_or(|r| r.period != period) {
             self.hound_tx();
         }
@@ -3476,9 +3449,8 @@ impl State {
             }
             return;
         }
-        // "Now" for the period's own transmission (WSJT-X's `m_restart`): the new message takes the
-        // old one's place, at any moment of it, PTT held; the rest of it goes out where it falls
-        // in the period, as WSJT-X's modulator carries on with the new tones.
+        // "Now" for the period's own transmission: the new message takes the old one's place, at
+        // any moment of it, PTT held; the rest of it goes out where it falls in the period.
         let replaced = self.tx.take_if(|r| r.period == period);
         if replaced.is_none() {
             if self.now_ms() > start + LATE_START * t.period_ms as f64 {
@@ -3499,7 +3471,7 @@ impl State {
         let id = self.next_tx_id;
         self.next_tx_id += 1;
         // The transmission that goes on with PTT held keeps its Tx dial, unless the transceiver
-        // may be retuned then (WSJT-X's `setXIT`).
+        // may be retuned then.
         let xit = match &replaced {
             Some(r) if r.on && !self.settings.tx_qsy_allowed => r.xit,
             _ => self.fresh_xit(),
@@ -3525,8 +3497,7 @@ impl State {
             simulated = false;
         }
         if on {
-            // On the air already: the interfaces see the new message go out, as WSJT-X shows it,
-            // and `ALL.TXT` has it, as WSJT-X writes a restarted message (`m_restart`).
+            // On the air already: the interfaces see the new message go out, and `ALL.TXT` has it.
             self.all_txt_tx(self.now_ms(), &text, freq);
             self.events.send(EngineEvent::Transmit(Transmission {
                 period,
@@ -3558,14 +3529,13 @@ impl State {
     }
 
     /// The transmission is over: its audio has gone to the sound card. PTT stays on until 200 ms
-    /// past the end of the time to transmit, as WSJT-X releases it (`stopTx` when `m_bTxTime`
-    /// ends, `stopTx2` from `ptt0Timer`): the sound card and the transceiver still have the last
-    /// of the audio to send.
+    /// past the end of the time to transmit: the sound card and the transceiver still have the
+    /// last of the audio to send.
     fn end_tx(&mut self) {
         let Some(run) = self.tx.take() else { return };
         if !run.simulated && self.rig.is_some() {
-            // WSJT-X's time to transmit is the audio and a second (`tx_duration`), of which the
-            // audio waits out `tx_delay_ms`.
+            // The time to transmit is the audio and a second, of which the audio waits out
+            // `tx_delay_ms`.
             let over = run.end_ms + (1000 - self.timing.tx_delay_ms) as f64;
             self.ptt_tail = Some(PttTail {
                 until: self.now_ms().max(over) + PTT_TAIL_MS,
@@ -3604,9 +3574,9 @@ impl State {
         }
     }
 
-    /// "Tune", as WSJT-X's `on_tuneButton_clicked (true)`: the permission to transmit goes, and
-    /// any transmission with it; "Monitor" goes on, so the sound card is open and recordings
-    /// stop; PTT goes on, and the tone follows as a transmission's audio follows its PTT.
+    /// "Tune": the permission to transmit goes, and any transmission with it; "Monitor" goes on,
+    /// so the sound card is open and recordings stop; PTT goes on, and the tone follows as a
+    /// transmission's audio follows its PTT.
     fn tune(&mut self) {
         if self.tune.is_some() {
             return;
@@ -3651,8 +3621,7 @@ impl State {
         self.udp_status();
     }
 
-    /// The Tx frequency or level changed while tuning: the tone follows at once, as WSJT-X's
-    /// does.
+    /// The Tx frequency or level changed while tuning: the tone follows at once.
     fn retune(&self) {
         #[cfg(feature = "audio")]
         if self.tune.as_ref().is_some_and(|r| !r.simulated)
@@ -3737,8 +3706,7 @@ impl State {
             mode_switch: q.mode_switch(),
             hound_minutes: q.hound_left().map(|n| watchdog_minutes(n, self.timing)),
         };
-        // The station worked is looked up on QRZ.com as soon as it is the partner, as the fork
-        // does for whatever lands in the DX Call box (`MainWindow::uahamLookupDxCall`).
+        // The station worked is looked up on QRZ.com as soon as it is the partner.
         let partner = status.partner.as_ref().map(|p| p.call.as_str());
         let before = self.last_qso.as_ref().and_then(|q| q.partner.as_ref());
         if let Some(call) = partner
@@ -3756,8 +3724,7 @@ impl State {
         }
     }
 
-    /// Another partner: its locator from `CALL3.TXT`, as WSJT-X's `lookup` after a double-click,
-    /// once for each partner.
+    /// Another partner: its locator from `CALL3.TXT`, once for each partner.
     fn call3_for_partner(&mut self) {
         let call = self.qso.partner().map(|p| p.call.clone());
         if call == self.call3_looked {
@@ -3767,8 +3734,8 @@ impl State {
         self.fill_grid_from_call3();
     }
 
-    /// WSJT-X's `lookup`: the locator `CALL3.TXT` has for the partner, into DX Grid when that is
-    /// empty or names the same square; whether the callsign was there.
+    /// The locator `CALL3.TXT` has for the partner, into DX Grid when that is empty or names the
+    /// same square; whether the callsign was there.
     fn fill_grid_from_call3(&mut self) -> bool {
         let Some(p) = self.qso.partner() else {
             return false;
@@ -3783,7 +3750,7 @@ impl State {
         true
     }
 
-    /// "Lookup", as WSJT-X's button: the file read again, so one just copied in counts.
+    /// "Lookup": the file read again, so one just copied in counts.
     fn lookup_call3(&mut self) {
         let Some(call) = self.qso.partner().map(|p| p.call.clone()) else {
             return;
@@ -3803,8 +3770,7 @@ impl State {
         self.qso_status();
     }
 
-    /// "Add", as WSJT-X's button: the partner and DX Grid into `CALL3.TXT`, the file before kept
-    /// as `CALL3.OLD`.
+    /// "Add": the partner and DX Grid into `CALL3.TXT`, the file before kept as `CALL3.OLD`.
     fn add_to_call3(&mut self, replace: bool) {
         let Some(p) = self.qso.partner() else {
             return;
@@ -3876,7 +3842,7 @@ impl State {
             self.refuse(&call);
             return;
         }
-        // WSJT-X: "if (dateTimeQSOOff < m_dateTimeQSOOn) dateTimeQSOOff = m_dateTimeQSOOn".
+        // A QSO ends no earlier than it starts.
         let end_ms = e.end_ms.max(e.start_ms);
         let s = &self.settings;
         let qso = Qso {
@@ -3914,7 +3880,7 @@ impl State {
         self.qso_event(Event::Operator(Command::Logged(call)));
     }
 
-    /// A QSO for the log, the programs on UDP, N1MM, the site and the interfaces.
+    /// A QSO for the log, the programs on UDP, the ADIF broadcast, the site and the interfaces.
     fn enter(&mut self, qso: &Qso, start_ms: i64, end_ms: i64) {
         let adif = qso.to_adif();
         // A QSO made with a recording was never made: it goes nowhere.
@@ -3936,7 +3902,7 @@ impl State {
         }));
     }
 
-    /// The log, the programs on UDP, N1MM and the site: `MainWindow::acceptQSO`.
+    /// The log, the programs on UDP, the ADIF broadcast and the site.
     fn record(&mut self, qso: &Qso, adif: &str, start_ms: i64, end_ms: i64) {
         if let Err(e) = append_log(&self.log_path(), adif) {
             self.notice(Level::Error, format!("{}: {e}", self.log_path().display()));
@@ -3944,7 +3910,7 @@ impl State {
         self.worked.add_qso(qso, &self.cty);
         let record = adif.strip_suffix(" <eor>").unwrap_or(adif);
         if let Some(u) = &mut self.udp {
-            u.client.qso_logged(&wsjtx_udp::QsoLogged {
+            u.client.qso_logged(&udp::QsoLogged {
                 time_off_ms: end_ms,
                 dx_call: qso.call.clone(),
                 dx_grid: qso.grid.map(|g| g.to_string()).unwrap_or_default(),
@@ -3962,12 +3928,15 @@ impl State {
             });
             u.client.logged_adif(PROGRAM, record);
         }
-        let n = &self.settings.n1mm;
+        let n = &self.settings.adif_broadcast;
         if n.enabled {
             let sent = UdpSocket::bind("0.0.0.0:0")
                 .and_then(|s| s.send_to(adif.as_bytes(), (n.server.as_str(), n.port)));
             if let Err(e) = sent {
-                self.notice(Level::Warning, format!("N1MM {}:{}: {e}", n.server, n.port));
+                self.notice(
+                    Level::Warning,
+                    format!("ADIF broadcast {}:{}: {e}", n.server, n.port),
+                );
             }
         }
         if self.settings.site.enabled {
@@ -3980,8 +3949,7 @@ impl State {
                 self.site_status.sent += 1;
             } else {
                 // No page is connected: the QSO waits for the first that is, over a restart too.
-                // The operator may open the site only after the QSOs (the owner, 2026-12-18);
-                // WSJT-X's fork sends it to no page and forgets it.
+                // The operator may open the site only after the QSOs (the owner, 2026-12-18).
                 self.site_unsent.push(Unsent {
                     call: qso.call.clone(),
                     adif: record.to_string(),
@@ -3996,8 +3964,8 @@ impl State {
 
     // ---- the network and the transceiver ----
 
-    /// The transceiver of the settings, or of WSJT-X's "Test CAT", started afresh: the old one
-    /// has its PTT released and is gone first.
+    /// The transceiver of the settings, or of "Test CAT", started afresh: the old one has its PTT
+    /// released and is gone first.
     fn start_rig(&mut self) {
         self.rig = None;
         self.rig_number += 1;
@@ -4051,8 +4019,8 @@ impl State {
         Ok(h)
     }
 
-    /// What WSJT-X's "Radio" settings list: Hamlib's transceivers, OmniRig's rigs on Windows and
-    /// the serial ports.
+    /// What the settings' "Radio" tab lists: Hamlib's transceivers, OmniRig's rigs on Windows
+    /// and the serial ports.
     fn list_rigs(&mut self) {
         let mut rigs = Rigs {
             serial_ports: hamlib::serial_ports(),
@@ -4155,16 +4123,14 @@ impl State {
     /// The transceiver's state, told after `done` of the requests sent to it were carried out.
     fn rig_changed(&mut self, status: RigStatus, done: u64) {
         let dial = status.dial_hz;
-        // The dial follows a transceiver that has carried out all it was asked, as WSJT-X passes
-        // the transceiver's state on only then (`Configuration::impl::handle_transceiver_update`):
-        // before, it may still be where it was asked to leave. Not one that is gone either: its
-        // dial is the last it had.
+        // The dial follows a transceiver only once it has carried out all it was asked: before,
+        // it may still be where it was asked to leave. Not one that is gone either: its dial is
+        // the last it had.
         let follow = status.connected && self.rig.as_ref().is_some_and(|r| r.sent() == done);
-        // WSJT-X halts the transmission when CAT fails (`handle_transceiver_failure`): a
-        // transceiver that did not take the Tx dial for split would transmit off the frequency.
+        // The transmission halts when CAT fails: a transceiver that did not take the Tx dial for
+        // split would transmit off the frequency.
         let failed = status.error.is_some() && status.error != self.rig_status.error;
-        // WSJT-X's "Halt Tx when SWR > 2.5" (`MainWindow::handle_transceiver_update`), as the SWR
-        // goes over it: PTT goes off, Test PTT's too.
+        // "Halt Tx when SWR > 2.5", as the SWR goes over it: PTT goes off, Test PTT's too.
         let swr = |s: &RigStatus| {
             let swr = s.meters.iter().find(|m| m.kind == MeterKind::Swr);
             swr.and_then(|m| m.value).filter(|v| *v > SWR_LIMIT)
@@ -4195,8 +4161,7 @@ impl State {
         }
     }
 
-    /// Split is on: the settings ask for it, and there is CAT to do it with
-    /// (`Configuration::split_mode`).
+    /// Split is on: the settings ask for it, and there is CAT to do it with.
     fn split(&self) -> bool {
         self.settings.rig.kind != RigKind::None && self.settings.rig.split != Split::None
     }
@@ -4211,7 +4176,7 @@ impl State {
     }
 
     /// The XIT now: a transmission's or Tune's holds while PTT is on, and a Tx frequency moved
-    /// meanwhile moves only the audio, as in WSJT-X (`on_TxFreqSpinBox_valueChanged`).
+    /// meanwhile moves only the audio.
     fn xit(&self) -> i64 {
         match (&self.tx, &self.tune, &self.ptt_tail) {
             (Some(r), ..) => r.xit,
@@ -4239,16 +4204,16 @@ impl State {
         self.on_air() || self.ptt_tail.is_some()
     }
 
-    /// WSJT-X's `QSY_allowed` (`MainWindow::transmitDisplay`): the Tx frequency is the operator's
-    /// to change. Not while a transmission or Tune is on the air with split, unless the settings
-    /// allow frequency changes then: the transceiver would have to hear of a new Tx dial.
+    /// The Tx frequency is the operator's to change. Not while a transmission or Tune is on the
+    /// air with split, unless the settings allow frequency changes then: the transceiver would
+    /// have to hear of a new Tx dial.
     fn qsy_allowed(&self) -> bool {
         !self.on_air() || self.settings.tx_qsy_allowed || !self.split()
     }
 
     /// The transceiver hears of the Tx dial with split: the dial plus the XIT, while the sound
-    /// card listens or a transmission is keyed, as WSJT-X sets it (`setXIT`); none otherwise, as
-    /// WSJT-X takes the transceiver out of split when "Monitor" goes off (`sync_transceiver`).
+    /// card listens or a transmission is keyed; none otherwise, which takes the transceiver out
+    /// of split when "Monitor" goes off.
     fn update_split(&mut self) {
         #[cfg(feature = "audio")]
         let listening = matches!(self.source, Source::Live { .. });
@@ -4265,7 +4230,7 @@ impl State {
         }
     }
 
-    /// WSJT-X's warning, once, to a Hound with CAT and no split (`on_actionFT8_triggered`).
+    /// The warning, once, to a Hound with CAT and no split.
     fn warn_split(&mut self) {
         let r = &self.settings.rig;
         if self.settings.hound && r.kind != RigKind::None && r.split == Split::None {
@@ -4286,7 +4251,7 @@ impl State {
         if !u.enabled {
             return;
         }
-        let client = match wsjtx_udp::Client::new(&u.server, u.port, &u.id) {
+        let client = match udp::Client::new(&u.server, u.port, &u.id) {
             Ok(c) => c,
             Err(e) => {
                 self.notice(Level::Warning, format!("UDP {}:{}: {e}", u.server, u.port));
@@ -4303,7 +4268,7 @@ impl State {
                     let mut buf = [0u8; 4096];
                     while !s.load(Ordering::SeqCst) {
                         if let Ok(n) = socket.recv(&mut buf)
-                            && let Some(m) = wsjtx_udp::parse(&buf[..n])
+                            && let Some(m) = udp::parse(&buf[..n])
                             && tx.send(Input::Udp(m)).is_err()
                         {
                             break;
@@ -4317,8 +4282,8 @@ impl State {
         self.udp_status();
     }
 
-    fn udp_request(&mut self, m: wsjtx_udp::Incoming) {
-        use wsjtx_udp::Incoming;
+    fn udp_request(&mut self, m: udp::Incoming) {
+        use udp::Incoming;
         let accept = self.settings.udp.accept_requests;
         match m {
             Incoming::Heartbeat { max_schema } => {
@@ -4329,7 +4294,7 @@ impl State {
             Incoming::Replay => {
                 if let Some(u) = &mut self.udp {
                     for r in &self.recent {
-                        u.client.decode(&wsjtx_udp::Decode {
+                        u.client.decode(&udp::Decode {
                             new: false,
                             ..r.udp.clone()
                         });
@@ -4384,9 +4349,9 @@ impl State {
                 self.operator(Command::Stop);
                 self.halt();
             }
-            // WSJT-X (`MessageClient::free_text`): a text for Tx5, and with `send` Tx5's "Now"; an
-            // empty text without `send` gives the standard message back. Like the operator's
-            // word, it restarts the Tx watchdog; it allows nothing.
+            // A text for Tx5, and with `send` Tx5's "Now"; an empty text without `send` gives the
+            // standard message back. Like the operator's word, it restarts the Tx watchdog; it
+            // allows nothing.
             Incoming::FreeText { text, send } if accept => {
                 if !text.is_empty() || !send {
                     self.message(Tx::Tx5, &text);
@@ -4395,10 +4360,9 @@ impl State {
                     self.now(Tx::Tx5);
                 }
             }
-            // WSJT-X's `remote_configure`: as if the operator had typed it, so a DX Call meets
-            // the same refusal (rule 13). A mode this program does not have is ignored, and a
-            // frequency held to the Rx box's 0-5000 Hz, as `QSpinBox::setValue` holds it. It
-            // allows nothing.
+            // As if the operator had typed it, so a DX Call meets the same refusal (rule 13). A
+            // mode this program does not have is ignored, and a frequency held to the Rx box's
+            // 0-5000 Hz. It allows nothing.
             Incoming::Configure {
                 mode,
                 rx_df,
@@ -4437,11 +4401,11 @@ impl State {
         let s = &self.settings;
         let q = &self.qso;
         let partner = q.partner();
-        let status = wsjtx_udp::Status {
+        let status = udp::Status {
             dial_hz: s.dial_hz,
             mode: s.mode.name().into(),
             dx_call: partner.map(|p| p.call.clone()).unwrap_or_default(),
-            // WSJT-X's `m_rpt`, the "Report" box.
+            // The "Report" box.
             report: q.report().to_string(),
             tx_mode: s.mode.name().into(),
             tx_enabled: q.tx_enabled(),
@@ -4458,12 +4422,12 @@ impl State {
             tx_watchdog: q.watchdog_tripped(),
             sub_mode: String::new(),
             fast_mode: false,
-            // WSJT-X's `SpecialOperatingActivity`: 7 is HOUND.
+            // The special operating activity: 7 is HOUND.
             special_op: if self.settings.hound { 7 } else { 0 },
             freq_tolerance: u32::MAX,
             tr_period: u32::MAX,
             config_name: "Default".into(),
-            // WSJT-X's `m_currentMessage`, "TUNE" while tuning.
+            // The message that goes out next, "TUNE" while tuning.
             tx_message: match &self.tune {
                 Some(_) => "TUNE".into(),
                 None => q.messages()[q.next() as usize].clone(),
@@ -4819,8 +4783,8 @@ mod tests {
         assert!((seam - step).abs() < 1e-6, "{seam} {step}");
     }
 
-    /// Tune, as WSJT-X's: the permission to transmit goes and is refused while it lasts, and it
-    /// ends with Tune again, "Halt Tx" or its watchdog, whose seconds are told as they change.
+    /// Tune: the permission to transmit goes and is refused while it lasts, and it ends with Tune
+    /// again, "Halt Tx" or its watchdog, whose seconds are told as they change.
     #[test]
     fn tune_lasts_until_stopped_or_its_watchdog_runs_out() {
         let dir = temp_dir("engine-tune");
@@ -4847,7 +4811,7 @@ mod tests {
         state.command(EngineCommand::EnableTx);
         let now = now_ms();
         state.command(EngineCommand::Tune(true));
-        assert_eq!(tuning(&ev_rx), [Some(Some(90))], "WSJT-X's 90 s");
+        assert_eq!(tuning(&ev_rx), [Some(Some(90))], "90 s");
         assert!(!state.qso.tx_enabled(), "Tune takes the permission");
         state.command(EngineCommand::EnableTx);
         assert!(!state.qso.tx_enabled(), "and refuses it while it lasts");
@@ -4921,8 +4885,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Decode" cannot be pressed while the decoder is busy (`decodeBusy`), and is free
-    /// again when a new dial leaves the fast phase under way to an old generation.
+    /// "Decode" cannot be pressed while the decoder is busy, and is free again when a new dial
+    /// leaves the fast phase under way to an old generation.
     #[test]
     fn decode_waits_for_the_decoder() {
         let (mut state, ev_rx, dir) = ur3pki("engine-decode-busy", Settings::default());
@@ -4956,7 +4920,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Pwr": the level goes into the settings, within what the settings allow.
+    /// "Pwr": the level goes into the settings, within what the settings allow.
     #[test]
     fn the_pwr_slider_sets_the_transmit_level() {
         let dir = temp_dir("engine-pwr");
@@ -4985,11 +4949,11 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// `cty.dat` from the configuration folder, else WSJT-X's, as WSJT-X finds its own. The
-    /// country after the message by its name, or by its prefix with "Show principal prefix
+    /// `cty.dat` from the configuration folder, else the first of the installed ones there is.
+    /// The country after the message by its name, or by its prefix with "Show principal prefix
     /// instead of country name".
     #[test]
-    fn wsjtxs_cty_dat_names_the_countries_when_the_folder_has_none() {
+    fn an_installed_cty_dat_names_the_countries_when_the_folder_has_none() {
         let germany = "\
 Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:
     DA,DB,DC,DD,DE,DF,DG,DH,DI,DJ,DK,DL,DM,DN,DO,DP,DQ,DR,Y2,Y3,Y4,Y5,Y6,Y7,Y8,Y9;
@@ -4998,17 +4962,17 @@ Fed. Rep. of Germany:     14:  28:  EU:   51.00:   -10.00:    -1.0:  DL:
 United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     AA,AB,AC,AD,AE,AF,AG,AI,AJ,AK,K,N,W;
 ";
-        let installed = temp_dir("engine-cty-wsjtx");
-        let wsjtx = installed.join("cty.dat");
-        fs::write(&wsjtx, germany).unwrap();
+        let installed = temp_dir("engine-cty-installed");
+        let fallback = installed.join("cty.dat");
+        fs::write(&fallback, germany).unwrap();
         let (mut state, ev_rx, dir) = ur3pki("engine-cty", Settings::default());
         assert!(
             state.cty.lookup("DL1ABC").is_none(),
             "no cty.dat, no fallbacks"
         );
-        state.cty_fallbacks = vec![installed.join("downloaded.dat"), wsjtx.clone()];
+        state.cty_fallbacks = vec![installed.join("downloaded.dat"), fallback.clone()];
         state.load_cty();
-        let from = format!("countries from {}", wsjtx.display());
+        let from = format!("countries from {}", fallback.display());
         assert!(state.notices.iter().any(|n| n.text == from), "said where");
         let country = |state: &mut State, text: &str| {
             let _ = ev_rx.try_iter().count();
@@ -5043,11 +5007,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&installed);
     }
 
-    /// WSJT-X's "Colors" tab: the decodes coloured as the settings say, by what the log and
-    /// `cty.dat` know; the log read again by "Rescan ADIF Log"; this station's own transmission in
-    /// its colours.
+    /// The "Colors" tab: the decodes coloured as the settings say, by what the log and `cty.dat`
+    /// know; the log read again by "Rescan ADIF Log"; this station's own transmission in its
+    /// colours.
     #[test]
-    fn the_decodes_take_the_colours_of_wsjtxs_colors_tab() {
+    fn the_decodes_take_the_colours_of_the_colors_tab() {
         use fts_core::highlight::{Colours, Kind};
         // Two entities of AD1C's cty.dat (`VER20250115`), and a log with the US on 20 m.
         let cty = "\
@@ -5148,8 +5112,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&files);
     }
 
-    /// WSJT-X's "Wide Graph" controls: kept in the settings within WSJT-X's limits, and the lines
-    /// made as they say.
+    /// The "Wide Graph" controls: kept in the settings within their limits, and the lines made as
+    /// they say.
     #[test]
     fn the_wide_graph_controls_set_the_waterfall() {
         use crate::settings::Waterfall;
@@ -5208,7 +5172,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             .filter(|e| matches!(e, EngineEvent::Spectrum(_)))
             .count();
         assert_eq!(lines, 4);
-        // A period begun: its first line carries its start and band, as WSJT-X stamps it.
+        // A period begun: its first line carries its start and band.
         state.audio(15_000.0, &vec![0; 4500 + 750 * 3]);
         state.audio(16_000.0, &vec![0; 750 * 2]);
         let stamps: Vec<_> = ev_rx
@@ -5237,8 +5201,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// "File → Open", in the window or on the page: what was opened is kept, as WSJT-X's
-    /// `MRUdir`, and both offer it again.
+    /// "File → Open", in the window or on the page: what was opened is kept, and both offer it
+    /// again.
     #[test]
     fn the_recordings_opened_last_are_kept_for_both_interfaces() {
         use crate::settings::Recordings;
@@ -5268,7 +5232,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     #[test]
     fn the_watchdog_minutes_are_periods_of_the_mode() {
         let mut s = Settings::default();
-        assert_eq!(watchdog_periods(&s), 24, "WSJT-X's 6 minutes of FT8");
+        assert_eq!(watchdog_periods(&s), 24, "6 minutes of FT8");
         s.mode = Mode::Ft4;
         assert_eq!(watchdog_periods(&s), 48);
         s.tx_watchdog = 0;
@@ -5322,7 +5286,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         for period in 100..104 {
             state.slot(period);
         }
-        // Still a minute in WSJT-X's whole minutes, so no change to tell.
+        // Still a minute in whole minutes, so no change to tell.
         assert!(state.qso.tx_enabled() && status(&ev_rx).is_none());
         state.slot(104);
         let q = status(&ev_rx).unwrap();
@@ -5342,8 +5306,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A QSO made on the air goes into the log, to the programs on UDP and to the site, as WSJT-X
-    /// sends it.
+    /// A QSO made on the air goes into the log, to the programs on UDP and to the site.
     #[test]
     fn a_qso_goes_to_the_log_udp_and_the_site() {
         let dir = temp_dir("engine-record");
@@ -5624,8 +5587,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         (State::new(dir.clone(), tx, events, Vec::new()), ev_rx, dir)
     }
 
-    /// WSJT-X's double-clicks on Tx4 and Tx1 are settings here, and they leave the QSO under way
-    /// as it was: the partner stays, transmitting stays allowed, the messages change.
+    /// RR73 in Tx4 and a skipped Tx1 are settings, and they leave the QSO under way as it was:
+    /// the partner stays, transmitting stays allowed, the messages change.
     #[test]
     fn rr73_and_tx1_skipped_leave_the_qso_going() {
         let (mut state, ev_rx, dir) = ur3pki("engine-rr73-skip", Settings::default());
@@ -5646,7 +5609,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let told = told.expect("the interfaces told");
         assert_eq!(told.messages[3], "K1ABC UR3PKI RRR");
         assert_eq!((told.next, told.tx1_skipped), (Tx::Tx2, Some(true)));
-        // My callsign compound, WSJT-X does not let Tx1 be skipped.
+        // My callsign compound, Tx1 cannot be skipped.
         let mut s = state.settings.clone();
         s.my_call = "UR3PKI/P".into();
         state.command(EngineCommand::Settings(Box::new(s)));
@@ -5660,8 +5623,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's right-click on Tx5: the interfaces are told, and the text stays with the next
-    /// station.
+    /// Tx5 kept: the interfaces are told, and the text stays with the next station.
     #[test]
     fn a_kept_tx5_is_told_and_stays() {
         let (mut state, ev_rx, dir) = ur3pki("engine-keep-tx5", Settings::default());
@@ -5682,8 +5644,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Az: … km" under DX Grid: the partner's square known, the interfaces have the way
-    /// to it; with none, nothing.
+    /// "Az: … km" under DX Grid: the partner's square known, the interfaces have the way to it;
+    /// with none, nothing.
     #[test]
     fn the_partner_comes_with_the_way_to_it() {
         let (mut state, ev_rx, dir) = ur3pki("engine-bearing", Settings::default());
@@ -5708,8 +5670,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Tx Macros": "TNX 73 GL" at first; Enter in Tx5 adds what is in it as it goes
-    /// out, once; the list kept as it goes out.
+    /// "Tx Macros": "TNX 73 GL" at first; Enter in Tx5 adds what is in it as it goes out, once;
+    /// the list kept as it goes out.
     #[test]
     fn enter_in_tx5_adds_a_macro() {
         let (mut state, ev_rx, dir) = ur3pki("engine-macros", Settings::default());
@@ -5734,13 +5696,13 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Highlight Callsign" for the last period only names the period: the one of the
+    /// A server's Highlight Callsign for the last period only names the period: the one of the
     /// last decode, or the one before this when none has come; otherwise every period.
     #[test]
     fn a_highlight_for_the_last_period_names_it() {
         let (mut state, ev_rx, dir) = ur3pki("engine-highlight", Settings::default());
         let ask = |state: &mut State, last_only| {
-            state.udp_request(wsjtx_udp::Incoming::Highlight {
+            state.udp_request(udp::Incoming::Highlight {
                 call: "K1ABC".into(),
                 background: Some([1, 2, 3]),
                 foreground: None,
@@ -5918,7 +5880,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     }
 
     /// The operator is told of audio that is missing, and of a sound card that runs at another
-    /// rate than it says, which WSJT-X neither finds nor allows for.
+    /// rate than it says.
     #[test]
     fn lost_audio_and_a_sound_card_off_its_rate_are_told() {
         let (mut state, ev_rx, dir) = ur3pki("engine-sound-told", Settings::default());
@@ -6025,8 +5987,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         }
     }
 
-    /// WSJT-X's "Now": the transmission decided on for a period takes the new message, and one on
-    /// the air carries on with it, PTT held and the interfaces told (`m_restart`).
+    /// "Now": the transmission decided on for a period takes the new message, and one on the air
+    /// carries on with it, PTT held and the interfaces told.
     #[test]
     fn now_puts_the_new_message_in_place_of_the_transmission() {
         let (mut state, ev_rx, dir) = ur3pki("engine-now", Settings::default());
@@ -6066,7 +6028,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
 
     /// A reply the background wave finds while the transmission of the period after is on the air:
     /// the QSO moves on, and the new message takes the old one's place at once, PTT held and the
-    /// interfaces told, as WSJT-X restarts it from `processMessage` (`m_restart`).
+    /// interfaces told.
     #[test]
     fn a_late_reply_changes_the_transmission_on_the_air() {
         let (mut state, ev_rx, dir) = ur3pki("engine-late-reply", Settings::default());
@@ -6099,9 +6061,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's `decode()`: the decoder is told the QSO each time, where it stands following
-    /// the message that goes out next, and "Enable AP", which is on from the start; and JTDX's
-    /// "AGCc", which is off.
+    /// The decoder is told the QSO each time, where it stands following the message that goes
+    /// out next, and "Enable AP", which is on from the start; and "AGCc", which is off.
     #[test]
     fn the_decoder_is_told_the_qso() {
         let (mut state, _ev_rx, dir) = ur3pki("engine-context", Settings::default());
@@ -6176,8 +6137,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's `lapcqonly`: the decoder takes the QSO as known while "Enable Tx" is on and for
-    /// 300 s after, and a recording played back is decoded with it known whenever.
+    /// The decoder takes the QSO as known while "Enable Tx" is on and for 300 s after, and a
+    /// recording played back is decoded with it known whenever.
     #[test]
     fn an_operator_who_only_listens_is_called_by_nobody() {
         let (mut state, _ev_rx, dir) = ur3pki("engine-only-listens", Settings::default());
@@ -6196,7 +6157,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert!(!state.context().cq_only);
         state.went = Some(now - LISTENING_AFTER_MS - 1.0);
         assert!(state.context().cq_only);
-        // "Tune" counts as going, as `m_tune` does.
+        // "Tune" counts as going.
         state.command(EngineCommand::Tune(true));
         assert!(!state.context().cq_only);
         state.tick(now_ms());
@@ -6213,8 +6174,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// JTDX's search for the DX call (`lenabledxcsearch`): the decoder looks for the station in
-    /// DX Call while "Enable Tx" is off or Pounce waits for it, and not once it is logged.
+    /// The search for the DX call: the decoder looks for the station in DX Call while
+    /// "Enable Tx" is off or Pounce waits for it, and not once it is logged.
     #[test]
     fn the_decoder_looks_for_dx_call_while_the_operator_waits() {
         let (mut state, _ev_rx, dir) = ur3pki("engine-dx-search", Settings::default());
@@ -6234,9 +6195,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's `band_changed`: another band halts the transmission and takes "Enable Tx" away
-    /// before the transceiver goes there; a dial that keeps the Tx frequency in the band leaves
-    /// both be.
+    /// Another band halts the transmission and takes "Enable Tx" away before the transceiver
+    /// goes there; a dial that keeps the Tx frequency in the band leaves both be.
     #[test]
     fn another_band_halts_the_transmission() {
         let (mut state, ev_rx, dir) = ur3pki("engine-band-halt", Settings::default());
@@ -6289,10 +6249,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     }
 
     /// A report the transceiver made before it carried out the engine's latest request is no turn
-    /// of its knob: the dial picked does not go back, even for a moment. WSJT-X passes the
-    /// transceiver's state on only once its latest command is carried out
-    /// (`Configuration::impl::handle_transceiver_update`). On the air another band picked in the
-    /// middle of a transmission had the dial back on the old one while PTT went off.
+    /// of its knob: the dial picked does not go back, even for a moment. The transceiver's state
+    /// is passed on only once its latest request is carried out. On the air another band picked
+    /// in the middle of a transmission had the dial back on the old one while PTT went off.
     #[test]
     fn a_report_from_before_the_dial_was_asked_for_does_not_move_it_back() {
         let dir = temp_dir("engine-rig-before");
@@ -6371,8 +6330,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-Z's "Pounce": with "Enable Tx" on, nothing goes out until the station in DX Call calls
-    /// CQ; then it is called as a double-click calls it, Rx and Tx on its frequency, in the next
+    /// "Pounce": with "Enable Tx" on, nothing goes out until the station in DX Call calls CQ;
+    /// then it is called as a double-click calls it, Rx and Tx on its frequency, in the next
     /// period.
     #[test]
     fn pounce_calls_the_station_once_it_calls_cq() {
@@ -6383,7 +6342,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let (mut state, _ev_rx, dir) = ur3pki("engine-pounce", s);
         state.command(EngineCommand::DxCall("K1ABC".into()));
         state.command(EngineCommand::Pounce(true));
-        assert_eq!(state.settings.automation, Automation::Manual, "WSJT-Z's");
+        assert_eq!(state.settings.automation, Automation::Manual, "by Pounce");
         state.command(EngineCommand::EnableTx);
         let period = state.timing.period_at(now_ms() as i64);
         let fast = |state: &mut State, decodes| {
@@ -6410,8 +6369,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's `?` is the decoder's: the interfaces and the programs on UDP are told of the
-    /// message it marks, and one that took a callsign as known is not marked for that alone.
+    /// The decoder's `?`: the interfaces and the programs on UDP are told of the message it
+    /// marks, and one that took a callsign as known is not marked for that alone.
     #[test]
     fn the_question_mark_is_the_decoders() {
         let (mut state, ev_rx, dir) = ur3pki("engine-question-mark", Settings::default());
@@ -6450,8 +6409,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     }
 
     /// A message most likely nobody sent (`fts_core::marks::Doubt`): the interfaces are told why,
-    /// the programs on UDP get it as they get WSJT-X's `?`, and auto-call passes its sender by
-    /// until the same callsign has sent the same square in another period. A decode that was
+    /// the programs on UDP get it as they get the decoder's `?`, and auto-call passes its sender
+    /// by until the same callsign has sent the same square in another period. A decode that was
     /// given the callsign is no hearing of it.
     #[test]
     fn a_message_nobody_sent_is_doubted_until_it_comes_again() {
@@ -6683,7 +6642,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         });
         assert_eq!(lines(&dir).len(), 3, "a recording adds nothing");
         state.simulating = false;
-        // WSJT-X's "Split ALL.TXT monthly", then "Disable writing of ALL.TXT".
+        // "Split ALL.TXT monthly", then "Disable writing of ALL.TXT".
         let mut s = state.settings.clone();
         s.save.all_txt = settings::AllTxt::Monthly;
         state.command(EngineCommand::Settings(Box::new(s.clone())));
@@ -6709,7 +6668,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     /// A message the automaton does not read is marked by the station that sent it, when the
     /// message names one: a contest's exchange from an excluded country is not shown (rule 13),
     /// one from another country is shown with it. A form nobody sends is told as a doubt, to the
-    /// programs on UDP as WSJT-X's `?` and to `ALL.TXT` with the `?`.
+    /// programs on UDP as the decoder's `?` and to `ALL.TXT` with the `?`.
     #[test]
     fn a_message_the_automaton_does_not_read_is_marked_by_its_sender() {
         use fts_core::marks::Doubt;
@@ -6841,9 +6800,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Double-click on call sets Tx enable", on by default: the operator's double-click
-    /// on a decode, or on a station of the queue, allows transmitting, as "Enable Tx" does; with
-    /// it off neither does, and a server's Reply never does (rule 5).
+    /// "Double-click on call sets Tx enable", on by default: the operator's double-click on a
+    /// decode, or on a station of the queue, allows transmitting, as "Enable Tx" does; with it
+    /// off neither does, and a server's Reply never does (rule 5).
     #[test]
     fn a_double_click_on_a_call_allows_transmitting() {
         let mut s = Settings::default();
@@ -6863,7 +6822,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         // A server's Reply to the CQ picks the station as a double-click does, and no more.
         let udp = state.recent.iter().find(|r| r.event.id == shown[0].0);
         let udp = udp.unwrap().udp.clone();
-        state.udp_request(wsjtx_udp::Incoming::Reply {
+        state.udp_request(udp::Incoming::Reply {
             time_ms: udp.time_ms,
             snr: udp.snr,
             dt: udp.dt,
@@ -7046,9 +7005,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         }
     }
 
-    /// WSJT-Z's "Pounce" waits for the station the operator named. One that a hunt hides is
-    /// called once it calls CQ, as any station the operator takes by hand. One of an excluded
-    /// country cannot be named, so nothing waits for it and its CQ calls nobody.
+    /// "Pounce" waits for the station the operator named. One that a hunt hides is called once it
+    /// calls CQ, as any station the operator takes by hand. One of an excluded country cannot be
+    /// named, so nothing waits for it and its CQ calls nobody.
     #[test]
     fn pounce_calls_a_station_a_hunt_hides_and_none_that_is_excluded() {
         for (name, filter, called) in [
@@ -7308,9 +7267,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Blank line between decoding periods", and its line "with time stamp".
+    /// "Blank line between decoding periods", and its line "with time stamp".
     #[test]
-    fn the_line_between_periods_is_wsjtxs() {
+    fn the_line_between_periods_has_the_band_or_a_time_stamp() {
         // The first QSO's period: 2026-12-04 19:41:00 UTC.
         let start = 1_796_413_260_000;
         let stamped = settings::Display::default();
@@ -7511,8 +7470,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "CQ only": Band Activity keeps CQ and QRZ, the messages that sign off while
-    /// "Highlight also messages with 73 or RR73" is on ("CQ/73"), and with WSJT-Z what calls me.
+    /// "CQ only": Band Activity keeps CQ and QRZ, the messages that sign off while
+    /// "Highlight also messages with 73 or RR73" is on ("CQ/73"), and what calls me.
     /// Rx Frequency keeps its own; a Hound has no such box. The line between periods goes before
     /// the first decode left.
     #[test]
@@ -7572,7 +7531,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             "CQ only"
         );
 
-        // WSJT-Z's "Treat 73's as CQ": the 73s are back, the Tx frequency held, auto-call told.
+        // "Treat 73's as CQ": the 73s are back, the Tx frequency held, auto-call told.
         assert!(!state.settings.hold_tx);
         let mut s = state.settings.clone();
         s.treat_73 = true;
@@ -7588,11 +7547,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-Z's filtering: Band Activity leaves a station filtered out, and Auto Call does not
-    /// call it. The partner and one who calls me are let be, the latter unless "Apply filtering
-    /// to stations calling us".
+    /// The filtering: Band Activity leaves a station filtered out, and Auto Call does not call
+    /// it. The partner and one who calls me are let be, the latter unless "Apply filtering to
+    /// stations calling us".
     #[test]
-    fn wsjt_z_filtering_leaves_stations_out() {
+    fn the_filtering_leaves_stations_out() {
         let mut s = Settings {
             automation: Automation::AutoCall,
             ..Settings::default()
@@ -7639,9 +7598,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert_eq!(told(&ev_rx), [(false, true), (true, true), (true, false)]);
     }
 
-    /// The audio alerts: the fork's sounds once each a period, none for an ignored station;
-    /// WSJT-Z's beep and the head of its log once a period, its lines for each CQ it takes; the
-    /// fork's "Test" at once. Nothing is played on the speaker of the computer the tests run on.
+    /// The audio alerts: each sound once a period, none for an ignored station; the beep and the
+    /// head of "Alerts log" once a period, its lines for each CQ it takes; "Test" at once.
+    /// Nothing is played on the speaker of the computer the tests run on.
     /// The panel "Heard by": PSK Reporter's reports of this station, with the transmission each
     /// heard, and the stations that answered it on the air; an excluded country's in neither.
     /// PSK Reporter is asked only with the box ticked, and not before five
@@ -7856,11 +7815,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-Z's ignore list: the permanent one to start with; a station put on it from a decode,
-    /// from DX Call, as written, or by "Auto ignore" with a notice; "Add to permaIgnore", "Clear"
-    /// and the reset interval. Never this station itself.
+    /// The ignore list: the permanent one to start with; a station put on it from a decode, from
+    /// DX Call, as written, or by "Auto ignore" with a notice; "Add to permaIgnore", "Clear" and
+    /// the reset interval. Never this station itself.
     #[test]
-    fn the_ignore_list_works_as_wsjtzs() {
+    fn the_ignore_list_takes_stations_and_goes_back_to_the_permanent_one() {
         let mut s = Settings {
             automation: Automation::AutoCall,
             tx_watchdog: 1,
@@ -7949,8 +7908,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-Z's mode switching turns auto-call into Auto CQ by itself: the settings follow, and
-    /// the QSO status says "MS n/N".
+    /// Mode switching turns auto-call into Auto CQ by itself: the settings follow, and the QSO
+    /// status says "MS n/N".
     #[test]
     fn mode_switching_shows_in_the_settings_and_the_status() {
         let mut s = Settings {
@@ -7987,7 +7946,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-Z's "Mode Now": Auto CQ gives its turn to auto-call, anything else to Auto CQ.
+    /// "Mode Now": Auto CQ gives its turn to auto-call, anything else to Auto CQ.
     #[test]
     fn mode_now_gives_the_other_mode_its_turn() {
         let (mut state, _ev_rx, dir) = ur3pki("engine-mode-now", Settings::default());
@@ -8015,8 +7974,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             .collect()
     }
 
-    /// WSJT-Z's "Auto" by "Tx": the nearest frequency no decode of the last three periods is
-    /// near, within 200-3000 Hz or 500-2000 Hz; what it chose, or none free, is told.
+    /// "Auto" by "Tx": the nearest frequency no decode of the last three periods is near, within
+    /// 200-3000 Hz or 500-2000 Hz; what it chose, or none free, is told.
     #[test]
     fn auto_finds_a_free_tx_frequency() {
         let (mut state, ev_rx, dir) = ur3pki("engine-free-freq", Settings::default());
@@ -8074,7 +8033,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
 
     /// "Auto" by "Tx" with the waterfall's spectra: the quietest place of the half-minute the
     /// station transmits in, the other half-minute and periods transmitted in or heard in part
-    /// left out; with none heard in ten minutes, WSJT-Z's from the decodes.
+    /// left out; with none heard in ten minutes, the one from the decodes.
     #[test]
     fn auto_takes_the_quietest_place_of_its_half_minute() {
         let (mut state, ev_rx, dir) = ur3pki("engine-quiet-freq", Settings::default());
@@ -8110,7 +8069,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.listened(24, heard_spectrum(&[(1000, 1050)]), whole / 2);
         state.command(EngineCommand::FreeFrequency);
         assert_eq!(state.settings.tx_hz, 1000);
-        // Ten minutes on, WSJT-Z's from the decodes: free where it is.
+        // Ten minutes on, the one from the decodes: free where it is.
         state.command(EngineCommand::TxFrequency(1500));
         state.spectrum_period = Some(20 + QUIET_STALE + 1);
         state.command(EngineCommand::FreeFrequency);
@@ -8262,7 +8221,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     }
 
     /// "Heard by" weighs how each station heard this one against how this one heard it, live
-    /// and on the same band: FT8UA's "you are heard weakly", from six stations on.
+    /// and on the same band, and tells that they hear it weakly, from six stations on.
     #[test]
     fn heard_by_weighs_how_they_hear_against_how_they_are_heard() {
         let (mut state, ev_rx, dir) = ur3pki(
@@ -8339,9 +8298,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-Z's "Smart Mode Switching": it turns mode switching on; auto-call lets the Tx
-    /// frequency go and Auto CQ holds it, picked by the operator or by the turn; and with "Find
-    /// free freq after auto band/mode change" Auto CQ's turn starts on a free frequency.
+    /// "Smart Mode Switching": it turns mode switching on; auto-call lets the Tx frequency go and
+    /// Auto CQ holds it, picked by the operator or by the turn; and with "Find free freq after
+    /// auto band/mode change" Auto CQ's turn starts on a free frequency.
     #[test]
     fn smart_mode_switching_holds_the_tx_frequency_for_auto_cq() {
         let s = Settings {
@@ -8400,8 +8359,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's Hound in the settings: "H" goes to FT8 and FT4 turns it off; no Auto CQ or
-    /// auto-call; the decoder stops at 1000 Hz unless "Rx All Freqs".
+    /// A Hound in the settings: "H" goes to FT8 and FT4 turns it off; no Auto CQ or auto-call;
+    /// the decoder stops at 1000 Hz unless "Rx All Freqs".
     #[test]
     fn hound_keeps_to_ft8_and_the_foxs_part_of_the_band() {
         let s = Settings {
@@ -8429,7 +8388,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.command(EngineCommand::Mode(Mode::Ft4));
         assert!(!state.settings.hound, "FT4 turns it off");
         assert!(!state.qso.settings().hound);
-        // A Hound in FT4 in the file starts as WSJT-X starts: in FT4, with no Hound.
+        // A Hound in FT4 in the file starts in FT4, with no Hound.
         let mut s = state.settings.clone();
         s.hound = true;
         settings::save(&dir, &s, "").unwrap();
@@ -8444,9 +8403,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X presses "Halt Tx" when the message picked to go next is empty (`guiUpdate`,
-    /// `msgLength==0`). A Hound's Tx1 is empty with no Fox in DX Call: "Enable Tx" does not hold
-    /// then, and taking the Fox out of DX Call stops the call on the air.
+    /// "Halt Tx" is pressed when the message picked to go next is empty. A Hound's Tx1 is empty
+    /// with no Fox in DX Call: "Enable Tx" does not hold then, and taking the Fox out of DX Call
+    /// stops the call on the air.
     #[test]
     fn an_empty_message_halts_tx() {
         let s = Settings {
@@ -8477,9 +8436,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "WSPR Guard Band" (`guiUpdate`): between 10 139 900 and 10 140 320 Hz on the air
-    /// "Enable Tx" goes off and a transmission stops, the operator is told once for a frequency,
-    /// and Tune goes on.
+    /// The WSPR guard band: between 10 139 900 and 10 140 320 Hz on the air "Enable Tx" goes off
+    /// and a transmission stops, the operator is told once for a frequency, and Tune goes on.
     #[test]
     fn nothing_goes_out_in_the_wspr_part_of_30_m() {
         // FT4's 30 m dial: the guard band is Tx below 320 Hz.
@@ -8605,11 +8563,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// A Hound's QSO with the Fox, as WSJT-X makes it: calls above 1000 Hz, the R-report where the
-    /// Fox gave the report and 300 Hz off it after, the Rx Frequency window for its own messages,
-    /// the Fox's hashed callsign known to the decoder, the log on the Fox's RR73.
+    /// A Hound's QSO with the Fox: calls above 1000 Hz, the R-report where the Fox gave the report
+    /// and 300 Hz off it after, the Rx Frequency window for its own messages, the Fox's hashed
+    /// callsign known to the decoder, the log on the Fox's RR73.
     #[test]
-    fn a_hound_calls_the_fox_where_wsjtx_calls_it() {
+    fn a_hound_calls_the_fox_where_the_fox_listens() {
         let s = Settings {
             hound: true,
             tx_hz: 500,
@@ -8691,8 +8649,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// Free text, from the operator or over UDP as WSJT-X takes it: cut to 13 characters with a
-    /// notice, sent with Tx5's "Now", cleared by an empty text.
+    /// Free text, from the operator or over UDP: cut to 13 characters with a notice, sent with
+    /// Tx5's "Now", cleared by an empty text.
     #[test]
     fn free_text_comes_from_the_operator_and_over_udp() {
         let mut s = Settings::default();
@@ -8707,7 +8665,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
             matches!(e, EngineEvent::Notice(n) if n.text.contains("\"TNX FB QSO 73\" goes out"))
         });
         assert!(told);
-        use wsjtx_udp::Incoming;
+        use udp::Incoming;
         let free_text = |state: &mut State, text: &str, send| {
             state.udp_request(Incoming::FreeText {
                 text: text.into(),
@@ -8726,12 +8684,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     }
 
     /// A server's Halt Tx is "Halt Tx" from another program: the permission goes and the
-    /// transmission stops at once. WSJT-X lets a transmission under way end when the server
-    /// asks for `auto_only` (`MessageClient::halt_tx`); here it stops either way, which is the
-    /// safer of the two. Only with requests accepted.
+    /// transmission stops at once, even when the server asks for `auto_only`, which would let a
+    /// transmission under way end: the safer of the two. Only with requests accepted.
     #[test]
     fn a_servers_halt_tx_stops_the_transmission() {
-        use wsjtx_udp::Incoming;
+        use udp::Incoming;
         let (mut state, _ev_rx, dir) = ur3pki("engine-udp-halt", Settings::default());
         let period = state.timing.period_at(now_ms() as i64);
         let on_air = |state: &mut State| {
@@ -8758,7 +8715,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     /// off: nothing goes out.
     #[test]
     fn no_request_of_a_server_allows_transmitting() {
-        use wsjtx_udp::Incoming;
+        use udp::Incoming;
         let mut s = Settings::default();
         s.udp.accept_requests = true;
         let (mut state, ev_rx, dir) = ur3pki("engine-udp-allows-nothing", s);
@@ -8808,12 +8765,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// UDP Configure as WSJT-X takes it: the mode, Rx, DX Call and DX Grid as the operator types
-    /// them, and "Generate Std Msgs"; only with requests accepted, and never a station the
-    /// filter excludes.
+    /// UDP Configure: the mode, Rx, DX Call and DX Grid as the operator types them, and
+    /// "Generate Std Msgs"; only with requests accepted, and never a station the filter excludes.
     #[test]
     fn udp_configure_sets_what_the_operator_would() {
-        use wsjtx_udp::Incoming;
+        use udp::Incoming;
         let configure = |mode: &str, rx_df, call: &str, grid: &str| Incoming::Configure {
             mode: mode.into(),
             rx_df,
@@ -8879,10 +8835,10 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         false
     }
 
-    /// WSJT-X's "Save": "Save all" writes a period heard as WSJT-X writes it, the partner named
-    /// in it; "Save decoded" only one anything was decoded in.
+    /// "Save": "Save all" writes a period heard, the partner named in it; "Save decoded" only one
+    /// anything was decoded in.
     #[test]
-    fn save_writes_the_periods_heard_as_wsjtx_does() {
+    fn save_writes_the_periods_heard_and_names_the_partner() {
         let saving = |periods| settings::Save {
             periods,
             ..settings::Save::default()
@@ -8935,8 +8891,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's `CALL3.TXT`: a new partner's locator comes from it by itself, "Lookup" reads it
-    /// again, "Add" puts the partner in its place and asks before it replaces a line.
+    /// `CALL3.TXT`: a new partner's locator comes from it by itself, "Lookup" reads it again,
+    /// "Add" puts the partner in its place and asks before it replaces a line.
     #[test]
     fn call3_gives_locators_and_takes_new_ones() {
         let (mut state, ev_rx, dir) = ur3pki("engine-call3", Settings::default());
@@ -9009,8 +8965,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": the recordings "Save" made go, the
-    /// rest of the folder stays, and the operator is told how many.
+    /// "Delete all *.wav && *.c2 files in SaveDir": the recordings "Save" made go, the rest of the
+    /// folder stays, and the operator is told how many.
     #[test]
     fn delete_saved_takes_the_recordings_save_made() {
         let (mut state, ev_rx, dir) = ur3pki("engine-delete-saved", Settings::default());
@@ -9029,7 +8985,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Remove saved files after 30 days": the old files "Save" made go, the rest stay.
+    /// "Remove saved files after 30 days": the old files "Save" made go, the rest stay.
     #[test]
     fn saved_files_go_after_30_days() {
         let s = Settings {
@@ -9074,10 +9030,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         }
     }
 
-    /// WSJT-X's split (`setXIT`): the audio goes out in 1500–1999 Hz and the transceiver off the
-    /// dial by the difference, which holds while PTT is on; nothing without CAT. The transceiver
-    /// has the Tx dial before PTT and leaves split when the transmission is over and the sound
-    /// card is off.
+    /// Split: the audio goes out in 1500–1999 Hz and the transceiver off the dial by the
+    /// difference, which holds while PTT is on; nothing without CAT. The transceiver has the Tx
+    /// dial before PTT and leaves split when the transmission is over and the sound card is off.
     #[test]
     fn split_keeps_the_audio_in_1500_to_2000_hz() {
         assert_eq!(
@@ -9153,11 +9108,11 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's end of a transmission (`stopTx`, `stopTx2`): PTT stays on until 200 ms past the
-    /// end of the time to transmit, which is the audio and a second; the next transmission takes
-    /// it over, and a halt releases it at once.
+    /// The end of a transmission: PTT stays on until 200 ms past the end of the time to transmit,
+    /// which is the audio and a second; the next transmission takes it over, and a halt releases
+    /// it at once.
     #[test]
-    fn ptt_stays_on_past_the_audio_as_in_wsjtx() {
+    fn ptt_stays_on_past_the_audio() {
         let (mut state, _ev_rx, dir) = ur3pki("engine-ptt-tail", Settings::default());
         let (port, log) = crate::rig::tests::fake_rigctld(true);
         let rig = settings::Rig {
@@ -9220,9 +9175,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's `setFreq4`: a Tx frequency picked on the waterfall moves the transmission of the
-    /// period there at once, the interfaces told (`m_restart`); one typed in waits for the next
-    /// transmission.
+    /// A Tx frequency picked on the waterfall moves the transmission of the period there at once,
+    /// the interfaces told; one typed in waits for the next transmission.
     #[test]
     fn a_click_on_the_waterfall_moves_the_transmission_at_once() {
         let (mut state, ev_rx, dir) = ur3pki("engine-tx-click", Settings::default());
@@ -9253,10 +9207,10 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Allow Tx frequency changes while transmitting" (`transmitDisplay`, `setXIT`,
-    /// `setRig`). Off: on the air with split the Tx frequency and "Hold Tx Freq" are not the
-    /// operator's to change, and the transceiver hears of no frequency while PTT is on. On: it
-    /// hears at once, and the transmission moved on the waterfall takes a new Tx dial.
+    /// "Allow Tx frequency changes while transmitting". Off: on the air with split the Tx
+    /// frequency and "Hold Tx Freq" are not the operator's to change, and the transceiver hears
+    /// of no frequency while PTT is on. On: it hears at once, and the transmission moved on the
+    /// waterfall takes a new Tx dial.
     #[test]
     fn frequencies_wait_for_ptt_unless_the_settings_allow_them() {
         let s = Settings {
@@ -9361,9 +9315,9 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X sets a Hound's Tx frequency when a transmission starts (`guiUpdate`), not when one
-    /// under way takes another message (`m_restart`): the R-report that takes the place of a call
-    /// on the air goes where the Fox gave the report, and so does the first one after it.
+    /// A Hound's Tx frequency is set when a transmission starts, not when one under way takes
+    /// another message: the R-report that takes the place of a call on the air goes where the Fox
+    /// gave the report, and so does the first one after it.
     #[test]
     fn a_hounds_r_report_in_place_of_its_call_is_not_one_sent() {
         let s = Settings {
@@ -9411,8 +9365,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Rig:" and "Port:" lists: Hamlib's transceivers by name, or why there are
-    /// none; the serial ports either way.
+    /// The "Rig:" and "Port:" lists: Hamlib's transceivers by name, or why there are none; the
+    /// serial ports either way.
     #[test]
     fn the_transceivers_hamlib_knows_are_listed() {
         let rigs = |path: &str| {
@@ -9453,7 +9407,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let names: Vec<&str> = rigs.models.iter().map(|m| m.name.as_str()).collect();
         let mut sorted = names.clone();
         sorted.sort_by_key(|n| n.to_lowercase());
-        assert_eq!(names, sorted, "by name, as WSJT-X lists them");
+        assert_eq!(names, sorted, "by name");
         assert!(!names.contains(&"Hamlib NET rigctl") && !names.contains(&"Hamlib Dummy"));
         let ts480 = rigs
             .models
@@ -9464,8 +9418,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         assert!(ts480.cat_ptt);
     }
 
-    /// WSJT-X halts the transmission when CAT fails (`handle_transceiver_failure`), and "Enable
-    /// Tx" with it; a failure told before does not halt the next one.
+    /// The transmission halts when CAT fails, and "Enable Tx" with it; a failure told before does
+    /// not halt the next one.
     #[test]
     fn a_failing_cat_halts_the_transmission() {
         let (mut state, ev_rx, dir) = ur3pki("engine-cat-fails", Settings::default());
@@ -9495,8 +9449,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X's "Halt Tx when SWR > 2.5": the transmission halts as the SWR goes over it, once
-    /// while it stays over it; with the box off it goes on.
+    /// "Halt Tx when SWR > 2.5": the transmission halts as the SWR goes over it, once while it
+    /// stays over it; with the box off it goes on.
     #[test]
     fn a_high_swr_halts_the_transmission() {
         let rig = settings::Rig {
@@ -9556,7 +9510,7 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// WSJT-X warns a Hound with CAT and no split, once a session (`on_actionFT8_triggered`).
+    /// A Hound with CAT and no split is warned, once a session.
     #[test]
     fn a_hound_with_no_split_is_warned_once() {
         let s = Settings {

@@ -288,8 +288,8 @@ fn held(play: &Mutex<Play>) -> MutexGuard<'_, Play> {
 }
 
 /// Fill one buffer of mono samples: silence, and the signal where it falls. A signal whose moment
-/// has passed starts with the samples it is late by left out, as WSJT-X's `Modulator` does, so
-/// what goes out keeps its place in time. The signal's id comes back when it has ended.
+/// has passed starts with the samples it is late by left out, so what goes out keeps its place
+/// in time. The signal's id comes back when it has ended.
 fn fill(play: &mut Play, out: &mut [f32], now_ms: f64, rate: f64) -> Option<u64> {
     out.fill(0.0);
     let sig = play.signal.as_mut()?;

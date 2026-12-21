@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The waterfall as WSJT-X's "Wide Graph" shows it: "Start" at the left edge, "Bins/Pixel" of
-//! WSJT-X's bins to a column across the width of the window, the lines the engine sends in the
-//! palette the settings name, the newest at the top, under a scale with the Rx and Tx
-//! frequencies marked as WSJT-X marks them, with the start and band of each period stamped in it
-//! and, when "Spec n %" gives it room, WSJT-X's spectrum under it. Under the picture, when its
-//! "Controls" box is ticked, the rows of WSJT-X's controls.
+//! The waterfall, "Wide Graph": "Start" at the left edge, "Bins/Pixel" bins of 12000/16384 Hz to
+//! a column across the width of the window, the lines the engine sends in the palette the
+//! settings name, the newest at the top, under a scale with the Rx and Tx frequencies marked,
+//! with the start and band of each period stamped in it and, when "Spec n %" gives it room, the
+//! spectrum under it. Under the picture, when its "Controls" box is ticked, the rows of its
+//! controls.
 //!
 //! The lines go into a texture used as a ring: each new line overwrites the oldest row, one row is
 //! sent to the graphics card, and the picture is drawn from two parts of the ring. It is what the
@@ -33,14 +33,13 @@ const OPTIONS: TextureOptions = TextureOptions::NEAREST;
 
 const RX_MARK: Color32 = Color32::from_rgb(0x2f, 0xbf, 0x5c);
 const TX_MARK: Color32 = Color32::from_rgb(0xff, 0x5a, 0x4f);
-/// WSJT-X's colours of the spectrum: green, and yellow for "Linear Avg".
+/// The colours of the spectrum: green, and yellow for "Linear Avg".
 const SPEC_LINE: Color32 = Color32::from_rgb(0x00, 0xff, 0x00);
 const SPEC_YELLOW: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
 const SPEC_BG: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 
 /// A click on the waterfall: the frequency under it, which of Rx and Tx it moves, and whether
-/// it is the second of a double click, which decodes the last period again there as WSJT-X's
-/// does (`CPlotter::mouseDoubleClickEvent`, `freezeDecode`).
+/// it is the second of a double click, which decodes the last period again there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Click {
     pub hz: u32,
@@ -78,8 +77,8 @@ impl Span {
 
     /// The brightness of each column of a line of bins `hz_per_bin` apart: the mean of the bins
     /// whose frequencies fall in it, or the nearest bin to a column narrower than a bin; dark past
-    /// the last bin. WSJT-X adds up the bins under a pixel (`WideGraph::dataSink2`); a mean of
-    /// brightness keeps the noise where it was at any compression.
+    /// the last bin. A mean of brightness, not a sum of the bins under a pixel, keeps the noise
+    /// where it was at any compression.
     pub fn columns(&self, bins: &[u8], hz_per_bin: f32) -> Vec<u8> {
         (0..self.columns)
             .map(|x| {
@@ -103,7 +102,7 @@ impl Span {
 }
 
 /// The scale's steps for `hz_per_pixel`: a tick at least 20 pixels from the next, a number at
-/// least 120. The ticks are WSJT-X's 100 Hz and its numbers 500 Hz at its 4 bins a pixel.
+/// least 120: ticks of 100 Hz and numbers of 500 Hz at the default 4 bins a pixel.
 pub fn ticks(hz_per_pixel: f32) -> (u32, u32) {
     let far = |hz: u32, px: f32| hz as f32 / hz_per_pixel >= px;
     let tick = [50, 100, 200, 500, 1000]
@@ -121,7 +120,7 @@ fn colours(name: &str) -> [Color32; 256] {
     palette::colours(name).map(|[r, g, b]| Color32::from_rgb(r, g, b))
 }
 
-/// The row of WSJT-X's controls while a number in it is dragged or typed into: sent once set.
+/// The controls under the waterfall while a number in them is dragged or typed into: sent once set.
 #[derive(Default)]
 struct Edits {
     start: Option<u32>,
@@ -215,9 +214,9 @@ impl Waterfall {
         self.pending = 0;
     }
 
-    /// The scale and the lines under it, `height` high, with WSJT-X's "Controls" box in the
-    /// corner. A click picks the frequencies as on WSJT-X's waterfall: Rx; Tx with Shift or the
-    /// right button; both with Ctrl. A double click with the left button decodes too.
+    /// The scale and the lines under it, `height` high, with the "Controls" box in the corner. A
+    /// click picks the frequencies: Rx; Tx with Shift or the right button; both with Ctrl. A
+    /// double click with the left button decodes too.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -273,7 +272,7 @@ impl Waterfall {
             );
         }
 
-        // "Spec n %" of the picture for the spectrum under the waterfall, as WSJT-X shares it.
+        // "Spec n %" of the picture for the spectrum under the waterfall.
         let w = &view.settings.waterfall;
         let graph_h = (lines.height() * w.spec_percent.min(100) as f32 / 100.0).round();
         let shown = ((lines.height() - graph_h) / lines.height() * ROWS as f32).round() as usize;
@@ -308,7 +307,7 @@ impl Waterfall {
                 painter.rect_filled(falls, 0.0, self.palette[0]);
             }
         }
-        // WSJT-X's "Time stamp": the start and band of each period over its first line.
+        // "Time stamp": the start and band of each period over its first line.
         if w.timestamp != Stamp::Off {
             let painter = painter.with_clip_rect(falls);
             for (age, row) in self.lines.iter().rev().take(shown).enumerate() {
@@ -349,7 +348,7 @@ impl Waterfall {
                     .add(egui::Shape::line(points, Stroke::new(1.0, colour)));
             }
         }
-        // WSJT-X's "Bars": the Rx and Tx frequencies, their signal wide, down the picture.
+        // "Bars": the Rx and Tx frequencies, their signal wide, down the picture.
         let bars = |painter: &egui::Painter, hz: f32, colour: Color32| {
             for edge in [hz, hz + mark] {
                 painter.vline(x(edge), lines.y_range(), Stroke::new(1.0, colour));
@@ -380,7 +379,7 @@ impl Waterfall {
             }
         }
 
-        // WSJT-X's "Controls" box, in the corner of the picture: the row of controls shown. In a
+        // The "Controls" box, in the corner of the picture: the row of controls shown. In a
         // Ui of its own, which takes no room from the rows under the picture.
         let corner = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(18.0, 18.0));
         let on = *controls;
@@ -404,7 +403,7 @@ impl Waterfall {
         })
     }
 
-    /// WSJT-X's controls under the waterfall, in two rows as its: "Start", "Bins/Pixel", "N Avg",
+    /// The controls under the waterfall, in two rows: "Start", "Bins/Pixel", "N Avg",
     /// "Palette", "Flatten", and the waterfall's "Gain" and "Zero"; then "Time stamp", "Bars",
     /// "Freq", what the spectrum shows, "Smooth", "Spec n %", and the spectrum's gain and zero.
     /// What is set comes back to be sent.
@@ -524,8 +523,8 @@ impl Waterfall {
     }
 }
 
-/// A slider of −50 to 50 as WSJT-X's "Gain" and "Zero", with no number beside it, as WSJT-X's has
-/// none: the number is in its tip. Sent once set: at the end of a drag, or at a key.
+/// A slider of −50 to 50 for "Gain" and "Zero", with no number beside it: the number is in its
+/// tip. Sent once set: at the end of a drag, or at a key.
 fn slider(
     ui: &mut egui::Ui,
     edit: &mut Option<i32>,
@@ -556,7 +555,7 @@ mod tests {
     const BIN: f32 = 12_000.0 / 4096.0;
 
     #[test]
-    fn four_of_wsjtxs_bins_a_pixel_is_a_bin_a_column() {
+    fn at_four_bins_a_pixel_a_column_is_a_bin_of_the_engine() {
         let controls = Controls::default();
         assert_eq!((controls.start_hz, controls.bins_per_pixel), (0, 4));
         let span = Span::of(&controls, 1000);
@@ -577,7 +576,7 @@ mod tests {
     #[test]
     fn a_compressed_column_is_the_mean_of_its_bins_and_a_wide_one_repeats_a_bin() {
         let bins = [0, 10, 20, 30, 40, 50, 60, 70];
-        // Eight of WSJT-X's bins a pixel: two of the engine's.
+        // Eight bins a pixel as "Bins/Pixel" counts them: two of the engine's.
         let two = Span {
             columns: 3,
             start_hz: 0.0,
@@ -594,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_has_wsjtxs_steps_and_fewer_as_it_is_compressed() {
+    fn the_scale_has_100_hz_steps_and_fewer_as_it_is_compressed() {
         assert_eq!(ticks(BIN), (100, 500));
         assert_eq!(ticks(BIN / 4.0), (50, 100));
         assert_eq!(ticks(BIN * 5.0), (500, 2000));
@@ -617,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    fn the_palette_is_wsjtxs() {
+    fn each_palette_has_its_own_colours() {
         let p = colours("Default");
         assert_eq!(p[0], Color32::BLACK);
         assert_eq!(p[32], Color32::from_rgb(0, 6, 136));

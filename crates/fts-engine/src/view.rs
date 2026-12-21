@@ -23,7 +23,7 @@ pub const NOTICES: usize = 20;
 pub const LOGGED: usize = 20;
 /// Callsigns coloured for one period alone, kept.
 pub const HIGHLIGHTED_PERIODS: usize = 100;
-/// The lines of WSJT-Z's "Alerts log" kept.
+/// The lines of the "Alerts log" kept.
 pub const ALERT_LOG: usize = 500;
 
 /// A line of the "Rx Frequency" window: a decode, or the station's own transmission.
@@ -48,7 +48,7 @@ pub struct View {
     pub listening: Listening,
     /// The last period heard or transmitted in.
     pub period: Option<PeriodEvent>,
-    /// The decoder is busy: WSJT-X's "Decode" is lit and cannot be pressed.
+    /// The decoder is busy: "Decode" is lit and cannot be pressed.
     pub decoding: bool,
     pub level: Option<AudioLevel>,
     pub rig: RigStatus,
@@ -61,9 +61,9 @@ pub struct View {
     pub hidden: u64,
     /// The countries of `cty.dat`, by name: what the country filter's list offers.
     pub countries: Vec<Country>,
-    /// WSJT-Z's ignore list.
+    /// The ignore list.
     pub ignored: Vec<String>,
-    /// WSJT-Z's "Alerts log", the newest last.
+    /// The "Alerts log", the newest last.
     #[serde(default)]
     pub alert_log: VecDeque<String>,
     pub site: SiteStatus,
@@ -133,9 +133,8 @@ fn push<T>(list: &mut VecDeque<T>, item: T, limit: usize) {
 
 impl View {
     /// The Tx frequency and "Hold Tx Freq" are not the operator's to change now, and the engine
-    /// takes neither: WSJT-X disables both while a transmission or Tune is on the air with
-    /// split, unless "Allow Tx frequency changes while transmitting" is on
-    /// (`MainWindow::transmitDisplay`).
+    /// takes neither: both are disabled while a transmission or Tune is on the air with split,
+    /// unless "Allow Tx frequency changes while transmitting" is on.
     pub fn tx_frequency_held(&self) -> bool {
         let on_air = self.transmitting.as_ref().is_some_and(|t| !t.simulated)
             || self.tuning.as_ref().is_some_and(|t| !t.simulated);
@@ -210,8 +209,8 @@ impl View {
             EngineEvent::Clock(c) => self.clock = c.clone(),
             EngineEvent::Qrz(a) => self.qrz = Some(a.clone()),
             EngineEvent::HeardBy(h) => self.heard_by = h.clone(),
-            // WSJT-X's `DisplayText::highlight_callsign`: a callsign's colours replace those it
-            // had for the same decodes, and none take them away; "CLEARALL!" takes all away.
+            // A callsign's colours replace those it had for the same decodes, and none take them
+            // away; "CLEARALL!" takes all away.
             EngineEvent::Highlight(h) if h.call == "CLEARALL!" => self.highlights.clear(),
             EngineEvent::Highlight(h) => {
                 self.highlights.retain(|old| {
@@ -293,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_windows_fill_and_clear_as_wsjtx_does() {
+    fn the_two_windows_fill_and_clear() {
         let mut v = View::default();
         v.apply(&EngineEvent::Started {
             version: "0.1.0".into(),
@@ -347,8 +346,8 @@ mod tests {
         assert!(!v.decoding, "a stopped engine decodes nothing");
     }
 
-    /// WSJT-X's "Tx" field and "Hold Tx Freq" (`transmitDisplay`): held while a transmission or
-    /// Tune is on the air with split, unless the settings allow frequency changes then.
+    /// The "Tx" field and "Hold Tx Freq": held while a transmission or Tune is on the air with
+    /// split, unless the settings allow frequency changes then.
     #[test]
     fn the_tx_frequency_is_held_on_the_air_with_split() {
         let mut v = View::default();

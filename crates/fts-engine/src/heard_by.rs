@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm of `balance` from FT8UA `HeardWeak.java` (GPL-3.0).
+//!
 //! "Heard by": who hears this station. PSK Reporter's reception reports of its callsign, asked
 //! for as its developer page says (`https://pskreporter.info/pskdev.html`): no more than once
 //! every five minutes, five minutes after a transmission, so that every receiver has sent its
@@ -254,11 +256,10 @@ pub const WEAK_DB: i32 = -8;
 
 /// How the stations of the panel hear this one against how it hears them: the median of each
 /// one's report less `heard`, how this station heard that one, over the lines that have both;
-/// `None` with fewer than [`BALANCE_MIN`] of them. FT8UA's `HeardWeak.java` (uaro-radio/FT8UA):
-/// the path is much the same both ways, so a station heard [`WEAK_DB`] worse than it hears, with
-/// power like its neighbours', has its audio level and ALC, its antenna and SWR to look at.
-/// FT8UA weighs the log's QSOs and PSK Reporter's reports of a day; this, the panel's half hour,
-/// follows a change of power, audio level or antenna within the half hour.
+/// `None` with fewer than [`BALANCE_MIN`] of them. The path is much the same both ways, so a
+/// station heard [`WEAK_DB`] worse than it hears, with power like its neighbours', has its audio
+/// level and ALC, its antenna and SWR to look at. Weighed over the panel's half hour, it follows a
+/// change of power, audio level or antenna within the half hour.
 pub fn balance(
     stations: &[HeardStation],
     heard: impl Fn(&HeardStation) -> Option<i32>,
@@ -396,9 +397,9 @@ mod tests {
         assert_eq!(h.farthest, Some(("K1ABC".into(), 7000)));
     }
 
-    /// FT8UA's "you are heard weakly": their reports less this station's own of them, the
-    /// median of six lines at least, weak from 8 dB worse. A line without a report, or of a
-    /// station this one did not hear, is not weighed.
+    /// Their reports less this station's own of them, the median of six lines at least, weak
+    /// from 8 dB worse. A line without a report, or of a station this one did not hear, is not
+    /// weighed.
     #[test]
     fn how_they_hear_is_weighed_against_how_they_are_heard() {
         let line = |call: &str, snr: Option<i32>| HeardStation {

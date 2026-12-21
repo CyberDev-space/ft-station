@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! WSJT-X's UDP messages, for GridTracker, JTAlert, Log4OM, N1MM Logger+ and the like.
+//! Protocol of WSJT-X `Network/NetworkMessage.hpp` and `Network/MessageClient.cpp` (GPL-3.0).
 //!
-//! Ported from the owner's fork of WSJT-X 3.0.2: `Network/NetworkMessage.hpp` (the messages and
-//! their fields) and `Network/MessageClient.cpp` (the client: an ephemeral port of its own, a
-//! heartbeat every 15 s, no message twice in a row). Qt's `QDataStream` writes big-endian; a
-//! string is the length of its UTF-8 as `u32` and the bytes, `0xffffffff` for a null one; a
-//! `bool` is one byte; a `float` goes out as a `double`; a `QTime` is milliseconds since
-//! midnight; a `QDateTime` is the Julian day as `i64`, the `QTime`, and the time spec, `1` for
-//! UTC. Schemas 2 and 3 differ in nothing these messages carry.
+//! The UDP messages that logging programs and the like listen to, and the client that sends them:
+//! an ephemeral port of its own, a heartbeat every 15 s, no message twice in a row.
+//!
+//! Qt's `QDataStream` writes big-endian; a string is the length of its UTF-8 as `u32` and the
+//! bytes, `0xffffffff` for a null one; a `bool` is one byte; a `float` goes out as a `double`; a
+//! `QTime` is milliseconds since midnight; a `QDateTime` is the Julian day as `i64`, the `QTime`,
+//! and the time spec, `1` for UTC. Schemas 2 and 3 differ in nothing these messages carry.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -20,11 +20,11 @@ use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 
 pub const MAGIC: u32 = 0xadbc_cbda;
-/// The newest schema this client knows: Qt 5.2's `QDataStream`, as WSJT-X 2.x and 3.x write.
+/// The newest schema this client knows: Qt 5.2's `QDataStream`.
 pub const SCHEMA_MAX: u32 = 3;
 /// The schema a client starts with until a server says it knows a newer one.
 const SCHEMA_START: u32 = 2;
-/// Seconds between heartbeats: `NetworkMessage::pulse`.
+/// Seconds between heartbeats.
 pub const PULSE_SECONDS: u64 = 15;
 
 const HEARTBEAT: u32 = 0;
@@ -81,7 +81,7 @@ pub struct Decode {
     pub snr: i32,
     pub dt: f64,
     pub df: u32,
-    /// WSJT-X's mode character: `~` for FT8, `+` for FT4.
+    /// The mode character: `~` for FT8, `+` for FT4.
     pub mode: String,
     pub message: String,
     pub low_confidence: bool,
@@ -95,7 +95,7 @@ pub struct QsoLogged {
     pub time_off_ms: i64,
     pub dx_call: String,
     pub dx_grid: String,
-    /// The dial frequency plus the Tx audio frequency, as WSJT-X logs it, Hz.
+    /// The dial frequency plus the Tx audio frequency, Hz.
     pub freq_hz: u64,
     pub mode: String,
     pub report_sent: String,
@@ -301,8 +301,7 @@ pub fn close(schema: u32, id: &str) -> Vec<u8> {
     Writer::new(CLOSE, schema, id).0
 }
 
-/// The ADIF of a logged QSO: a header and the record, as `MainWindow::acceptQSO` builds it.
-/// `record` is one record without its `<eor>`.
+/// The ADIF of a logged QSO: a header and the record. `record` is one record without its `<eor>`.
 pub fn logged_adif(schema: u32, id: &str, program: &str, record: &str) -> Vec<u8> {
     let text = format!(
         "\n<adif_ver:5>3.1.0\n<programid:{}>{program}\n<EOH>\n{record} <EOR>",
@@ -410,7 +409,7 @@ pub fn parse(datagram: &[u8]) -> Option<Incoming> {
             foreground: r.color()?,
             last_only: r.bool().unwrap_or(false),
         },
-        // `MessageClient::impl::parse_message`: the maximum quint32 means "no change".
+        // The maximum quint32 means "no change".
         CONFIGURE => {
             let mode = r.utf8()?;
             let _frequency_tolerance = r.u32()?;
@@ -530,16 +529,16 @@ mod tests {
     }
 
     #[test]
-    fn a_heartbeat_is_what_wsjtx_sends() {
-        let m = heartbeat(2, "WSJT-X", "3.0.2", "abc");
+    fn a_heartbeat_carries_the_schema_version_and_revision() {
+        let m = heartbeat(2, "ft-station", "3.0.2", "abc");
         assert_eq!(
             hex(&m),
             concat!(
                 "adbccbda",
                 "00000002",
                 "00000000",
-                "00000006",
-                "57534a542d58", // header
+                "0000000a",
+                "66742d73746174696f6e", // header
                 "00000003",
                 "00000005",
                 "332e302e32",
@@ -600,7 +599,7 @@ mod tests {
 
     #[test]
     fn requests_from_a_server_are_read() {
-        let mut w = Writer::new(REPLY, 3, "GridTracker");
+        let mut w = Writer::new(REPLY, 3, "srv");
         w.qtime(1000)
             .i32(-5)
             .f64(0.1)
@@ -622,10 +621,10 @@ mod tests {
                 modifiers: 0,
             })
         );
-        let mut w = Writer::new(HALT_TX, 3, "JTAlert");
+        let mut w = Writer::new(HALT_TX, 3, "srv");
         w.bool(true);
         assert_eq!(parse(&w.0), Some(Incoming::HaltTx { auto_only: true }));
-        let mut w = Writer::new(HIGHLIGHT_CALLSIGN, 3, "JTAlert");
+        let mut w = Writer::new(HIGHLIGHT_CALLSIGN, 3, "srv");
         w.utf8("K1ABC");
         // Red background, invalid foreground.
         w.u8(1).u32(0xffff_ffff).u32(0x0000_0000).u16_pad();
@@ -641,7 +640,7 @@ mod tests {
             })
         );
         let configure = |rx_df| {
-            let mut w = Writer::new(CONFIGURE, 3, "JTAlert");
+            let mut w = Writer::new(CONFIGURE, 3, "srv");
             w.utf8("FT4")
                 .u32(u32::MAX)
                 .utf8("")
@@ -717,8 +716,8 @@ mod tests {
             d.extend(2u32.to_be_bytes());
             d.extend(kind.to_be_bytes());
             if named {
-                d.extend(6u32.to_be_bytes());
-                d.extend(b"WSJT-X");
+                d.extend(10u32.to_be_bytes());
+                d.extend(b"ft-station");
             }
             d.extend(rest);
             d

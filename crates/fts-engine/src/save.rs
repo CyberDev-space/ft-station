@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! WSJT-X's "Save": a period heard on the air written as WSJT-X writes it
-//! (`MainWindow::save_wave_file`, `BWFFile`): `yyMMdd_hhmmss.wav` after the period's start in
-//! UTC, 12 kHz, 16 bits, mono, the samples first and WSJT-X's INFO list after them. `jt9`,
-//! WSJT-X and this program's playback read it, so the bench's own series can come from the
+//! Format of WSJT-X `widgets/mainwindow.cpp` and `Audio/BWFFile.cpp` (GPL-3.0).
+//!
+//! "Save": a period heard on the air written to a file, `yyMMdd_hhmmss.wav` after the period's
+//! start in UTC, 12 kHz, 16 bits, mono, the samples first and the INFO list after them. Other
+//! programs and this program's playback read it, so the bench's own series can come from the
 //! program itself.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
@@ -23,7 +24,7 @@ use crate::playback::period_from_name;
 use crate::rx::{RATE, Timing};
 use crate::settings::SavePeriods;
 
-/// How long WSJT-X's "Remove saved files after 30 days" keeps a file.
+/// How long "Remove saved files after 30 days" keeps a file.
 pub(crate) const KEEP: Duration = Duration::from_hours(30 * 24);
 
 /// A period to be written.
@@ -35,7 +36,7 @@ pub(crate) struct Recording {
     pub bytes: Vec<u8>,
 }
 
-/// What a file says of itself, in WSJT-X's INFO list.
+/// What a file says of itself, in its INFO list.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Info {
     /// `ISRC`: "callsign; grid".
@@ -62,8 +63,8 @@ pub(crate) fn file_name(start_ms: i64) -> String {
     )
 }
 
-/// The samples WSJT-X writes of a period: FT8's whole 15 s, silent after its decoding moment, and
-/// FT4's 6.048 s up to it (`samples=m_TRperiod*12000; if(m_mode=="FT4") samples=21*3456;`).
+/// The samples written of a period: FT8's whole 15 s, silent after its decoding moment, and FT4's
+/// 6.048 s up to it, 21 × 3456 samples.
 pub(crate) fn samples_written(mode: Mode) -> usize {
     let t = Timing::of(mode);
     match mode {
@@ -72,7 +73,7 @@ pub(crate) fn samples_written(mode: Mode) -> usize {
     }
 }
 
-/// A moment as WSJT-X's `ICRD` has it: `yyyy-MM-ddTHH:mm:ss.zzzZ`.
+/// A moment as `ICRD` has it: `yyyy-MM-ddTHH:mm:ss.zzzZ`.
 pub(crate) fn created(unix_ms: i64) -> String {
     let t = UtcTime::from_unix(unix_ms.div_euclid(1000));
     format!(
@@ -87,8 +88,8 @@ pub(crate) fn created(unix_ms: i64) -> String {
     )
 }
 
-/// The bytes of a file: the canonical 44-byte header, the samples, then the INFO list in
-/// WSJT-X's order. A reader that takes the header for 44 bytes, as `jt9` does, reads it too.
+/// The bytes of a file: the canonical 44-byte header, the samples, then the INFO list, its tags in
+/// the order of their names. A reader that takes the header for 44 bytes reads it too.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a recording is a period, 15 s of 12 kHz audio, and a few texts: RIFF's 32-bit sizes hold it"
@@ -163,8 +164,7 @@ impl Saver {
     }
 }
 
-/// Write the file, its folder made if need be. One of the same name is replaced, as WSJT-X
-/// replaces it.
+/// Write the file, its folder made if need be. One of the same name is replaced.
 pub(crate) fn write(r: &Recording) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{}: {e}", r.path.display());
     if let Some(dir) = r.path.parent() {
@@ -173,9 +173,9 @@ pub(crate) fn write(r: &Recording) -> Result<(), String> {
     fs::write(&r.path, &r.bytes).map_err(failed)
 }
 
-/// WSJT-X's "Remove saved files after 30 days" (`remove_old_files`): the files "Save" makes in
-/// `dir`, last changed before `before`; how many went. WSJT-X removes every file of the folder;
-/// here only the `.wav` files named as "Save" names them go, so nothing else kept there is lost.
+/// "Remove saved files after 30 days": the files "Save" makes in `dir`, last changed before
+/// `before`; how many went. Not every file of the folder goes, only the `.wav` files named as
+/// "Save" names them, so nothing else kept there is lost.
 pub(crate) fn remove_old(dir: &Path, before: SystemTime) -> usize {
     remove(dir, |e| {
         e.metadata()
@@ -184,9 +184,9 @@ pub(crate) fn remove_old(dir: &Path, before: SystemTime) -> usize {
     })
 }
 
-/// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": the files "Save" makes in `dir`, old or
-/// new; how many went. As with [`remove_old`], other files kept there stay, `.c2` files too,
-/// which only WSJT-X's JT65 and WSPR make.
+/// "Delete all *.wav && *.c2 files in SaveDir": the files "Save" makes in `dir`, old or new; how
+/// many went. As with [`remove_old`], other files kept there stay, `.c2` files too, which only
+/// JT65 and WSPR make.
 pub(crate) fn remove_all(dir: &Path) -> usize {
     remove(dir, |_| true)
 }
@@ -250,9 +250,9 @@ mod tests {
         assert_eq!(period_from_name(&named, t), Some(period));
     }
 
-    /// As much as WSJT-X writes: its own files in `testdata` are as long.
+    /// As much as the sample recordings in `testdata` hold of a period.
     #[test]
-    fn a_period_is_written_as_long_as_wsjtx_writes_it() {
+    fn a_period_is_written_as_long_as_the_sample_recordings() {
         assert_eq!(samples_written(Mode::Ft8), 180_000);
         assert_eq!(samples_written(Mode::Ft4), 21 * 3456);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(ft4.len(), samples_written(Mode::Ft4));
     }
 
-    /// The header, the samples and WSJT-X's INFO list, read back by the playback and by a reader
+    /// The header, the samples and the INFO list, read back by the playback and by a reader
     /// that takes the header for its canonical 44 bytes.
     #[test]
     fn a_file_reads_back_as_written() {

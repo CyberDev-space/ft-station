@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from jtdx_contest `phantomdecodes.h` and WSJT-X `widgets/displaytext.cpp` (GPL-3.0).
+//!
 //! What the log, `cty.dat`, the country filter and the ignore list say about the station that sent
 //! a message.
 //!
-//! The same marks colour a decode on the screen (a new country, a new square, worked before: the
-//! marks JTDX shows; the colours of WSJT-X's "Colors" tab) and weigh in the automaton's choice of
-//! whom to answer and whom to call.
+//! The same marks colour a decode on the screen (a new country, a new square, worked before; the
+//! colours of the "Colors" tab) and weigh in the automaton's choice of whom to answer and whom to
+//! call.
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,10 +31,8 @@ use crate::squares;
 /// and its square as good as drawn at random, and a square so drawn seldom lies in the country of
 /// the callsign drawn with it.
 ///
-/// After the "phantom decodes" of JTDX_CONTEST (`phantomdecodes.h`, CE3TSK), which are marked and
-/// never dropped: a station away from home that sends its home square is real, and so is one
-/// `cty.dat` has not heard of. JTDX drops such a decode in its decoder (`lib/chkfalse8.f90`,
-/// `lib/chkgrid.f90`, `lib/filtersfree.f90`).
+/// Such a message is marked and never dropped: a station away from home that sends its home
+/// square is real, and so is one `cty.dat` has not heard of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Doubt {
@@ -41,18 +41,16 @@ pub enum Doubt {
     /// `cty.dat` has no entity for the sender's callsign.
     NoCountry,
     /// A square from a sender whose callsign came as a hash the decoder could not resolve:
-    /// `K1ABC <...> R FN42`. WSJT-X sends a callsign that is not a standard one as a hash only in
-    /// a message to that station's partner, and with a square in it only in its contest modes
-    /// (`HISCALL <MYCALL> FN42`, `genStdMsgs`); JTDX_CONTEST takes it for a false decode
-    /// (`ft8b.f90`: `9Y4DWY <...> BF70`).
+    /// `K1ABC <...> R FN42`. A callsign that is not a standard one is sent as a hash only in a
+    /// message to that station's partner, and with a square in it only in the contest modes
+    /// (`HISCALL <MYCALL> FN42`).
     HashSquare,
-    /// A rover, `/R`, below 30 MHz: a station of the VHF contests. WSJT-X's FT8 decoder drops a
-    /// standard message with one outside a contest (`ft8b.f90`), and so does `mfsk-core`'s; FT4's
-    /// keeps it, as it keeps a callsign sent in full with `/R` (JTDX_CONTEST's `Rover` of
-    /// `phantomdecodes.h`).
+    /// A rover, `/R`, below 30 MHz: a station of the VHF contests. `mfsk-core`'s FT8 decoder drops
+    /// a standard message with one outside a contest; FT4's keeps it, as it keeps a callsign sent
+    /// in full with `/R`.
     Rover,
     /// Free text that fills all thirteen characters with no space between them: no words. A text
-    /// drawn at random has no space three times in four (JTDX's `filtersfree.f90`, which drops it).
+    /// drawn at random has no space three times in four.
     FreeText,
     /// Telemetry, `i3=0, n3=5`: eighteen hex digits, which hardly anyone sends on the air.
     Telemetry,
@@ -74,10 +72,9 @@ pub enum Doubt {
 pub struct Marks {
     /// The DXCC entity of the sender, by primary prefix, when `cty.dat` places it.
     pub entity: Option<String>,
-    /// What WSJT-X writes after the message for the sender's entity (`DisplayText::appendWorkedB4`):
-    /// its name in `cty.dat` shortened as WSJT-X shortens it, or with "Show principal prefix
-    /// instead of country name" its primary prefix; with "Include extra WAE entities" the WAE
-    /// entity's own (Sicily, `IT9`).
+    /// What is written after the message for the sender's entity: its name in `cty.dat` shortened
+    /// ([`country_name`]), or with "Show principal prefix instead of country name" its primary
+    /// prefix; with "Include extra WAE entities" the WAE entity's own (Sicily, `IT9`).
     pub country: Option<String>,
     /// The flag of the entity `country` names, by the name Unicode gives its emoji: `ua`,
     /// `gb-sct` ([`crate::flags`]). Shown with `note` in place of the country as well.
@@ -97,30 +94,30 @@ pub struct Marks {
     /// callsign, which is hidden too: the station is not worked, and the automaton does nothing
     /// with what it sends.
     pub excluded: bool,
-    /// The sender is on the ignore list (WSJT-Z's "Ignored stations"): Band Activity shows it only
-    /// when it calls me, and the automaton starts nothing with it.
+    /// The sender is on the ignore list ("Ignored stations"): Band Activity shows it only when it
+    /// calls me, and the automaton starts nothing with it.
     pub ignored: bool,
     /// A CQ meant for others: `CQ DX` from my own continent, a CQ to another continent, a CQ
     /// asking to be answered on another frequency (`CQ 290`).
     pub cq_elsewhere: bool,
-    /// The colours of WSJT-X's "Colors" tab.
+    /// The colours of the "Colors" tab.
     pub colours: Colours,
-    /// What WSJT-X writes after a CQ in place of the country when a new continent or zone
-    /// coloured it: `EU`, `CQ Zone 14`, `ITU Zone 28`.
+    /// What is written after a CQ in place of the country when a new continent or zone coloured
+    /// it: `EU`, `CQ Zone 14`, `ITU Zone 28`.
     pub note: Option<String>,
     /// Why the message is most likely one nobody sent, if it is.
     pub doubt: Option<Doubt>,
-    /// The words the fork's "Highlight orange:" and "Highlight blue:" paint: the sender's
-    /// callsign, its square, a CQ's target.
+    /// The words "Highlight orange:" and "Highlight blue:" paint: the sender's callsign, its
+    /// square, a CQ's target.
     pub wanted: Vec<(String, Wanted)>,
-    /// WSJT-Z's filtering leaves the sender out ([`crate::filtering`]): Band Activity shows it only
+    /// The filtering leaves the sender out ([`crate::filtering`]): Band Activity shows it only
     /// when it calls me, and Auto Call does not call it.
     pub filtered: bool,
-    /// A CQ to a target WSJT-Z's "Prefer" puts first: Auto Call calls it before any other.
+    /// A CQ to a target "Prefer" puts first: Auto Call calls it before any other.
     pub preferred: bool,
     /// The sender heard this station on this band in the last half hour: PSK Reporter has its
     /// report, or it answered on the air (the tab "Heard by"). Auto Call calls such a station
-    /// first among those "Prefer" leaves, as FT8UA's `QsoEngine.heardBonus` does.
+    /// first among those "Prefer" leaves.
     #[serde(default)]
     pub heard_us: bool,
     /// The doubt holds: the automaton starts nothing with the sender on its own, and the station
@@ -144,7 +141,7 @@ pub struct Marker<'a> {
     pub band: &'a str,
     pub mode: Mode,
     pub highlighting: &'a Highlighting,
-    /// WSJT-X's "Show principal prefix instead of country name".
+    /// "Show principal prefix instead of country name".
     pub principal_prefix: bool,
 }
 
@@ -284,9 +281,9 @@ impl Marker<'_> {
     fn doubt(&self, call: &str, grid: Option<Grid>, place: Option<Place>) -> Option<Doubt> {
         let Some(place) = place else {
             // A station at sea or in the air is in no country by design ([`Cty::lookup`]): it is
-            // judged by its callsign ashore. So is one whose suffix WSJT-X's search takes for
-            // the prefix of a country and finds none (`A65DF/55`, `JA2RL/18`, both on the air in
-            // the recordings of 20 m): by the callsign the suffix is added to. An unresolved hash
+            // judged by its callsign ashore. So is one whose suffix the lookup takes for the
+            // prefix of a country and finds none (`A65DF/55`, `JA2RL/18`, both on the air in the
+            // recordings of 20 m): by the callsign the suffix is added to. An unresolved hash
             // names nobody, and with no `cty.dat` read every callsign would be of no country.
             let ashore = call
                 .strip_suffix("/MM")
@@ -305,9 +302,9 @@ impl Marker<'_> {
         (fits == Some(false)).then_some(Doubt::Square)
     }
 
-    /// WSJT-X's colours for a decode (`DisplayText::displayDecodedText`): a CQ, or with "Highlight
-    /// also messages with 73 or RR73" a message that signs off, by what is new about its sender;
-    /// over that a message to this station, or one from its callsign.
+    /// The colours for a decode: a CQ, or with "Highlight also messages with 73 or RR73" a message
+    /// that signs off, by what is new about its sender; over that a message to this station, or
+    /// one from its callsign.
     fn colours(
         &self,
         message: &Message,
@@ -339,15 +336,15 @@ impl Marker<'_> {
         (colours, note)
     }
 
-    /// What is new about the station `call` at `grid` (`DisplayText::appendWorkedB4`), on any band
-    /// and on this one: in this mode with "Highlight by Mode", else in any. An entity `cty.dat`
-    /// does not know is not new, nor its continent and zones, nor a grid not given.
+    /// What is new about the station `call` at `grid`, on any band and on this one: in this mode
+    /// with "Highlight by Mode", else in any. An entity `cty.dat` does not know is not new, nor its
+    /// continent and zones, nor a grid not given.
     pub(crate) fn news(&self, call: &str, grid: Option<Grid>, place: Option<Place>) -> Vec<Kind> {
         let h = self.highlighting;
         let w = self.worked;
         let mode = h.by_mode.then(|| self.mode.name());
         let anywhere = On { band: None, mode };
-        // WSJT-X looks on any band when the dial is on none.
+        // When the dial is on no band, any band counts.
         let here = On {
             band: Some(self.band).filter(|b| !b.is_empty()),
             mode,
@@ -418,12 +415,11 @@ impl Marker<'_> {
 
 /// Who has been heard with a doubtful square, and who is surely on the air. A message found in
 /// noise does not come twice: a callsign that sends the same doubtful square in two periods is
-/// most likely a station away from home, and its doubt holds no longer (`phantom_decodes::Judge`
-/// of JTDX_CONTEST's `phantomdecodes.h`). Nor does noise draw a callsign that is on the air: once
-/// a station in no doubt has called the callsign, or the callsign itself has sent a message in no
-/// doubt, a doubt of its square, of its country or of its contest's exchange holds no longer
-/// either. On 40 m on 2026-12-17 `P00DEX`, a prefix `cty.dat` does not know, was called by seven
-/// stations and held back for an hour.
+/// most likely a station away from home, and its doubt holds no longer. Nor does noise draw a
+/// callsign that is on the air: once a station in no doubt has called the callsign, or the
+/// callsign itself has sent a message in no doubt, a doubt of its square, of its country or of its
+/// contest's exchange holds no longer either. On 40 m on 2026-12-17 `P00DEX`, a prefix `cty.dat`
+/// does not know, was called by seven stations and held back for an hour.
 #[derive(Clone, Debug, Default)]
 pub struct Doubts {
     /// By callsign: the doubtful square, the period it was first heard in, and whether it has
@@ -563,8 +559,8 @@ fn below_30_mhz(band: &str) -> bool {
         .is_some_and(|metres| metres >= 10.0)
 }
 
-/// A country as WSJT-X writes it after a message (`DisplayText::appendWorkedB4`): `cty.dat`'s
-/// name with WSJT-X's "obvious abbreviations", in its order.
+/// A country as it is written after a message: `cty.dat`'s name with some obvious abbreviations,
+/// in this order.
 pub fn country_name(name: &str) -> String {
     const SHORTER: [(&str, &str); 19] = [
         ("Islands", "Is."),
@@ -658,10 +654,9 @@ pub(crate) mod tests {
         assert!(!m.worked && m.new_entity);
     }
 
-    /// The fork's "Highlight orange:" marks the words it paints: the sender, its square, a CQ's
-    /// target.
+    /// "Highlight orange:" marks the words it paints: the sender, its square, a CQ's target.
     #[test]
-    fn the_forks_lists_mark_the_words_they_paint() {
+    fn the_lists_mark_the_words_they_paint() {
         let cty = Cty::parse(EXCERPT).unwrap();
         let (worked, filter) = (Worked::default(), CountryFilter::default());
         let ignored = IgnoreList::default();
@@ -775,8 +770,8 @@ pub(crate) mod tests {
         // At sea a station is in no country, and is judged by its callsign ashore.
         assert_eq!(doubt("CQ K1ABC/MM"), None);
         assert_eq!(doubt("CQ ZS6ABC/MM"), Some(Doubt::NoCountry));
-        // A suffix that WSJT-X's search takes for a prefix and finds no country for: the
-        // callsign it is added to has one.
+        // A suffix that the lookup takes for a prefix and finds no country for: the callsign it
+        // is added to has one.
         assert_eq!(cty.lookup("JA2RL/18").map(|p| p.entity.name.as_str()), None);
         assert_eq!(doubt("CQ JA2RL/18"), None);
         assert_eq!(doubt("UR3PKI <JA2RL/18> -08"), None);
@@ -990,7 +985,7 @@ pub(crate) mod tests {
         assert_eq!(doubt("20m", "JXSWLK1Y7V-Y9", true), Some(Doubt::FreeText));
         assert_eq!(doubt("20m", "TNX 73 ERNST", true), None);
         assert_eq!(doubt("20m", "PD0CIF/PHOTO", true), None);
-        // A square from a callsign heard only as a hash. A report from it is what WSJT-X sends.
+        // A square from a callsign heard only as a hash. A report from it is what stations send.
         assert_eq!(
             doubt("20m", "K1ABC <PJ4/K1XYZ> R FN42", false),
             Some(Doubt::HashSquare)
@@ -1039,11 +1034,10 @@ pub(crate) mod tests {
         assert_eq!(doubt("", "CQ K1ABC/R FN42", true), None);
     }
 
-    /// The country after the message, as WSJT-X writes it: the name shortened, the primary prefix
-    /// with "Show principal prefix instead of country name", the WAE entity with "Include extra
-    /// WAE entities".
+    /// The country after the message: the name shortened, the primary prefix with "Show principal
+    /// prefix instead of country name", the WAE entity with "Include extra WAE entities".
     #[test]
-    fn the_country_is_written_as_wsjtx_writes_it() {
+    fn the_country_is_written_by_name_or_by_prefix() {
         let cty = Cty::parse(EXCERPT).unwrap();
         let (worked, filter) = (Worked::default(), CountryFilter::default());
         let ignored = IgnoreList::default();
@@ -1124,9 +1118,9 @@ Vienna Intl Ctr:          15:  28:  EU:   48.20:   -16.30:    -1.0:  *4U1V:
         assert_eq!(flag(&h, true, "CQ 4U1VIC JN88").as_deref(), Some("un"));
     }
 
-    /// WSJT-X's list as it is, "Fr." with no space included.
+    /// The list as it is, "Fr." with no space included.
     #[test]
-    fn country_names_are_shortened_as_wsjtx_shortens_them() {
+    fn country_names_are_shortened_by_the_list() {
         for (name, short) in [
             ("Cocos (Keeling) Islands", "Cocos (Keeling) Is."),
             ("Northern Ireland", "N. Ireland"),
@@ -1151,7 +1145,7 @@ Vienna Intl Ctr:          15:  28:  EU:   48.20:   -16.30:    -1.0:  *4U1V:
     const DXCC: Option<Rgb> = Some([0xff, 0x00, 0xff]);
     const GRID: Option<Rgb> = Some([0xff, 0x80, 0x00]);
 
-    /// The background and the note WSJT-X gives `text` heard on `band` in FT8, the log `log`.
+    /// The background and the note given to `text` heard on `band` in FT8, the log `log`.
     fn lit(log: &str, h: &Highlighting, band: &str, text: &str) -> (Option<Rgb>, Option<String>) {
         let cty = Cty::parse(EXCERPT).unwrap();
         let worked = Worked::from_log(log, &cty);
@@ -1202,7 +1196,7 @@ Vienna Intl Ctr:          15:  28:  EU:   48.20:   -16.30:    -1.0:  *4U1V:
         assert_eq!(lit("40m", "CQ DX EA1ABC IN53").0, DXCC);
         // Not a CQ: no colour.
         assert_eq!(lit("40m", "DL2XYZ EA1ABC -10"), (None, None));
-        // On no band WSJT-X looks on any band.
+        // On no band, any band counts.
         assert_eq!(lit("", "CQ DL2XYZ JO50"), (CQ, None));
     }
 

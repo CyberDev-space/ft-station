@@ -20,12 +20,10 @@ pub(crate) struct Config {
     pub preset: Preset,
 }
 
-/// What WSJT-X tells its decoder of the station and the QSO each time it decodes, as the window
-/// has them then (`decode()`, `mainwindow.cpp`): Rx (`nfqso`) and Tx (`nftx`), the operator's
-/// callsign and square (`mycall`, `mygrid`), DX Call and DX Grid (`hiscall`, `hisgrid`), where
-/// the QSO stands (`nQSOProgress`), "Enable AP" (`lft8apon`) and whether the operator only
-/// listens (`lapcqonly`), and JTDX its "AGCc" as well (`nagcc`). The station at Rx is decoded
-/// first, and a-priori decoding looks for the messages the QSO waits for.
+/// What the decoder is told of the station and the QSO each time it decodes, as the window has
+/// them then: Rx and Tx, the operator's callsign and square, DX Call and DX Grid, where the QSO
+/// stands, "Enable AP", whether the operator only listens, and "AGCc". The station at Rx is
+/// decoded first, and a-priori decoding looks for the messages the QSO waits for.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Context {
     pub rx_hz: u32,
@@ -37,7 +35,7 @@ pub(crate) struct Context {
     pub progress: QsoProgress,
     pub ap: bool,
     pub cq_only: bool,
-    /// JTDX's search for the DX call: `fts_decode::Session::set_dx_search`.
+    /// The search for the DX call: `fts_decode::Session::set_dx_search`.
     pub dx_search: bool,
     pub agcc: bool,
 }
@@ -59,8 +57,8 @@ pub(crate) enum Job {
     Discard,
     /// A callsign the station sends hashed.
     Learn(String),
-    /// WSJT-X's "Decode": the period in hand again around Rx, until the next job. A background
-    /// phase it comes in goes on after it.
+    /// "Decode": the period in hand again around Rx, until the next job. A background phase it
+    /// comes in goes on after it.
     Again { generation: u64, context: Context },
 }
 

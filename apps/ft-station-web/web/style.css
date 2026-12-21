@@ -21,16 +21,16 @@
   --on: #1d5a33;
   --tx-on: #6a1f1b;
   --tx-on-ink: #fff;
-  /* WSJT-X's line between periods in its dark style. */
+  /* The line between periods in the dark look. */
   --separator: #a2a2a2;
   --warning: #ffcf66;
   --error: #ff8a80;
   /* Turned off: as faint as still reads (the window's `disabled`). */
   --disabled: 0.6;
   --faded: 0.7;
-  /* The frequency scale over the waterfall: WSJT-X's is black in its dark style and white with
-     black ticks without it. A meter's face, a segment of it not lit, and how far a zone's colour
-     goes towards black when it is written as text. */
+  /* The frequency scale over the waterfall: black in the dark look and white with black ticks
+     in the light one. A meter's face, a segment of it not lit, and how far a zone's colour goes
+     towards black when it is written as text. */
   --scale-bg: #0b1018;
   --tick: #6d7b8f;
   --tick-text: #aab6c6;
@@ -43,8 +43,8 @@
   --flag-height: 12px;
   color-scheme: dark;
 }
-/* WSJT-X's "Use Dark Style" off: the window's light look (`LIGHT` in its `lib.rs`). Dark text
-   fades into a light background faster than light text into a dark one: what is faint is less so. */
+/* "Use Dark Style" off: the window's light look (`LIGHT` in its `lib.rs`). Dark text fades into
+   a light background faster than light text into a dark one: what is faint is less so. */
 :root.light {
   --bg: #ffffff;
   --panel: #eef1f5;
@@ -149,7 +149,7 @@ label { white-space: nowrap; }
 #waterfall-box canvas { display: block; width: 100%; cursor: crosshair; }
 #scale { height: 22px; }
 #waterfall { height: 180px; image-rendering: pixelated; background: #000; }
-/* WSJT-X's "Controls" box, in the corner of the picture. */
+/* The "Controls" box, in the corner of the picture. */
 #wf-controls { position: absolute; left: 2px; top: 2px; margin: 0; }
 #wf-row, #wf-row2 { background: var(--panel); padding: 4px 10px; gap: 14px; }
 #wf-row2 { padding-top: 0; }
@@ -164,9 +164,9 @@ label { white-space: nowrap; }
   display: flex; flex-direction: column; min-height: 0;
   --line-columns: 6ch 3ch 4ch 4ch 1ch minmax(28ch, max-content) 1.2em var(--flag-width) minmax(0, 20ch) 1.4em 8ch;
 }
-/* The window's name over it, as WSJT-X centres it, and the names of the columns under that. They
-   follow the lines when a narrow window scrolls them sideways, and the room at their end lets
-   them go as far as the lines, whose own scroll bar takes some of their width. */
+/* The window's name over it, centred, and the names of the columns under that. They follow the
+   lines when a narrow window scrolls them sideways, and the room at their end lets them go as far
+   as the lines, whose own scroll bar takes some of their width. */
 .window h2 { margin: 0 0 2px; font-size: 13px; font-weight: 600; text-align: center; }
 .line.head {
   margin-left: 1px; padding-right: 32px; overflow: hidden;
@@ -179,8 +179,8 @@ label { white-space: nowrap; }
 }
 /* Every line has the same columns, so that the flag, the country, the mark of a new square and
    the distance stand one under the other whether a line has them or not. Those before the message
-   are WSJT-X's, in characters, as the window has them. The message's column holds a message of
-   22 characters and WSJT-X's "? a7" after it; a longer one pushes the rest of its own line along.
+   are as many characters wide as the window has them. The message's column holds a message of 22
+   characters and "? a7" after it; a longer one pushes the rest of its own line along.
    After it, the mark of what became of the sender in the queue, on a line to us. A country longer than its column is cut, and its name is in its tip; in a narrow window the
    country's column gives way first. */
 .line {
@@ -207,7 +207,7 @@ label { white-space: nowrap; }
   background-size: calc(26 * var(--flag-width)) calc(27 * var(--flag-height));
 }
 .line.period-start { border-top: 1px solid var(--line); }
-/* WSJT-X's line between periods, as its dark style draws it. */
+/* The line between periods. */
 .separator {
   padding: 0 8px; border-left: 3px solid transparent; white-space: pre;
   background: var(--separator); color: #000;
@@ -219,8 +219,8 @@ label { white-space: nowrap; }
 .badge { font-size: 11px; padding: 0 4px; border-radius: 3px; margin-left: 4px; }
 .badge.entity { color: var(--new-entity); border: 1px solid var(--new-entity); }
 .badge.square { color: var(--new-square); border: 1px solid var(--new-square); }
-/* A line WSJT-X's "Colors" tab colours (`colour`): what is said less loudly between its text and
-   its background, JTDX's marks in its text's colour. */
+/* A line the settings' "Colors" tab colours (`colour`): what is said less loudly between its text
+   and its background, the marks in its text's colour. */
 .line.lit .info, .line.lit .ap, .line.lit.worked .msg { color: var(--faint); }
 .line.lit .badge { color: var(--ink); border-color: currentColor; }
 .ap { color: var(--dim); }
@@ -230,8 +230,8 @@ label { white-space: nowrap; }
 #controls { background: var(--panel); border-top: 1px solid var(--line); padding: 5px 8px 6px; font-size: 13px; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .row + .row { margin-top: 6px; }
-/* WSJT-X's buttons, as wide as one another but for a longer name. On a narrow screen they narrow
-   to their names before the row breaks in two. */
+/* The buttons, as wide as one another but for a longer name. On a narrow screen they narrow to
+   their names before the row breaks in two. */
 .buttons-row {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding-bottom: 5px; border-bottom: 1px solid var(--line);
@@ -239,9 +239,9 @@ label { white-space: nowrap; }
 .buttons-row > button { flex: 1 1 auto; min-width: max-content; max-width: 9em; white-space: nowrap; }
 #monitor.on, #free-freq.on { background: var(--on); border-color: var(--rx); }
 #enable-tx.on, #tune.on { background: var(--tx-on); border-color: var(--tx); }
-/* WSJT-X's "Decode" while the decoder is busy: cyan, the text black. */
+/* "Decode" while the decoder is busy: cyan, the text black. */
 #decode.on, #decode.on:disabled { background: #00ffff; border-color: #000; color: #000; }
-/* WSJT-X's Hound: "H" red while on, and the red label by the frequencies. */
+/* The Hound: "H" red while on, and the red label by the frequencies. */
 #hound.on, #hound-label { background: #c62828; border-color: var(--tx); color: #fff; }
 #hound-label { justify-self: start; align-self: start; padding: 1px 8px; border-radius: 3px; }
 #halt-tx { border-color: #6a4a1b; }
@@ -256,7 +256,7 @@ label { white-space: nowrap; }
 .dial { display: flex; align-items: center; gap: 8px; }
 #dial { font-family: var(--mono); font-size: 18px; text-align: right; width: 8.5em; }
 .clock { font-family: var(--mono); font-size: 18px; }
-/* JTDX's level meter: a bar on a scale of 0 to "90+", and the level beside it. */
+/* The level meter: a bar on a scale of 0 to "90+", and the level beside it. */
 .level { display: flex; align-items: flex-start; gap: 4px; flex: 1; min-height: 100px; }
 /* The canvases take the size the panel gives them and never set it: their own pixels would
    make the panel taller, and the panel them, without end. */
@@ -270,7 +270,7 @@ label { white-space: nowrap; }
 .dx-column { width: 16em; }
 .dx { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; align-self: stretch; }
 .dx input { width: 100%; min-width: 0; }
-/* WSJT-X's "Az: … km", its blanks kept. */
+/* "Az: … km", its blanks kept. */
 #bearing { white-space: pre; }
 .dx-lookup { display: flex; gap: 4px; }
 #call3-ask { white-space: pre-line; }
@@ -303,8 +303,8 @@ output { min-height: 1.35em; }
 .tab, .settings-tabs button { border-radius: 4px 4px 0 0; border-bottom: none; background: var(--panel); }
 .tab.active, .settings-tabs button.active { background: var(--panel2); color: var(--accent); }
 .tab-page { background: var(--panel2); border: 1px solid var(--line); border-radius: 0 4px 4px 4px; padding: 6px 8px; min-height: 13.5em; }
-/* WSJT-X's tab "1": the boxes, "Next" and "Now" in three columns; the queue beside them, the
-   boxes narrower before the queue goes under them on a narrow screen. */
+/* Tab "1": the boxes, "Next" and "Now" in three columns; the queue beside them, the boxes
+   narrower before the queue goes under them on a narrow screen. */
 .tab-1 { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 0; }
 #tx-grid {
   flex: 1 1 min-content; max-width: max-content;
@@ -315,7 +315,7 @@ output { min-height: 1.35em; }
 /* Tx5 and the arrow of "Tx Macros" beside it, as wide as the other boxes. */
 #tx-grid .tx5 { display: flex; gap: 2px; min-width: 0; }
 #tx-grid .tx5 .tx-text { flex: 1 1 auto; min-width: 0; }
-/* Tx5 kept by a right-click: WSJT-X's stylesheet. */
+/* Tx5 kept by a right-click. */
 #tx-grid .tx5 .tx-text.kept { background: #ffff00; color: #000; }
 #tx5-macros { flex: 0 0 1.9em; width: 1.9em; padding: 0; font-family: var(--mono); }
 #tx-grid input[type="radio"] { justify-self: center; margin: 0; }
@@ -334,7 +334,7 @@ output { min-height: 1.35em; }
 .caller .snr { text-align: right; }
 .caller .state { color: var(--dim); }
 
-/* WSJT-X's "Pwr", upright, its top the loudest. */
+/* "Pwr", upright, its top the loudest. */
 .pwr { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 44px; margin-left: auto; }
 .pwr-body { display: flex; gap: 2px; flex: 1; min-height: 120px; }
 /* Stretched by the row, not `height: 100%`: upright, its height is its inline size, and a
@@ -349,11 +349,11 @@ dl.form dd { margin: 0; }
 .continents button { padding: 0 6px; }
 .continents button[aria-pressed=true] { background: var(--on); border-color: var(--rx); }
 .lookup { display: flex; gap: 6px; margin-bottom: 6px; }
-/* WSJT-Z's tabs "Ignore" and "Others". */
+/* The tabs "Ignore" and "Others". */
 #tab-ignore .row + .row, #tab-ignore textarea { margin-top: 6px; }
 #ignored { display: block; font-family: var(--mono); text-transform: uppercase; resize: vertical; }
 #tab-others > label, .turns { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-/* WSJT-Z's tab "Alerts" and the fork's settings tab. */
+/* The tab "Alerts" and the settings' tab "Alerts". */
 #tab-alerts:not([hidden]) { display: flex; gap: 10px; align-items: start; }
 .alerts-side { display: flex; flex-direction: column; gap: 6px; }
 .alerts-side label.stack { display: flex; flex-direction: column; gap: 2px; }
@@ -366,10 +366,10 @@ dl.form dd { margin: 0; }
 #set-alerts hr { width: 100%; border: none; border-top: 1px solid var(--line); margin: 2px 0; }
 #set-alerts > .hint { margin: 0; }
 #enable-alerts[aria-pressed=true] { background: var(--on); border-color: var(--rx); }
-/* The words the fork's "Highlight orange:" and "Highlight blue:" paint. */
+/* The words "Highlight orange:" and "Highlight blue:" paint. */
 .wanted.orange { background: rgb(225, 75, 0); color: #fff; }
 .wanted.blue { background: rgb(0, 100, 255); color: #fff; }
-/* WSJT-Z's "Filtering", green while it is on, and its tabs "Filtering" and "Prefixes". */
+/* "Filtering", green while it is on, and its tabs "Filtering" and "Prefixes". */
 #filtering-box.on { background: #00aa00; color: #fff; border-radius: 3px; padding: 0 4px; }
 #tab-filtering:not([hidden]) { display: flex; gap: 10px; align-items: start; }
 .news { display: grid; grid-template-columns: auto auto; gap: 4px 14px; border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px 8px; }
@@ -417,7 +417,7 @@ dl.form dd { margin: 0; }
 #period-bar.tx { background: var(--tx); }
 #period-s { position: absolute; left: 6px; top: 0; line-height: 18px; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
 
-/* WSJT-Z's menu of a decode. */
+/* The menu of a decode. */
 .menu {
   position: fixed; z-index: 20; display: grid; padding: 3px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
@@ -432,7 +432,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 dialog h3 { margin: 0 0 8px; }
 .hint { color: var(--dim); font-size: 12px; margin: 4px 0 8px; }
 #open-form { display: grid; gap: 8px; }
-/* WSJT-X's settings dialog: tabs over pages of group boxes, as wide and as tall from tab to tab. */
+/* The settings dialog: tabs over pages of group boxes, as wide and as tall from tab to tab. */
 dialog#settings-dialog { width: min(940px, 95vw); }
 .settings-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); }
 .settings-tabs button { padding: 3px 5px; }
@@ -451,7 +451,7 @@ dialog#settings-dialog { width: min(940px, 95vw); }
 }
 .group { border: 1px solid var(--line); border-radius: 4px; padding: 6px 10px 8px; }
 .loose { padding: 0 11px; }
-/* WSJT-X's "Tx Macros": the text, "Add" and "Delete" in a row, the list under them. */
+/* "Tx Macros": the text, "Add" and "Delete" in a row, the list under them. */
 .macros { row-gap: 6px; }
 .macro-row { grid-column: 1 / -1; display: flex; gap: 6px; }
 /* "Select" beside a path, and the folder dialog. */
@@ -474,8 +474,8 @@ dialog#browse-dialog { width: min(640px, 95vw); }
 .field { display: flex; align-items: center; gap: 8px; }
 .field .hint { margin: 0; }
 .group textarea { font-family: var(--mono); text-transform: uppercase; resize: vertical; }
-/* A box to tick stands under the fields, as in WSJT-X; one for the tab's whole matter at its left,
-   and one for its group in the group's title. */
+/* A box to tick stands under the fields; one for the tab's whole matter at its left, and one for
+   its group in the group's title. */
 :is(.group, .loose) > label:has(> input[type=checkbox]) { display: flex; align-items: center; gap: 6px; }
 :is(.group, .loose) > label:not(.wide, .legend):has(> input[type=checkbox]) { grid-column: 2; }
 :is(.group, .loose) > label > input[type=checkbox] { width: auto; }
@@ -492,7 +492,7 @@ dialog#browse-dialog { width: min(640px, 95vw); }
 #hamlib-status, #hamlib-replaced, #hamlib-said { margin: 0; }
 #hamlib-status.warning, #hamlib-said.warning { color: var(--warning); }
 #hamlib-said.error { color: var(--error); }
-/* WSJT-X's "Test CAT": green when the transceiver answers, red when it does not. */
+/* "Test CAT": green when the transceiver answers, red when it does not. */
 #settings-form button:disabled { opacity: var(--disabled); cursor: default; }
 #test-error { align-self: center; color: var(--error); }
 #test-cat.ok { background: var(--on); border-color: var(--rx); }
@@ -502,11 +502,11 @@ dialog#browse-dialog { width: min(640px, 95vw); }
 dialog#about-dialog { min-width: 340px; max-width: min(420px, 95vw); }
 .about-author { display: flex; align-items: center; gap: 14px; margin: 10px 0; }
 .about-call { font-size: 20px; font-weight: bold; }
-/* WSJT-X's "Log QSO": a name, and its field beside it. */
+/* "Log QSO": a name, and its field beside it. */
 .log-fields { display: grid; grid-template-columns: max-content auto; gap: 4px 10px; align-items: center; }
 .log-fields > label { color: var(--dim); }
 .log-fields > input { justify-self: start; }
-/* WSJT-X's list of decode highlighting: a box and a name in the item's colours on each line. */
+/* The list of decode highlighting: a box and a name in the item's colours on each line. */
 .highlighting { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .highlighting li { cursor: grab; }
 .highlighting li.above { box-shadow: 0 -2px 0 var(--accent); }

@@ -13,8 +13,8 @@
 <body>
 <div id="offline" hidden data-i18n="offline">No connection to the program. Trying again…</div>
 
-<!-- WSJT-X's menu bar, as the window has it: a menu opens on a click on its name. The language is
-     in the settings, as in the window. -->
+<!-- The menu bar, as the window has it: a menu opens on a click on its name. The language is in
+     the settings, as in the window. -->
 <header id="top">
   <div class="menu-root">
     <button type="button" class="menu-title" id="m-file" aria-expanded="false" aria-controls="menu-file" data-i18n="file">File</button>
@@ -42,8 +42,8 @@
       <label><input type="radio" name="menu-mode" value="FT4"> FT4</label>
     </div>
   </div>
-  <!-- The depth, and "Enable AP", which WSJT-X has for FT8 alone; after them JTDX's "AGCc", a
-       button of its main window, which is the decoder's switch as they are. -->
+  <!-- The depth, and "Enable AP", for FT8 alone; after them "AGCc", which is the decoder's switch
+       as they are. -->
   <div class="menu-root">
     <button type="button" class="menu-title" id="m-decode" aria-expanded="false" aria-controls="menu-decode" data-i18n="decode_menu">Decode</button>
     <div class="dropdown" id="menu-decode" role="group" aria-labelledby="m-decode" hidden>
@@ -81,8 +81,8 @@
   <input type="checkbox" id="wf-controls" data-i18n-title="controls" title="Controls">
   <canvas id="scale" height="22"></canvas>
   <canvas id="waterfall" height="180"></canvas>
-  <!-- WSJT-X's spectrum under the waterfall, "Spec n %" of the picture; and its "Bars" and "Freq"
-       over both. -->
+  <!-- The spectrum under the waterfall, "Spec n %" of the picture; and "Bars" and "Freq" over
+       both. -->
   <canvas id="spec2d" height="0" hidden></canvas>
   <canvas id="wf-overlay" aria-hidden="true"></canvas>
   <div id="wf-row" class="row">
@@ -141,7 +141,7 @@
 </main>
 
 <section id="controls">
-  <!-- WSJT-X's row of buttons, "Stop" among them as the window has it. -->
+  <!-- The row of buttons, "Stop" among them as the window has it. -->
   <div class="buttons-row">
     <label id="cq-only-box"><input type="checkbox" id="cq-only"> <span id="cq-only-name"></span></label>
     <button id="log-qso" data-i18n="log_qso" data-i18n-title="log_qso_tip">Log QSO</button>
@@ -181,7 +181,7 @@
         <input id="dx-grid" size="6" autocomplete="off" spellcheck="false" data-i18n-title="dx_grid_tip">
       </div>
       <output id="bearing"></output>
-      <!-- WSJT-X's "Lookup" and "Add", for CALL3.TXT. -->
+      <!-- "Lookup" and "Add", for CALL3.TXT. -->
       <div class="dx-lookup">
         <button id="lookup-call3" data-i18n="lookup" data-i18n-title="lookup_tip">Lookup</button>
         <button id="add-call3" data-i18n="add" data-i18n-title="add_tip">Add</button>
@@ -207,7 +207,7 @@
       <label><input type="checkbox" id="auto-call"> <span data-i18n="auto_call">Auto Call</span></label>
       <label><input type="checkbox" id="auto-queue"> <span data-i18n="auto_queue">Auto Queue</span></label>
       <button type="button" id="mode-now" data-i18n="mode_now" data-i18n-title="mode_now_tip" hidden>Mode Now</button>
-      <!-- WSJT-Z's "Filtering", green while it is on. -->
+      <!-- "Filtering", green while it is on. -->
       <label id="filtering-box" data-i18n-title="filtering_tip"><input type="checkbox" id="filtering"> <span data-i18n="filtering">Filtering</span></label>
     </div>
     <div class="tabs">
@@ -222,7 +222,7 @@
         <button class="tab" data-tab="tab-others" data-i18n="others_tab">Others</button>
         <button class="tab" data-tab="tab-uaham">UaHam</button>
       </nav>
-      <!-- Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up on the right. -->
+      <!-- Tab "1" in two blocks: Tx1–Tx6 on the left, the queue of a pile-up on the right. -->
       <div class="tab-page" id="tab-1">
         <div class="tab-1">
           <div id="tx-grid">
@@ -239,7 +239,7 @@
       </div>
       <div class="tab-page" id="tab-uaham" hidden>
         <dl class="form">
-          <!-- The fork says here what the filter does; here it is switched too, a hunt one click away. -->
+          <!-- What the filter does, said and switched here: a hunt is one click away. -->
           <dt data-i18n="country_filter">Country filter:</dt>
           <dd class="row">
             <label data-i18n-title="quick_exclude_tip"><input type="checkbox" id="filter-exclude"> <span id="filter-exclude-text"></span></label>
@@ -270,7 +270,7 @@
         <div id="heard-by-balance"></div>
         <div id="heard-by" role="table"></div>
       </div>
-      <!-- WSJT-Z's tab "Filtering": a station is filtered when one of the boxes checked is worked
+      <!-- The tab "Filtering": a station is filtered when one of the boxes checked is worked
            before, on this band or on any. Its continents are the tab UaHam's. -->
       <div class="tab-page" id="tab-filtering" hidden>
         <div class="news" role="group" aria-labelledby="news-on-band" data-news="new_on_band" data-i18n-title="new_on_band_tip">
@@ -292,7 +292,7 @@
           <label><input type="checkbox" data-kind="itu_zone"> <span data-i18n="news_itu_zone">ITU zone</span></label>
         </div>
       </div>
-      <!-- WSJT-Z's tab "Prefixes": the prefixes of each band, "Ignore CQ DX from:" and the CQ targets. -->
+      <!-- The tab "Prefixes": the prefixes of each band, "Ignore CQ DX from:" and the CQ targets. -->
       <div class="tab-page" id="tab-prefixes" hidden>
         <label data-i18n-title="prefix_filter_tip"><span data-i18n="prefix_filter">Prefix filter:</span>
           <select id="prefix-filter">
@@ -343,7 +343,7 @@
             <option value="farthest" data-i18n="farthest">Distance</option>
           </select></label>
       </div>
-      <!-- WSJT-Z's tab "Alerts": a beep and a line in its log for a station calling CQ that is new as
+      <!-- The tab "Alerts": a beep and a line in its log for a station calling CQ that is new as
            the boxes say, or whose callsign has one of the parts of "Custom Alerts" in it. -->
       <div class="tab-page" id="tab-alerts" hidden>
         <div class="news" role="group" aria-labelledby="alerts-new" data-news="new" data-i18n-title="new_alerts_tip">
@@ -397,7 +397,7 @@
   <span class="period" aria-hidden="true"><span id="period-bar"></span><span id="period-s"></span></span>
 </footer>
 
-<!-- WSJT-Z's menu of a decode. -->
+<!-- The menu of a decode. -->
 <div id="line-menu" class="menu" role="menu" hidden>
   <button id="ignore-station" role="menuitem" data-i18n="ignore_station" data-i18n-title="ignore_station_tip">Ignore station</button>
 </div>
@@ -418,7 +418,7 @@
   </form>
 </dialog>
 
-<!-- WSJT-X's "Confirm Delete" for "Delete all *.wav && *.c2 files in SaveDir". -->
+<!-- "Confirm Delete" for "Delete all *.wav && *.c2 files in SaveDir". -->
 <!-- "Select": the folders of the machine the program runs on, as the engine lists them. -->
 <dialog id="browse-dialog">
   <form id="browse-form">
@@ -447,8 +447,8 @@
   </form>
 </dialog>
 
-<!-- WSJT-X's "Help" > "About": the program, who made it and their blog, the license, and that
-     it comes with no warranty, as GPL-3.0's "Appropriate Legal Notices" ask. -->
+<!-- "Help" > "About": the program, who made it and their blog, the license, and that it comes
+     with no warranty, as GPL-3.0's "Appropriate Legal Notices" ask. -->
 <dialog id="about-dialog">
   <h3 data-i18n="about">About FT Station</h3>
   <p><strong id="about-version">FT Station</strong></p>
@@ -479,8 +479,8 @@
   </form>
 </dialog>
 
-<!-- WSJT-X's "Log QSO": its fields in its order, the QSOs of the session to pick from, and a line
-     on how far the exchange went. -->
+<!-- "Log QSO": its fields in this order, the QSOs of the session to pick from, and a line on how
+     far the exchange went. -->
 <dialog id="log-dialog">
   <form id="log-form">
     <h3 data-i18n="log_qso">Log QSO</h3>
@@ -524,8 +524,8 @@
 <dialog id="settings-dialog">
   <form id="settings-form">
     <h3 data-i18n="settings">Settings</h3>
-    <!-- WSJT-X's settings dialog: the tabs of it the program has something for, in its order,
-         then the fork's and WSJT-Z's, as on the main window; the desktop window's, field for field. -->
+    <!-- The settings dialog: the tabs the program has something for, in this order; the desktop
+         window's, field for field. -->
     <nav class="settings-tabs" role="tablist">
       <button type="button" role="tab" class="active" aria-selected="true" data-page="set-general" data-i18n="general">General</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-radio" data-i18n="radio">Radio</button>
@@ -539,7 +539,7 @@
       <button type="button" role="tab" aria-selected="false" data-page="set-site" data-i18n="site_tab">Award Site</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-language" data-i18n="language_tab">Language</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-qrz" data-i18n="callbook_tab">Callbook</button>
-      <button type="button" role="tab" aria-selected="false" data-page="set-wsjtz" data-i18n="automation_tab">Automation</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-automation" data-i18n="automation_tab">Automation</button>
     </nav>
     <div class="settings-pages">
       <div class="settings-page" id="set-general" role="tabpanel">
@@ -563,7 +563,7 @@
           <label><span data-i18n="tune_watchdog">Tune watchdog, seconds:</span> <span class="field"><input type="number" data-path="tune_watchdog" name="tune_watchdog" data-kind="number" min="0" max="300"> <span class="hint" data-i18n="watchdog_off">0 is off</span></span></label>
         </div>
       </div>
-      <!-- WSJT-X's "Radio": "Rig:" lists Hamlib's transceivers, "Hamlib NET rigctl" among them, and
+      <!-- "Radio": "Rig:" lists Hamlib's transceivers, "Hamlib NET rigctl" among them, and
            OmniRig's rigs on Windows. -->
       <div class="settings-page" id="set-radio" role="tabpanel" hidden>
         <div class="loose">
@@ -658,8 +658,8 @@
             <label data-i18n-title="split_fake_it_tip"><input type="radio" data-path="rig.split" name="rig.split" value="fake_it"> <span data-i18n="split_fake_it">Fake It</span></label>
           </div>
         </div>
-        <!-- WSJT-X 3's "Rig Data": the transceiver's meters, read while it transmits, and ALC with
-             them where it reads it; through Hamlib only, as WSJT-X has them. -->
+        <!-- "Rig Data": the transceiver's meters, read while it transmits, and ALC with them where
+             it reads it; through Hamlib only. -->
         <div class="group" role="group" aria-labelledby="g-rig_data" id="rig-data">
           <span class="legend" id="g-rig_data" data-i18n="rig_data">Rig Data</span>
           <div class="radios">
@@ -707,7 +707,7 @@
           <label><input type="checkbox" data-path="save.remove_after_30_days" name="save.remove_after_30_days"> <span data-i18n="remove_after_30_days">Remove saved files after 30 days</span></label>
         </div>
       </div>
-      <!-- WSJT-X's "Tx Macros": a text, "Add" and "Delete" in a row, the list under them. -->
+      <!-- "Tx Macros": a text, "Add" and "Delete" in a row, the list under them. -->
       <div class="settings-page" id="set-macros" role="tabpanel" hidden>
         <div class="loose macros">
           <div class="macro-row">
@@ -725,7 +725,7 @@
           <label><span data-i18n="antenna">Antenna:</span> <input data-path="psk_reporter.antenna" name="psk_reporter.antenna" size="20"></label>
           <label><input type="checkbox" data-path="psk_reporter.heard_by" name="psk_reporter.heard_by"> <span data-i18n="heard_by_setting">Ask PSK Reporter who hears me (tab "Heard by")</span></label>
         </div>
-        <!-- The UDP server is turned on and off by its group's box, where WSJT-X has an empty name for off. -->
+        <!-- The UDP server is turned on and off by its group's box. -->
         <div class="group" role="group" aria-labelledby="g-udp_group">
           <label class="legend" id="g-udp_group"><input type="checkbox" data-path="udp.enabled" name="udp.enabled"> <span data-i18n="udp_group">UDP Server</span></label>
           <label><span data-i18n="udp_server">UDP Server:</span> <input data-path="udp.server" name="udp.server" size="15" spellcheck="false"></label>
@@ -734,12 +734,12 @@
         </div>
         <div class="group" role="group" aria-labelledby="g-secondary_udp">
           <span class="legend" id="g-secondary_udp" data-i18n="secondary_udp">Secondary UDP Server</span>
-          <label><input type="checkbox" data-path="n1mm.enabled" name="n1mm.enabled"> <span data-i18n="n1mm_enabled">Enable logged contact ADIF broadcast</span></label>
+          <label><input type="checkbox" data-path="n1mm.enabled" name="n1mm.enabled"> <span data-i18n="adif_broadcast_enabled">Enable logged contact ADIF broadcast</span></label>
           <label><span data-i18n="server_name">Server name or IP address:</span> <input data-path="n1mm.server" name="n1mm.server" size="15" spellcheck="false"></label>
           <label><span data-i18n="server_port">Server port number:</span> <input type="number" data-path="n1mm.port" name="n1mm.port" data-kind="number" min="1" max="65535"></label>
         </div>
-        <!-- The program's own, which WSJT-X lacks: who the page is served to. The window build
-             has it too, and serves the page only while it is on. -->
+        <!-- The program's own: who the page is served to. The window build has it too, and serves
+             the page only while it is on. -->
         <div class="group" role="group" aria-labelledby="g-web_group">
           <span class="legend" id="g-web_group" data-i18n="web_group">Web Interface</span>
           <label class="wide" data-i18n-title="web_lan_tip"><input type="checkbox" data-path="web.lan" name="web.lan"> <span data-i18n="web_lan">Open this page to the local network</span></label>
@@ -747,9 +747,9 @@
           <p class="hint countries-wide" data-i18n="web_lan_hint">The status line then shows the address for the other devices. Whoever opens the page controls the station, transmitting included.</p>
         </div>
       </div>
-      <!-- WSJT-X's "Colors": its list of decode highlighting, highest in priority first, the
-           buttons under it and the boxes under them. A line's box turns it on and off, its menu sets
-           and unsets its colours, dragging it moves it. Its LoTW group is left out. -->
+      <!-- "Colors": the list of decode highlighting, highest in priority first, the buttons under
+           it and the boxes under them. A line's box turns it on and off, its menu sets and unsets
+           its colours, dragging it moves it. The LoTW group is left out. -->
       <div class="settings-page" id="set-colors" role="tabpanel" hidden>
         <div class="group" role="group" aria-labelledby="g-decode_highlighting">
           <span class="legend" id="g-decode_highlighting" data-i18n="decode_highlighting">Decode Highlighting</span>
@@ -763,7 +763,7 @@
           <label class="wide" data-i18n-title="only_fields_tip"><input type="checkbox" data-path="highlighting.only_fields" name="highlighting.only_fields"> <span data-i18n="only_fields">Only grid Fields sought</span></label>
           <label class="wide"><input type="checkbox" data-path="highlighting.wae" name="highlighting.wae"> <span data-i18n="wae">Include extra WAE entities</span></label>
           <label class="wide"><input type="checkbox" data-path="highlighting.also_73" name="highlighting.also_73"> <span data-i18n="also_73">Highlight also messages with 73 or RR73</span></label>
-          <!-- The fork's "Highlight orange:" and "Highlight blue:". -->
+          <!-- "Highlight orange:" and "Highlight blue:". -->
           <div class="row" data-i18n-title="highlight_orange_tip">
             <label><input type="checkbox" data-path="highlighting.orange" name="highlighting.orange"> <span data-i18n="highlight_orange">Highlight orange:</span></label>
             <input type="text" class="long" data-path="highlighting.orange_list" name="highlighting.orange_list" spellcheck="false" autocomplete="off" data-i18n-aria="highlight_orange">
@@ -773,8 +773,8 @@
             <input type="text" class="long" data-path="highlighting.blue_list" name="highlighting.blue_list" spellcheck="false" autocomplete="off" data-i18n-aria="highlight_blue">
           </div>
         </div>
-        <!-- The menu of a line of the list, as WSJT-X's; inside the dialog, which leaves nothing
-             outside it to click. -->
+        <!-- The menu of a line of the list; inside the dialog, which leaves nothing outside it to
+             click. -->
         <div id="item-menu" class="menu" role="menu" hidden>
           <button type="button" role="menuitem" data-act="foreground" data-i18n="foreground_color">Foreground color ...</button>
           <button type="button" role="menuitem" data-act="unset-foreground" data-i18n="unset_foreground">Unset foreground color</button>
@@ -802,7 +802,7 @@
           <label><span data-i18n="band_from">From, Hz:</span> <input type="number" data-path="decoding.low_hz" name="decoding.low_hz" data-kind="number" min="0" max="5000"></label>
           <label><span data-i18n="band_to">To, Hz:</span> <input type="number" data-path="decoding.high_hz" name="decoding.high_hz" data-kind="number" min="0" max="5000"></label>
         </div>
-        <!-- WSJT-X's checkable group "Special operating activity", with the one activity of it there is here. -->
+        <!-- The checkable group "Special operating activity", with the one activity of it there is here. -->
         <div class="group" role="group" aria-labelledby="g-special_activity">
           <label class="legend" id="g-special_activity"><input type="checkbox" id="special-op" data-path="hound" name="hound"> <span data-i18n="special_activity">Special operating activity</span></label>
           <div class="radios column">
@@ -817,8 +817,8 @@
           <p class="hint countries-wide" id="set-clock-state" hidden></p>
         </div>
       </div>
-      <!-- The fork's tab "Alerts" (WSJT-X improved): its boxes of what is new in two columns, on any
-           band and on this one, a line, the others, "Test", and its notes. -->
+      <!-- The tab "Alerts": its boxes of what is new in two columns, on any band and on this one, a
+           line, the others, "Test", and its notes. -->
       <div class="settings-page" id="set-alerts" role="tabpanel" hidden>
         <button type="button" id="enable-alerts" aria-pressed="false" data-i18n="enable_alerts" data-i18n-title="enable_alerts_tip">Enable Audio Alerts</button>
         <div class="group" role="group" aria-labelledby="g-audio_alerts">
@@ -851,7 +851,7 @@
         <p class="hint" data-i18n="alert_note_page">This page plays them too while it is open on another computer than the program's.</p>
       </div>
       <div class="settings-page" id="set-filter" role="tabpanel" hidden>
-        <!-- The fork's "UaHam Filter", made of two lists: a country of cty.dat has a tick to exclude it and a tick to hunt it, and one of the two at most. -->
+        <!-- "Country Filter", made of two lists: a country of cty.dat has a tick to exclude it and a tick to hunt it, and one of the two at most. -->
         <div class="group" role="group" aria-labelledby="g-country_filter_group">
           <span class="legend" id="g-country_filter_group" data-i18n="country_filter_group">Country filter</span>
           <label class="wide"><input type="checkbox" id="set-exclude" data-path="filter.exclude" name="filter.exclude"> <span data-i18n="filter_exclude">Exclude: hide the excluded countries and never work them</span></label>
@@ -896,17 +896,17 @@
           <label><span data-i18n="password">Password:</span> <input type="password" id="qrz-password" name="qrz_password" size="15" autocomplete="new-password"></label>
         </div>
       </div>
-      <div class="settings-page" id="set-wsjtz" role="tabpanel" hidden>
+      <div class="settings-page" id="set-automation" role="tabpanel" hidden>
         <div class="group" role="group" aria-labelledby="g-ignore_list">
           <span class="legend" id="g-ignore_list" data-i18n="ignore_list">Ignore List</span>
           <label data-i18n-title="permanent_ignore_tip"><span data-i18n="permanent_ignore">Permanent Ignore list:</span> <textarea data-path="ignore.permanent" name="ignore.permanent" data-kind="list" rows="5" spellcheck="false"></textarea></label>
           <label><span data-i18n="reset_interval">List reset interval, minutes:</span> <span class="field"><input type="number" data-path="ignore.reset_minutes" name="ignore.reset_minutes" data-kind="number" min="0" max="999"> <span class="hint" data-i18n="watchdog_off">0 is off</span></span></label>
         </div>
-        <!-- WSJT-Z's "Apply filtering to stations calling us", of its tab "Misc". -->
+        <!-- "Apply filtering to stations calling us". -->
         <div class="loose">
           <label class="wide" data-i18n-title="filter_callers_tip"><input type="checkbox" data-path="filtering.callers" name="filtering.callers"> <span data-i18n="filter_callers">Apply filtering to stations calling us</span></label>
         </div>
-        <!-- WSJT-Z's "Find free freq after auto band/mode change", where its "Auto" looks. -->
+        <!-- "Find free freq after auto band/mode change", and where "Auto" looks. -->
         <div class="group" role="group" aria-labelledby="g-free_freq">
           <label class="wide" id="g-free_freq"><input type="checkbox" data-path="free_freq.after_switch" name="free_freq.after_switch"> <span data-i18n="free_freq_after">Find free freq after auto band/mode change</span></label>
           <div class="radios">
@@ -919,7 +919,7 @@
       </div>
     </div>
     <p class="hint" id="config-dir"></p>
-    <!-- WSJT-X's buttons, in the order Windows gives them. -->
+    <!-- The buttons, in the order Windows gives them. -->
     <div class="dialog-buttons">
       <button type="submit" data-i18n="ok">OK</button>
       <button type="button" class="cancel" data-i18n="cancel">Cancel</button>

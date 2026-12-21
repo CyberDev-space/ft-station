@@ -158,7 +158,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         next_json(&mut page).await,
         json!({ "countries": [{ "name": "Ukraine", "prefix": "UR" }] })
     );
-    // WSJT-X's "Decode" lit.
+    // "Decode" lit.
     hub.publish(&EngineEvent::Decoding(true));
     assert_eq!(next_json(&mut page).await, json!({ "decoding": true }));
     hub.publish(&EngineEvent::PlaybackDone);
@@ -177,7 +177,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
             "cause": "auto", "by": "waterfall", "from": 1500, "to": 1230, "range": [200, 3000]
         }})
     );
-    // WSJT-X's "Rig:" and "Port:" lists.
+    // The "Rig:" and "Port:" lists.
     hub.publish(&EngineEvent::Rigs(Rigs {
         hamlib: "Hamlib 4.6.5".into(),
         hamlib_error: None,
@@ -254,7 +254,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"tx_level":-12.5}"#,
         // "Decode", and a double click on the waterfall.
         r#""decode_again""#,
-        // WSJT-X's "Radio": its lists, "Test CAT", "Test PTT" and the dialog closed.
+        // The settings' "Radio": its lists, "Test CAT", "Test PTT" and the dialog closed.
         r#""list_rigs""#,
         // "Update Hamlib" and "Revert Update".
         r#""update_hamlib""#,
@@ -279,7 +279,7 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#""lookup_call3""#,
         r#"{"add_to_call3":{"replace":false}}"#,
         r#"{"add_to_call3":{"replace":true}}"#,
-        // WSJT-Z's "Auto" by "Tx" and "Mode Now".
+        // "Auto" by "Tx" and "Mode Now".
         r#""free_frequency""#,
         r#""mode_now""#,
         // "Select" by "Save Directory" and in "Open recordings", and a folder gone into.
@@ -291,30 +291,30 @@ async fn a_page_gets_the_view_then_the_events_and_its_commands_reach_the_engine(
         r#"{"pounce":true}"#,
         // What the menu "Save" and the settings' "Save Directory" send.
         r#"{"settings":{"save":{"periods":"decoded","dir":"/data/save","remove_after_30_days":true,"all_txt":"yearly"}}}"#,
-        // What WSJT-Z's tabs "Ignore" and "Others", a decode's menu and the settings' "Ignore
-        // List" send.
+        // What the tabs "Ignore" and "Others", a decode's menu and the settings' "Ignore List"
+        // send.
         r#""ignore_dx_call""#,
         r#"{"ignore_decode":7}"#,
         r#"{"ignore_list":["K1ABC","w1aw"]}"#,
         r#""clear_ignored""#,
         r#""keep_ignored""#,
         r#"{"settings":{"priority":"farthest","mode_switch":{"enabled":true,"auto_call":3},"ignore":{"permanent":["W1AW"],"auto":false,"reset_minutes":30}}}"#,
-        // What WSJT-Z's filtering sends: "Filtering", its tabs "Filtering" and "Prefixes".
+        // What the filtering sends: "Filtering", its tabs "Filtering" and "Prefixes".
         r#"{"settings":{"filtering":{"enabled":false,"min_db":-12,"new_on_band":{"call":true},"prefixes":"exclude","prefix_lines":["20m:K1,+germany"],"cq_dx_from":"EU","cq_targets":"show_only","cq_target_list":["NA"],"callers":true}}}"#,
-        // The fork's "Highlight orange:" and "Highlight blue:" of the settings' "Colors".
+        // "Highlight orange:" and "Highlight blue:" of the settings' "Colors".
         r#"{"settings":{"highlighting":{"orange":true,"orange_list":"K1ABC,SP;","blue":false,"blue_list":""}}}"#,
-        // What the settings' "Alerts" and WSJT-Z's tab "Alerts" send, and "Test".
+        // What the settings' "Alerts" and the tab "Alerts" send, and "Test".
         r#"{"settings":{"alerts":{"enabled":true,"sounds":["my_call","dxcc_band","wanted"],"new":{"dxcc":true},"custom":["SP","FVE"]}}}"#,
         r#""test_alert""#,
         // The box of the tab "Heard by".
         r#"{"settings":{"psk_reporter":{"enabled":false,"antenna":"","heard_by":true}}}"#,
-        // "Keep Tx on a quiet frequency" of the settings' tab "WSJT-Z".
+        // "Keep Tx on a quiet frequency" of the settings' tab "Automation".
         r#"{"settings":{"free_freq":{"after_switch":false,"wide":true,"follow":true}}}"#,
         // What the "UaHam" tab's switches and the settings' "Country Filter" send.
         r#"{"settings":{"filter":{"exclude":true,"excluded":["UA","UA9"],"hunt":false,"wanted":["JA"],"continents":["AS","EU"]}}}"#,
         // What the settings' "Web Interface" sends.
         r#"{"settings":{"web":{"lan":true}}}"#,
-        // WSJT-X's "Log QSO", as the page's window sends it.
+        // "Log QSO", as the page's window sends it.
         r#"{"log_qso":{"call":"F4BYA","grid":"JN19","mode":"FT8","start_ms":1797452550000,"end_ms":1797452595000,"freq_hz":7074417,"rst_sent":"+03","rst_rcvd":"+00","tx_power":"50","comment":"","name":"","keep_tx_power":true,"keep_comment":false}}"#,
         r#""shutdown""#,
     ] {

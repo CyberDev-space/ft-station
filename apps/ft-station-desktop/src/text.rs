@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The words of the window in English and in Ukrainian. What WSJT-X has is named as WSJT-X names
-//! it, in Ukrainian as `wsjtx/translations/wsjtx_uk.ts` has it; the rest is worded as on the
-//! web build's page.
+//! Data from WSJT-X `translations/wsjtx_uk.ts` (GPL-3.0).
+//!
+//! The words of the window in English and in Ukrainian. What that file does not have is worded
+//! as on the web build's page.
 
 pub use fts_engine::settings::Lang;
 
@@ -59,11 +60,11 @@ pub struct Text {
     pub no: &'static str,
     pub exit: &'static str,
     pub mode: &'static str,
-    /// WSJT-X's menu "Decode": the depth, and FT8's "Enable AP".
+    /// The menu "Decode": the depth, and FT8's "Enable AP".
     pub decode_menu: &'static str,
     pub view_menu: &'static str,
     pub wide_graph: &'static str,
-    /// WSJT-X's "View" > "Use Dark Style", as `wsjtx_uk.ts` translates it.
+    /// "View" > "Use Dark Style".
     pub dark_style: &'static str,
     pub callers: &'static str,
     pub next_caller: &'static str,
@@ -78,10 +79,10 @@ pub struct Text {
     pub caller_gone: &'static str,
     pub caller_gone_tried: &'static str,
     pub enable_ap: &'static str,
-    /// JTDX's "AGCc" and what its tooltip says.
+    /// "AGCc" and what its tooltip says.
     pub agcc: &'static str,
     pub agcc_tip: &'static str,
-    /// WSJT-X's menu "Save".
+    /// The menu "Save".
     pub save_menu: &'static str,
     pub save_none: &'static str,
     pub save_decoded: &'static str,
@@ -91,19 +92,19 @@ pub struct Text {
     pub all_txt_yearly: &'static str,
     pub all_txt_monthly: &'static str,
     pub all_txt_off: &'static str,
-    /// WSJT-X's menu "Help" and its "About WSJT-X", as ours.
+    /// The menu "Help" and its "About".
     pub help_menu: &'static str,
     pub about: &'static str,
     /// What the author does, under the callsign in "About".
     pub author_role: &'static str,
     /// Under the license in "About": no warranty, the risk the user's, and no liability.
     pub disclaimer: &'static str,
-    /// WSJT-X's "Save Directory" in the settings.
+    /// "Save Directory" in the settings.
     pub save_directory: &'static str,
     pub band_activity: &'static str,
     pub rx_frequency: &'static str,
     pub waterfall: &'static str,
-    /// WSJT-X's "Wide Graph" controls.
+    /// The "Wide Graph" controls.
     pub controls: &'static str,
     pub start: &'static str,
     pub start_tip: &'static str,
@@ -119,7 +120,7 @@ pub struct Text {
     pub gain_tip: &'static str,
     pub zero: &'static str,
     pub zero_tip: &'static str,
-    /// The second row of WSJT-X's controls under the waterfall.
+    /// The second row of the controls under the waterfall.
     pub time_stamp: &'static str,
     pub time_stamp_tip: &'static str,
     pub stamps: [&'static str; 3],
@@ -133,17 +134,17 @@ pub struct Text {
     pub spec_percent_tip: &'static str,
     pub spec_gain: &'static str,
     pub spec_zero: &'static str,
-    /// The last column of the decode windows' heading, translated as WSJT-X translates it.
+    /// The last column of the decode windows' heading.
     pub message: &'static str,
     /// Over the number of a line in "Band Activity", the owner's: one character, as wide as a
     /// digit.
     pub number: &'static str,
-    /// WSJT-X's "CQ only", and its "CQ/73" with "Highlight also messages with 73 or RR73".
+    /// "CQ only", and "CQ/73" with "Highlight also messages with 73 or RR73".
     pub cq_only: &'static str,
     pub cq_only_tip: &'static str,
     pub cq_73: &'static str,
     pub cq_73_tip: &'static str,
-    /// WSJT-X's "Log QSO", and its window.
+    /// "Log QSO", and its window.
     pub log_qso: &'static str,
     pub log_qso_tip: &'static str,
     pub stop: &'static str,
@@ -159,7 +160,7 @@ pub struct Text {
     pub tune_tip: &'static str,
     /// On the "Tune" button while tuning: the Tune watchdog's seconds.
     pub seconds_left: &'static str,
-    /// WSJT-X's slider of the transmit level.
+    /// The slider of the transmit level.
     pub pwr: &'static str,
     pub pwr_tip: &'static str,
     pub band: &'static str,
@@ -171,7 +172,7 @@ pub struct Text {
     pub dx_grid_tip: &'static str,
     pub reports: &'static str,
     pub sent_rcvd: &'static str,
-    /// WSJT-X's line under DX Grid, untranslated there: the azimuth, then kilometres.
+    /// The line under DX Grid: the azimuth, then kilometres.
     pub bearing: &'static str,
     pub lookup_tip: &'static str,
     pub add_tip: &'static str,
@@ -184,17 +185,17 @@ pub struct Text {
     pub meter_swr_tip: &'static str,
     pub meter_alc: &'static str,
     pub meter_alc_tip: &'static str,
-    /// WSJT-X's "Report" box.
+    /// The "Report" box.
     pub report: &'static str,
     pub report_tip: &'static str,
     pub db: &'static str,
-    /// WSJT-Z's "Pounce".
+    /// "Pounce".
     pub pounce: &'static str,
     pub pounce_tip: &'static str,
     pub tx_first: &'static str,
     pub hold_tx: &'static str,
-    /// WSJT-X's Hound: the "H" button, "Rx All Freqs", the red label, "HWD:Nm", and the group of
-    /// the settings it is in.
+    /// Hound: the "H" button, "Rx All Freqs", the red label, "HWD:Nm", and the group of the
+    /// settings it is in.
     pub hound_button: &'static str,
     pub hound_button_tip: &'static str,
     pub rx_all_freqs: &'static str,
@@ -221,7 +222,7 @@ pub struct Text {
     pub heard_weak: &'static str,
     pub heard_by_columns: [&'static str; 9],
     pub heard_by_air: &'static str,
-    /// WSJT-Z's tab "Ignore".
+    /// The tab "Ignore".
     pub ignore_tab: &'static str,
     pub ignored_stations: &'static str,
     pub ignored_tip: &'static str,
@@ -233,10 +234,10 @@ pub struct Text {
     pub add_to_perm_ignore_tip: &'static str,
     pub clear: &'static str,
     pub clear_ignore_tip: &'static str,
-    /// WSJT-Z's "Ignore station" on a decode.
+    /// "Ignore station" on a decode.
     pub ignore_station: &'static str,
     pub ignore_station_tip: &'static str,
-    /// WSJT-Z's tab "Others".
+    /// The tab "Others".
     pub others_tab: &'static str,
     pub mode_switching: &'static str,
     pub mode_switching_tip: &'static str,
@@ -252,7 +253,7 @@ pub struct Text {
     /// The program's own "Keep Tx on a quiet frequency".
     pub free_freq_follow: &'static str,
     pub free_freq_follow_tip: &'static str,
-    /// What "Auto" adds to WSJT-Z's tip: a click once, a right-click for good.
+    /// What "Auto" adds to its tip: a click once, a right-click for good.
     pub free_freq_hint: &'static str,
     /// What chose the Tx frequency and why (`FreeChoice`): who, from, to.
     pub free_moved_waterfall: &'static str,
@@ -289,19 +290,19 @@ pub struct Text {
     pub auto_cq_turn: &'static str,
     pub alternate: &'static str,
     pub alternate_tip: &'static str,
-    /// WSJT-Z's "Treat 73's as CQ".
+    /// "Treat 73's as CQ".
     pub treat_73: &'static str,
     pub treat_73_tip: &'static str,
     pub priority: &'static str,
     pub priority_tip: &'static str,
-    /// The plan's order of auto-call, beside WSJT-Z's three.
+    /// The orders of auto-call.
     pub new_country_first: &'static str,
     pub last_decoded: &'static str,
     pub strongest: &'static str,
     pub farthest: &'static str,
-    /// WSJT-Z's "MS %1/%2" in the status bar.
+    /// "MS %1/%2" in the status bar.
     pub mode_switch_label: &'static str,
-    /// WSJT-Z's settings group "Ignore List".
+    /// The settings group "Ignore List".
     pub ignore_list: &'static str,
     pub permanent_ignore: &'static str,
     pub permanent_ignore_tip: &'static str,
@@ -317,12 +318,12 @@ pub struct Text {
     pub now: &'static str,
     pub now_tip: &'static str,
     pub free_text_tip: &'static str,
-    /// WSJT-X's tips of Tx1, Tx4 and Tx5, after those of "Next" and "Now".
+    /// The tips of Tx1, Tx4 and Tx5, after those of "Next" and "Now".
     pub tx1_double_tip: &'static str,
     pub tx4_double_tip: &'static str,
     pub tx5_double_tip: &'static str,
     pub tx5_right_tip: &'static str,
-    /// WSJT-X's "Tx Macros" tab, and the list beside Tx5, for a screen reader.
+    /// The "Tx Macros" tab, and the list beside Tx5, for a screen reader.
     pub tx_macros: &'static str,
     pub tx_macros_tip: &'static str,
     pub new_macro: &'static str,
@@ -346,7 +347,7 @@ pub struct Text {
     pub add_qrz: &'static str,
     pub qrz_failed: &'static str,
     pub open_hint: &'static str,
-    /// WSJT-X's "Select" by "Save Directory", and the folder dialog it opens.
+    /// "Select" by "Save Directory", and the folder dialog it opens.
     pub select: &'static str,
     pub select_tip: &'static str,
     pub up: &'static str,
@@ -356,10 +357,10 @@ pub struct Text {
     pub recordings: &'static str,
     pub realtime: &'static str,
     pub cancel: &'static str,
-    /// The cross that closes a window: WSJT-X has the system's, which says nothing.
+    /// The cross that closes a window.
     pub close: &'static str,
     pub play: &'static str,
-    /// WSJT-X's "Log QSO" window, field for field, and what it says of the QSO.
+    /// The "Log QSO" window, field for field, and what it says of the QSO.
     pub log_confirm: &'static str,
     pub log_call: &'static str,
     pub log_start: &'static str,
@@ -387,12 +388,12 @@ pub struct Text {
     pub log_not_sent: &'static str,
     pub log_not_acked: &'static str,
     pub log_not_rogered: &'static str,
-    /// The settings window: WSJT-X's tabs and groups, then the fork's and WSJT-Z's.
+    /// The settings window: its tabs and groups.
     pub ok: &'static str,
     pub settings: &'static str,
     pub general: &'static str,
     pub station_details: &'static str,
-    /// WSJT-X's "Display" group of "General".
+    /// The "Display" group of "General".
     pub display: &'static str,
     pub blank_line: &'static str,
     pub blank_line_tip: &'static str,
@@ -417,10 +418,10 @@ pub struct Text {
     pub clock_asking: &'static str,
     pub clock_no_server: &'static str,
     pub tx_watchdog: &'static str,
-    /// After the number of minutes of the watchdog: WSJT-X's suffix.
+    /// The suffix after the number of minutes of the watchdog.
     pub minutes: &'static str,
     pub tune_watchdog: &'static str,
-    /// After the number of seconds of the Tune watchdog: WSJT-X's suffix.
+    /// The suffix after the number of seconds of the Tune watchdog.
     pub seconds: &'static str,
     pub disabled: &'static str,
     pub runaway: &'static str,
@@ -452,7 +453,7 @@ pub struct Text {
     pub poll_interval: &'static str,
     pub poll_interval_tip: &'static str,
     pub poll_suffix: &'static str,
-    /// WSJT-X's "Rig Data" group, with the meters read.
+    /// The "Rig Data" group, with the meters read.
     pub rig_data: &'static str,
     pub pwr_and_swr: &'static str,
     pub pwr_and_swr_tip: &'static str,
@@ -517,7 +518,7 @@ pub struct Text {
     pub after_restart: &'static str,
     pub colors: &'static str,
     pub decode_highlighting: &'static str,
-    /// WSJT-X's names of its kinds of highlighting, in the order of its `Highlight` enum.
+    /// The names of the kinds of highlighting, in the order of [`fts_engine::highlight::Kind`].
     pub kinds: [&'static str; 15],
     pub fg_unset: &'static str,
     pub bg_unset: &'static str,
@@ -542,12 +543,12 @@ pub struct Text {
     pub highlight_orange_tip: &'static str,
     pub highlight_blue: &'static str,
     pub highlight_blue_tip: &'static str,
-    /// The fork's settings tab "Alerts" and WSJT-Z's main tab.
+    /// The tab "Alerts" of the settings and of the main window.
     pub alerts_tab: &'static str,
     pub enable_alerts: &'static str,
     pub enable_alerts_tip: &'static str,
     pub audio_alerts: &'static str,
-    /// The fork's boxes of what is new, as [`fts_engine::settings::Sound::NEW`] orders them.
+    /// The tab's boxes of what is new, as [`fts_engine::settings::Sound::NEW`] orders them.
     pub alert_new: [&'static str; 10],
     /// Its boxes under the line, as [`fts_engine::settings::Sound::OTHERS`].
     pub alert_others: [&'static str; 4],
@@ -579,7 +580,7 @@ pub struct Text {
     pub udp_port: &'static str,
     pub accept_udp: &'static str,
     pub secondary_udp: &'static str,
-    pub n1mm_enabled: &'static str,
+    pub adif_broadcast_enabled: &'static str,
     pub server_name: &'static str,
     pub server_port: &'static str,
     /// The program's own group of "Reporting", as on the web page: who the web page is served
@@ -627,7 +628,7 @@ pub struct Text {
     pub site_tab: &'static str,
     /// The tab of the QRZ.com account, which looks callsigns up.
     pub callbook_tab: &'static str,
-    /// WSJT-Z's tab "WSJT-Z": whom the automatic operation ignores, and where it moves.
+    /// The settings tab "Automation": whom the automatic operation ignores, and where it moves.
     pub automation_tab: &'static str,
     pub site_enabled: &'static str,
     pub websocket_port: &'static str,
@@ -1269,7 +1270,7 @@ pub static EN: Text = Text {
     udp_port: "UDP Server port number:",
     accept_udp: "Accept UDP requests",
     secondary_udp: "Secondary UDP Server",
-    n1mm_enabled: "Enable logged contact ADIF broadcast",
+    adif_broadcast_enabled: "Enable logged contact ADIF broadcast",
     server_name: "Server name or IP address:",
     server_port: "Server port number:",
     web_group: "Web Interface",
@@ -1982,7 +1983,7 @@ pub static UK: Text = Text {
     udp_port: "Номер порту сервера UDP:",
     accept_udp: "Приймати запити UDP",
     secondary_udp: "Другий сервер UDP",
-    n1mm_enabled: "Розсилати ADIF записаних зв'язків",
+    adif_broadcast_enabled: "Розсилати ADIF записаних зв'язків",
     server_name: "Ім'я або IP-адреса сервера:",
     server_port: "Номер порту сервера:",
     web_group: "Веб-інтерфейс",

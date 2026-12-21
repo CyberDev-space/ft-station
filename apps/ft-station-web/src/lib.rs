@@ -51,8 +51,8 @@ const STYLE_CSS: &str = include_str!("../web/style.css");
 /// The picture of the author's blog, in "About".
 const AUTHOR_PNG: &[u8] = include_bytes!("../../../assets/author.png");
 
-/// WSJT-X's waterfall palettes, as the window paints with them (`fts_engine::palette`): pairs of
-/// a name and its 256 colours, `rrggbb` each, in WSJT-X's order.
+/// The waterfall palettes, as the window paints with them (`fts_engine::palette`): pairs of a
+/// name and its 256 colours, `rrggbb` each, sorted by name.
 static PALETTES_JSON: LazyLock<String> = LazyLock::new(|| {
     let list: Vec<(&str, String)> = palette::names()
         .map(|name| {
@@ -66,8 +66,8 @@ static PALETTES_JSON: LazyLock<String> = LazyLock::new(|| {
     serde_json::to_string(&list).unwrap_or_else(|_| "[]".into())
 });
 
-/// The two lists WSJT-X's "Colors" tab resets to, "Default 1" and "Default 2", as the window has
-/// them (`fts_engine::highlight`).
+/// The two lists the settings' "Colors" tab resets to, "Default 1" and "Default 2", as the window
+/// has them (`fts_engine::highlight`).
 static HIGHLIGHTING_JSON: LazyLock<String> = LazyLock::new(|| {
     let lists = [highlight::default_1(), highlight::default_2()];
     serde_json::to_string(&lists).unwrap_or_else(|_| "[]".into())

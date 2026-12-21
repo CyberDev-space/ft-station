@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The engine with no interface: what it hears, printed as WSJT-X's band activity.
+//! The engine with no interface: what it hears, printed as band activity.
 //!
 //! ```text
 //! cargo run --release -p fts-engine --example headless                 # the sound card

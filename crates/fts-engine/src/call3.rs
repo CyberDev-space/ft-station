@@ -1,7 +1,7 @@
-//! WSJT-X's `CALL3.TXT`: callsigns and their locators, one `CALL,GRID,...` to a line in the order
-//! of the callsigns, `//` before a comment (`MainWindow::lookup` and `on_addButton_clicked`,
-//! WSJT-X 3.0.2 `widgets/mainwindow.cpp`). Only a source of locators: the
-//! decoder does not look at it.
+//! Algorithm from WSJT-X `widgets/mainwindow.cpp` (GPL-3.0).
+//!
+//! `CALL3.TXT`: callsigns and their locators, one `CALL,GRID,...` to a line in the order of the
+//! callsigns, `//` before a comment. Only a source of locators: the decoder does not look at it.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -17,10 +17,10 @@ use std::path::Path;
 use fts_core::grid::Grid;
 
 pub(crate) const FILE: &str = "CALL3.TXT";
-/// What the file was before the last "Add", as WSJT-X keeps it.
+/// What the file was before the last "Add".
 pub(crate) const OLD: &str = "CALL3.OLD";
 
-/// The locator of `call`: six characters, or four when a comma ends them (`lookup`).
+/// The locator of `call`: six characters, or four when a comma ends them.
 pub(crate) fn find(text: &str, call: &str) -> Option<Grid> {
     text.lines().find_map(|line| {
         let (first, rest) = line.split_once(',')?;
@@ -45,9 +45,9 @@ pub(crate) enum Added {
     There(String),
 }
 
-/// `call` with its `grid` among the callsigns of `text`, before the first that sorts after it, as
-/// `on_addButton_clicked` puts it; a file with nothing yet starts with WSJT-X's `ZZZZZZ`. A line of
-/// the callsign already there is left, unless `replace`; comments stay where they are.
+/// `call` with its `grid` among the callsigns of `text`, before the first that sorts after it; a
+/// file with nothing yet starts with `ZZZZZZ`. A line of the callsign already there is left,
+/// unless `replace`; comments stay where they are.
 pub(crate) fn add(text: &str, call: &str, grid: &str, replace: bool) -> Added {
     let entry = format!("{call},{grid},,,");
     let text = if text.is_empty() { "ZZZZZZ\n" } else { text };

@@ -29,25 +29,25 @@ file = "crates/fts-engine/src/rx.rs"
 suite = "engine"
 old = '        self.period_ms + self.tx_delay_ms - 150'
 new = '        self.period_ms + self.tx_delay_ms + 150'
-tests = ["a_period_goes_to_the_decoder_with_its_deadlines", "a_period_is_decoded_and_answered_at_wsjtxs_moments"]
+tests = ["a_period_goes_to_the_decoder_with_its_deadlines", "a_period_is_decoded_and_answered_on_time"]
 
 [[guard]]
 rule = "3"
-breaks = "FT8 is decoded later than WSJT-X decodes it"
+breaks = "FT8 is decoded after 14.4 s into its period"
 file = "crates/fts-engine/src/rx.rs"
 suite = "engine"
 old = '                decode_ms: 14_400,'
 new = '                decode_ms: 14_900,'
-tests = ["a_period_is_decoded_and_answered_at_wsjtxs_moments", "a_period_is_put_together_by_the_clock"]
+tests = ["a_period_is_decoded_and_answered_on_time", "a_period_is_put_together_by_the_clock"]
 
 [[guard]]
 rule = "3"
-breaks = "FT4 is decoded later than WSJT-X decodes it"
+breaks = "FT4 is decoded after 6.048 s into its period"
 file = "crates/fts-engine/src/rx.rs"
 suite = "engine"
 old = '                decode_ms: 6_048,'
 new = '                decode_ms: 6_500,'
-tests = ["a_period_is_decoded_and_answered_at_wsjtxs_moments", "a_period_is_written_as_long_as_wsjtx_writes_it"]
+tests = ["a_period_is_decoded_and_answered_on_time", "a_period_is_written_as_long_as_the_sample_recordings"]
 
 [[guard]]
 rule = "3"
@@ -245,7 +245,7 @@ old = '''
         }
         self.end_tx();'''
 new = '        self.end_tx();'
-tests = ["ptt_stays_on_past_the_audio_as_in_wsjtx", "another_band_halts_the_transmission"]
+tests = ["ptt_stays_on_past_the_audio", "another_band_halts_the_transmission"]
 
 [[guard]]
 rule = "5"
@@ -605,8 +605,8 @@ old = '''
             self.refuse(&call);
             return;
         }
-        // WSJT-X: "if (dateTimeQSOOff'''
-new = '        // WSJT-X: "if (dateTimeQSOOff'
+        // A QSO ends no earlier than it starts.'''
+new = '        // A QSO ends no earlier than it starts.'
 tests = ["a_qso_logged_by_hand_goes_where_a_completed_one_goes"]
 
 [[guard]]
@@ -950,7 +950,7 @@ old = '''
         self.send(Request::Ptt(false));
 '''
 new = ''
-tests = ["a_transceiver_that_cannot_split_keeps_ptt_off", "ptt_stays_on_past_the_audio_as_in_wsjtx"]
+tests = ["a_transceiver_that_cannot_split_keeps_ptt_off", "ptt_stays_on_past_the_audio"]
 
 [[guard]]
 rule = "more"
@@ -984,7 +984,7 @@ old = '''
         }
 '''
 new = ''
-tests = ["another_band_halts_the_transmission", "ptt_stays_on_past_the_audio_as_in_wsjtx"]
+tests = ["another_band_halts_the_transmission", "ptt_stays_on_past_the_audio"]
 
 [[guard]]
 rule = "more"
@@ -1006,7 +1006,7 @@ breaks = "the Tx watchdog leaves the permission to transmit"
 file = "crates/fts-core/src/qso.rs"
 suite = "core"
 old = '''
-            // `MainWindow::tx_watchdog (true)`: the permission goes, the QSO stays.
+            // The permission goes, the QSO stays.
             self.tx_enabled = false;
 '''
 new = ''

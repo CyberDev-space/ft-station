@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X `logbook/logbook.cpp` and `logbook/WorkedBefore.cpp` (GPL-3.0).
+//!
 //! The ADIF log: what was worked before, and the record of a new QSO.
 //!
-//! Records are written the way WSJT-X 3.0.2 writes them (`logbook/logbook.cpp`,
-//! `LogBook::QSOToADIF`), so that a log kept here reads in WSJT-X, in loggers and on
-//! uahamaward.com as one of WSJT-X's does. Reading follows WSJT-X's `logbook/WorkedBefore.cpp`:
-//! an optional header up to `<EOH>`, then records up to `<EOR>`, and FT4, which ADIF files as a
-//! submode of MFSK, under its own name. Nothing here touches a file: the engine reads and appends.
+//! Records are written so that a log kept here reads in loggers and on uahamaward.com. Reading
+//! takes an optional header up to `<EOH>`, then records up to `<EOR>`, and FT4, which ADIF files
+//! as a submode of MFSK, under its own name. Nothing here touches a file: the engine reads and
+//! appends.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -232,7 +233,7 @@ impl UtcTime {
             + i64::from(self.second)
     }
 
-    /// `dd/MM/yyyy HH:mm:ss`, as WSJT-X's "Log QSO" window shows the start and the end.
+    /// `dd/MM/yyyy HH:mm:ss`, as the "Log QSO" window shows the start and the end.
     pub fn text(&self) -> String {
         format!(
             "{:02}/{:02}/{:04} {:02}:{:02}:{:02}",
@@ -277,11 +278,11 @@ pub struct Qso {
     /// When the QSO started and when it ended.
     pub start: UtcTime,
     pub end: UtcTime,
-    /// The frequency transmitted on: the dial plus the audio offset, as WSJT-X logs it.
+    /// The frequency transmitted on: the dial plus the audio offset.
     pub freq_hz: u64,
     pub my_call: String,
     pub my_grid: Option<Grid>,
-    /// What WSJT-X's "Log QSO" window adds when the operator fills it in; left out when empty.
+    /// What the "Log QSO" window adds when the operator fills it in; left out when empty.
     pub tx_power: String,
     pub comment: String,
     pub name: String,
@@ -293,7 +294,7 @@ impl Qso {
         band_of(self.freq_hz)
     }
 
-    /// The record, one line ending with `<eor>`, field for field as WSJT-X writes it.
+    /// The record: one line of its fields, ending with `<eor>`.
     pub fn to_adif(&self) -> String {
         let mut t = String::new();
         let mut field = |name: &str, value: &str| {
@@ -326,7 +327,7 @@ impl Qso {
         if let Some(grid) = self.my_grid {
             field("my_gridsquare", &grid.to_string());
         }
-        // In WSJT-X's order (`LogBook::QSOToADIF`).
+        // In this order.
         for (name, value) in [
             ("tx_pwr", &self.tx_power),
             ("comment", &self.comment),
@@ -346,8 +347,7 @@ pub fn header() -> String {
     "ft-station ADIF log\n<adif_ver:5>3.1.4 <programid:10>ft-station <eoh>\n".to_string()
 }
 
-/// Where something counts as worked, as WSJT-X's `WorkedBefore` looks it up: on a band or on
-/// any, in a mode or in any.
+/// Where something counts as worked: on a band or on any, in a mode or in any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct On<'a> {
     /// `20m`; `None` for any band.
@@ -366,9 +366,8 @@ impl<'a> On<'a> {
     }
 }
 
-/// What was worked before, as WSJT-X's `logbook/WorkedBefore.cpp` keeps it: callsigns, DXCC
-/// entities, squares and their fields, continents and zones, each with the bands and modes it
-/// was worked on.
+/// What was worked before: callsigns, DXCC entities, squares and their fields, continents and
+/// zones, each with the bands and modes it was worked on.
 #[derive(Clone, Debug, Default)]
 pub struct Worked {
     calls: Seen<String>,
@@ -418,8 +417,7 @@ impl<K: Hash + Eq> Seen<K> {
 
 impl Worked {
     /// Everything in the log `text`, the entities by `cty`. A record without a callsign is passed
-    /// over, as WSJT-X passes it over; one without a band or a mode counts on no band or in no
-    /// mode, as in WSJT-X.
+    /// over; one without a band or a mode counts on no band or in no mode.
     pub fn from_log(text: &str, cty: &Cty) -> Self {
         let mut worked = Worked::default();
         for r in parse(text) {
@@ -465,7 +463,7 @@ impl Worked {
         }
     }
 
-    /// The QSOs counted: WSJT-X's "worked-before records".
+    /// The QSOs counted: the "worked-before records".
     pub fn qsos(&self) -> usize {
         self.qsos
     }
@@ -514,7 +512,7 @@ mod tests {
     use crate::cty::tests::EXCERPT;
     use proptest::prelude::*;
 
-    /// Two records as WSJT-X 3.0.2 writes them, after a header of another program.
+    /// Two records, after a header of another program.
     const LOG: &str = "\
 Exported by some logger
 <adif_ver:5>3.1.4 <EOH>
@@ -590,8 +588,8 @@ Exported by some logger
         assert!(worked.square(fn42, on("20m", "FT8")));
         assert!(worked.square(Grid::parse("FN42xx").unwrap(), on("20m", "FT8")));
         assert!(!worked.square(Grid::parse("FN43").unwrap(), on("20m", "FT8")));
-        // On any band, in any mode: WSJT-X's "New DXCC" without "on Band", and without
-        // "Highlight by Mode".
+        // On any band, in any mode: "New DXCC" without "on Band", and without "Highlight by
+        // Mode".
         let anywhere = On::default();
         assert!(worked.call(
             "K1ABC",
@@ -635,7 +633,7 @@ Exported by some logger
         // Sicily is Italy for DXCC, and Sicily apart from Italy for WAE.
         assert!(worked.entity("I", anywhere) && !worked.entity("IT9", anywhere));
         assert!(worked.listed("IT9", anywhere) && !worked.listed("I", anywhere));
-        // A record with no band and no mode counts on no band and in no mode, as WSJT-X's does.
+        // A record with no band and no mode counts on no band and in no mode.
         assert_eq!(worked.qsos(), 2);
         assert!(worked.call("K1ABC", anywhere));
         assert!(!worked.call(
@@ -673,7 +671,7 @@ Exported by some logger
     }
 
     #[test]
-    fn a_qso_is_written_as_wsjtx_writes_it() {
+    fn a_qso_is_written_as_one_adif_line() {
         assert_eq!(
             qso().to_adif(),
             "<call:5>K1ABC <gridsquare:4>FN42 <mode:3>FT8 <rst_sent:3>-10 <rst_rcvd:3>-12 \
@@ -689,7 +687,7 @@ Exported by some logger
             ft4.to_adif()
                 .contains("<gridsquare:0> <mode:4>MFSK <submode:3>FT4 ")
         );
-        // What the operator wrote into "Log QSO", after the station, as WSJT-X writes it.
+        // What the operator wrote into "Log QSO", after the station.
         let filled = Qso {
             tx_power: "50".into(),
             comment: "Δοκιμή, 73".into(),

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
+# Data from jtdx_contest `geodata/dxcc_grids.json`.
 """Make dxcc_squares.txt, the table `fts_core::squares` reads.
 
     python3 make_dxcc_squares.py path/to/jtdx_contest/geodata/dxcc_grids.json > dxcc_squares.txt
 
-The source is JTDX_CONTEST's table of the grid squares each DXCC entity occupies
-(https://github.com/ce3tsk/jtdx_contest, `geodata/dxcc_grids.json`, by Tihomir Sokcevic CE3TSK), cut by
-its `make_dxcc_grids.py` from cty.dat, Natural Earth, the US Census state boundaries and Wikidata. The file
-it was made from is named in the header this writes, with its SHA256.
+The source is a table of the grid squares each DXCC entity occupies, cut from cty.dat, Natural
+Earth, the US Census state boundaries and Wikidata. The file it was made from is named in the
+header this writes, with its SHA256.
 
 What is changed on the way:
 

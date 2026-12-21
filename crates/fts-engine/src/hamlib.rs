@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X `Transceiver/HamlibTransceiver.cpp` and
+//! `Transceiver/TransceiverFactory.cpp` (GPL-3.0).
+//!
 //! The transceiver through the Hamlib library, loaded while the program runs rather than linked
 //! when it is built. Building and CI
 //! need no Hamlib, and without it the program still has `rigctld` and VOX. The operator updates
-//! Hamlib as WSJT-X's users do. Hamlib is LGPL-2.1-or-later, which a GPL-3.0 program may load.
+//! Hamlib apart from the program. Hamlib is LGPL-2.1-or-later, which a GPL-3.0 program may load.
 //!
-//! What WSJT-X does with the library (`Transceiver/HamlibTransceiver.cpp`,
-//! `Transceiver/TransceiverFactory.cpp`) is done here with functions whose arguments are numbers,
-//! strings and handles only: the layout of Hamlib's structures changes between versions. The port
-//! is set up by Hamlib's own configuration names (`rig_token_lookup`, `rig_set_conf`), and what a
-//! model can do is asked one thing at a time (`rig_get_caps_int`, Hamlib 4.2 on).
+//! Every function of the library called here takes numbers, strings and handles only: the layout
+//! of Hamlib's structures changes between versions. The port is set up by Hamlib's own
+//! configuration names (`rig_token_lookup`, `rig_set_conf`), and what a model can do is asked one
+//! thing at a time (`rig_get_caps_int`, Hamlib 4.2 on).
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -35,12 +37,11 @@ use crate::settings::{
 
 /// A Hamlib model, `rig_model_t`.
 pub type Model = u32;
-/// Hamlib's "Dummy", which keeps what it is told: WSJT-X's "None", which keys PTT on DTR or RTS
-/// through it.
+/// Hamlib's "Dummy", which keeps what it is told: through it "None" keys PTT on DTR or RTS.
 pub const DUMMY: Model = 1;
 /// "Hamlib NET rigctl": the program speaks to `rigctld` itself ([`RigKind::Rigctld`]).
 pub const NET_RIGCTL: Model = 2;
-/// The "Dummy" without VFOs, for Hamlib's own tests, which WSJT-X leaves out of its list.
+/// The "Dummy" without VFOs, for Hamlib's own tests, left out of the "Rig:" list.
 const DUMMY_NOVFO: Model = 6;
 
 /// `RIG *`.
@@ -61,8 +62,7 @@ const PTT_ON: c_int = 1;
 const PTT_ON_DATA: c_int = 3;
 const SPLIT_OFF: c_int = 0;
 const SPLIT_ON: c_int = 1;
-/// `RIG_PASSBAND_NOCHANGE`: the mode changes, the filter the operator chose stays, as WSJT-X
-/// sets it.
+/// `RIG_PASSBAND_NOCHANGE`: the mode changes, the filter the operator chose stays.
 const PASSBAND_NOCHANGE: Width = -1;
 /// `rig_caps_int_e`.
 const CAPS_PORT_TYPE: c_int = 2;
@@ -148,7 +148,7 @@ pub struct Hamlib {
 impl Hamlib {
     /// The library at `path`, or where the system keeps it when `path` is empty: Linux's
     /// `libhamlib.so.4`, macOS's `libhamlib.4.dylib` where Homebrew and MacPorts put it,
-    /// Windows' `libhamlib-4.dll`, WSJT-X's own among them.
+    /// Windows' `libhamlib-4.dll`, a copy another program installed among them.
     pub fn load(path: &str) -> Result<Arc<Hamlib>, String> {
         let path = path.trim();
         let candidates = if path.is_empty() {
@@ -236,14 +236,13 @@ impl Hamlib {
         &self.version
     }
 
-    /// The file loaded: the path given, or the name of the system's or WSJT-X's library.
+    /// The file loaded: the path given, or, with none given, the name it was found by.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// WSJT-X's "Rig:" list: every model, by maker and name, but the two "Dummy" models, the
-    /// first of which is WSJT-X's "None", and "Hamlib NET rigctl", which the program speaks to
-    /// itself (`register_callback`).
+    /// The "Rig:" list: every model, by maker and name, but the two "Dummy" models, the first of
+    /// which is "None", and "Hamlib NET rigctl", which the program speaks to itself.
     pub fn models(&self) -> Vec<RigModel> {
         let mut models: Vec<RigModel> = self
             .models
@@ -255,8 +254,8 @@ impl Hamlib {
         models
     }
 
-    /// What WSJT-X's settings need to know of a model (`TransceiverFactory::Capabilities`), as
-    /// the library said when it was loaded; nothing of a model it does not have.
+    /// What the settings need to know of a model, as the library said when it was loaded;
+    /// nothing of a model it does not have.
     pub fn model(&self, model: Model) -> RigModel {
         self.models
             .iter()
@@ -280,8 +279,8 @@ impl Hamlib {
 }
 
 /// Every backend of the library loaded and what each model can do read, once in the program's
-/// life and before any transceiver is opened, as WSJT-X's `TransceiverFactory` reads them when it
-/// starts. Hamlib keeps both for the whole process, and neither can be asked of it later:
+/// life and before any transceiver is opened. Hamlib keeps both for the whole process, and
+/// neither can be asked of it later:
 /// - `rig_load_all_backends` empties the table of models and fills it again: a transceiver
 ///   opened meanwhile in another thread, whose `rig_init` loads its model's backend when the
 ///   model is not there, registers the model twice, and `rig_register` ends the program
@@ -334,7 +333,7 @@ fn registered(api: &Api) -> Vec<Model> {
     numbers
 }
 
-/// What WSJT-X's settings need to know of a model (`TransceiverFactory::Capabilities`).
+/// What the settings need to know of a model.
 fn capabilities(api: &Api, model: Model) -> RigModel {
     let cptr = |what| {
         // SAFETY: Hamlib returns a static text, or null for a model it does not know.
@@ -363,7 +362,8 @@ fn capabilities(api: &Api, model: Model) -> RigModel {
 }
 
 /// The library at `path`. On Windows the DLLs a library given by its full path needs are looked
-/// for in its own folder first: WSJT-X keeps Hamlib's beside it, not where the system looks.
+/// for in its own folder first: a program that ships Hamlib keeps them beside it, not where the
+/// system looks.
 fn open(path: &Path) -> Result<libloading::Library, libloading::Error> {
     #[cfg(windows)]
     if path.is_absolute() {
@@ -435,8 +435,8 @@ fn soft(code: c_int) -> bool {
     )
 }
 
-/// What WSJT-X tells Hamlib before it opens the port (`HamlibTransceiver::HamlibTransceiver`), in
-/// Hamlib's configuration names, for `model` as the library described it when it was loaded.
+/// What Hamlib is told before it opens the port, in Hamlib's configuration names, for `model` as
+/// the library described it when it was loaded.
 /// Hamlib's "Dummy" is reached by nothing, and takes the PTT settings only.
 pub fn conf(rig: &Rig, model: &RigModel) -> Vec<(&'static str, String)> {
     let port = model.port;
@@ -489,8 +489,8 @@ pub fn conf(rig: &Rig, model: &RigModel) -> Vec<(&'static str, String)> {
     }
     match rig.ptt {
         PttMethod::Vox => put("ptt_type", "None"),
-        // The model's own way, which WSJT-X leaves as it is. It is named here: Hamlib keeps the
-        // way an earlier opening was told in the model itself (`known_models`).
+        // The model's own way. It is named all the same: Hamlib keeps the way an earlier opening
+        // was told in the model itself (`known_models`).
         PttMethod::Cat if model.mic_data => put("ptt_type", "RIGMICDATA"),
         PttMethod::Cat if model.cat_ptt => put("ptt_type", "RIG"),
         PttMethod::Cat => {}
@@ -517,7 +517,7 @@ pub fn conf(rig: &Rig, model: &RigModel) -> Vec<(&'static str, String)> {
             put("ptt_share", "1");
         }
     }
-    // WSJT-X's: Icom's split commands glitch less.
+    // Icom's split commands glitch less.
     put("no_xchg", "1");
     conf
 }
@@ -529,8 +529,7 @@ pub struct HamlibRig {
     opened: bool,
     /// What PTT on is: none with VOX, which Hamlib is told is no PTT at all.
     ptt_on: Option<c_int>,
-    /// The VFO split transmits on, as WSJT-X picks it (`get_vfos`): B, or Sub on a transceiver
-    /// with Main and Sub.
+    /// The VFO split transmits on: B, or Sub on a transceiver with Main and Sub.
     tx_vfo: Vfo,
 }
 
@@ -591,7 +590,7 @@ impl HamlibRig {
         let c_value = CString::new(value)?;
         // SAFETY: the handle is the one `rig_init` gave; the texts end in a nul.
         let token = unsafe { (self.hamlib.api.token_lookup)(self.handle, c_name.as_ptr()) };
-        // Only what the model has, as WSJT-X sets it.
+        // Only what the model has.
         if token == CONF_END {
             return Ok(());
         }
@@ -631,7 +630,7 @@ impl HamlibRig {
         }
     }
 
-    /// WSJT-X's "Hamlib error: … while …". A soft error is a refusal: the connection stays.
+    /// "Hamlib error: … while …". A soft error is a refusal: the connection stays.
     fn check(&self, code: c_int, doing: &str) -> io::Result<()> {
         if code >= 0 {
             return Ok(());
@@ -697,8 +696,7 @@ impl RigController for HamlibRig {
 
     fn set_split(&mut self, tx: Option<u64>, mode: Option<&str>) -> io::Result<()> {
         let api = &self.hamlib.api;
-        // The second VFO first and split last, as WSJT-X: some transceivers leave split when a
-        // VFO changes (`do_tx_frequency`).
+        // The second VFO first and split last: some transceivers leave split when a VFO changes.
         if let Some(hz) = tx {
             // SAFETY: the handle is open.
             let code = unsafe { (api.set_split_freq)(self.handle, VFO_CURR, hz as Freq) };
@@ -753,7 +751,7 @@ impl Drop for HamlibRig {
     }
 }
 
-/// The serial ports there are, for WSJT-X's "Port:" lists.
+/// The serial ports there are, for the "Port:" lists.
 pub fn serial_ports() -> Vec<String> {
     let mut ports = ports();
     ports.sort();
@@ -882,10 +880,10 @@ pub(crate) mod tests {
         conf.iter().map(|(n, v)| format!("{n}={v}")).collect()
     }
 
-    /// The port as WSJT-X sets it up: the serial parameters it was given, RTS left to hardware
+    /// The port is set up with the serial parameters it was given, RTS left to hardware
     /// handshake, and the network or USB port as the model is reached.
     #[test]
-    fn the_port_is_set_up_as_wsjtx_sets_it_up() {
+    fn the_port_is_set_up_from_the_settings() {
         assert_eq!(
             names(&conf(&serial_rig(), &reached(CatPort::Serial))),
             [
@@ -928,7 +926,7 @@ pub(crate) mod tests {
 
     /// VOX is no PTT to Hamlib; DTR and RTS key a port of their own, or the CAT port's lines.
     #[test]
-    fn ptt_is_set_up_as_wsjtx_sets_it_up() {
+    fn ptt_is_set_up_by_its_method_and_port() {
         let ptt = |method, port: &str| {
             let rig = Rig {
                 ptt: method,
@@ -982,7 +980,7 @@ pub(crate) mod tests {
             ptt_port: "/dev/ttyUSB0".into(),
             ..serial_rig()
         };
-        // Windows' device namespace, as WSJT-X names a PTT port there.
+        // On Windows a PTT port is named in its device namespace.
         let prefix = if cfg!(windows) { r"\\.\" } else { "" };
         let pathname = format!("ptt_pathname={prefix}/dev/ttyUSB0");
         assert_eq!(
@@ -1024,7 +1022,7 @@ pub(crate) mod tests {
         );
         let dummy = hamlib.model(DUMMY);
         assert_eq!(dummy.port, CatPort::None);
-        assert!(!dummy.cat_ptt, "WSJT-X's None keys no PTT by CAT");
+        assert!(!dummy.cat_ptt, "\"None\" keys no PTT by CAT");
         let settings = Rig {
             kind: RigKind::Hamlib,
             model: DUMMY,

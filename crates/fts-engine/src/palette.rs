@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! WSJT-X's waterfall palettes, the colours of `wsjtx/Palettes/*.pal` spread over 256 as
-//! `WFPalette::interpolate` (`wsjtx/WFPalette.cpp`) spreads them. A palette is data, the same in
+//! Data from WSJT-X `Palettes/*.pal` and `WFPalette.cpp` (GPL-3.0).
+//!
+//! The waterfall palettes, each one's colours spread over 256. A palette is data, the same in
 //! both interfaces: the engine sends brightness 0–255 and an interface paints
 //! it with [`colours`].
 
-/// WSJT-X's palette until the operator picks another.
+/// The palette until the operator picks another.
 pub const DEFAULT: &str = "Default";
 
-/// The palettes in the order WSJT-X lists them: its files sorted by name.
+/// The palettes in the order of their files sorted by name.
 pub fn names() -> impl Iterator<Item = &'static str> {
     PALETTES.iter().map(|(name, _)| *name)
 }
 
-/// The 256 colours of the palette called `name`; WSJT-X's "Default" for a name it does not have.
+/// The 256 colours of the palette called `name`; those of "Default" for a name no palette has.
 pub fn colours(name: &str) -> [[u8; 3]; 256] {
     let stops = PALETTES
         .iter()
@@ -30,9 +31,8 @@ fn hex(s: &str) -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
-/// `WFPalette::interpolate`: a straight line from each colour to the next, `256 / (n - 1)` points
-/// apart, so the last colour itself is not quite reached. One colour starts from black, none runs
-/// from black to white (`make_valid`).
+/// A straight line from each colour to the next, `256 / (n - 1)` points apart, so the last colour
+/// itself is not quite reached. One colour starts from black, none runs from black to white.
 fn interpolate(stops: &[[u8; 3]]) -> [[u8; 3]; 256] {
     let mut stops = stops.to_vec();
     if stops.len() < 2 {
@@ -58,7 +58,7 @@ fn interpolate(stops: &[[u8; 3]]) -> [[u8; 3]; 256] {
     out
 }
 
-/// Each palette's colours as WSJT-X's file lists them, `rrggbb`.
+/// Each palette's colours as its file lists them, `rrggbb`.
 const PALETTES: &[(&str, &str)] = &[
     (
         "Banana",
@@ -213,12 +213,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_palettes_are_wsjtxs_in_its_order() {
+    fn the_palettes_are_in_the_order_of_their_files() {
         let names: Vec<&str> = names().collect();
         assert_eq!(names.len(), 30);
         assert_eq!(names[0], "Banana");
         assert_eq!(names[8], "Default");
-        // Sorted as WSJT-X's file list is: capitals before small letters.
+        // Sorted as their files are: capitals before small letters.
         assert_eq!(
             &names[25..],
             ["W9MDB", "YL2KF", "Yellow1", "Yellow2", "ZL1FZ"]
@@ -229,8 +229,8 @@ mod tests {
     }
 
     #[test]
-    fn colours_are_spread_as_wsjtx_spreads_them() {
-        // Default.pal: nine colours, 32 points apart.
+    fn colours_are_spread_over_256_points() {
+        // "Default": nine colours, 32 points apart.
         let c = colours("Default");
         assert_eq!(c[0], [0, 0, 0]);
         assert_eq!(c[32], [0, 6, 136]);

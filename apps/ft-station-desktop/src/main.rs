@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! FT Station in a desktop window laid out like WSJT-X's main window. Closing the window, Ctrl+C
-//! or the system ending the program stops transmitting and releases PTT first. While the settings
-//! open it to the local network, the web build's page is served beside the window, as a second
-//! interface of the same engine.
+//! FT Station in a desktop window. Closing the window, Ctrl+C or the system ending the program
+//! stops transmitting and releases PTT first. While the settings open it to the local network,
+//! the web build's page is served beside the window, as a second interface of the same engine.
 
-// No console window behind the program's own on Windows, as WSJT-X has none.
+// No console window behind the program's own on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 #![expect(

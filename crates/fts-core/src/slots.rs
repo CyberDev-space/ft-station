@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! WSJT-Z's finder of a free Tx frequency, its "Auto" by "Tx" (`setFreeFreq`, `isSlotFree`,
-//! `widgets/mainwindow.cpp` of WSJT-Z): a frequency that no station heard in the last periods is
-//! near. And the program's own: the quietest place in the spectrum of the half-minute the station
-//! transmits in, which a receiver decodes more often.
+//! Algorithm from WSJT-Z `widgets/mainwindow.cpp` (GPL-3.0).
+//!
+//! The finder of a free Tx frequency, the "Auto" by "Tx": a frequency that no station heard in
+//! the last periods is near. And another: the quietest place in the spectrum of the half-minute
+//! the station transmits in, which a receiver decodes more often.
 
 use crate::Mode;
 
@@ -21,7 +22,7 @@ pub fn range(wide: bool) -> (u32, u32) {
 
 /// The Tx frequency nearest `current` that no frequency in `busy` comes within a signal's width
 /// of: `current` itself when it is free and in the range, else the nearest in 10 Hz steps below
-/// or above, going round within the range as WSJT-Z does. None when every one is busy.
+/// or above, going round within the range. None when every one is busy.
 pub fn free(busy: &[u32], current: u32, mode: Mode, wide: bool) -> Option<u32> {
     let (min, max) = range(wide);
     let width = width(mode);

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Which stations reach the operator, decided by DXCC entity and by continent.
 //!
-//! It began as the country filter of the UaHam fork of WSJT-X (`UaHam/CountryFilter.hpp`): one
-//! list of entities, either hidden ("Block") or the only ones shown ("Only"). Here those are two
-//! lists that live side by side, the excluded and the wanted, and the continents beside them:
+//! Two lists of entities live side by side, the excluded and the wanted, and the continents
+//! beside them:
 //!
 //! * a station of an **excluded** entity is hidden, and it is not worked: one that works from
 //!   the entity, and one whose home callsign is of it, wherever it works from
@@ -12,8 +11,8 @@
 //! * with **continents** chosen, a station of any other continent is hidden.
 //!
 //! A hunt and the continents only hide ([`CountryFilter::hides`]): what they hide is of no
-//! interest now, and nothing forbids it. The counter of hidden decodes the fork's class keeps
-//! for the main window is the engine's to keep: this is the decision alone.
+//! interest now, and nothing forbids it. The counter of hidden decodes for the main window is
+//! the engine's to keep: this is the decision alone.
 
 use std::collections::BTreeSet;
 

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! OmniRig's rigs, WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2", on Windows: the transceiver as
-//! OmniRig keeps it, through its COM object `OmniRig.OmniRigX`, asked what WSJT-X asks it
-//! (`Transceiver/OmniRigTransceiver.cpp`). The members and their numbers are OmniRig's type
-//! library (`OmniRig.ridl`).
+//! Algorithm from WSJT-X `Transceiver/OmniRigTransceiver.cpp` (GPL-3.0).
+//!
+//! OmniRig's rigs, "OmniRig Rig 1" and "OmniRig Rig 2", on Windows: the transceiver as OmniRig
+//! keeps it, through its COM object `OmniRig.OmniRigX`. The members and their numbers are
+//! OmniRig's type library (`OmniRig.ridl`).
 //!
 //! OmniRig polls the transceiver itself, and the program reads what OmniRig read last, at the
-//! poll interval. WSJT-X listens to OmniRig's events instead and has no poll interval for it.
+//! poll interval, rather than listening to OmniRig's events.
 //!
 //! What OmniRig is asked lives here, over [`Automation`], so that tests try it without Windows;
 //! the COM calls are in `com`, on Windows only.
@@ -73,7 +74,7 @@ mod pm {
 const ONLINE: i32 = 4;
 
 /// How long OmniRig may say the transceiver is gone before the connection goes: OmniRig says so
-/// and finds it again on its own, and WSJT-X gives it 10 s (`offline_timer_`).
+/// and finds it again on its own.
 const OFFLINE: Duration = Duration::from_secs(10);
 
 /// An OmniRig object as the program calls it: `IDispatch` on Windows, a stand-in in tests.
@@ -92,7 +93,7 @@ pub(crate) trait Automation: Send {
 
 /// The transceiver OmniRig keeps as its rig 1 or 2.
 pub(crate) struct OmniRig {
-    /// DTR or RTS of another port, through Hamlib's "Dummy", as WSJT-X keys it there.
+    /// DTR or RTS of another port, through Hamlib's "Dummy".
     ptt_rig: Option<Box<dyn RigController>>,
     /// OmniRig's `PortBits`, for DTR or RTS of the port OmniRig has open.
     port: Option<Box<dyn Automation>>,
@@ -100,13 +101,13 @@ pub(crate) struct OmniRig {
     ptt: PttMethod,
     writeable: i32,
     offline_since: Option<Instant>,
-    /// `OmniRig.OmniRigX`, kept as WSJT-X keeps it, and let go last: COM with it.
+    /// `OmniRig.OmniRigX`, kept while the connection lasts and let go last: COM with it.
     _omni: Box<dyn Automation>,
 }
 
-/// OmniRig's rig `n` with PTT keyed as `settings` say, as WSJT-X keys it: OmniRig's `Tx` for
-/// CAT; DTR or RTS of the port OmniRig has open while the PTT port is left empty, of another
-/// port through Hamlib's "Dummy" (`hamlib`).
+/// OmniRig's rig `n` with PTT keyed as `settings` say: OmniRig's `Tx` for CAT; DTR or RTS of the
+/// port OmniRig has open while the PTT port is left empty, of another port through Hamlib's
+/// "Dummy" (`hamlib`).
 pub(crate) fn connect(
     n: u8,
     settings: &Rig,
@@ -124,7 +125,7 @@ pub(crate) fn connect(
 }
 
 impl OmniRig {
-    /// Rig `n` of OmniRig's object once it is on line, as WSJT-X starts it (`do_start`).
+    /// Rig `n` of OmniRig's object once it is on line.
     fn open(
         mut omni: Box<dyn Automation>,
         n: u8,
@@ -132,7 +133,7 @@ impl OmniRig {
         ptt_rig: Option<Box<dyn RigController>>,
     ) -> io::Result<OmniRig> {
         let mut rig = omni.object(if n == 2 { RIG_2 } else { RIG_1 })?;
-        // OmniRig's first poll may be under way: WSJT-X gives it 1.5 s.
+        // OmniRig's first poll may be under way: it is given 1.5 s.
         for _ in 0..5 {
             if rig.get(STATUS)? == ONLINE {
                 break;
@@ -168,15 +169,14 @@ impl OmniRig {
         })
     }
 
-    /// The transceiver receives on VFO B: WSJT-X's `reversed_`.
+    /// The transceiver receives on VFO B.
     fn reversed(&mut self) -> io::Result<bool> {
         let vfo = self.rig.get(VFO)?;
         Ok(matches!(vfo, pm::VFO_B | pm::VFO_BA | pm::VFO_BB))
     }
 
-    /// The mode of the second VFO too, as WSJT-X sets it on a transceiver whose VFO is not read:
-    /// nothing where OmniRig makes the VFOs equal, mode and all; else over to VFO B and back, or
-    /// a swap and back.
+    /// The mode of the second VFO too, on a transceiver whose VFO is not read: nothing where
+    /// OmniRig makes the VFOs equal, mode and all; else over to VFO B and back, or a swap and back.
     fn second_vfo_mode(&mut self, mode: &str) -> io::Result<()> {
         let w = self.writeable;
         let both = pm::VFO_A | pm::VFO_B;
@@ -211,7 +211,7 @@ impl RigController for OmniRig {
         Ok(u64::try_from(hz).unwrap_or(0))
     }
 
-    /// Where WSJT-X sets it (`do_frequency`): the frequency, else the VFO received on.
+    /// `Freq` where it can be set, else the VFO received on.
     fn set_frequency(&mut self, hz: u64) -> io::Result<()> {
         let hz = long(hz)?;
         let member = if self.writeable & pm::FREQ != 0 {
@@ -232,8 +232,7 @@ impl RigController for OmniRig {
         self.rig.put(member, hz)
     }
 
-    /// `USB` and `PKTUSB` as WSJT-X maps them (`map_mode`): OmniRig's upper sideband and its
-    /// upper sideband data.
+    /// `USB` and `PKTUSB`: OmniRig's upper sideband and its upper sideband data.
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
         let param = match mode {
             "USB" => pm::SSB_U,
@@ -246,7 +245,6 @@ impl RigController for OmniRig {
         self.rig.put(MODE, param)
     }
 
-    /// As WSJT-X keys it (`do_ptt`).
     fn ptt(&mut self, on: bool) -> io::Result<()> {
         if let Some(r) = &mut self.ptt_rig {
             return r.ptt(on);
@@ -258,8 +256,8 @@ impl RigController for OmniRig {
         }
     }
 
-    /// As WSJT-X sets it (`do_tx_frequency`): OmniRig's `SetSplitMode` with the dial and the Tx
-    /// dial, `SetSimplexMode` with the dial. The mode goes first.
+    /// OmniRig's `SetSplitMode` with the dial and the Tx dial, `SetSimplexMode` with the dial. The
+    /// mode goes first.
     fn set_split(&mut self, tx: Option<u64>, mode: Option<&str>) -> io::Result<()> {
         let rx = self.rig.call(GET_RX_FREQUENCY, &[])?;
         let Some(tx) = tx else {
@@ -280,7 +278,7 @@ fn line(ptt: PttMethod) -> Member {
     if ptt == PttMethod::Dtr { DTR } else { RTS }
 }
 
-/// What OmniRig says of a transceiver that is not on line: WSJT-X's "OmniRig: " and its status.
+/// What OmniRig says of a transceiver that is not on line: "OmniRig: " and its status.
 fn gone(rig: &mut dyn Automation) -> io::Error {
     match rig.text(STATUS_STR) {
         Ok(status) => io::Error::other(format!("OmniRig: {status}")),
@@ -322,8 +320,7 @@ mod com {
 
     use super::{Automation, Member};
 
-    /// COM on this thread while it is kept: the multithreaded apartment, which WSJT-X's
-    /// transceiver thread joins too.
+    /// COM on this thread while it is kept: the multithreaded apartment.
     struct Apartment;
 
     impl Apartment {
@@ -651,8 +648,8 @@ mod tests {
         assert_eq!(log(&o), ["Rig1"]);
     }
 
-    /// OmniRig says the transceiver is gone and finds it again: the connection waits 10 s, as
-    /// WSJT-X does, before it goes.
+    /// OmniRig says the transceiver is gone and finds it again: the connection waits 10 s before
+    /// it goes.
     #[test]
     fn a_transceiver_gone_a_while_keeps_the_connection() {
         let o = omni(TS_480, pm::VFO_A);
@@ -670,9 +667,9 @@ mod tests {
         assert!(!crate::rig::refused(&e));
     }
 
-    /// The frequency where WSJT-X sets it: `Freq` where it can be, else the VFO received on.
+    /// The frequency goes to `Freq` where it can be, else to the VFO received on.
     #[test]
-    fn the_frequency_goes_where_wsjtx_puts_it() {
+    fn the_frequency_goes_to_freq_or_the_vfo_received_on() {
         let o = omni(TS_480, pm::VFO_A);
         let mut rig = open(&o, 1, PttMethod::Cat).unwrap();
         log(&o);
@@ -695,7 +692,7 @@ mod tests {
         assert!(crate::rig::refused(&e), "{e}");
     }
 
-    /// A transceiver whose VFO is not read starts on VFO A, as WSJT-X starts it.
+    /// A transceiver whose VFO is not read starts on VFO A.
     #[test]
     fn a_vfo_not_read_starts_on_vfo_a() {
         let o = omni(TS_480, pm::UNKNOWN);
@@ -703,9 +700,9 @@ mod tests {
         assert_eq!(log(&o), ["Rig1".to_string(), told("Rig1.Vfo", pm::VFO_A)]);
     }
 
-    /// "USB" and "Data/Pkt" as WSJT-X maps them; what the transceiver cannot do is refused.
+    /// "USB" and "Data/Pkt" as OmniRig's modes; what the transceiver cannot do is refused.
     #[test]
-    fn modes_are_wsjtxs() {
+    fn modes_are_omnirigs() {
         let o = omni(TS_480, pm::VFO_A);
         let mut rig = open(&o, 1, PttMethod::Cat).unwrap();
         log(&o);
@@ -723,7 +720,7 @@ mod tests {
     /// CAT PTT is OmniRig's `Tx`; DTR and RTS of OmniRig's port its `PortBits`, off from the
     /// start; VOX keys nothing.
     #[test]
-    fn ptt_is_keyed_as_wsjtx_keys_it() {
+    fn ptt_is_keyed_by_its_method() {
         let o = omni(TS_480, pm::VFO_A);
         let mut rig = open(&o, 2, PttMethod::Cat).unwrap();
         log(&o);
@@ -789,9 +786,8 @@ mod tests {
         assert_eq!(log(&o), ["Rig1"]);
     }
 
-    /// Split as WSJT-X sets it: the mode, then `SetSplitMode` with the dial and the Tx dial;
-    /// `SetSimplexMode` with the dial for none. On a transceiver whose VFO is not read, the
-    /// second VFO gets the mode too.
+    /// Split: the mode, then `SetSplitMode` with the dial and the Tx dial; `SetSimplexMode` with
+    /// the dial for none. On a transceiver whose VFO is not read, the second VFO gets the mode too.
     #[test]
     fn split_is_omnirigs() {
         let o = omni(TS_480, pm::VFO_A);

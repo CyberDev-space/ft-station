@@ -1,6 +1,6 @@
-//! A folder looked into, for WSJT-X's "Select" by "Save Directory" and its "Open" file dialog:
-//! the engine lists it, so the window and the page show the folders of the machine the program
-//! runs on, and neither needs the system's file dialog.
+//! A folder looked into, for "Select" by "Save Directory" and the "Open" file dialog: the engine
+//! lists it, so the window and the page show the folders of the machine the program runs on, and
+//! neither needs the system's file dialog.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(

@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! WSJT-Z's "Ignored stations" (`widgets/mainwindow.cpp`: `pte_IgnoredStations`,
-//! `callsignFiltered`; `Configuration.cpp`: `permIgnoreList`): stations Band Activity does not
-//! show unless they call me, and the automaton neither answers nor calls.
+//! "Ignored stations": stations Band Activity does not show unless they call me, and the
+//! automaton neither answers nor calls.
 //!
 //! A station is one by its base callsign: ignoring K1ABC ignores K1ABC/P and VE3/K1ABC too, as the
-//! automaton's attempt limits go by it. WSJT-Z compares the callsign as written.
+//! automaton's attempt limits go by it.
 
 use serde::{Deserialize, Serialize};
 
@@ -49,8 +48,8 @@ impl IgnoreList {
         true
     }
 
-    /// Add the stations of `other` not here yet, as WSJT-Z's "Add to permaIgnore" does (merge
-    /// only, never removes); false when none was new.
+    /// Add the stations of `other` not here yet, as "Add to permaIgnore" does (merge only, never
+    /// removes); false when none was new.
     pub fn merge(&mut self, other: &IgnoreList) -> bool {
         let mut added = false;
         for call in &other.0 {

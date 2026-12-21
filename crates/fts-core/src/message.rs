@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X `widgets/mainwindow.cpp` and `Radio.cpp` (GPL-3.0).
+//!
 //! The messages of a QSO in the form the automaton reads them, and the texts it sends.
 //!
 //! `mfsk-core` unpacks a decode into its fields ([`Wsjt77Fields`]); [`Message::from_fields`] keeps
 //! the kinds a standard FT8 or FT4 QSO is made of (a CQ, a call, a report, a report with a roger,
 //! RRR, RR73 and 73) and the Fox's DXpedition message a Hound answers, and leaves the rest (free
 //! text, contest exchanges, telemetry) to be shown and not answered. The texts the station sends
-//! are made as WSJT-X 3.0.2 makes them
-//! (`widgets/mainwindow.cpp`: `genStdMsgs`, `genCQMsg`), compound callsigns included, and a
-//! callsign is told from its prefix or suffix as `Radio.cpp` (`base_callsign`) tells it.
+//! are made here, compound callsigns included, and a callsign is told from its prefix or suffix.
 
 use mfsk_core::msg::CallsignHashTable;
 use mfsk_core::msg::wsjt77::{
@@ -95,8 +95,7 @@ impl Message {
         };
         // What sends is a station. Where the sender stands the bits can as well say `CQ`, `DE`,
         // `QRZ` or a directed CQ: no transmitter sends that, and a decode that took my callsign
-        // as known (a2) finds it in noise. WSJT-X's `processMessage` leaves a message that does
-        // not pack back into what was read (`isStandardMessage`).
+        // as known (a2) finds it in noise.
         let from = callsign(second).filter(|call| is_callsign(call))?;
         if first == "CQ" || first == "QRZ" || first.starts_with("CQ ") {
             let grid = match exchange {
@@ -209,12 +208,12 @@ impl Message {
     }
 }
 
-/// The characters of free text (`packtext77`).
+/// The characters of free text.
 const FREE_TEXT: &str = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?";
 
-/// What a text the operator wrote goes out as, as WSJT-X's `pack77` sends it: upper case with
-/// single blanks, as it is if it packs as a message; else free text, its first 13 characters,
-/// a character outside the free-text alphabet a blank.
+/// What a text the operator wrote goes out as: upper case with single blanks, as it is if it
+/// packs as a message; else free text, its first 13 characters, a character outside the
+/// free-text alphabet a blank.
 pub fn on_air(text: &str) -> String {
     let text = single_blanks(&text.to_ascii_uppercase());
     if text.is_empty() || pack77_message(&text, &Pack77Options::new()).is_ok() {
@@ -232,8 +231,8 @@ fn single_blanks(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// A callsign as WSJT-X's DX Call box takes one: letters, digits and slashes, a digit among them,
-/// at most 11 (the longest a message carries).
+/// A callsign as the DX Call box takes one: letters, digits and slashes, a digit among them, at
+/// most 11 (the longest a message carries).
 pub fn is_callsign(text: &str) -> bool {
     (3..=11).contains(&text.len())
         && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '/')
@@ -253,7 +252,7 @@ pub(crate) fn callsign(field: &str) -> Option<String> {
 }
 
 /// The callsign without the prefix or suffix a slash adds: `K1ABC` of `PJ4/K1ABC` and of `K1ABC/P`.
-/// As `Radio::base_callsign`: at the first slash the longer side wins, the right one on a tie.
+/// At the first slash the longer side wins, the right one on a tie.
 pub fn base_call(call: &str) -> &str {
     match call.split_once('/') {
         Some((left, right)) if right.len() >= left.len() => right,
@@ -262,8 +261,7 @@ pub fn base_call(call: &str) -> &str {
     }
 }
 
-/// A standard callsign with nothing after a slash, as WSJT-X's `strict_standard_callsign_re`
-/// (`Radio.cpp`): `K1ABC`, not `K1ABC/P` nor `PJ4/K1ABC`.
+/// A standard callsign with nothing after a slash: `K1ABC`, not `K1ABC/P` nor `PJ4/K1ABC`.
 pub fn is_plain_callsign(call: &str) -> bool {
     is_standard_callsign(call) && !call.contains('/')
 }
@@ -286,10 +284,10 @@ pub fn cq_message(my_call: &str, my_grid: Option<Grid>) -> String {
     }
 }
 
-/// The six messages of WSJT-X's "1" tab for a QSO of `my_call` with `his_call`: Tx1 the call, Tx2
-/// the report, Tx3 the report with a roger, Tx4 RR73 (RRR when `rr73` is off), Tx5 73, Tx6 the CQ.
-/// A compound callsign goes in full where the message has room for it and as a hash where it has
-/// not, as `genStdMsgs` writes them.
+/// The six messages of the "1" tab for a QSO of `my_call` with `his_call`: Tx1 the call, Tx2 the
+/// report, Tx3 the report with a roger, Tx4 RR73 (RRR when `rr73` is off), Tx5 73, Tx6 the CQ. A
+/// compound callsign goes in full where the message has room for it and as a hash where it has
+/// not.
 pub fn standard_messages(
     my_call: &str,
     my_grid: Option<Grid>,
@@ -495,8 +493,7 @@ pub(crate) mod tests {
         }
         let fields = unpack77_fields(&bits, &CallsignHashTable::new()).unwrap();
         assert_eq!(fields.to_string(), "UR3PKI CQ HQMG CM97");
-        // WSJT-X shows it, and its `processMessage` leaves it (`isStandardMessage`): nobody is
-        // answered.
+        // Nobody is answered.
         assert_eq!(Message::from_fields(&fields), None);
         for sender in ["CQ", "DE", "QRZ", "CQ 123"] {
             let fields = Wsjt77Fields::Standard {
@@ -550,7 +547,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_six_messages_are_wsjtx_s() {
+    fn the_six_messages_are_the_standard_ones() {
         let kn29 = Grid::parse("KN29");
         assert_eq!(
             standard_messages("UR3PKI", kn29, "K1ABC", -10, true),
@@ -634,14 +631,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_text_goes_out_as_wsjtx_sends_it() {
+    fn a_text_goes_out_as_written_or_as_free_text() {
         // A message goes as written, in upper case and with single blanks.
         assert_eq!(on_air(" k1abc  ur3pki r-10 "), "K1ABC UR3PKI R-10");
         assert_eq!(on_air("CQ DX UR3PKI KN29"), "CQ DX UR3PKI KN29");
         assert_eq!(on_air("TNX 73 GL"), "TNX 73 GL");
         assert_eq!(on_air(""), "");
-        // Anything else is free text: its first 13 characters (`pack77`: `msg(14:)=' '`), and a
-        // blank for what the alphabet lacks (`packtext77`).
+        // Anything else is free text: its first 13 characters, and a blank for what the alphabet
+        // lacks.
         assert_eq!(on_air("tnx fb qso 73 gl"), "TNX FB QSO 73");
         assert_eq!(on_air("QRT@HOME"), "QRT HOME");
         for text in ["TNX FB QSO 73", "QRT HOME"] {

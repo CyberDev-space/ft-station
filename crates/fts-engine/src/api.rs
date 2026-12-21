@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Data from WSJT-X `models/FrequencyList.cpp` (GPL-3.0): the working frequencies.
+//!
 //! What goes into the engine and what comes out of it: the one way an interface drives the program.
 //! Both are plain data that `serde` turns into JSON, so the web build
 //! passes them through as they are and the desktop build reads them as Rust values.
@@ -35,7 +37,7 @@ pub enum EngineCommand {
     QrzPassword(String),
     /// Which sound devices there are: answered with [`EngineEvent::Devices`].
     ListDevices,
-    /// Which transceivers Hamlib knows and which serial ports there are, for WSJT-X's "Rig:" and
+    /// Which transceivers Hamlib knows and which serial ports there are, for the "Rig:" and
     /// "Port:" lists: answered with [`EngineEvent::Rigs`].
     ListRigs,
     /// "Update Hamlib", on 64-bit Windows: download the release of Hamlib the program
@@ -44,16 +46,16 @@ pub enum EngineCommand {
     UpdateHamlib,
     /// "Revert Update": the library the update replaced, from the next start.
     RevertHamlibUpdate,
-    /// WSJT-X's "Test CAT": the transceiver run with these settings, not kept yet, in place of
-    /// the settings' own; how it goes comes as [`EngineEvent::Rig`]. `None` puts the settings'
-    /// own back, as closing WSJT-X's settings does; new settings end the test too.
+    /// "Test CAT": the transceiver run with these settings, not kept yet, in place of the
+    /// settings' own; how it goes comes as [`EngineEvent::Rig`]. `None` puts the settings' own
+    /// back, as closing the settings does; new settings end the test too.
     TestCat(Option<Box<Rig>>),
-    /// WSJT-X's "Test PTT": PTT on or off, with nothing to transmit. "Halt Tx", Stop and the end
-    /// of the test release it.
+    /// "Test PTT": PTT on or off, with nothing to transmit. "Halt Tx", Stop and the end of the
+    /// test release it.
     TestPtt(bool),
     /// Listen to the sound card, or stop listening ("Monitor").
     Monitor(bool),
-    /// Decode recordings instead of the sound card, one period a file, WSJT-X's "Save all" files.
+    /// Decode recordings instead of the sound card, one period a file, as "Save all" writes them.
     /// `realtime` plays them at the pace of the air, the waterfall and the reply deadline
     /// included; otherwise each file is decoded to the end before the next one, as fast as the
     /// machine goes.
@@ -62,133 +64,128 @@ pub enum EngineCommand {
     Mode(Mode),
     /// The dial frequency, Hz.
     Dial(u64),
-    /// Where in the passband to listen, Hz: WSJT-X's "Rx" frequency.
+    /// Where in the passband to listen, Hz: the "Rx" frequency.
     RxFrequency(u32),
-    /// Where in the passband to transmit, Hz: WSJT-X's "Tx" frequency, typed in. A transmission
-    /// under way goes on where it is, and the next one takes it. Refused while the frequency is
-    /// not the operator's to change ([`View::tx_frequency_held`](crate::View::tx_frequency_held)).
+    /// Where in the passband to transmit, Hz: the "Tx" frequency, typed in. A transmission under
+    /// way goes on where it is, and the next one takes it. Refused while the frequency is not the
+    /// operator's to change ([`View::tx_frequency_held`](crate::View::tx_frequency_held)).
     TxFrequency(u32),
-    /// The Tx frequency picked on the waterfall (WSJT-X's `setFreq4`): as
-    /// [`TxFrequency`](Self::TxFrequency), and a transmission under way moves there at once, its
-    /// waveform made anew (`m_restart`).
+    /// The Tx frequency picked on the waterfall: as [`TxFrequency`](Self::TxFrequency), and a
+    /// transmission under way moves there at once, its waveform made anew.
     TxFrequencyNow(u32),
-    /// The transmit level, dB below full scale, from -60 to 0: WSJT-X's "Pwr" slider. The next
+    /// The transmit level, dB below full scale, from -60 to 0: the "Pwr" slider. The next
     /// transmission takes it, and Tune at once.
     TxLevel(f32),
-    /// The controls of WSJT-X's "Wide Graph" under the waterfall.
+    /// The controls of "Wide Graph" under the waterfall.
     Waterfall(Waterfall),
-    /// "Rescan ADIF Log" on WSJT-X's "Colors" tab: what was worked before, from the log again.
+    /// "Rescan ADIF Log" on the "Colors" tab: what was worked before, from the log again.
     RescanLog,
     /// "Enable Tx": the one way transmitting is allowed.
     EnableTx,
     /// "Halt Tx": stop transmitting at once, release PTT, take the permission away. Tune stops
     /// with it.
     HaltTx,
-    /// WSJT-X's "Tune": a steady tone at the Tx frequency, at the level of a transmission, PTT on,
-    /// until `Tune(false)`, "Halt Tx" or the Tune watchdog. It takes the permission to transmit
-    /// away, and "Enable Tx" is refused while it lasts (`MainWindow::on_tuneButton_clicked`,
-    /// `on_autoButton_clicked`). Only the operator tunes: UDP and the site have no word for it.
+    /// "Tune": a steady tone at the Tx frequency, at the level of a transmission, PTT on, until
+    /// `Tune(false)`, "Halt Tx" or the Tune watchdog. It takes the permission to transmit away,
+    /// and "Enable Tx" is refused while it lasts. Only the operator tunes: UDP and the site have
+    /// no word for it.
     Tune(bool),
     /// A double-click on the decode with this [`DecodeEvent::id`]: work its sender.
     Call(u64),
     /// "Next" or a double-click on a station in the queue ([`QsoStatus::callers`]).
     Caller(String),
-    /// Send this message next: a click on Tx1–Tx6 under WSJT-X's "Next". Tx6 leaves the partner to
-    /// call CQ. With no partner only a message the operator wrote can be picked.
+    /// Send this message next: a click on Tx1–Tx6 under "Next". Tx6 leaves the partner to call
+    /// CQ. With no partner only a message the operator wrote can be picked.
     Select(Tx),
-    /// WSJT-X's "Now" buttons (`on_txb1_clicked`…): send this message next, and if a transmission
-    /// is under way or decided on, in its place at once, PTT held (`m_restart`).
+    /// The "Now" buttons: send this message next, and if a transmission is under way or decided
+    /// on, in its place at once, PTT held.
     Now(Tx),
-    /// The operator wrote one of Tx1–Tx6. A text that is no message goes as WSJT-X sends it, free
-    /// text of its first 13 characters, and a notice says so; an empty one gives the standard
-    /// message back. Tx1–Tx4 keep it for the partner, Tx5 until another callsign, Tx6 for good.
+    /// The operator wrote one of Tx1–Tx6. A text that is no message goes as free text of its
+    /// first 13 characters, and a notice says so; an empty one gives the standard message back.
+    /// Tx1–Tx4 keep it for the partner, Tx5 until another callsign, Tx6 for good.
     Message { tx: Tx, text: String },
-    /// Enter in Tx5: what is in it joins "Tx Macros" (WSJT-X's Tx5 box, `InsertAtBottom`).
+    /// Enter in Tx5: what is in it joins "Tx Macros", at the end.
     AddMacro(String),
-    /// WSJT-X's "Lookup" (Ctrl+L): the partner's locator from `CALL3.TXT` in the configuration
-    /// folder, into DX Grid when it is empty or names the same square. It is looked up there by
-    /// itself too whenever another station becomes the partner, as WSJT-X looks it up when a
-    /// decode is double-clicked.
+    /// "Lookup" (Ctrl+L): the partner's locator from `CALL3.TXT` in the configuration folder,
+    /// into DX Grid when it is empty or names the same square. It is looked up there by itself
+    /// too whenever another station becomes the partner.
     LookupCall3,
-    /// WSJT-X's "Add": the partner and its locator into `CALL3.TXT`, in the order of the
-    /// callsigns. A callsign there already is replaced only with `replace`; without it the engine
-    /// answers [`EngineEvent::Call3Has`], for the operator to say.
+    /// "Add": the partner and its locator into `CALL3.TXT`, in the order of the callsigns. A
+    /// callsign there already is replaced only with `replace`; without it the engine answers
+    /// [`EngineEvent::Call3Has`], for the operator to say.
     AddToCall3 { replace: bool },
-    /// WSJT-Z's "Mode Now" (`on_pb_ModeChangeNow_clicked`): Auto CQ gives its turn to auto-call
-    /// at once, and any other mode to Auto CQ.
+    /// "Mode Now": Auto CQ gives its turn to auto-call at once, and any other mode to Auto CQ.
     ModeNow,
-    /// WSJT-Z's "Auto" by "Tx" (`on_pb_FreeFreq_clicked`): the Tx frequency nearest the one set
-    /// that no station heard in the last three periods is near ([`fts_core::slots`]).
+    /// "Auto" by "Tx": the Tx frequency nearest the one set that no station heard in the last
+    /// three periods is near ([`fts_core::slots`]).
     FreeFrequency,
-    /// The fork's "Test" of its tab "Alerts" (`on_pb_test_alerts_clicked`): the test sound, on the
-    /// computer's default output and on the pages open on other machines.
+    /// "Test" on the settings tab "Alerts": the test sound, on the computer's default output and
+    /// on the pages open on other machines.
     TestAlert,
-    /// Look into a folder of the machine the engine runs on, for WSJT-X's "Select" by "Save
-    /// Directory" and its "Open" file dialog; the engine answers [`EngineEvent::Folder`]. `None`
-    /// is the folder "Save" writes to, or the configuration folder while there is none; `wav`
-    /// lists its `.wav` files too.
+    /// Look into a folder of the machine the engine runs on, for "Select" by "Save Directory" and
+    /// the "Open" file dialog; the engine answers [`EngineEvent::Folder`]. `None` is the folder
+    /// "Save" writes to, or the configuration folder while there is none; `wav` lists its `.wav`
+    /// files too.
     Browse { dir: Option<PathBuf>, wav: bool },
-    /// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir", once the operator has said yes: the
+    /// "Delete all *.wav && *.c2 files in SaveDir", once the operator has said yes: the
     /// recordings "Save" made in its folder go, and a notice says how many.
     DeleteSaved,
-    /// WSJT-X's right-click on Tx5: its text stays when another station becomes the partner.
-    /// Not kept over a restart, as WSJT-X's `keepTx5` is not.
+    /// A right-click on Tx5: its text stays when another station becomes the partner. Not kept
+    /// over a restart.
     KeepTx5(bool),
     /// "Generate Std Msgs": Tx1–Tx4 are the standard messages again, and with a partner Tx1 goes
     /// next.
     GenerateMessages,
-    /// WSJT-X's "DX Call", typed in: another callsign is a new partner, to be called with Tx1; an
-    /// empty one ends the QSO, as its end does.
+    /// "DX Call", typed in: another callsign is a new partner, to be called with Tx1; an empty
+    /// one ends the QSO, as its end does.
     DxCall(String),
-    /// WSJT-X's "DX Grid", typed in: the partner's square, for the log.
+    /// "DX Grid", typed in: the partner's square, for the log.
     DxGrid(Option<Grid>),
-    /// WSJT-X's "Report", dB: what our messages report to the partner, for the rest of the QSO.
+    /// "Report", dB: what our messages report to the partner, for the rest of the QSO.
     Report(i8),
-    /// WSJT-Z's "Pounce": with "Enable Tx" on, nothing goes out until the station in DX Call calls
-    /// CQ or signs off to another; then it is called as a double-click on that decode calls it.
-    /// It turns Auto CQ and Auto Call off, and they turn it off.
+    /// "Pounce": with "Enable Tx" on, nothing goes out until the station in DX Call calls CQ or
+    /// signs off to another; then it is called as a double-click on that decode calls it. It
+    /// turns Auto CQ and Auto Call off, and they turn it off.
     Pounce(bool),
     /// Transmit in the even periods (`true`, "Tx even/1st") or in the odd ones.
     TxFirst(bool),
-    /// Manual, auto-CQ or auto-call. With WSJT-Z's mode switching on, the engine itself turns
-    /// auto-call into Auto CQ and back, and says so with [`EngineEvent::Settings`].
+    /// Manual, auto-CQ or auto-call. With mode switching on, the engine itself turns auto-call
+    /// into Auto CQ and back, and says so with [`EngineEvent::Settings`].
     Automation(Automation),
-    /// WSJT-Z's "Add station": the station in DX Call goes on the ignore list. The QSO with it
-    /// goes on, as in WSJT-Z; the automaton starts no other.
+    /// "Add station": the station in DX Call goes on the ignore list. The QSO with it goes on;
+    /// the automaton starts no other.
     IgnoreDxCall,
-    /// WSJT-Z's "Ignore station" on a decode: put the sender of the decode with this
-    /// [`DecodeEvent::id`] on the ignore list.
+    /// "Ignore station" on a decode: put the sender of the decode with this [`DecodeEvent::id`]
+    /// on the ignore list.
     IgnoreDecode(u64),
-    /// The ignore list as the operator wrote it, one callsign a line (WSJT-Z's list is a text
-    /// box). What is no callsign is left out.
+    /// The ignore list as the operator wrote it, one callsign a line (the list is a text box).
+    /// What is no callsign is left out.
     IgnoreList(Vec<String>),
-    /// WSJT-Z's "Clear": the ignore list is the permanent one again.
+    /// "Clear": the ignore list is the permanent one again.
     ClearIgnored,
-    /// WSJT-Z's "Add to permaIgnore": the stations of the ignore list join the permanent one,
-    /// which keeps those it had.
+    /// "Add to permaIgnore": the stations of the ignore list join the permanent one, which keeps
+    /// those it had.
     KeepIgnored,
-    /// "Erase": 0 the band activity, 1 the Rx frequency, 2 both, as in [`EngineEvent::Cleared`].
-    /// WSJT-X clears the Rx frequency on a click and both windows on a double click
-    /// (`MainWindow::on_EraseButton_clicked`). With the band activity go its decodes: they can no
-    /// longer be answered, here or by the programs listening over UDP.
+    /// "Erase": 0 the band activity, 1 the Rx frequency, 2 both, as in [`EngineEvent::Cleared`]:
+    /// a click clears the Rx frequency, a double click both windows. With the band activity go
+    /// its decodes: they can no longer be answered, here or by the programs listening over UDP.
     Erase(u8),
-    /// WSJT-X's "Decode" (`on_DecodeButton_clicked`): the last period heard, decoded once more
-    /// where the operator listens, around the Rx frequency. What it had not had comes as
-    /// [`EngineEvent::Decode`], and a notice says how much. Nothing while the decoder is busy
-    /// ([`EngineEvent::Decoding`]): WSJT-X's button cannot be pressed then.
+    /// "Decode": the last period heard, decoded once more where the operator listens, around the
+    /// Rx frequency. What it had not had comes as [`EngineEvent::Decode`], and a notice says how
+    /// much. Nothing while the decoder is busy ([`EngineEvent::Decoding`]): the button cannot be
+    /// pressed then.
     DecodeAgain,
     /// "Reset counters" of the UaHam tab: the decodes hidden and the QSOs sent count from now.
     ResetCounters,
     /// Look a callsign up on QRZ.com.
     Lookup(String),
-    /// WSJT-X's "Log QSO" and its window (`on_logQSOButton_clicked`, `LogQSO::accept`,
-    /// `acceptQSO`): the QSO as the operator confirmed it goes where a QSO the automaton completes
-    /// goes, into the log, to the programs on UDP, N1MM and the site, and the automaton does not
-    /// log it again. Not with a station of an excluded country (rule 13), nor without a callsign.
+    /// "Log QSO" and its window: the QSO as the operator confirmed it goes where a QSO the
+    /// automaton completes goes, into the log, to the programs on UDP, to the secondary UDP
+    /// server and to the site, and the automaton does not log it again. Not with a station of an
+    /// excluded country (rule 13), nor without a callsign.
     LogQso(Box<QsoEntry>),
     /// The operator is at the station: a key or a click in the window or on the page. It
-    /// restarts the Tx watchdog, as every key and click in WSJT-X's main window does, and allows
-    /// nothing.
+    /// restarts the Tx watchdog and allows nothing.
     Activity,
     /// Stop everything, PTT released, and end the engine.
     Shutdown,
@@ -220,7 +217,7 @@ pub enum EngineEvent {
     /// A period was heard to its decoding moment, or transmitted in and so not decoded.
     Period(PeriodEvent),
     /// The decoder is busy, or no longer: with the fast phase of a period, or decoding one again.
-    /// WSJT-X lights its "Decode" button then and lets no one press it (`decodeBusy`).
+    /// The "Decode" button is lit then and cannot be pressed.
     Decoding(bool),
     /// One decoded message.
     Decode(DecodeEvent),
@@ -244,7 +241,7 @@ pub enum EngineEvent {
     /// It comes when the engine starts and whenever `cty.dat` is read again; without a `cty.dat`
     /// there are none.
     Countries(Vec<Country>),
-    /// WSJT-Z's ignore list: the stations Band Activity shows only when they call me, and the
+    /// The ignore list: the stations Band Activity shows only when they call me, and the
     /// automaton neither answers nor calls. It starts as the permanent list of the settings.
     Ignored(Vec<String>),
     /// The WebSocket endpoint uahamaward.com connects to.
@@ -257,15 +254,15 @@ pub enum EngineEvent {
     Highlight(Highlight),
     /// The decodes shown so far are to go: 0 the band activity, 1 the Rx frequency, 2 both.
     Cleared(u8),
-    /// "Add" found the partner in `CALL3.TXT` already, on this line: WSJT-X asks whether to
-    /// replace it ([`EngineCommand::AddToCall3`]).
+    /// "Add" found the partner in `CALL3.TXT` already, on this line: the operator is asked whether
+    /// to replace it ([`EngineCommand::AddToCall3`]).
     Call3Has(String),
     /// A folder looked into ([`EngineCommand::Browse`]).
     Folder(Folder),
     /// Audio alerts to play now ([`crate::settings::Alerts`]): the engine plays them on its
     /// computer's default output, and a page open on another machine plays them there.
     Alert(Alert),
-    /// Lines for WSJT-Z's "Alerts log": `[20m] 2026-12-20 10:15:30` before the first alert of a
+    /// Lines for the "Alerts log": `[20m] 2026-12-20 10:15:30` before the first alert of a
     /// period, then a callsign in 12 characters and its country.
     AlertLog(Vec<String>),
     /// Who hears this station: the panel "Heard by" as it is now.
@@ -281,8 +278,7 @@ pub enum EngineEvent {
     Stopped,
 }
 
-/// A DXCC entity of `cty.dat`, as the list of the country filter shows it (the fork's
-/// `AD1CCty::entities`, `UaHam/SettingsTabs.cpp`).
+/// A DXCC entity of `cty.dat`, as the list of the country filter shows it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Country {
     /// As `cty.dat` names it: `European Russia`.
@@ -298,7 +294,7 @@ pub struct Devices {
     pub outputs: Vec<Device>,
 }
 
-/// What WSJT-X's "Radio" settings list.
+/// What the settings' "Radio" tab lists.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Rigs {
     /// The Hamlib library, "Hamlib 4.6.5 …", or why it could not be loaded.
@@ -310,7 +306,7 @@ pub struct Rigs {
     /// itself, and the "Dummy" models, the first of which is "None".
     pub models: Vec<RigModel>,
     pub serial_ports: Vec<String>,
-    /// WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" can be chosen: on Windows.
+    /// "OmniRig Rig 1" and "OmniRig Rig 2" can be chosen: on Windows.
     pub omnirig: bool,
     /// "Update Hamlib", where the engine offers it: on 64-bit Windows
     /// ([`crate::hamlib_update::OFFERED`]).
@@ -334,19 +330,18 @@ pub struct HamlibUpdate {
     pub error: Option<String>,
 }
 
-/// A transceiver Hamlib knows, with what WSJT-X's settings need of it
-/// (`TransceiverFactory::Capabilities`).
+/// A transceiver Hamlib knows, with what the settings need of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RigModel {
     /// Hamlib's `rig_model_t`.
     pub model: u32,
     /// Maker and model, "Kenwood TS-480".
     pub name: String,
-    /// How it is reached: what WSJT-X's CAT "Port:" asks for.
+    /// How it is reached: what the CAT "Port:" asks for.
     pub port: CatPort,
-    /// It keys PTT by CAT: WSJT-X's "CAT" PTT method.
+    /// It keys PTT by CAT: the "CAT" PTT method.
     pub cat_ptt: bool,
-    /// Its CAT PTT keys the data input or the microphone: WSJT-X's "Transmit Audio Source".
+    /// Its CAT PTT keys the data input or the microphone: "Transmit Audio Source".
     pub mic_data: bool,
 }
 
@@ -419,7 +414,7 @@ pub struct DecodeEvent {
     pub id: u64,
     pub mode: Mode,
     pub period: i64,
-    /// The period's start, `HHMMSS` UTC, as WSJT-X prints it.
+    /// The period's start, `HHMMSS` UTC.
     pub time: String,
     /// dB in 2500 Hz.
     pub snr: i32,
@@ -429,14 +424,14 @@ pub struct DecodeEvent {
     pub freq: u32,
     pub text: String,
     pub wave: Wave,
-    /// What was assumed to arrive at it, the number WSJT-X prints after the text: `1` a CQ, `2`
-    /// to `6` and `8` the operator's own QSO, `7` a message from the list of what a station heard
-    /// a cycle earlier could send, `9` the search for a station heard before; see
+    /// What was assumed to arrive at it, the number printed after the text: `1` a CQ, `2` to `6`
+    /// and `8` the operator's own QSO, `7` a message from the list of what a station heard a
+    /// cycle earlier could send, `9` the search for a station heard before; see
     /// `fts_decode::Decode::apriori`.
     pub apriori: Option<u8>,
-    /// WSJT-X's `?` before that number: the message was arrived at with something assumed and
-    /// fits the signal poorly (`fts_decode::Decode::low_confidence`). Not reported to PSK
-    /// Reporter, flagged to the programs on UDP.
+    /// The `?` before that number: the message was arrived at with something assumed and fits
+    /// the signal poorly (`fts_decode::Decode::low_confidence`). Not reported to PSK Reporter,
+    /// flagged to the programs on UDP.
     pub low_confidence: bool,
     /// New country, new square, worked before, distance, a CQ for others.
     pub marks: Marks,
@@ -449,17 +444,17 @@ pub struct DecodeEvent {
     /// The message is a CQ (or QRZ).
     pub cq: bool,
     /// It goes to the "Rx Frequency" window too: it is to the station's own callsign, or within
-    /// 10 Hz of the Rx frequency (`MainWindow::readFromStdout`).
+    /// 10 Hz of the Rx frequency.
     pub rx_window: bool,
-    /// It goes to "Band Activity": WSJT-Z leaves an ignored station out unless it calls me, and
-    /// "CQ only" all but CQs and what calls me.
+    /// It goes to "Band Activity", which leaves an ignored station out unless it calls me, and
+    /// with "CQ only" all but CQs and what calls me.
     pub band_activity: bool,
     /// Its line's number among those "Band Activity" shows of its period, from 1, the late
-    /// decodes going on from the fast ones: the owner's (2026-12-16), which WSJT-X has not.
-    /// `None` for a decode "Band Activity" does not show.
+    /// decodes going on from the fast ones: the owner's (2026-12-16). `None` for a decode
+    /// "Band Activity" does not show.
     pub number: Option<u32>,
-    /// WSJT-X's "Blank line between decoding periods": the line "Band Activity" shows before this
-    /// decode, the first of its period it shows.
+    /// "Blank line between decoding periods": the line "Band Activity" shows before this decode,
+    /// the first of its period it shows.
     pub separator: Option<String>,
 }
 
@@ -471,8 +466,8 @@ pub struct SpectrumRow {
     /// The spectrum under the waterfall, a height 0–255 a bin, when "Spec n %" gives it room.
     #[serde(default)]
     pub graph: Vec<u8>,
-    /// On the first line of a period: its start and band, as WSJT-X writes them in the
-    /// waterfall (`12:00:15    20m`).
+    /// On the first line of a period: its start and band, as they are written in the waterfall
+    /// (`12:00:15    20m`).
     #[serde(default)]
     pub stamp: Option<String>,
 }
@@ -496,7 +491,7 @@ pub struct RigStatus {
     pub connected: bool,
     pub dial_hz: u64,
     pub ptt: bool,
-    /// The transceiver transmits with split: WSJT-X's "S" by the dial.
+    /// The transceiver transmits with split: the "S" by the dial.
     pub split: bool,
     /// Why it is not connected, or what it refused last.
     pub error: Option<String>,
@@ -574,38 +569,36 @@ pub struct QsoStatus {
     pub messages: [String; 6],
     pub partner: Option<Partner>,
     /// What "Log QSO" can log, the QSO its window opens with first: the partner's, or with no
-    /// partner the one just over, as WSJT-X's DX Call keeps the station once the QSO is over;
-    /// then the QSOs left before they were logged, the latest first.
+    /// partner the one just over; then the QSOs left before they were logged, the latest first.
     #[serde(default)]
     pub log: Vec<Partner>,
     /// The queue of a pile-up: the stations that called us lately, in the order the automaton
     /// takes them.
     #[serde(default)]
     pub callers: Vec<Caller>,
-    /// WSJT-X's "Report": what our messages report to the partner, dB.
+    /// "Report": what our messages report to the partner, dB.
     pub report: i8,
-    /// WSJT-Z's "Pounce" waits for the station in DX Call.
+    /// "Pounce" waits for the station in DX Call.
     pub pounce: bool,
     /// Tx5's text stays for the next station ([`EngineCommand::KeepTx5`]).
     #[serde(default)]
     pub keep_tx5: bool,
     /// Whether a QSO starts with the report, Tx1 skipped (the setting `skip_tx1`); `None` where
-    /// WSJT-X does not let Tx1 be skipped: a Hound, and my callsign other than a plain standard
-    /// one (`elide_tx1_not_allowed`). A double-click on Tx1 does nothing then.
+    /// Tx1 cannot be skipped: a Hound, and my callsign other than a plain standard one. A
+    /// double-click on Tx1 does nothing then.
     #[serde(default)]
     pub tx1_skipped: Option<bool>,
-    /// WSJT-X's "WD:Nm": whole minutes left on the Tx watchdog; none while it is off. They run
-    /// only while transmitting is allowed.
+    /// "WD:Nm": whole minutes left on the Tx watchdog; none while it is off. They run only while
+    /// transmitting is allowed.
     pub watchdog_minutes: Option<u32>,
     /// The watchdog took the permission to transmit ("Runaway Tx watchdog"), and the operator
     /// has not been back since.
     pub watchdog_tripped: bool,
-    /// WSJT-Z's "MS n/N": while mode switching runs, the periods left of the mode's turn, and the
-    /// turn.
+    /// "MS n/N": while mode switching runs, the periods left of the mode's turn, and the turn.
     pub mode_switch: Option<(u16, u16)>,
-    /// WSJT-X's "HWD:Nm": while a Hound calls the Fox with transmitting allowed, the whole
-    /// minutes left on the Hound watchdog, 5 at first; 0 once it has taken the permission, until
-    /// the operator is back. WSJT-X shows it in the last two minutes.
+    /// "HWD:Nm": while a Hound calls the Fox with transmitting allowed, the whole minutes left on
+    /// the Hound watchdog, 5 at first; 0 once it has taken the permission, until the operator is
+    /// back. It is shown in the last two minutes.
     pub hound_minutes: Option<u32>,
 }
 
@@ -629,12 +622,12 @@ pub struct Partner {
     /// to the first that connects.
     #[serde(default)]
     pub site_waiting: bool,
-    /// WSJT-X's "Az: … km" under DX Grid: the way from our square to theirs, with both known.
+    /// "Az: … km" under DX Grid: the way from our square to theirs, with both known.
     #[serde(default)]
     pub bearing: Option<Bearing>,
 }
 
-/// Which way to turn the antenna and how far it is (WSJT-X's `azdist`).
+/// Which way to turn the antenna and how far it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bearing {
     /// Degrees from true north, clockwise.
@@ -657,11 +650,11 @@ impl Bearing {
     }
 }
 
-/// "Tune" under way: WSJT-X's "Tx: TUNE".
+/// "Tune" under way: "Tx: TUNE".
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tuning {
-    /// Whole seconds left on the Tune watchdog, which WSJT-X writes on its "Tune" button; none
-    /// while the watchdog is off.
+    /// Whole seconds left on the Tune watchdog, written on the "Tune" button; none while the
+    /// watchdog is off.
     pub left_s: Option<u32>,
     /// There is no sound output: nothing goes to the transceiver. (Tune stops recordings.)
     pub simulated: bool,
@@ -679,11 +672,11 @@ pub struct Transmission {
     pub on: bool,
     /// Played back, not transmitted: nothing went to the transceiver.
     pub simulated: bool,
-    /// WSJT-X's colours of a "Transmitted message".
+    /// The colours of a "Transmitted message".
     pub colours: Colours,
 }
 
-/// A QSO the operator writes into the log: what WSJT-X's "Log QSO" window holds when OK is pressed.
+/// A QSO the operator writes into the log: what the "Log QSO" window holds when OK is pressed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QsoEntry {
     pub call: String,
@@ -691,7 +684,7 @@ pub struct QsoEntry {
     pub grid: Option<Grid>,
     pub mode: Mode,
     /// When it started and ended, milliseconds since 1970 UTC. An end before the start is the
-    /// start, as in WSJT-X.
+    /// start.
     pub start_ms: i64,
     pub end_ms: i64,
     /// The frequency transmitted on: the dial and Tx.
@@ -706,7 +699,7 @@ pub struct QsoEntry {
     pub comment: String,
     #[serde(default)]
     pub name: String,
-    /// WSJT-X's "Retain" beside "Tx power" and "Comments": the window opens with them next time.
+    /// "Retain" beside "Tx power" and "Comments": the window opens with them next time.
     #[serde(default)]
     pub keep_tx_power: bool,
     #[serde(default)]
@@ -764,7 +757,7 @@ pub struct ClockStatus {
 }
 
 /// What QRZ.com has on a callsign. Shown to the operator and nowhere else: QRZ's terms forbid
-/// passing it on (`wsjtx/UaHam/QrzLookup.hpp`).
+/// passing it on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QrzRecord {
     pub call: String,
@@ -801,8 +794,7 @@ pub struct HeardBy {
     pub error: Option<String>,
 }
 
-/// How the stations of "Heard by" hear this one against how it hears them: FT8UA's "you are
-/// heard weakly" (`HeardWeak.java`).
+/// How the stations of "Heard by" hear this one against how it hears them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Balance {
     /// The median of their reports of this station less its own of them, dB.
@@ -865,8 +857,8 @@ pub enum FreeCause {
 pub enum FreeBy {
     /// The quietest place in the waterfall of the half-minute the station transmits in.
     Waterfall,
-    /// WSJT-Z's, clear of the decodes of the last three periods: that half-minute was not heard
-    /// in the last ten minutes.
+    /// Clear of the decodes of the last three periods: that half-minute was not heard in the last
+    /// ten minutes.
     Decodes,
 }
 
@@ -903,15 +895,15 @@ pub struct Folder {
     pub places: Vec<PathBuf>,
 }
 
-/// The colours a program on UDP asks a callsign to be shown in (WSJT-X's "Highlight Callsign"
-/// request). Neither colour given: the callsign is shown as it was before.
+/// The colours a program on UDP asks a callsign to be shown in: the UDP request
+/// "Highlight Callsign". Neither colour given: the callsign is shown as it was before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Highlight {
     pub call: String,
     pub background: Option<[u8; 3]>,
     pub foreground: Option<[u8; 3]>,
-    /// The period whose decodes alone are coloured: WSJT-X's "last period only", the last one
-    /// heard when the request came. `None`: every decode of the callsign, those to come too.
+    /// The period whose decodes alone are coloured: the request's "last period only", the last
+    /// one heard when the request came. `None`: every decode of the callsign, those to come too.
     pub period: Option<i64>,
 }
 
@@ -924,8 +916,8 @@ pub struct Frequency {
     pub hz: u64,
 }
 
-/// The working frequencies WSJT-X offers for FT8 and FT4 in every IARU region
-/// (`models/FrequencyList.cpp`, the entries it marks preferred), from the lowest band up.
+/// The preferred working frequencies of FT8 and FT4 in every IARU region, from the lowest
+/// band up.
 pub fn working_frequencies() -> Vec<Frequency> {
     const LIST: [(Mode, u64); 25] = [
         (Mode::Ft8, 1_840_000),

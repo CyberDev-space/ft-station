@@ -1,7 +1,5 @@
-//! Audio alerts: those of the fork's settings tab "Alerts", from WSJT-X improved
-//! (`DisplayText::AudioAlerts`, `MainWindow::readFromStdout`), and those of WSJT-Z's tab
-//! "Alerts" (`MainWindow::callsignFiltered`). WSJT-X improved speaks recordings of its own; the
-//! sounds here are tones of their own, a pattern for each.
+//! Audio alerts: those of the settings tab "Alerts", and those of the main window's tab "Alerts".
+//! The sounds are tones, a pattern for each.
 
 use std::collections::BTreeSet;
 
@@ -12,8 +10,8 @@ use crate::highlight::Kind;
 use crate::marks::Marks;
 use crate::message::{Message, same_station};
 
-/// A sound, in the order a period's are played: the fork's, as `AudioAlerts` takes them, then
-/// WSJT-Z's beep.
+/// A sound, in the order a period's are played: those of the settings tab "Alerts", then the beep
+/// of the main window's tab "Alerts".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sound {
@@ -36,15 +34,15 @@ pub enum Sound {
     GridBand,
     /// "CQ in message".
     Cq,
-    /// WSJT-Z's alert: its beep.
+    /// The alert of the main window's tab "Alerts": a beep.
     Beep,
-    /// The fork's "Test".
+    /// "Test" of the settings tab "Alerts".
     Test,
 }
 
 impl Sound {
-    /// The fork's boxes of what is new, as its tab sets them in two columns: on any band, then on
-    /// this band.
+    /// The boxes of what is new, as the settings tab "Alerts" sets them in two columns: on any
+    /// band, then on this band.
     pub const NEW: [Sound; 10] = [
         Sound::Continent,
         Sound::ContinentBand,
@@ -83,8 +81,7 @@ impl Sound {
         }
     }
 
-    /// The sound of something new, by the kind WSJT-X's highlighting calls it. A new callsign has
-    /// none in the fork.
+    /// The sound of something new, by the kind the highlighting calls it. A new callsign has none.
     fn of_new(kind: Kind) -> Option<Sound> {
         Some(match kind {
             Kind::Dxcc => Sound::Dxcc,
@@ -118,16 +115,16 @@ pub fn tones(sounds: &BTreeSet<Sound>) -> Vec<(u32, u32)> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Alerts {
-    /// The fork's "Enable Audio Alerts".
+    /// "Enable Audio Alerts".
     pub enabled: bool,
-    /// The fork's boxes checked.
+    /// The boxes checked on the settings tab "Alerts".
     pub sounds: BTreeSet<Sound>,
-    /// WSJT-Z's "New" of its tab "Alerts": a station calling CQ with one of the boxes checked new
-    /// on any band.
+    /// "New" of the main window's tab "Alerts": a station calling CQ with one of the boxes
+    /// checked new on any band.
     pub new: News,
-    /// WSJT-Z's "New on band": the same on this band.
+    /// "New on band": the same on this band.
     pub new_on_band: News,
-    /// WSJT-Z's "Custom Alerts": parts of a callsign calling CQ (`SP`, `FVE`, `SQ9FVE`).
+    /// "Custom Alerts": parts of a callsign calling CQ (`SP`, `FVE`, `SQ9FVE`).
     pub custom: Vec<String>,
 }
 
@@ -145,7 +142,7 @@ pub struct Heard<'a> {
 }
 
 impl Alerts {
-    /// The fork's sounds for a decode, when "Enable Audio Alerts" is on.
+    /// The sounds for a decode, when "Enable Audio Alerts" is on.
     pub fn sounds(&self, h: &Heard) -> BTreeSet<Sound> {
         let mut all = BTreeSet::new();
         if !self.enabled {
@@ -183,9 +180,10 @@ impl Alerts {
         all
     }
 
-    /// Whether WSJT-Z's alerts take a CQ (or a 73 with "Treat 73's as CQ") from `call`, whose
-    /// news are `news`: one of its parts of a callsign, or a box checked of what is new.
-    pub fn wsjtz(&self, call: &str, news: &[Kind]) -> bool {
+    /// Whether the alerts of the main window's tab "Alerts" take a CQ (or a 73 with "Treat 73's as
+    /// CQ") from `call`, whose news are `news`: one of its parts of a callsign, or a box checked of
+    /// what is new.
+    pub fn tab_takes(&self, call: &str, news: &[Kind]) -> bool {
         let call = call.to_ascii_uppercase();
         let custom = self
             .custom
@@ -215,9 +213,10 @@ mod tests {
         }
     }
 
-    /// The fork's boxes: what each sounds for, and nothing while "Enable Audio Alerts" is off.
+    /// The boxes of the settings tab: what each sounds for, and nothing while "Enable Audio
+    /// Alerts" is off.
     #[test]
-    fn the_forks_boxes_sound_for_what_they_name() {
+    fn the_boxes_sound_for_what_they_name() {
         let all = Alerts {
             enabled: true,
             sounds: Sound::NEW.into_iter().chain(Sound::OTHERS).collect(),
@@ -262,7 +261,7 @@ mod tests {
         assert!(off.sounds(&heard(&cq, &marks, &news)).is_empty());
     }
 
-    /// Each of the fork's boxes of what is new sounds for its own news and for no other.
+    /// Each of the boxes of what is new sounds for its own news and for no other.
     #[test]
     fn every_box_of_what_is_new_sounds_for_its_news() {
         let boxes = [
@@ -289,7 +288,7 @@ mod tests {
             let got = all.sounds(&heard(&reply, &marks, &[kind]));
             assert_eq!(got, [sound].into_iter().collect(), "{kind:?}");
         }
-        // A new callsign has no box in the fork.
+        // A new callsign has no box.
         let calls = [Kind::Call, Kind::CallBand];
         assert!(all.sounds(&heard(&reply, &marks, &calls)).is_empty());
     }
@@ -321,22 +320,22 @@ mod tests {
         assert!(sounds("CQ K1ABC FN42", "FN").is_empty());
     }
 
-    /// WSJT-Z's alerts: what is new, and its parts of callsigns.
+    /// The alerts of the main window's tab: what is new, and its parts of callsigns.
     #[test]
-    fn wsjt_zs_alerts_take_what_is_new_and_custom_parts() {
+    fn the_alerts_tab_takes_what_is_new_and_custom_parts() {
         let mut a = Alerts::default();
-        assert!(!a.wsjtz("K1ABC", &[Kind::Call, Kind::Dxcc]));
+        assert!(!a.tab_takes("K1ABC", &[Kind::Call, Kind::Dxcc]));
         a.new.dxcc = true;
-        assert!(a.wsjtz("K1ABC", &[Kind::Dxcc]));
-        assert!(!a.wsjtz("K1ABC", &[Kind::DxccBand]));
+        assert!(a.tab_takes("K1ABC", &[Kind::Dxcc]));
+        assert!(!a.tab_takes("K1ABC", &[Kind::DxccBand]));
         a.new_on_band.call = true;
-        assert!(a.wsjtz("K1ABC", &[Kind::CallBand]));
+        assert!(a.tab_takes("K1ABC", &[Kind::CallBand]));
         let custom = Alerts {
             custom: vec!["fve".into(), "SP".into()],
             ..Alerts::default()
         };
-        assert!(custom.wsjtz("SQ9FVE", &[]) && custom.wsjtz("SP1ABC", &[]));
-        assert!(!custom.wsjtz("K1ABC", &[]));
+        assert!(custom.tab_takes("SQ9FVE", &[]) && custom.tab_takes("SP1ABC", &[]));
+        assert!(!custom.tab_takes("K1ABC", &[]));
     }
 
     #[test]

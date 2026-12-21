@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Data and algorithm from jtdx_contest `geodata/dxcc_grids.json` and `geodata/geodata.h`.
+//!
 //! The grid squares each DXCC entity reaches: could a station of this entity be in this square?
 //!
-//! The table is `data/dxcc_squares.txt`, built into the program. It is JTDX_CONTEST's
-//! (`geodata/dxcc_grids.json`, by Tihomir Sokcevic CE3TSK), cut from the map of the world for
-//! every entity of `cty.dat`; the file's header names its sources, and `make_dxcc_squares.py`
-//! beside it says what was changed on the way here. The question is asked as JTDX_CONTEST asks it
-//! (`geodata::gridFitsEntity` with its defaults, `geodata/geodata.h`): generously, because the
-//! answer "no" is used to doubt a decode. A square counts as the entity's when the entity, or
-//! another under the same administration, reaches it or one of the eight squares around it. A
-//! square is 110 to 220 km wide, and a holder of an Alaskan callsign may well sit in Ohio.
+//! The table is `data/dxcc_squares.txt`, built into the program. It is cut from the map of the
+//! world for every entity of `cty.dat`; the file's header names its sources, and
+//! `make_dxcc_squares.py` beside it says what was changed on the way here. The question is asked
+//! generously, because the answer "no" is used to doubt a decode. A square counts as the entity's
+//! when the entity, or another under the same administration, reaches it or one of the eight
+//! squares around it. A square is 110 to 220 km wide, and a holder of an Alaskan callsign may
+//! well sit in Ohio.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

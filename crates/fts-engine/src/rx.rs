@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X `widgets/plotter.cpp` and `lib/flat4.f90` (GPL-3.0).
+//!
 //! The receive side before the decoder: the period's timing, the audio of a period put together
 //! by the clock, the level and clipping of the input, the waterfall.
 
@@ -18,11 +20,11 @@ pub const RATE: u32 = fts_decode::SAMPLE_RATE;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timing {
     pub period_ms: i64,
-    /// When the period is decoded: WSJT-X's `hsymStop`, 50 half-symbols of FT8 (14.4 s) and 21
-    /// of FT4 (6.048 s). A signal that started late enough to end after it is not in the decode.
+    /// When the period is decoded: 50 half-symbols of FT8 (14.4 s) and 21 of FT4 (6.048 s). A
+    /// signal that started late enough to end after it is not in the decode.
     pub decode_ms: i64,
-    /// When the audio of a transmission starts: WSJT-X's `Modulator` `delay_ms`, 500 ms for FT8
-    /// and 300 ms for FT4 (`Encoded::tx_buffer_start` of mfsk-core says the same).
+    /// When the audio of a transmission starts: 500 ms for FT8 and 300 ms for FT4
+    /// (`Encoded::tx_buffer_start` of mfsk-core says the same).
     pub tx_delay_ms: i64,
 }
 
@@ -79,11 +81,11 @@ pub struct Ready {
 
 /// Puts a stream of 12 kHz audio together into periods by the clock.
 ///
-/// The first block of a period is placed by its time, as WSJT-X's `Detector` starts its buffer
-/// again when the clock passes a period's start; within the period the audio follows on, so a
-/// sound card whose clock runs a little fast or slow against the computer's shifts the signals by
-/// at most what it gains in one period. A gap of more than 0.1 s (a stall, lost buffers) places
-/// the audio by its time again, and what is missing then is told.
+/// The first block of a period is placed by its time, the buffer started again when the clock
+/// passes a period's start; within the period the audio follows on, so a sound card whose clock
+/// runs a little fast or slow against the computer's shifts the signals by at most what it gains
+/// in one period. A gap of more than 0.1 s (a stall, lost buffers) places the audio by its time
+/// again, and what is missing then is told.
 pub struct Assembler {
     timing: Timing,
     period: Option<i64>,
@@ -156,12 +158,11 @@ impl Assembler {
 /// The sample rate of a sound card as the computer's clock finds it.
 ///
 /// A card gives, and takes, the samples its own clock counts, and calls that 48 kHz whatever it
-/// is; WSJT-X takes it at its word. A card that is fast stretches all that is heard, so that a
-/// signal slides against the decoder's symbols, further the later in the period, and squeezes
-/// all that is sent. The USB input of an SDR Malamute runs at 48 177 Hz, 0.37 % over, while
-/// its output takes the 48 000 it says: on a busy band a fifth to a quarter of the messages
-/// are lost to that, and Windows marks a break in the input every 2.7 s, when one more packet
-/// has come than it counted on.
+/// is. A card that is fast stretches all that is heard, so that a signal slides against the
+/// decoder's symbols, further the later in the period, and squeezes all that is sent. The USB
+/// input of an SDR Malamute runs at 48 177 Hz, 0.37 % over, while its output takes the 48 000 it
+/// says: on a busy band a fifth to a quarter of the messages are lost to that, and Windows marks
+/// a break in the input every 2.7 s, when one more packet has come than it counted on.
 ///
 /// Frames are counted against a steady clock, with a mark every second, and the rate is the
 /// slope of the line through the marks of the last two minutes. It is taken into use once it is
@@ -330,18 +331,16 @@ pub fn level(buf: &[f32]) -> AudioLevel {
     }
 }
 
-/// The waterfall as WSJT-X's "Wide Graph" makes it (`widegraph.cpp`, `plotter.cpp`, `flat4.f90`):
-/// a spectrum every 750 samples (16 a second), each from the last 4096 (2.93 Hz a bin,
-/// 0–6000 Hz); "N Avg" of them averaged into a line; a baseline shaped as the lower envelope of
-/// the noise in the band decoded, a level or, with "Flatten", a curve; and "Gain" and "Zero"
-/// turning decibels over the baseline into brightness 0–255.
+/// The waterfall of "Wide Graph": a spectrum every 750 samples (16 a second), each from the last
+/// 4096 (2.93 Hz a bin, 0–6000 Hz); "N Avg" of them averaged into a line; a baseline shaped as the
+/// lower envelope of the noise in the band decoded, a level or, with "Flatten", a curve; and
+/// "Gain" and "Zero" turning decibels over the baseline into brightness 0–255.
 ///
-/// Where WSJT-X is not followed:
-/// * the baseline is raised to the middle of the noise, which "Zero" 0 puts at [`NOISE`], so the
-///   noise looks the same at any "N Avg" and "Gain", on any band and at any volume. In WSJT-X the
-///   noise moves with all of them, and with "Flatten" off nothing levels it at all;
-/// * the baseline follows the band slowly, so a line does not flicker with the noise in it. WSJT-X
-///   fits each line afresh, but each of its lines is many spectra.
+/// The baseline:
+/// * is raised to the middle of the noise, which "Zero" 0 puts at [`NOISE`], so the noise looks
+///   the same at any "N Avg" and "Gain", on any band and at any volume, with "Flatten" off too;
+/// * follows the band slowly, so a line does not flicker with the noise in it: a baseline fitted
+///   to each line afresh holds still only when each line is many spectra.
 pub struct Spectrum {
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
@@ -377,7 +376,7 @@ const HEARD_BINS: usize = (3200 * FFT_LEN as u32).div_ceil(RATE) as usize;
 pub const FFT_LEN: usize = 4096;
 pub const HOP: usize = 750;
 /// The brightness of the middle of the noise at "Zero" 0: an eighth of the palette, the first of
-/// the colours of WSJT-X's "Default" over black.
+/// the colours of the palette "Default" over black.
 pub const NOISE: f32 = 32.0;
 
 /// What the settings ask of the lines.
@@ -486,7 +485,7 @@ impl Spectrum {
     }
 
     /// A period begins: the means of the spectrum start afresh, and its first line carries
-    /// `stamp` (WSJT-X's `savg`, its time stamp).
+    /// `stamp`, its time stamp.
     pub fn new_period(&mut self, stamp: String) {
         self.period_db.fill(0.0);
         self.period_power.fill(0.0);
@@ -562,9 +561,9 @@ impl Spectrum {
             }
             _ => self.base.insert(fit),
         };
-        // WSJT-X: 10·√(bins summed · spectra averaged / 15)·10^(0.015·gain) steps a decibel, plus
-        // "Zero" (`CPlotter::draw`). Here the bins are not summed, and a decibel at "Gain" 0 is
-        // the 255/60 steps the waterfall had before it had a "Gain".
+        // 10·√(bins summed · spectra averaged / 15)·10^(0.015·gain) steps a decibel, plus "Zero".
+        // Here the bins are not summed, and a decibel at "Gain" 0 is the 255/60 steps the
+        // waterfall had before it had a "Gain".
         let look = self.look;
         let steps =
             255.0 / 60.0 * (look.average as f32).sqrt() * 10f32.powf(0.015 * look.gain as f32);
@@ -595,10 +594,10 @@ impl Spectrum {
         }
     }
 
-    /// The spectrum under the waterfall as WSJT-X draws it (`CPlotter::draw`): decibels over the
-    /// baseline times 10^(0.02·"Spectrum gain") plus "Spectrum zero", 70 dB to its height with the
-    /// noise a tenth of the way up; here as heights 0–255. "Linear Avg" is the decibels of the
-    /// period's mean power, smoothed "Smooth" times over three bins.
+    /// The spectrum under the waterfall: decibels over the baseline times 10^(0.02·"Spectrum gain")
+    /// plus "Spectrum zero", 70 dB to its height with the noise a tenth of the way up; here as
+    /// heights 0–255. "Linear Avg" is the decibels of the period's mean power, smoothed "Smooth"
+    /// times over three bins.
     fn graph(&self, over: &[f32]) -> Vec<u8> {
         let look = self.look;
         let gain = 10f32.powf(0.02 * look.spec_gain as f32);
@@ -634,17 +633,15 @@ impl Spectrum {
     }
 }
 
-/// `flat4.f90`: the lower envelope of the noise in `band` (in each of ten parts, the points at or
-/// under its tenth percentile, as `pctile.f90` finds it) fitted with a polynomial of `terms`
-/// terms. Outside `band` the baseline is its value at the nearer edge, not the polynomial run
-/// wild.
+/// The lower envelope of the noise in `band` (in each of ten parts, the points at or under its
+/// tenth percentile) fitted with a polynomial of `terms` terms. Outside `band` the baseline is its
+/// value at the nearer edge, not the polynomial run wild.
 fn baseline(dbs: &[f32], band: std::ops::Range<usize>, terms: usize) -> Vec<f32> {
     const PARTS: usize = 10;
     let len = band.len();
     let parts = if len >= PARTS { PARTS } else { 1 };
     let part = len / parts;
-    // −1 to 1 across the band: the same fit as WSJT-X's in bins from the middle, better
-    // conditioned.
+    // −1 to 1 across the band: the same fit as one in bins from the middle, better conditioned.
     let mid = (band.start + band.end - 1) as f64 / 2.0;
     let half = (len as f64 / 2.0).max(1.0);
     let x = |i: usize| (i as f64 - mid) / half;
@@ -671,8 +668,8 @@ fn baseline(dbs: &[f32], band: std::ops::Range<usize>, terms: usize) -> Vec<f32>
         .collect()
 }
 
-/// `polyfit.f90`: the least-squares coefficients of `terms` powers of x, lowest first. Points too
-/// few for the terms get fewer terms.
+/// The least-squares coefficients of `terms` powers of x, lowest first. Points too few for the
+/// terms get fewer terms.
 fn polyfit(points: &[(f64, f64)], terms: usize) -> Vec<f64> {
     let terms = terms.clamp(1, points.len().max(1));
     if points.is_empty() {
@@ -719,11 +716,11 @@ fn polyfit(points: &[(f64, f64)], terms: usize) -> Vec<f64> {
 mod tests {
     use super::*;
 
-    /// Rule 3: a period is decoded at WSJT-X's moment, 14.4 s into FT8's and 6.048 s into FT4's,
-    /// and the fast wave ends 150 ms before the next period's transmission starts, 15.35 s and
-    /// 7.65 s after the start of the period decoded.
+    /// Rule 3: a period is decoded 14.4 s into FT8's and 6.048 s into FT4's, and the fast wave
+    /// ends 150 ms before the next period's transmission starts, 15.35 s and 7.65 s after the
+    /// start of the period decoded.
     #[test]
-    fn a_period_is_decoded_and_answered_at_wsjtxs_moments() {
+    fn a_period_is_decoded_and_answered_on_time() {
         let (ft8, ft4) = (Timing::of(Mode::Ft8), Timing::of(Mode::Ft4));
         assert_eq!((ft8.decode_ms, ft8.reply_deadline_ms()), (14_400, 15_350));
         assert_eq!((ft4.decode_ms, ft4.reply_deadline_ms()), (6_048, 7_650));
@@ -913,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn the_spectrum_under_the_waterfall_is_wsjtxs() {
+    fn the_spectrum_under_the_waterfall_follows_its_settings() {
         // "Spec n %" 0: no spectrum, and no stamp until a period begins.
         let mut s = Spectrum::default();
         let mut rows = Vec::new();
@@ -941,7 +938,7 @@ mod tests {
             &row.graph[300..400]
         );
         assert!(row.graph[512] > 200, "{}", row.graph[512]);
-        // "Spectrum gain" and "Spectrum zero" as WSJT-X's: zero lifts it all.
+        // "Spectrum gain" and "Spectrum zero": zero lifts it all.
         let mut lifted = Spectrum::new(Look {
             spec_zero: 35,
             ..look(Spec::Current)
@@ -1085,8 +1082,8 @@ mod tests {
         let low = spread(&rows(-50, 0, 1)) as f32;
         assert!((low - s * 0.178).abs() <= 1.5, "{low} {s}");
         assert!((median(&rows(50, 0, 1), 1500.0) - NOISE as i32).abs() <= 6);
-        // Averaging narrows the noise, and WSJT-X's √(N Avg) gives its spread back, and more: the
-        // spectra overlap, so four narrow it less than four apart would.
+        // Averaging narrows the noise, and √(N Avg) gives its spread back, and more: the spectra
+        // overlap, so four narrow it less than four apart would.
         let averaged = rows(0, 0, 4);
         assert!((median(&averaged, 1500.0) - NOISE as i32).abs() <= 6);
         let a = spread(&averaged) as f32;
@@ -1094,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn a_polynomial_is_fitted_as_polyfit_fits_it() {
+    fn a_polynomial_is_fitted_by_least_squares() {
         let points: Vec<(f64, f64)> = (0..20)
             .map(|i| {
                 let x = f64::from(i) / 10.0 - 1.0;

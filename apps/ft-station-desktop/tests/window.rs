@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The window driven as an operator drives it, through what a screen reader sees of it: every
-//! command the web page gives, the window gives too, and what the engine says shows where
-//! WSJT-X shows it.
+//! command the web page gives, the window gives too, and what the engine says shows in the
+//! window.
 
 #![expect(
     clippy::unwrap_used,
@@ -311,7 +311,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
     let mut all = Vec::new();
 
-    // The row of buttons under the two windows, and WSJT-Z's "Pounce" after them.
+    // The row of buttons under the two windows, and "Pounce" after them.
     for name in [
         "Monitor",
         "Stop",
@@ -338,7 +338,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         ]
     );
 
-    // WSJT-X's "Log QSO", before "Stop": the window with the partner's QSO, and "OK".
+    // "Log QSO", before "Stop": the window with the partner's QSO, and "OK".
     h.get_by_label("Log QSO").click();
     h.run();
     h.get_by_label("OK").click();
@@ -402,7 +402,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     assert_eq!(called, [EngineCommand::Call(42)]);
     all.extend(called);
 
-    // Its menu: WSJT-Z's "Ignore station".
+    // Its menu: "Ignore station".
     h.run_steps(30);
     h.get_by_label_contains("CQ K1ABC FN42").click_secondary();
     h.run();
@@ -412,7 +412,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     assert_eq!(ignored, [EngineCommand::IgnoreDecode(42)]);
     all.extend(ignored);
 
-    // The waterfall: a click Rx, Shift Tx, as in WSJT-X; apart, or they are a double click.
+    // The waterfall: a click Rx, Shift Tx; apart, or they are a double click.
     h.get_by_label("Waterfall").click();
     h.run_steps(30);
     h.get_by_label("Waterfall")
@@ -425,10 +425,10 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
             EngineCommand::RxFrequency(2027),
             EngineCommand::TxFrequencyNow(2027)
         ],
-        "the middle of the waterfall from 0 Hz, a column four of WSJT-X's bins"
+        "the middle of the waterfall from 0 Hz, four bins a column"
     );
     all.extend(picked);
-    // A double click decodes the last period again there (`freezeDecode`).
+    // A double click decodes the last period again there.
     h.run_steps(30);
     h.get_by_label("Waterfall").click();
     h.get_by_label("Waterfall").click();
@@ -444,7 +444,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     );
     all.extend(decoded);
 
-    // A control of WSJT-X's "Wide Graph" under it.
+    // A control of "Wide Graph" under it.
     h.get_by_label("Flatten").click();
     h.run();
     let flat = taken(&sent);
@@ -464,7 +464,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
 
     // The checkboxes beside the frequencies.
-    // "Auto Queue", our own beside WSJT-Z's two: it sends its mode.
+    // "Auto Queue", beside "Auto CQ" and "Auto Call": it sends its mode.
     h.get_by_label("Auto Queue").click();
     h.run();
     let queue = sent.borrow_mut().pop();
@@ -516,7 +516,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.get_by_label("Look up on QRZ.com").click();
     h.run();
 
-    // WSJT-Z's tab "Ignore".
+    // The tab "Ignore".
     h.get_by_label("Ignore").click();
     h.run();
     for name in ["Auto ignore", "Add station", "Add to permaIgnore", "Clear"] {
@@ -527,7 +527,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         .set_text_value_accesskit("K1ABC\nw1aw");
     h.run();
 
-    // WSJT-Z's tab "Others": mode switching, its turns, and the priority of Auto Call.
+    // The tab "Others": mode switching, its turns, and the priority of Auto Call.
     h.get_by_label("Others").click();
     h.run();
     h.get_by_label("Mode switching").click();
@@ -648,7 +648,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
         _ => None,
     };
     let sets: Vec<Settings> = rest.iter().filter_map(set).collect();
-    let wsjtz = [
+    let ignore_and_others = [
         ("Auto ignore", sets.iter().any(|s| !s.ignore.auto)),
         ("Mode switching", sets.iter().any(|s| s.mode_switch.enabled)),
         (
@@ -662,7 +662,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
             sets.iter().any(|s| s.priority == Priority::Farthest),
         ),
     ];
-    for (name, given) in wsjtz {
+    for (name, given) in ignore_and_others {
         assert!(given, "{name}: {sets:?}");
     }
     let watchdogs = rest.iter().rev().find_map(|c| match c {
@@ -699,7 +699,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     all.extend(delete_saved_driven());
     all.extend(call3_driven());
     all.extend(browse_driven());
-    all.extend(wsjtz_driven());
+    all.extend(automation_driven());
     all.extend([
         EngineCommand::Monitor(true),
         EngineCommand::DecodeAgain,
@@ -721,8 +721,8 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     assert!(!given.contains("notice"));
 }
 
-/// WSJT-X's "Help" > "About": the program and its version, who made it, their blog and the
-/// license. Esc closes it and halts nothing, as in WSJT-X's dialogs; so does "OK".
+/// "Help" > "About": the program and its version, who made it, their blog and the license. Esc
+/// closes it and halts nothing; so does "OK".
 #[test]
 fn about_says_who_made_the_program() {
     let (mut h, sent) = window(Lang::En, &[]);
@@ -777,14 +777,14 @@ fn the_dial_takes_what_is_typed_and_esc_halts_tx() {
     h.run();
     assert_eq!(taken(&sent), [EngineCommand::Dial(7_047_500)]);
 
-    // Esc is WSJT-X's Halt Tx.
+    // Esc is Halt Tx.
     h.key_press(Key::Escape);
     h.run();
     assert_eq!(taken(&sent), [EngineCommand::HaltTx]);
 }
 
-/// The boxes of tab "1" and "DX Call" take what is typed as WSJT-X's do: Enter or a click
-/// elsewhere sets it, and Esc leaves the box as it was.
+/// The boxes of tab "1" and "DX Call" take what is typed: Enter or a click elsewhere sets it,
+/// and Esc leaves the box as it was.
 #[test]
 fn the_boxes_take_what_is_typed() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
@@ -805,7 +805,7 @@ fn the_boxes_take_what_is_typed() {
     };
     assert_eq!(taken(&sent), [written]);
 
-    // Esc: nothing is set, and Tx halts, as WSJT-X's Esc halts it.
+    // Esc: nothing is set, and Tx halts.
     select_all(&mut h, "DX Call");
     h.get_by_label("DX Call").type_text("W9XYZ");
     h.key_press(Key::Escape);
@@ -823,7 +823,7 @@ fn the_boxes_take_what_is_typed() {
 }
 
 #[test]
-fn what_the_engine_says_shows_where_wsjtx_shows_it() {
+fn what_the_engine_says_shows_in_the_window() {
     let mut quiet = settings();
     quiet.site.enabled = false;
     let (mut h, _) = window(
@@ -835,7 +835,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
         ],
     );
     h.run();
-    // The fork's indicators are not there while what they show is off.
+    // The indicators "Filter:" and "UaHam:" are not there while what they show is off.
     assert!(h.query_by_label_contains("Filter:").is_none());
     assert!(h.query_by_label_contains("UaHam:").is_none());
     h.get_by_label("Not listening");
@@ -909,8 +909,8 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
         "{text}"
     );
     h.get_by_label_contains(" a7");
-    // WSJT-X's `?` after a message most likely nobody sent, alone or before the number, for as
-    // long as the doubt holds.
+    // `?` after a message most likely nobody sent, alone or before the number, for as long as
+    // the doubt holds.
     for (message, mark) in [
         ("CQ DL1ABC EN80", Some(" ?")),
         ("CQ ZS6ABC KG33", Some(" ? a1")),
@@ -932,7 +932,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     assert_eq!(
         h.get_all_by_label(separator).count(),
         1,
-        "WSJT-X's line between periods is in Band Activity only"
+        "the line between periods is in Band Activity only"
     );
     h.get_by_label_contains("Tx      1500 ~  K1ABC UR3PKI R-12");
 
@@ -942,7 +942,7 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     h.get_by_label("Hunt (0)");
     h.get_by_label("connected on port 8080");
 
-    // WSJT-Z's ignore list in its tab, and its "MS n/N" while mode switching runs.
+    // The ignore list in its tab, and "MS n/N" while mode switching runs.
     let mut switching = qso();
     switching.mode_switch = Some((3, 5));
     let ignored = vec!["K1ABC".to_string(), "W1AW".to_string()];
@@ -966,8 +966,8 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     h.run();
     h.get_by_label("Receiving");
 
-    // The watchdog took the permission: WSJT-X's alarm instead of "Receiving", and the system
-    // asked for attention once.
+    // The watchdog took the permission: the alarm instead of "Receiving", and the system asked
+    // for attention once.
     let asked = |h: &Harness<'_, Station>| {
         let output = &h.output().viewport_output;
         let mut commands = output.values().flat_map(|v| &v.commands);
@@ -993,12 +993,12 @@ fn what_the_engine_says_shows_where_wsjtx_shows_it() {
     );
 }
 
-/// WSJT-X's Hound: "H" by the dial turns it on; while it is on, "Rx All Freqs" and the red
-/// "Hound" are by the frequencies, "Tx even/1st", "Auto CQ" and "Auto Call" are off, "Hold Tx
-/// Freq" holds, only Tx1 and Tx3 can be picked, and "HWD:Nm" counts the last minutes of calling
-/// the Fox. The settings have it in "Special operating activity".
+/// The Hound: "H" by the dial turns it on; while it is on, "Rx All Freqs" and the red "Hound"
+/// are by the frequencies, "Tx even/1st", "Auto CQ" and "Auto Call" are off, "Hold Tx Freq"
+/// holds, only Tx1 and Tx3 can be picked, and "HWD:Nm" counts the last minutes of calling the
+/// Fox. The settings have it in "Special operating activity".
 #[test]
-fn a_hound_has_wsjtxs_controls() {
+fn a_hound_has_its_controls() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
     h.run();
     assert!(h.query_by_label("Rx All Freqs").is_none());
@@ -1047,8 +1047,7 @@ fn a_hound_has_wsjtxs_controls() {
     h.get_by_label("Rx All Freqs").click();
     h.run();
     assert_eq!(hound(&sent), Some((true, true)));
-    // "WD:1m" stands over "HWD:2m", as in WSJT-X; "HWD:0m" once the Hound watchdog took the
-    // permission.
+    // "WD:1m" stands over "HWD:2m"; "HWD:0m" once the Hound watchdog took the permission.
     for (hwd, wd, shown) in [
         (2, 6, "HWD:2m"),
         (2, 1, "WD:1m"),
@@ -1074,10 +1073,10 @@ fn a_hound_has_wsjtxs_controls() {
     assert_eq!(hound(&sent), Some((false, false)));
 }
 
-/// WSJT-X's "Split Operation" on "Radio", disabled with no CAT; the "S" of split in the CAT state,
-/// and what the transceiver refused.
+/// "Split Operation" on "Radio", disabled with no CAT; the "S" of split in the CAT state, and
+/// what the transceiver refused.
 #[test]
-fn split_is_set_on_the_radio_tab_as_in_wsjtx() {
+fn split_is_set_on_the_radio_tab() {
     let disabled =
         |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
     let (mut h, _) = window(Lang::En, &[]);
@@ -1171,10 +1170,10 @@ fn the_meters_the_transceiver_reads_have_panels() {
     assert!(h.query_by_label_contains("PWR").is_none());
 }
 
-/// WSJT-X's "Rig Data" on "Radio": disabled with no CAT and with OmniRig's rigs; "Halt Tx when
-/// SWR > 2.5" once the meters are read. The poll interval goes down to tenths of a second.
+/// "Rig Data" on "Radio": disabled with no CAT and with OmniRig's rigs; "Halt Tx when SWR > 2.5"
+/// once the meters are read. The poll interval goes down to tenths of a second.
 #[test]
-fn rig_data_is_set_on_the_radio_tab_as_in_wsjtx() {
+fn rig_data_is_set_on_the_radio_tab() {
     let disabled =
         |h: &Harness<'_, Station>, name: &str| h.get_by_label(name).accesskit_node().is_disabled();
     let open = |s: Settings| {
@@ -1311,8 +1310,8 @@ fn hamlib_update_driven() -> Vec<EngineCommand> {
     given
 }
 
-/// WSJT-X's "Radio", driven, and what the window sent: a transceiver of Hamlib's list, its
-/// serial port and baud rate, CAT PTT; "Test CAT", green once the transceiver answers; "Test
+/// The settings' "Radio" tab, driven, and what the window sent: a transceiver of Hamlib's list,
+/// its serial port and baud rate, CAT PTT; "Test CAT", green once the transceiver answers; "Test
 /// PTT" once it does, on and off; "Cancel", which ends the test.
 fn radio_tab_driven() -> Vec<EngineCommand> {
     let disabled =
@@ -1405,8 +1404,8 @@ fn the_radio_tab_lists_hamlib_and_tests_cat_and_ptt() {
     assert!(sent.contains(&EngineCommand::ListRigs), "{sent:?}");
 }
 
-/// WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" where the engine has OmniRig: no CAT port to
-/// give, CAT PTT, no audio input to choose, as WSJT-X has them; not listed where it has none.
+/// "OmniRig Rig 1" and "OmniRig Rig 2" where the engine has OmniRig: no CAT port to give, CAT
+/// PTT, no audio input to choose; not listed where it has none.
 #[test]
 fn omnirig_rigs_are_listed_where_the_engine_has_them() {
     let open = |omnirig: bool| {
@@ -1444,11 +1443,11 @@ fn omnirig_rigs_are_listed_where_the_engine_has_them() {
     assert_eq!((rig.kind, rig.ptt), (RigKind::OmniRig2, PttMethod::Cat));
 }
 
-/// WSJT-X's "Colors" tab: its list in its order and colours, checked with a click, coloured and
-/// reset from its menu, ordered by dragging; the buttons and boxes under it, as `wsjtx_uk.ts`
-/// names them. "Rescan ADIF Log" goes at once, the rest with "OK".
+/// The "Colors" tab: its list in its order and colours, checked with a click, coloured and reset
+/// from its menu, ordered by dragging; the buttons and boxes under it, in English and in
+/// Ukrainian. "Rescan ADIF Log" goes at once, the rest with "OK".
 #[test]
-fn the_colors_tab_is_wsjtxs() {
+fn the_colors_tab_sets_the_highlighting() {
     use fts_engine::highlight::{self, Kind};
     let on = Some(egui::accesskit::Toggled::True);
     let off = Some(egui::accesskit::Toggled::False);
@@ -1461,7 +1460,7 @@ fn the_colors_tab_is_wsjtxs() {
     h.run();
     h.get_by_label("Colors").click();
     h.run();
-    // Default 1: no foreground of its own anywhere, in WSJT-X's order.
+    // Default 1: no foreground of its own anywhere, in its order.
     let order = [
         "My Call in message [f/g unset]",
         "New Continent [f/g unset]",
@@ -1509,7 +1508,7 @@ fn the_colors_tab_is_wsjtxs() {
     assert!(top(&h, "Transmitted message [f/g unset]") < top(&h, "My Call in message [f/g unset]"));
     h.get_by_label("Highlight by Mode").click();
     h.run();
-    // The fork's "Highlight orange:": its list, written once it is checked.
+    // "Highlight orange:": its list, written once it is checked.
     h.get(by().label("Highlight orange:").role(Role::CheckBox))
         .click();
     h.run();
@@ -1571,8 +1570,8 @@ fn the_colors_tab_is_wsjtxs() {
     assert_eq!(saved, Some(highlight::default_2()));
 }
 
-/// WSJT-X's "Tx Macros": a tab of settings after "Audio" with "Add", "Delete" and the list;
-/// beside Tx5 the list drops down, and Enter in Tx5 adds what is in it.
+/// "Tx Macros": a tab of settings after "Audio" with "Add", "Delete" and the list; beside Tx5
+/// the list drops down, and Enter in Tx5 adds what is in it.
 #[test]
 fn tx_macros_are_kept_in_the_settings_and_offered_by_tx5() {
     tx_macros_driven();
@@ -1641,7 +1640,7 @@ fn tx_macros_driven() -> Vec<EngineCommand> {
     h.get_all_by_label("Add").last().unwrap().click();
     h.run();
     assert!(h.get_by_label("Delete").accesskit_node().is_disabled());
-    // "QRZ?" dragged above "TNX 73 GL", as WSJT-X's list moves its items.
+    // "QRZ?" dragged above "TNX 73 GL".
     let from = h.get_by_label("QRZ?").rect().center();
     let to = h.get_all_by_label("TNX 73 GL").last().unwrap().rect();
     h.drag_at(from);
@@ -1669,7 +1668,7 @@ fn tx_macros_driven() -> Vec<EngineCommand> {
     all
 }
 
-/// WSJT-X's "Az: … km" under DX Grid.
+/// "Az: … km" under DX Grid.
 #[test]
 fn the_way_to_the_partner_stands_under_dx_grid() {
     let (mut h, _) = window(Lang::Uk, &[EngineEvent::Qso(qso())]);
@@ -1677,7 +1676,7 @@ fn the_way_to_the_partner_stands_under_dx_grid() {
     h.get_by_label("Az: 293   7171 km");
 }
 
-/// WSJT-X's double-clicks on tab "1": on Tx1 it is skipped or not, on Tx4 RR73 or RRR, both
+/// The double-clicks on tab "1": on Tx1 it is skipped or not, on Tx4 RR73 or RRR, both
 /// settings of the engine; on Tx5 the standard 73 comes back. Tx1 skipped is greyed.
 #[test]
 fn double_clicks_on_tx1_tx4_and_tx5() {
@@ -1713,7 +1712,7 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     h.state_mut().apply(&EngineEvent::Qso(skipped));
     h.run();
     assert!(h.get_by_label("Tx1").accesskit_node().is_disabled());
-    // Where WSJT-X does not let Tx1 be skipped, a double-click on it does nothing.
+    // Where Tx1 cannot be skipped, a double-click on it does nothing.
     let mut not_allowed = qso();
     not_allowed.tx1_skipped = None;
     h.state_mut().apply(&EngineEvent::Qso(not_allowed));
@@ -1722,14 +1721,14 @@ fn double_clicks_on_tx1_tx4_and_tx5() {
     assert!(!h.get_by_label("Tx1").accesskit_node().is_disabled());
 }
 
-/// WSJT-Z's "Auto" by "Tx", its "Mode Now" while mode switching is on, and its right-click on
-/// "Mode switching" for "Smart Mode Switching".
+/// "Auto" by "Tx", "Mode Now" while mode switching is on, and the right-click on "Mode
+/// switching" for "Smart Mode Switching".
 #[test]
 fn auto_mode_now_and_smart_mode_switching() {
-    wsjtz_driven();
+    automation_driven();
 }
 
-fn wsjtz_driven() -> Vec<EngineCommand> {
+fn automation_driven() -> Vec<EngineCommand> {
     let (mut h, sent) = window(Lang::En, &[]);
     h.run();
     assert!(
@@ -1791,7 +1790,7 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     h.state_mut().apply(&EngineEvent::Settings(s));
     h.run();
     h.get_by_label("Smart Mode Switching");
-    // The settings' tab "Automation", WSJT-Z's "WSJT-Z": where "Auto" looks, and whether Auto CQ's turn starts there.
+    // The settings' tab "Automation": where "Auto" looks, and whether Auto CQ's turn starts there.
     h.key_press(Key::F2);
     h.run();
     h.get_by_label("Automation").click();
@@ -1917,8 +1916,8 @@ fn the_heard_by_tab_shows_who_hears_this_station() {
     h.get_by_label("Вас чують на +03 дБ відносно того, як ви чуєте їх (медіана; станцій: 7)");
 }
 
-/// The fork's settings tab "Alerts": its toggle, its boxes, "Test" at once; WSJT-Z's main tab:
-/// its boxes, "Custom Alerts" and its log.
+/// The settings tab "Alerts": its toggle, its boxes, "Test" at once; the main window's tab
+/// "Alerts": its boxes, "Custom Alerts" and its log.
 #[test]
 fn audio_alerts_are_set_from_the_window() {
     let log = EngineEvent::AlertLog(vec![
@@ -1973,10 +1972,10 @@ fn audio_alerts_are_set_from_the_window() {
     assert_eq!(saved.sounds, [Sound::Dxcc, Sound::Cq].into());
 }
 
-/// WSJT-Z's filtering: "Filtering" by the frequencies, its tabs "Filtering" and "Prefixes", "Min
-/// Signal" of "Others" and "Apply filtering to stations calling us" of the settings.
+/// Filtering: "Filtering" by the frequencies, its tabs "Filtering" and "Prefixes", "Min Signal"
+/// of "Others" and "Apply filtering to stations calling us" of the settings.
 #[test]
-fn wsjt_z_filtering_is_set_from_the_window() {
+fn filtering_is_set_from_the_window() {
     let (mut h, sent) = window(Lang::En, &[]);
     h.run();
     let last = |sent: &Sent| {
@@ -2055,8 +2054,8 @@ fn wsjt_z_filtering_is_set_from_the_window() {
     assert!(last(&sent).filtering.callers);
 }
 
-/// WSJT-X's "Select" by "Save Directory", and the same by "Open recordings": the folders the
-/// engine lists, a double-click going into one or taking a file, "Select" taking the folder.
+/// "Select" by "Save Directory", and the same by "Open recordings": the folders the engine
+/// lists, a double-click going into one or taking a file, "Select" taking the folder.
 #[test]
 fn select_picks_a_folder_or_a_recording() {
     browse_driven();
@@ -2151,8 +2150,8 @@ fn browse_driven() -> Vec<EngineCommand> {
     all
 }
 
-/// WSJT-X's "Lookup" and "Add" under DX Grid, for `CALL3.TXT`: "Add" of a callsign there asks
-/// whether to replace it; Ctrl+L looks up and makes the messages again.
+/// "Lookup" and "Add" under DX Grid, for `CALL3.TXT`: "Add" of a callsign there asks whether to
+/// replace it; Ctrl+L looks up and makes the messages again.
 #[test]
 fn lookup_and_add_go_to_call3() {
     call3_driven();
@@ -2194,8 +2193,8 @@ fn call3_driven() -> Vec<EngineCommand> {
     all
 }
 
-/// WSJT-X's "Delete all *.wav && *.c2 files in SaveDir" asks first, naming the folder: "No"
-/// deletes nothing, "Yes" tells the engine.
+/// "Delete all *.wav && *.c2 files in SaveDir" asks first, naming the folder: "No" deletes
+/// nothing, "Yes" tells the engine.
 #[test]
 fn delete_saved_asks_first() {
     delete_saved_driven();
@@ -2225,7 +2224,7 @@ fn delete_saved_driven() -> Vec<EngineCommand> {
     all
 }
 
-/// WSJT-X's right-click on Tx5 keeps its text, the box yellow; a double-click then leaves it.
+/// A right-click on Tx5 keeps its text, the box yellow; a double-click then leaves it.
 #[test]
 fn a_right_click_on_tx5_keeps_its_text() {
     keep_tx5_driven();
@@ -2259,8 +2258,8 @@ fn keep_tx5_driven() -> Vec<EngineCommand> {
     all
 }
 
-/// WSJT-X's Alt+1–6 ("Now") and Ctrl+1–6 ("Next") on tab "1"; a Hound's keys, as its buttons,
-/// only for Tx1 and Tx3.
+/// Alt+1–6 ("Now") and Ctrl+1–6 ("Next") on tab "1"; a Hound's keys, as its buttons, only for
+/// Tx1 and Tx3.
 #[test]
 fn alt_and_ctrl_with_a_digit_send_now_and_next() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
@@ -2422,7 +2421,7 @@ fn the_clock_is_kept_by_time_servers_on_advanced() {
     h.get_by_label("Clock: no server");
 }
 
-/// WSJT-X's "Double-click on call sets Tx enable" on the "General" tab, on as WSJT-X has it.
+/// "Double-click on call sets Tx enable" on the "General" tab, on from the start.
 #[test]
 fn the_settings_have_double_click_sets_tx_enable() {
     let (mut h, sent) = window(Lang::Uk, &[]);
@@ -2443,9 +2442,8 @@ fn the_settings_have_double_click_sets_tx_enable() {
     assert!(!saved.expect("the settings").quick_call);
 }
 
-/// WSJT-X's "Tx" field and "Hold Tx Freq" while a transmission goes out with split
-/// (`MainWindow::transmitDisplay`): disabled, unless the settings' "Allow Tx frequency changes
-/// while transmitting" is on, WSJT-X's box on its "General" tab.
+/// The "Tx" field and "Hold Tx Freq" while a transmission goes out with split: disabled, unless
+/// "Allow Tx frequency changes while transmitting" on the settings' "General" tab is on.
 #[test]
 fn the_tx_frequency_is_held_while_transmitting_with_split() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
@@ -2531,8 +2529,8 @@ fn the_language_and_the_recordings_opened_are_the_engines() {
     );
 }
 
-/// WSJT-X's "View" > "Wide Graph": a setting of the engine's, one for the window and the page, so
-/// the waterfall hidden in one is hidden in the other (the owner, 2026-12-18).
+/// "View" > "Wide Graph": a setting of the engine's, one for the window and the page, so the
+/// waterfall hidden in one is hidden in the other (the owner, 2026-12-18).
 #[test]
 fn view_wide_graph_is_one_setting_for_the_window_and_the_page() {
     let (mut h, sent) = window(Lang::En, &[]);
@@ -2560,8 +2558,8 @@ fn view_wide_graph_is_one_setting_for_the_window_and_the_page() {
     assert!(h.query_by_label("Flatten").is_none());
 }
 
-/// WSJT-X's "View" > "Use Dark Style", as WSJT-X's Ukrainian names it: a setting of the
-/// engine's, so the window and the page look alike, and the window is drawn in the look it says.
+/// "View" > "Use Dark Style", in Ukrainian: a setting of the engine's, so the window and the
+/// page look alike, and the window is drawn in the look it says.
 #[test]
 fn view_use_dark_style_is_one_setting_for_the_window_and_the_page() {
     let (mut h, sent) = window(Lang::Uk, &[]);
@@ -2599,10 +2597,10 @@ fn view_use_dark_style_is_one_setting_for_the_window_and_the_page() {
     assert_eq!(h.ctx.theme(), egui::Theme::Light);
 }
 
-/// Under the waterfall, WSJT-X's "Wide Graph" controls, hidden and shown with its "Controls"
-/// box; a number is sent once set, as WSJT-X's Ukrainian names it.
+/// Under the waterfall, the "Wide Graph" controls, hidden and shown with its "Controls" box; a
+/// number is sent once set, and the controls have their Ukrainian names.
 #[test]
-fn the_waterfall_has_wsjtxs_wide_graph_controls() {
+fn the_waterfall_has_the_wide_graph_controls() {
     let (mut h, sent) = window(Lang::En, &[]);
     h.run();
     for name in [
@@ -2728,8 +2726,8 @@ fn the_waterfall_has_wsjtxs_wide_graph_controls() {
     }
 }
 
-/// While tuning, the "Tune" button is lit and counts the Tune watchdog's seconds, as WSJT-X's
-/// does, and the status bar says WSJT-X's "Tx: TUNE"; a click on the button ends it.
+/// While tuning, the "Tune" button is lit and counts the Tune watchdog's seconds, and the status
+/// bar says "Tx: TUNE"; a click on the button ends it.
 #[test]
 fn tune_counts_its_seconds_on_its_button() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
@@ -2748,8 +2746,8 @@ fn tune_counts_its_seconds_on_its_button() {
     h.get_by_label("Not listening");
 }
 
-/// While the decoder is busy WSJT-X's "Decode" is lit and cannot be pressed (`decodeBusy`), and a
-/// double click on the waterfall moves Rx but decodes nothing.
+/// While the decoder is busy "Decode" is lit and cannot be pressed, and a double click on the
+/// waterfall moves Rx but decodes nothing.
 #[test]
 fn decode_waits_while_the_decoder_is_busy() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Decoding(true)]);
@@ -2783,8 +2781,8 @@ fn decode_waits_while_the_decoder_is_busy() {
     h.get_by_label("Декодувати");
 }
 
-/// WSJT-X restarts its Tx watchdog on every key and click in its main window: the window tells
-/// the engine, once a second at most.
+/// Every key and click in the main window restarts the Tx watchdog: the window tells the engine,
+/// once a second at most.
 #[test]
 fn a_key_or_a_click_tells_the_engine_the_operator_is_there() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::Qso(qso())]);
@@ -2811,7 +2809,7 @@ fn a_key_or_a_click_tells_the_engine_the_operator_is_there() {
 }
 
 /// A shorter tab keeps the room the tallest took: the windows above do not jump when the tabs
-/// change, as under WSJT-X's tab widget.
+/// change.
 #[test]
 fn changing_tabs_leaves_the_windows_where_they_are() {
     let (mut h, _) = window(Lang::En, &[EngineEvent::Qso(qso())]);
@@ -2826,10 +2824,10 @@ fn changing_tabs_leaves_the_windows_where_they_are() {
     }
 }
 
-/// WSJT-X's "CQ only" in the row of buttons: "CQ/73" while 73s count too, with WSJT-X's
-/// "Highlight also messages with 73 or RR73" or WSJT-Z's "Treat 73's as CQ"; gone for a Hound.
+/// "CQ only" in the row of buttons: "CQ/73" while 73s count too, with "Highlight also messages
+/// with 73 or RR73" or "Treat 73's as CQ"; gone for a Hound.
 #[test]
-fn cq_only_is_first_in_the_row_as_in_wsjtx() {
+fn cq_only_is_first_in_the_row() {
     let (mut h, sent) = window(Lang::En, &[]);
     h.run();
     let box_ = h.get_by_label("CQ/73");
@@ -2855,7 +2853,7 @@ fn cq_only_is_first_in_the_row_as_in_wsjtx() {
         Some(egui::accesskit::Toggled::True)
     );
     assert!(h.query_by_label("CQ/73").is_none());
-    // WSJT-Z's "Treat 73's as CQ" counts the 73s in too.
+    // "Treat 73's as CQ" counts the 73s in too.
     s.treat_73 = true;
     h.state_mut().apply(&EngineEvent::Settings(s.clone()));
     h.run();
@@ -2866,11 +2864,11 @@ fn cq_only_is_first_in_the_row_as_in_wsjtx() {
     assert!(h.query_by_label("CQ only").is_none(), "a Hound has none");
 }
 
-/// The settings window has WSJT-X's tabs, in its order, then the fork's and WSJT-Z's, each named
-/// as WSJT-X and its translation name it; it keeps what was changed from tab to tab, opens on the
-/// tab it was closed on, and "Cancel" sends nothing.
+/// The settings window has its tabs in their order, each named in English and in Ukrainian; it
+/// keeps what was changed from tab to tab, opens on the tab it was closed on, and "Cancel" sends
+/// nothing.
 #[test]
-fn the_settings_are_in_wsjtxs_tabs() {
+fn the_settings_are_in_their_tabs_in_order() {
     let tabs = [
         ("General", "Загальні", "My Call:"),
         ("Radio", "Трансивер", "Rig:"),
@@ -2962,7 +2960,7 @@ fn the_settings_are_in_wsjtxs_tabs() {
         "the group's box turns the UDP server off"
     );
 
-    // In Ukrainian, as `wsjtx_uk.ts` names the tabs and the buttons.
+    // In Ukrainian, the tabs and the buttons.
     let (mut h, _) = window(Lang::Uk, &[]);
     h.run();
     h.key_press(Key::F2);
@@ -2978,8 +2976,8 @@ fn the_settings_are_in_wsjtxs_tabs() {
 }
 
 /// The flag, the country, a new square's mark and the distance stand in columns of their own
-/// on every line, whatever is before them: WSJT-X's marks after the message, a new square or
-/// none (the owner, 2026-12-16: the country stood in the distance's place). A name longer than
+/// on every line, whatever is before them: the marks after the message, a new square or none
+/// (the owner, 2026-12-16: the country stood in the distance's place). A name longer than
 /// its column ends in "…", and the whole of it is where the pointer is on the line.
 #[test]
 fn a_line_keeps_its_columns() {
@@ -3037,7 +3035,7 @@ fn a_line_keeps_its_columns() {
 }
 
 /// "Band Activity" numbers its lines in each period, the owner's (2026-12-16): the number goes
-/// before WSJT-X's columns, under a heading of its own, and "Rx Frequency" has none. The
+/// before the other columns, under a heading of its own, and "Rx Frequency" has none. The
 /// heading's sign is as wide as a digit, so the heading stays over its columns in Ukrainian.
 #[test]
 fn band_activity_numbers_its_lines() {
@@ -3114,10 +3112,10 @@ fn the_web_page_is_opened_to_the_network_in_the_settings() {
     }
 }
 
-/// The settings window stands still, as WSJT-X's dialog does: its tabs in one row, and its size
-/// and place the same on every tab, so that "OK" and "Cancel" are where they were. Its title
-/// has a cross, which closes it as "Cancel" and Esc do; a click beside it does nothing, as it
-/// would lose what was changed.
+/// The settings window stands still: its tabs in one row, and its size and place the same on
+/// every tab, so that "OK" and "Cancel" are where they were. Its title has a cross, which
+/// closes it as "Cancel" and Esc do; a click beside it does nothing, as it would lose what was
+/// changed.
 #[test]
 fn the_settings_window_stands_still() {
     let english = [
@@ -3226,10 +3224,10 @@ fn settings_sent(sent: &Sent) -> Settings {
     settings.expect("the settings are sent")
 }
 
-/// "Country Filter", the fork's "Country Filter", `FilterSettingsWidget` made of two lists: a country of `cty.dat`
-/// has a tick to exclude it and a tick to hunt it, and one of the two at most; the list is found
-/// in by typing a part of a name or a prefix, and narrowed to the countries of one list; a prefix
-/// kept from another `cty.dat` is there to untick.
+/// "Country Filter", made of two lists: a country of `cty.dat` has a tick to exclude it and a
+/// tick to hunt it, and one of the two at most; the list is found in by typing a part of a name
+/// or a prefix, and narrowed to the countries of one list; a prefix kept from another `cty.dat`
+/// is there to untick.
 #[test]
 fn the_countries_of_the_filter_are_ticked_on_two_lists() {
     let country = |name: &str, prefix: &str| Country {
@@ -3410,7 +3408,7 @@ fn the_filter_is_switched_on_the_uaham_tab() {
 }
 
 #[test]
-fn the_window_speaks_ukrainian_as_wsjtx_does() {
+fn the_window_speaks_ukrainian() {
     let mut filtering = settings();
     filtering.filter.hunt = true;
     filtering.filter.wanted = vec![
@@ -3467,7 +3465,7 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     h.state_mut().apply(&EngineEvent::Qso(runaway()));
     h.run();
     h.get_by_label("Сторож передачі спрацював");
-    // WSJT-Z's tabs, named as its translation names them.
+    // The tabs "Ignore" and "Others" in Ukrainian.
     h.get_by_label("Ігнорувати").click();
     h.run();
     for name in [
@@ -3491,11 +3489,11 @@ fn the_window_speaks_ukrainian_as_wsjtx_does() {
     }
 }
 
-/// WSJT-X's "Log QSO" window: filled with the QSO the engine offers first, another of the
-/// session's picked from the list, "Retain" as the settings keep it, a line on how far the
-/// exchange went, and no "OK" without a callsign.
+/// The "Log QSO" window: filled with the QSO the engine offers first, another of the session's
+/// picked from the list, "Retain" as the settings keep it, a line on how far the exchange went,
+/// and no "OK" without a callsign.
 #[test]
-fn the_log_qso_window_is_wsjtxs() {
+fn the_log_qso_window_is_filled_with_the_qso() {
     let left = Partner {
         call: "9A5ZD".into(),
         grid: Grid::parse("JN75"),
@@ -3568,8 +3566,7 @@ fn the_log_qso_window_is_wsjtxs() {
             .is_none()
     );
 
-    // No callsign, no "OK": WSJT-X's warning says why. Esc closes the window, and nothing is
-    // logged.
+    // No callsign, no "OK": a warning says why. Esc closes the window, and nothing is logged.
     h.get_by_label("Log QSO").click();
     h.run();
     h.get_by_label("Call").focus();
@@ -3639,7 +3636,7 @@ fn pictures_of_the_window() {
     let Some(dir) = std::env::var_os("FTS_PICTURES").map(PathBuf::from) else {
         return;
     };
-    // The colours WSJT-X's Default 1 gives them.
+    // The colours Default 1 gives them.
     let lit = |rgb: [u8; 3]| Colours {
         foreground: None,
         background: Some(rgb),
@@ -3692,7 +3689,7 @@ fn pictures_of_the_window() {
     dxcc.marks.new_square = true;
     dxcc.marks.km = Some(2861.0);
     dxcc.marks.colours = lit([0xff, 0x00, 0xff]);
-    // The fork's "Highlight orange:" and "Highlight blue:".
+    // "Highlight orange:" and "Highlight blue:".
     dxcc.marks.wanted = vec![
         ("EA1ABC".into(), Wanted::Orange),
         ("IN53".into(), Wanted::Blue),
@@ -3847,7 +3844,7 @@ fn pictures_of_the_window() {
     picture(&mut h, "palette.png");
     h.key_press(Key::Escape);
     h.run();
-    // WSJT-X's spectrum under the waterfall, its stamps on the right.
+    // The spectrum under the waterfall, its stamps on the right.
     let mut s = settings();
     s.waterfall.spec_percent = 30;
     s.waterfall.timestamp = Stamp::Right;
@@ -3880,7 +3877,7 @@ fn pictures_of_the_window() {
         h.run_steps(5);
         picture(&mut h, name);
     }
-    // The fork's "Alerts", named as WSJT-Z's main tab is.
+    // The settings' "Alerts", named as the main window's tab is.
     h.get_all_by_label("Alerts").last().unwrap().click();
     h.run();
     h.run_steps(5);
@@ -3904,7 +3901,7 @@ fn pictures_of_the_window() {
     h.run();
     h.key_press(Key::Escape);
     h.run();
-    // WSJT-X's "Log QSO", in both languages.
+    // "Log QSO", in both languages.
     for (lang, name) in [(Lang::En, "log-qso.png"), (Lang::Uk, "log-qso-uk.png")] {
         let (mut h, _) = window(lang, &[EngineEvent::Qso(qso())]);
         h.run();
@@ -3977,7 +3974,7 @@ fn pictures_of_the_window() {
     h.run_steps(5);
     picture(&mut h, "settings-uk.png");
 
-    // WSJT-X's "Use Dark Style" off: the light look.
+    // "Use Dark Style" off: the light look.
     let mut light = events.clone();
     light.push(EngineEvent::Settings(Settings {
         dark_style: false,
@@ -3998,7 +3995,7 @@ fn pictures_of_the_window() {
     h.run_steps(5);
     picture(&mut h, "settings-light.png");
 
-    // WSJT-Z's tabs, with mode switching under way.
+    // The tabs "Ignore" and "Others", with mode switching under way.
     let mut switching = qso();
     switching.mode_switch = Some((3, 5));
     let mut others = settings();
@@ -4037,8 +4034,8 @@ fn pictures_of_the_window() {
     }
 }
 
-/// WSJT-X's menu "Decode": the depth, and FT8's "Enable AP", on from the start, which FT4 has not.
-/// After them JTDX's "AGCc", off from the start, which both modes have.
+/// The menu "Decode": the depth, and FT8's "Enable AP", on from the start, which FT4 has not.
+/// After them "AGCc", off from the start, which both modes have.
 #[test]
 fn the_decode_menu() {
     // The menu's "Decode" is the first of the two: the menu bar comes before the button.

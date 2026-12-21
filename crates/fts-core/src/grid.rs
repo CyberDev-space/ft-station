@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from WSJT-X `lib/grid2deg.f90`, `lib/geodist.f90` and `lib/azdist.f90` (GPL-3.0).
+//!
 //! Maidenhead locators: where a station is, how far and in which direction.
 //!
-//! Ported from WSJT-X 3.0.2: `lib/grid2deg.f90` (the centre of a locator), `lib/geodist.f90`
-//! (distance and azimuth on the Clarke 1866 ellipsoid, after P. D. Thomas, "Spheroidal geodesics,
-//! reference systems & local geometry", U.S. Naval Oceanographic Office SP-138, 1970) and the
-//! special cases of `lib/azdist.f90`. WSJT-X computes in single precision and rounds to whole
-//! kilometres and degrees; this computes in double, which can differ from it by one in the last
-//! place.
+//! The centre of a locator; the distance and azimuth on the Clarke 1866 ellipsoid, after P. D.
+//! Thomas, "Spheroidal geodesics, reference systems & local geometry", U.S. Naval Oceanographic
+//! Office SP-138, 1970; and the special cases of the same place and of antipodes. This computes
+//! in double precision: in single precision, rounded to whole kilometres and degrees, the same
+//! can differ by one in the last place.
 
 use std::fmt;
 
@@ -59,7 +60,7 @@ impl Grid {
     }
 
     /// The centre, in degrees: latitude north positive, longitude east positive. A square of four
-    /// characters is taken at its subsquare `mm`, as WSJT-X takes it.
+    /// characters is taken at its subsquare `mm`.
     pub fn position(self) -> (f64, f64) {
         let c = |i: usize| f64::from(self.chars[i]);
         let west = 180.0
@@ -125,7 +126,7 @@ pub fn path(from: Grid, to: Grid) -> Path {
     }
     let (lat1, lon1) = from.position();
     let (lat2, lon2) = to.position();
-    // azdist.f90 takes antipodes as 20 400 km, where the azimuth means nothing.
+    // Antipodes are taken as 20 400 km, where the azimuth means nothing.
     let difflong = (lon2 - lon1 + 720.0) % 360.0;
     if (lat1 + lat2).abs() < 1e-6 && (difflong - 180.0).abs() < 1e-6 {
         return Path {
@@ -136,8 +137,8 @@ pub fn path(from: Grid, to: Grid) -> Path {
     geodist(lat1, lon1, lat2, lon2)
 }
 
-/// `geodist.f90`, with longitudes east positive as they come in here: from `(lat1, lon1)` to
-/// `(lat2, lon2)`.
+/// The distance and azimuth on the ellipsoid, with longitudes east positive as they come in here:
+/// from `(lat1, lon1)` to `(lat2, lon2)`.
 fn geodist(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> Path {
     if (lat1 - lat2).abs() < 0.02 && (lon1 - lon2).abs() < 0.02 {
         return Path {
@@ -152,7 +153,7 @@ fn geodist(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> Path {
     const PI2: f64 = 2.0 * std::f64::consts::PI;
     let boa = BL / AL;
     let f = 1.0 - boa;
-    // The Fortran takes longitudes west positive: its `L2R - L1R` is `lon1 - lon2` here.
+    // The method takes longitudes west positive: their difference is `lon1 - lon2` here.
     let (p1r, p2r) = (lat1 * D2R, lat2 * D2R);
     let dlr = (lon1 - lon2) * D2R;
     let t1r = (boa * p1r.tan()).atan();
@@ -192,7 +193,7 @@ fn geodist(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> Path {
     let hapbr = sdtm.atan2(ctm * tdlpm);
     let hambr = cdtm.atan2(stm * tdlpm);
     let a1m2 = (PI2 + hambr - hapbr).rem_euclid(PI2);
-    // The Fortran's last step, "fix the mirrored coords".
+    // The last step: fix the mirrored coordinates.
     Path {
         km,
         azimuth: (360.0 - a1m2 / D2R).rem_euclid(360.0),
@@ -234,8 +235,8 @@ mod tests {
     }
 
     #[test]
-    fn the_centre_of_a_square_is_where_wsjtx_takes_it() {
-        // grid2deg.f90: KN29, 24-26° E and 49-50° N, is taken at KN29mm.
+    fn a_square_is_taken_at_its_subsquare_mm() {
+        // KN29, 24-26° E and 49-50° N, is taken at KN29mm.
         let (lat, lon) = grid("KN29").position();
         assert!((lat - (49.0 + 31.25 / 60.0)).abs() < 1e-9, "{lat}");
         assert!((lon - (24.0 + 62.5 / 60.0)).abs() < 1e-9, "{lon}");
@@ -248,10 +249,10 @@ mod tests {
         );
     }
 
-    /// What WSJT-X's own `azdist` gives for the same pairs: its Fortran, built in the WSJT-X fork
-    /// (`libwsjt_fort.a`), called from a few lines of C.
+    /// What the same method gives for these pairs in single precision, rounded to whole
+    /// kilometres and degrees.
     #[test]
-    fn distance_and_azimuth_agree_with_wsjtx() {
+    fn distance_and_azimuth_agree_to_a_kilometre_and_a_degree() {
         for (from, to, km, azimuth) in [
             ("KN29", "FN42", 6953.0, 304.0),
             ("FN42", "KN29", 6953.0, 47.0),

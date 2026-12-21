@@ -21,7 +21,7 @@ const STRINGS = {
     delete_saved_note: 'Only the recordings "Save" made go: other files there stay.',
     yes: 'Yes', no: 'No',
     enable_ap: 'Enable AP',
-    wide_graph: 'Wide Graph', wide_graph_tip: 'Shows the waterfall: View > Wide Graph in WSJT-X',
+    wide_graph: 'Wide Graph', wide_graph_tip: 'Shows the waterfall',
     dark_style: 'Use Dark Style',
     agcc: 'AGCc',
     agcc_tip: "AGC compensation: evens out the receiver's gain at the start of each period. For a receiver with its AGC on.",
@@ -54,7 +54,7 @@ const STRINGS = {
     decode: 'Decode', decode_tip: 'Decode most recent Rx period at QSO Frequency',
     auto_cq: 'Auto CQ', auto_call: 'Auto Call', auto_queue: 'Auto Queue',
     dx_call: 'DX Call', dx_grid: 'DX Grid', reports: 'Reports', sent_rcvd: 'sent %1, rcvd %2',
-    // WSJT-X's line under DX Grid, untranslated there.
+    // The line under DX Grid, left untranslated.
     bearing: 'Az: %1   %2 km',
     lookup_tip: 'Search for callsign in database.\nRight-click searches for callsign on QRZ.com.',
     add_tip: 'Add callsign and locator to database.\nRight-click searches for callsign on hamqth.com.',
@@ -298,7 +298,7 @@ const STRINGS = {
     psk: 'Enable PSK Reporter Spotting', antenna: 'Antenna:',
     udp_group: 'UDP Server', udp_server: 'UDP Server:', udp_port: 'UDP Server port number:',
     accept_udp: 'Accept UDP requests',
-    secondary_udp: 'Secondary UDP Server', n1mm_enabled: 'Enable logged contact ADIF broadcast',
+    secondary_udp: 'Secondary UDP Server', adif_broadcast_enabled: 'Enable logged contact ADIF broadcast',
     server_name: 'Server name or IP address:', server_port: 'Server port number:',
     web_group: 'Web Interface', web_lan: 'Open this page to the local network',
     web_lan_hint: 'The status line then shows the address for the other devices. Whoever opens the page controls the station, transmitting included.',
@@ -372,7 +372,7 @@ const STRINGS = {
     add_tip: 'Додати позивний і локатор до бази.\nПравий клік шукає позивний на hamqth.com.',
     add_to_call3: 'Додати до CALL3.TXT', call3_replace: '%1\nвже є в CALL3.TXT; замінити?',
     enable_ap: 'Апріорне декодування',
-    wide_graph: 'Широкий графік', wide_graph_tip: 'Показує водоспад: «Вигляд» > «Широкий графік» у WSJT-X',
+    wide_graph: 'Широкий графік', wide_graph_tip: 'Показує водоспад',
     dark_style: 'Темне оформлення',
     agcc: 'AGCc',
     agcc_tip: 'Компенсація АРУ: вирівнює підсилення приймача на початку кожного періоду. Для приймача з увімкненою АРУ.',
@@ -648,7 +648,7 @@ const STRINGS = {
     psk: 'Надсилати споти на PSK Reporter', antenna: 'Антена:',
     udp_group: 'Сервер UDP', udp_server: 'Сервер UDP:', udp_port: 'Номер порту сервера UDP:',
     accept_udp: 'Приймати запити UDP',
-    secondary_udp: 'Другий сервер UDP', n1mm_enabled: 'Розсилати ADIF записаних зв\'язків',
+    secondary_udp: 'Другий сервер UDP', adif_broadcast_enabled: 'Розсилати ADIF записаних зв\'язків',
     server_name: 'Ім\'я або IP-адреса сервера:', server_port: 'Номер порту сервера:',
     web_group: 'Веб-інтерфейс', web_lan: 'Відкрити цю сторінку для локальної мережі',
     web_lan_hint: 'Адресу для інших пристроїв тоді покаже рядок стану. Хто відкрив сторінку, той керує станцією, і передачею теж.',
@@ -768,8 +768,8 @@ function send(command) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command));
 }
 
-// WSJT-X restarts its Tx watchdog on every key and click in its main window; the page does the
-// same, telling the engine at most once a second.
+// Every key and click on the page restarts the Tx watchdog; the engine is told at most once a
+// second.
 let activityAt = 0;
 function activity() {
   const now = Date.now();
@@ -938,20 +938,20 @@ function decodeLine(d, numbered = false) {
   if (d.marks.cq_elsewhere) el.classList.add('dim');
 
   const msg = cell('', 'msg');
-  // The words the fork's "Highlight orange:" and "Highlight blue:" paint, white on their colour.
+  // The words "Highlight orange:" and "Highlight blue:" paint, white on their colour.
   const wanted = new Map(d.marks.wanted || []);
   d.text.split(' ').forEach((word, i) => {
     if (i) msg.append(' ');
     msg.append(wanted.has(word) ? cell(word, 'wanted ' + wanted.get(word)) : word);
   });
-  // WSJT-X's `?` for a message that fits the signal poorly, and for one that most likely nobody
-  // sent, while that doubt holds; as WSJT-X prints it before the number: `? a1`.
+  // `?` for a message that fits the signal poorly, and for one that most likely nobody sent,
+  // while that doubt holds; printed before the number: `? a1`.
   const guess = d.low_confidence || d.marks.held ? '?' : '';
   const ap = [guess, d.apriori != null ? `a${d.apriori}` : ''].filter(Boolean).join(' ');
   if (ap) msg.append(cell(`  ${ap}`, 'ap'));
-  // The flag, the country, JTDX's mark of a new square and the distance, each in its column
-  // whether the line has it or not: WSJT-X's "Align DXCC/distance/azimuth". WSJT-X's continent
-  // or zone stands in place of the country when one of them coloured the line.
+  // The flag, the country, the mark of a new square and the distance, each in its column whether
+  // the line has it or not. The continent or zone stands in place of the country when one of them
+  // coloured the line.
   const flag = cell('', d.marks.flag ? `flag flag-${d.marks.flag}` : '');
   const name = d.marks.note || d.marks.country || '';
   const country = cell(name, d.marks.new_entity ? 'info country badge entity' : 'info country');
@@ -987,7 +987,7 @@ function decodeLine(d, numbered = false) {
   return el;
 }
 
-// WSJT-Z's menu of a decode: "Ignore station".
+// The menu of a decode: "Ignore station".
 let menuFor = null;
 function openMenu(x, y, id) {
   const menu = $('line-menu');
@@ -1018,8 +1018,8 @@ function txLine(tx) {
   return el;
 }
 
-// A decode in Band Activity, after WSJT-X's line between periods when it is the first of its
-// period there.
+// A decode in Band Activity, after the line between periods when it is the first of its period
+// there.
 function bandActivityLines(box, d) {
   if (d.separator) {
     const line = document.createElement('div');
@@ -1060,17 +1060,17 @@ const rgb = (c) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const mix = (a, b, f) => a.map((x, i) => Math.round(x + (b[i] - x) * f));
 
-// The colour of the text of a line WSJT-X's "Colors" tab colours: its own, else one that reads on
-// the line's background, as WSJT-X's black reads on its pale colours and the dark look's text on
-// a dark one; on no background the page's own. As the window's `ink`.
+// The colour of the text of a line the settings' "Colors" tab colours: its own, else one that
+// reads on the line's background, black on a pale colour and the dark look's text on a dark one;
+// on no background the page's own. As the window's `ink`.
 function ink(fg, bg) {
   if (fg) return fg;
   if (!bg) return null;
   return (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) / 255 > 0.5 ? [0, 0, 0] : TEXT;
 }
 
-// A line in the colours the engine gave it from WSJT-X's "Colors" tab, or in those a program on
-// UDP asked for a callsign in it.
+// A line in the colours the engine gave it from the settings' "Colors" tab, or in those a program
+// on UDP asked for a callsign in it.
 function colour(el) {
   let { foreground, background } = el.colours || {};
   const text = el.dataset.text;
@@ -1099,14 +1099,14 @@ function recolour() {
 
 // ---------------------------------------------------------------- the waterfall
 
-// As WSJT-X's "Wide Graph" shows it, and as the window does (`waterfall.rs`): "Start" at the left
-// edge, "Bins/Pixel" of WSJT-X's bins to a column, in the palette the settings name. The palettes
-// are the engine's (`fts_engine::palette`), from the server.
-const WSJTX_BIN_HZ = 12000 / 16384;
+// As the window shows it (`waterfall.rs`): "Start" at the left edge, "Bins/Pixel" bins of
+// 12000/16384 Hz to a column, in the palette the settings name. The palettes are the engine's
+// (`fts_engine::palette`), from the server.
+const SPECTRUM_BIN_HZ = 12000 / 16384;
 const waterfall = $('waterfall');
 const wctx = waterfall.getContext('2d');
 const spec2d = $('spec2d');
-let palettes = null; // name → 256 colours, r g b each, in WSJT-X's order
+let palettes = null; // name → 256 colours, r g b each, sorted by name
 const lines = [];    // the lines received, newest last, {bins, stamp}, to draw again when what is shown changes
 let stamp = null;    // the stamp of the line that comes next, the first of a period
 let graph = null;    // the latest spectrum under the waterfall
@@ -1143,7 +1143,7 @@ function span() {
   return {
     columns: Math.max(1, Math.round(waterfall.clientWidth)),
     start: w.start_hz,
-    hpp: w.bins_per_pixel * WSJTX_BIN_HZ,
+    hpp: w.bins_per_pixel * SPECTRUM_BIN_HZ,
   };
 }
 
@@ -1182,8 +1182,8 @@ function paint(data, at, values, pal) {
 // palette or width is new; and the scale and the controls under it.
 function setupWaterfall() {
   if (!view) return;
-  // WSJT-X's "View" > "Wide Graph", one setting for the page and the window: hidden, the
-  // waterfall is not drawn, and shown again, all its lines are drawn anew.
+  // "View" > "Wide Graph", one setting for the page and the window: hidden, the waterfall is not
+  // drawn, and shown again, all its lines are drawn anew.
   const hidden = !!view.settings.waterfall.hidden;
   $('wide-graph').checked = !hidden;
   $('waterfall-box').hidden = hidden;
@@ -1193,7 +1193,7 @@ function setupWaterfall() {
   }
   const sp = span();
   const w = view.settings.waterfall;
-  // "Spec n %" of the picture for the spectrum under the waterfall, as WSJT-X shares it.
+  // "Spec n %" of the picture for the spectrum under the waterfall.
   const specH = Math.round(PICTURE * Math.min(100, w.spec_percent || 0) / 100);
   const fallH = PICTURE - specH;
   const key = JSON.stringify([sp, view.hz_per_bin, w.palette, !!palettes, fallH, w.timestamp]);
@@ -1225,7 +1225,7 @@ function setupWaterfall() {
   renderWaterfallControls();
 }
 
-// WSJT-X's "Time stamp": the start and band of a period, over its first line at `y`.
+// "Time stamp": the start and band of a period, over its first line at `y`.
 function drawStamp(text, y) {
   const where = view.settings.waterfall.timestamp;
   if (where === 'off') return;
@@ -1236,7 +1236,7 @@ function drawStamp(text, y) {
   wctx.fillText(text, where === 'right' ? waterfall.width - 5 : 5, y);
 }
 
-// The spectrum under the waterfall: green, "Linear Avg" yellow, as WSJT-X draws it.
+// The spectrum under the waterfall: green, "Linear Avg" yellow.
 function drawGraph() {
   if (spec2d.hidden) return;
   const ctx = spec2d.getContext('2d');
@@ -1256,8 +1256,8 @@ function drawGraph() {
   ctx.stroke();
 }
 
-// WSJT-X's "Bars": the Rx and Tx frequencies, their signal wide, down the picture; at the mouse a
-// signal's width with "Bars", the frequency under it with "Freq".
+// "Bars": the Rx and Tx frequencies, their signal wide, down the picture; at the mouse a signal's
+// width with "Bars", the frequency under it with "Freq".
 function drawOverlay() {
   const c = $('wf-overlay');
   const w = c.clientWidth;
@@ -1330,8 +1330,8 @@ function hzAt(clientX, el) {
   return Math.round(sp.start + f * sp.columns * sp.hpp);
 }
 
-// As on WSJT-X's waterfall: a click sets Rx, Shift or the right button sets Tx, Ctrl both. A
-// transmission under way moves to the Tx frequency picked here at once (`setFreq4`).
+// On the waterfall a click sets Rx, Shift or the right button sets Tx, Ctrl both. A transmission
+// under way moves to the Tx frequency picked here at once.
 function clickFrequency(e) {
   if (!view) return;
   e.preventDefault();
@@ -1386,7 +1386,7 @@ function drawScale() {
   drawOverlay();
 }
 
-// WSJT-X's row of controls under the waterfall, hidden and shown with its "Controls" box.
+// The row of controls under the waterfall, hidden and shown with the "Controls" box.
 function renderWaterfallControls() {
   const w = view.settings.waterfall;
   $('wf-controls').checked = w.controls;
@@ -1419,7 +1419,7 @@ function sendWaterfall(change) {
 
 // ---------------------------------------------------------------- the controls
 
-// The window's title, as WSJT-X's: the program, its version, and who made it.
+// The window's title: the program, its version, and who made it.
 function entitle() {
   document.title = `FT Station ${view.version} by UR3PKI`;
 }
@@ -1462,8 +1462,8 @@ function setIfIdle(input, value) {
 function renderSettings() {
   const s = view.settings;
   setLang(s.lang || browserLang);
-  // WSJT-X's "View" > "Use Dark Style", the window's look too; the scales drawn in the page's
-  // colours are drawn again in the new ones.
+  // "View" > "Use Dark Style", the window's look too; the scales drawn in the page's colours are
+  // drawn again in the new ones.
   const light = s.dark_style === false;
   $('dark-style').checked = !light;
   if (document.documentElement.classList.contains('light') !== light) {
@@ -1498,14 +1498,14 @@ function renderSettings() {
   $('save-remove').checked = s.save.remove_after_30_days;
   pick('menu-all-txt', s.save.all_txt);
   pick('menu-depth', s.decoding.depth);
-  // WSJT-X has "Enable AP" for FT8 alone: its FT4 decoder tries what the QSO allows anyway.
+  // "Enable AP" is for FT8 alone: the FT4 decoder tries what the QSO allows anyway.
   $('ap').checked = s.decoding.ap;
   $('ap-label').hidden = s.mode !== 'FT8';
   $('agcc').checked = s.decoding.agcc;
   $('auto-cq').checked = s.automation === 'auto_cq';
   $('auto-call').checked = s.automation === 'auto_call';
   $('auto-queue').checked = s.automation === 'auto_queue';
-  // WSJT-Z's "Mode Now", there while mode switching is on.
+  // "Mode Now", there while mode switching is on.
   $('mode-now').hidden = !s.mode_switch.enabled || s.hound;
   renderHound();
   renderOthers();
@@ -1530,7 +1530,7 @@ function renderTx() {
   const tx = view.transmitting;
   const tune = view.tuning;
   if (tx || tune) {
-    // WSJT-X's "Tx: TUNE" while tuning.
+    // "Tx: TUNE" while tuning.
     const text = tx ? tx.text : 'TUNE';
     const simulated = tx ? tx.simulated : tune.simulated;
     st.textContent = t('tx_status', text) + (simulated ? ' ' + t('simulated') : '');
@@ -1555,9 +1555,8 @@ function renderLastTx() {
   if (lastTx) st.textContent = st.title = t('last_tx', lastTx);
 }
 
-// WSJT-X disables "Tx" and "Hold Tx Freq" while a transmission or Tune goes out with split,
-// unless the settings allow frequency changes then (`transmitDisplay`); the engine takes neither
-// then.
+// "Tx" and "Hold Tx Freq" are disabled while a transmission or Tune goes out with split, unless
+// the settings allow frequency changes then; the engine takes neither then.
 function renderTxHeld() {
   const s = view.settings;
   const onAir = [view.transmitting, view.tuning].some((on) => on && !on.simulated);
@@ -1568,7 +1567,7 @@ function renderTxHeld() {
   $('hold-tx').disabled = held || s.hound;
 }
 
-// WSJT-X writes the Tune watchdog's seconds on its "Tune" button while tuning.
+// The "Tune" button says the Tune watchdog's seconds while tuning.
 function renderTune() {
   const b = $('tune');
   const tune = view.tuning;
@@ -1576,15 +1575,15 @@ function renderTune() {
   b.textContent = tune && tune.left_s != null ? t('seconds_left', tune.left_s) : t('tune');
 }
 
-// WSJT-X's "Decode": lit while the decoder is busy, and not to be pressed then (`decodeBusy`).
+// "Decode": lit while the decoder is busy, and not to be pressed then.
 function renderDecoding() {
   const b = $('decode');
   b.classList.toggle('on', !!view.decoding);
   b.disabled = !!view.decoding;
 }
 
-// WSJT-X's "Pwr": the transmit level of the settings, as tall as the panel lets it, with a scale
-// in dB beside it and the level under it: WSJT-X's has neither, and only its tip tells the level.
+// "Pwr": the transmit level of the settings, as tall as the panel lets it, with a scale in dB
+// beside it and the level under it as well as in its tip.
 function renderPwr() {
   const pwr = $('pwr');
   pwr.value = view.settings.audio.tx_level_db;
@@ -1638,13 +1637,12 @@ function canvasOf(c, w, h) {
   return ctx;
 }
 
-// The input level as JTDX's meter shows it (`meterwidget.cpp`, `signalmeter.cpp`), and the window
-// with it: the highest sample of a reading in dB of the 16-bit samples, its dBFS + 90.3, on a scale
-// of 0 to "90+". A column of segments, 2 dB each (3 where it is short), as tall as the panel lets
-// it, with a tick every 5 dB and a number every 10. A segment is lit in its zone's colour: amber
-// under 30 dB, too quiet for JTDX; green to 80; yellow to 89, close to full scale; red over, where
-// JTDX shows light red. The highest of the last 0.8 s stays lit in white. The reading beside it in
-// its zone's colour, clipping in red under it.
+// The input level, as the window shows it too: the highest sample of a reading in dB of the
+// 16-bit samples, its dBFS + 90.3, on a scale of 0 to "90+". A column of segments, 2 dB each (3
+// where it is short), as tall as the panel lets it, with a tick every 5 dB and a number every 10.
+// A segment is lit in its zone's colour: amber under 30 dB, too quiet; green to 80; yellow to 89,
+// close to full scale; red over. The highest of the last 0.8 s stays lit in white. The reading
+// beside it in its zone's colour, clipping in red under it.
 const FULL_SCALE_DB = 90.3;
 let levelSeen = []; // [ms, dB] of the last 0.8 s
 
@@ -1732,7 +1730,7 @@ function renderRig() {
       st.classList.add('error');
     }
   } else if (r.connected) {
-    // WSJT-X's "S" by the dial while the transceiver transmits with split; and what it refused last.
+    // "S" by the dial while the transceiver transmits with split; and what it refused last.
     st.textContent = t('rig_connected', (r.dial_hz / 1e6).toFixed(6)) + (r.split ? '  S' : '') + (r.ptt ? '  PTT' : '');
     if (r.error) {
       st.textContent += ': ' + r.error;
@@ -1762,8 +1760,8 @@ function meterPlace(kind, value) {
   return Math.min(1, Math.max(0, place));
 }
 
-// The colour of a meter at a place on it: SWR's green to 1.5, yellow to 2 and red over it, as
-// WSJT-X colours its SWR; ALC's red over half its scale.
+// The colour of a meter at a place on it: SWR's green to 1.5, yellow to 2 and red over it; ALC's
+// red over half its scale.
 function meterColour(kind, place) {
   if (kind === 'swr') {
     if (place <= meterPlace('swr', 1.5)) return '#3fd46b';
@@ -1772,7 +1770,7 @@ function meterColour(kind, place) {
   return kind === 'alc' && place > 0.5 ? '#ff4a3d' : '#ffb400';
 }
 
-// A reading as its meter says it; none for an SWR under 1, which is no reading, as WSJT-X takes it.
+// A reading as its meter says it; none for an SWR under 1, which is no reading.
 function meterText(kind, v) {
   if (kind === 'power') return `${(v * 100).toFixed(0)}%`;
   if (kind === 'swr') {
@@ -1892,8 +1890,8 @@ function markQueue(lines = document.querySelectorAll('.line[data-caller]')) {
   }
 }
 
-// WSJT-X's "CQ only", which says "CQ/73" when 73s count too (WSJT-X's "Highlight also messages
-// with 73 or RR73", WSJT-Z's "Treat 73's as CQ") and which a Hound does not have.
+// "CQ only", which says "CQ/73" when 73s count too ("Highlight also messages with 73 or RR73",
+// "Treat 73's as CQ") and which a Hound does not have.
 function renderCqOnly() {
   const s = view.settings;
   const name = s.highlighting.also_73 || s.treat_73 ? 'cq_73' : 'cq_only';
@@ -1903,9 +1901,9 @@ function renderCqOnly() {
   $('cq-only').checked = s.cq_only;
 }
 
-// WSJT-X's Hound: "H" red while on; "Rx All Freqs" and the red "Hound" by the frequencies; and the
-// rest the Hound's, as WSJT-X sets it (`on_actionFT8_triggered`): "Tx even/1st", "Auto CQ" and
-// "Auto Call" off, "Hold Tx Freq" held, only Tx1 and Tx3 to pick.
+// The Hound: "H" red while on; "Rx All Freqs" and the red "Hound" by the frequencies; and the rest
+// the Hound's: "Tx even/1st", "Auto CQ" and "Auto Call" off, "Hold Tx Freq" held, only Tx1 and
+// Tx3 to pick.
 function renderHound() {
   const s = view.settings;
   const hound = s.hound;
@@ -1924,10 +1922,9 @@ function renderHound() {
   });
 }
 
-// WSJT-X's "WD:Nm": yellow in the last minute while transmitting is allowed, red when it has
-// taken the permission. In its place "HWD:Nm" in a Hound's last two minutes of calling the Fox:
-// yellow in the last one, red when it has taken the permission; "WD:1m" stands over "HWD:2m"
-// (`guiUpdate`).
+// "WD:Nm": yellow in the last minute while transmitting is allowed, red when it has taken the
+// permission. In its place "HWD:Nm" in a Hound's last two minutes of calling the Fox: yellow in
+// the last one, red when it has taken the permission; "WD:1m" stands over "HWD:2m".
 function renderWatchdog() {
   const st = $('st-wd');
   const q = view.qso;
@@ -1941,7 +1938,7 @@ function renderWatchdog() {
   st.classList.toggle('alarm', hwd ? h === 0 : q.watchdog_tripped);
 }
 
-// WSJT-Z's "MS n/N" while its mode switching runs.
+// "MS n/N" while mode switching runs.
 function renderModeSwitch() {
   const st = $('st-ms');
   const ms = view.qso ? view.qso.mode_switch : null;
@@ -1973,12 +1970,12 @@ function renderQso() {
     row.radio.checked = q.next === `Tx${i + 1}`;
   });
   txRows[4].text.classList.toggle('kept', !!q.keep_tx5);
-  // Tx1 skipped (a double-click on it) is greyed, as WSJT-X disables its box.
+  // Tx1 skipped (a double-click on it) is greyed, its box disabled.
   txRows[0].text.disabled = q.tx1_skipped === true;
   renderCallers();
 }
 
-// WSJT-X's tab "1", made once: a box being written in stays as the engine's word comes in.
+// Tab "1", made once: a box being written in stays as the engine's word comes in.
 const txRows = [];
 function buildTxRows() {
   const grid = $('tx-grid');
@@ -1990,8 +1987,8 @@ function buildTxRows() {
     text.autocomplete = 'off';
     text.spellcheck = false;
     text.setAttribute('aria-label', name);
-    // WSJT-X's Tx5 is a box with "Tx Macros" to drop down beside it, as in the window (a
-    // `datalist` would offer only those with what is in the box), and Enter adds what is in it.
+    // Tx5 is a box with "Tx Macros" to drop down beside it, as in the window (a `datalist` would
+    // offer only those with what is in the box), and Enter adds what is in it.
     let cell = text;
     if (i === 4) {
       text.dataset.i18nTitle = 'free_text_tip';
@@ -2015,8 +2012,8 @@ function buildTxRows() {
     radio.type = 'radio';
     radio.name = 'next';
     radio.value = name;
-    // WSJT-X's double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73
-    // or RRR, the standard 73 back. The first two are settings of the engine.
+    // Double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73 or RRR, the
+    // standard 73 back. The first two are settings of the engine.
     const double = { 0: 'tx1_double_tip', 3: 'tx4_double_tip', 4: 'tx5_double_tip tx5_right_tip' }[i];
     radio.dataset.i18nTitle = double ? `send_next_tip ${double}` : 'send_next_tip';
     radio.addEventListener('change', () => send({ select: name }));
@@ -2026,14 +2023,14 @@ function buildTxRows() {
     now.addEventListener('click', () => send({ now: name }));
     const doubleClick = () => {
       const s = view.settings;
-      // Not where WSJT-X does not let Tx1 be skipped (`elide_tx1_not_allowed`).
+      // Not where Tx1 may not be skipped.
       if (i === 0) { if (view.qso?.tx1_skipped != null) send({ settings: { ...s, skip_tx1: !s.skip_tx1 } }); }
       else if (i === 3) send({ settings: { ...s, rr73: !s.rr73 } });
-      // A kept text stays, as WSJT-X's `genStdMsgs` leaves it.
+      // A kept text stays.
       else if (i === 4 && !view.qso?.keep_tx5) send({ message: { tx: name, text: '' } });
     };
     if (double) for (const el of [radio, now]) el.addEventListener('dblclick', doubleClick);
-    // WSJT-X's right-click on Tx5 keeps its text for the next station, or lets it go.
+    // A right-click on Tx5 keeps its text for the next station, or lets it go.
     if (i === 4) {
       for (const el of [radio, now]) {
         el.addEventListener('contextmenu', (e) => {
@@ -2047,8 +2044,8 @@ function buildTxRows() {
   }
 }
 
-// A box the operator types into, as WSJT-X's: what is typed is set by Enter or by leaving the
-// box, and Esc leaves it as it was.
+// A box the operator types into: what is typed is set by Enter or by leaving the box, and Esc
+// leaves it as it was.
 function entry(input, current, set) {
   input.addEventListener('change', () => {
     if (input.value.trim() !== current()) set(input.value);
@@ -2062,12 +2059,12 @@ function entry(input, current, set) {
   });
 }
 
-// WSJT-Z's tab "Ignore": the list, one callsign a line, as the engine keeps it.
+// The tab "Ignore": the list, one callsign a line, as the engine keeps it.
 function renderIgnored() {
   setIfIdle($('ignored'), (view.ignored || []).join('\n'));
 }
 
-// WSJT-Z's tab "Others": mode switching and the priority of Auto Call.
+// The tab "Others": mode switching and the priority of Auto Call.
 function renderOthers() {
   const s = view.settings;
   const ms = s.mode_switch;
@@ -2084,7 +2081,7 @@ function renderOthers() {
   renderAlerts();
 }
 
-// WSJT-Z's tab "Alerts": its boxes and "Custom Alerts".
+// The tab "Alerts": its boxes and "Custom Alerts".
 function renderAlerts() {
   const a = view.settings.alerts;
   for (const group of document.querySelectorAll('#tab-alerts .news')) {
@@ -2103,7 +2100,7 @@ function sendAlerts() {
   send({ settings: { ...s, alerts: a } });
 }
 
-// WSJT-Z's "Alerts log", the newest at the bottom.
+// The "Alerts log", the newest at the bottom.
 function renderAlertLog() {
   const log = $('alerts-log');
   log.value = (view.alert_log || []).join('\n');
@@ -2136,7 +2133,7 @@ function playTones(tones) {
   }
 }
 
-// WSJT-Z's continents of "Ignore CQ DX from:", in its order after its blank, which is off.
+// The continents of "Ignore CQ DX from:" in this order, after a blank, which is off.
 function fillCqDxFrom() {
   const select = $('cq-dx-from');
   const was = select.value;
@@ -2147,7 +2144,7 @@ function fillCqDxFrom() {
   select.value = was;
 }
 
-// WSJT-Z's filtering: "Filtering", its tabs "Filtering" and "Prefixes", "Min Signal".
+// The filtering: "Filtering", its tabs "Filtering" and "Prefixes", "Min Signal".
 function renderFiltering() {
   const f = view.settings.filtering;
   $('filtering').checked = f.enabled;
@@ -2318,7 +2315,7 @@ function renderHeardBy() {
   asked.classList.toggle('warning', !!h.error);
   const summary = $('heard-by-summary');
   const box = $('heard-by');
-  // How they hear this station against how it hears them: FT8UA's "you are heard weakly".
+  // How they hear this station against how it hears them, a warning when they hear it weakly.
   const b = h.balance;
   const balance = $('heard-by-balance');
   let said = '';
@@ -2409,19 +2406,19 @@ function setPath(obj, path, value) {
   keys.reduce((o, k) => o[k], obj)[last] = value;
 }
 
-// ---------------------------------------------------------------- WSJT-X's "Radio"
+// ---------------------------------------------------------------- the settings' "Radio"
 
-// WSJT-X's name for rigctld among Hamlib's transceivers.
+// The name of rigctld among Hamlib's transceivers.
 const NET_RIGCTL = 'Hamlib NET rigctl';
-// WSJT-X's names of OmniRig's rigs.
+// The names of OmniRig's rigs.
 const OMNIRIG = [['omni_rig1', 'OmniRig Rig 1'], ['omni_rig2', 'OmniRig Rig 2']];
-// WSJT-X's "Test CAT": the transceiver settings the engine runs with until the dialog closes.
+// "Test CAT": the transceiver settings the engine runs with until the dialog closes.
 let testing = null;
 
 const rigValue = (r) => (r.kind === 'hamlib' ? 'hamlib:' + r.model : r.kind);
 const rigName = (r) => OMNIRIG.find(([kind]) => kind === r.kind)?.[1] || r.model_name || 'Hamlib #' + r.model;
 
-// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among them,
+// "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among them,
 // and OmniRig's rigs where the engine has OmniRig. Without the library, the one chosen is still
 // named. And the serial ports there are.
 function fillRigs(chosen = $('rig-model').value, name = $('rig-model').selectedOptions[0]?.text) {
@@ -2445,15 +2442,14 @@ function readRig(rig) {
     rig.model = Number(v.slice(7));
     rig.model_name = $('rig-model').selectedOptions[0].text;
   } else rig.kind = v;
-  // From a tenth of a second, as OmniRig polls, to WSJT-X's 99 seconds, by tenths.
+  // From a tenth of a second, as OmniRig polls, to 99 seconds, by tenths.
   const seconds = Math.min(99, Math.max(0.1, Number($('poll-interval').value) || 1));
   rig.poll_ms = Math.round(seconds * 10) * 100;
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// What can be changed with which transceiver, as WSJT-X's `set_rig_invariants` has it, and how
-// "Test CAT" and "Test PTT" stand.
+// What can be changed with which transceiver, and how "Test CAT" and "Test PTT" stand.
 function renderRadio() {
   if (!$('settings-dialog').open) return;
   const form = $('settings-form');
@@ -2465,8 +2461,7 @@ function renderRadio() {
   const model = view.rigs?.models.find((m) => 'hamlib:' + m.model === v);
   // What a model Hamlib was not asked about can do is not known: everything is offered.
   const omnirig = OMNIRIG.some(([k]) => k === kind);
-  // OmniRig's as WSJT-X has them: COM is no port to give, and OmniRig's own settings choose the
-  // input.
+  // OmniRig's rigs: COM is no port to give, and OmniRig's own settings choose the input.
   const [port, catPtt, micData] =
     kind === 'none' ? ['none', false, false]
       : kind === 'rigctld' ? ['network', true, true]
@@ -2502,8 +2497,8 @@ function renderRadio() {
   all('rig.audio_source')[0].closest('.group').classList.toggle('off', !source);
   for (const el of all('rig.split')) el.disabled = !cat;
   all('rig.split')[0].closest('.group').classList.toggle('off', !cat);
-  // WSJT-X 3's "Rig Data": the meters through Hamlib, the library or rigctld; and "Halt Tx when
-  // SWR > 2.5" only while they are read.
+  // "Rig Data": the meters through Hamlib, the library or rigctld; and "Halt Tx when SWR > 2.5"
+  // only while they are read.
   const meters = kind === 'hamlib' || kind === 'rigctld';
   $('rig-meters').disabled = !meters;
   $('halt-swr').disabled = !meters || !$('rig-meters').checked;
@@ -2518,7 +2513,7 @@ function renderRadio() {
   // With no CAT, DTR and RTS are keyed at once; otherwise once CAT answers.
   $('test-ptt').disabled = !(kind === 'none' ? serialPtt : tested && st.connected && (serialPtt || ptt === 'cat'));
   $('test-ptt').setAttribute('aria-pressed', tested && st.ptt);
-  // What WSJT-X's "Rig failure" says.
+  // The transceiver's error while it is tested.
   $('test-error').textContent = (tested && st.error) || '';
   $('hamlib-path').placeholder = view.rigs?.library || '';
   const status = $('hamlib-status');
@@ -2550,7 +2545,7 @@ function testCat(rig) {
   send({ test_cat: rig });
 }
 
-// WSJT-X's group "Special operating activity": its box is the Hound, the one activity in it.
+// The group "Special operating activity": its box is the Hound, the one activity in it.
 function renderSpecialOp() {
   const on = $('special-op').checked;
   $('special-hound').checked = on;
@@ -2562,9 +2557,9 @@ function renderClockSync() {
   $('set-clock-servers').disabled = !$('set-clock-sync').checked;
 }
 
-// ---------------------------------------------------------------- WSJT-X's "Colors"
+// ---------------------------------------------------------------- the settings' "Colors"
 
-let defaults = null; // WSJT-X's "Default 1" and "Default 2", from the server
+let defaults = null; // "Default 1" and "Default 2", from the server
 let items = null;    // the list as the settings dialog has it, until "OK"
 let menuItem = null; // the line whose menu is open
 let picking = null;  // which of its colours is being chosen: 'foreground' or 'background'
@@ -2581,7 +2576,7 @@ async function loadDefaults() {
 const hex = (c) => '#' + c.map((x) => x.toString(16).padStart(2, '0')).join('');
 const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 
-// An item as WSJT-X's list writes it: its name, and which of its colours are unset.
+// An item as the list writes it: its name, and which of its colours are unset.
 function itemText(item) {
   const unset = [];
   if (!item.foreground) unset.push(t('fg_unset'));
@@ -2630,8 +2625,8 @@ function closeItemMenu() {
   $('item-menu').hidden = true;
 }
 
-// WSJT-X's "Tx Macros" as the settings dialog has them, until "OK": the texts, those picked, and
-// the one being dragged.
+// "Tx Macros" as the settings dialog has them, until "OK": the texts, those picked, and the one
+// being dragged.
 let macros = { list: [], picked: new Set(), from: null };
 
 function renderMacros() {
@@ -2648,8 +2643,7 @@ function renderMacros() {
 }
 
 // "Add" (or Enter) puts the text at the bottom, in upper case and once; "Delete" takes those
-// picked; a click picks one, Ctrl with it more; dragged, a macro moves, as in WSJT-X's list
-// (`QAbstractItemView::InternalMove`).
+// picked; a click picks one, Ctrl with it more; dragged, a macro moves.
 function wireMacros() {
   const list = $('macros-list');
   const addMacro = () => {
@@ -2678,7 +2672,7 @@ function wireMacros() {
     }
     renderMacros();
   });
-  // Up and Down pick the one above or below, as in the list WSJT-X has.
+  // Up and Down pick the one above or below.
   list.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
@@ -2763,7 +2757,7 @@ function wireHighlighting() {
     if (!act || !item) return;
     closeItemMenu();
     if (act === 'foreground' || act === 'background') {
-      // The system's colour chooser, as WSJT-X's QColorDialog, where the menu was.
+      // The system's colour chooser, where the menu was.
       picking = act;
       const picker = $('item-colour');
       picker.value = hex(item[act] || (act === 'foreground' ? [0, 0, 0] : [255, 255, 255]));
@@ -2794,12 +2788,12 @@ function wireHighlighting() {
   });
   $('reset-1').addEventListener('click', () => { if (defaults) { items = structuredClone(defaults[0]); renderHighlighting(); } });
   $('reset-2').addEventListener('click', () => { if (defaults) { items = structuredClone(defaults[1]); renderHighlighting(); } });
-  // As WSJT-X, at once: what was worked before is the log's, not a setting.
+  // At once: what was worked before is the log's, not a setting.
   $('rescan-log').addEventListener('click', () => send('rescan_log'));
 }
 
-// The country filter's two lists and its continents as the dialog has them (the fork's
-// `FilterSettingsWidget`, made of two lists): a country is on one of them at most.
+// The country filter's two lists and its continents as the dialog has them: a country is on one
+// of them at most.
 let lists = null;
 
 const listOf = (prefix) => ['excluded', 'wanted'].find((list) => lists[list].includes(prefix)) ?? null;
@@ -2930,7 +2924,7 @@ function saveSettings() {
   setLang(s.lang);
 }
 
-// ---------------------------------------------------------------- WSJT-X's "Log QSO"
+// ---------------------------------------------------------------- "Log QSO"
 
 const two = (n) => String(n).padStart(2, '0');
 
@@ -2962,7 +2956,7 @@ function offeredText(p) {
   return text;
 }
 
-// The QSO with p, as WSJT-X's initLogQSO takes DX Call, DX Grid, the reports and the start.
+// The QSO with p: its DX Call, DX Grid, reports and start.
 function takeQso(p) {
   $('log-call').value = p.call;
   $('log-grid').value = p.grid || '';
@@ -2971,9 +2965,8 @@ function takeQso(p) {
   if (p.started_ms != null) $('log-start').value = logTime(p.started_ms);
 }
 
-// WSJT-X's on_logQSOButton_clicked: the window, filled with the QSO the engine offers first, "Tx
-// power" and "Comments" as "Retain" kept them. It leaves Tx alone, where WSJT-X halts it with "Auto
-// Seq" on: a QSO left before is logged while the next one goes on.
+// "Log QSO": the window, filled with the QSO the engine offers first, "Tx power" and "Comments" as
+// "Retain" kept them. It leaves Tx alone: a QSO left before is logged while the next one goes on.
 function openLog() {
   const s = view.settings;
   const now = nowMs();
@@ -3051,12 +3044,12 @@ function checkLog() {
 function dialFromText(text) {
   const v = parseFloat(String(text).replace(',', '.'));
   if (!Number.isFinite(v) || v <= 0) return null;
-  // 14.074 is megahertz; 14074 kilohertz, as WSJT-X's frequency box takes them.
+  // 14.074 is megahertz; 14074 kilohertz.
   return Math.round(v >= 1000 ? v * 1000 : v * 1e6);
 }
 
-// WSJT-X's menu bar, as the window's: a menu opens on a click on its name and closes on a choice
-// in it, a click elsewhere or Esc; while one is open, pointing at another's name opens that one.
+// The menu bar, as the window's: a menu opens on a click on its name and closes on a choice in
+// it, a click elsewhere or Esc; while one is open, pointing at another's name opens that one.
 let opened = null; // the name of the menu open
 function openDropdown(title) {
   closeDropdown();
@@ -3159,7 +3152,7 @@ function wireBrowse() {
 }
 
 function openRecordings() {
-  // What was opened last, here or in the window: the engine keeps it, as WSJT-X its "MRUdir".
+  // What was opened last, here or in the window: the engine keeps it.
   const r = view ? view.settings.recordings : { path: '', realtime: false };
   $('open-path').value = r.path;
   $('open-realtime').checked = r.realtime;
@@ -3183,14 +3176,14 @@ function wire() {
   for (const r of document.querySelectorAll('input[name=menu-mode]')) {
     r.addEventListener('change', () => send({ mode: r.value }));
   }
-  // WSJT-X's menu "Decode": the depth.
+  // The menu "Decode": the depth.
   for (const r of document.querySelectorAll('input[name=menu-depth]')) {
     r.addEventListener('change', () => {
       const decoding = { ...view.settings.decoding, depth: r.value };
       send({ settings: { ...view.settings, decoding } });
     });
   }
-  // WSJT-X's menu "Save".
+  // The menu "Save".
   for (const r of document.querySelectorAll('input[name=menu-save]')) {
     r.addEventListener('change', () => {
       const save = { ...view.settings.save, periods: r.value };
@@ -3223,7 +3216,7 @@ function wire() {
     send({ settings: { ...s, free_freq: { ...s.free_freq, follow: !s.free_freq.follow } } });
   });
   $('mode-now').addEventListener('click', () => send('mode_now'));
-  // A right-click on "Mode switching" makes it WSJT-Z's "Smart Mode Switching", or plain again.
+  // A right-click on "Mode switching" makes it "Smart Mode Switching", or plain again.
   $('ms-label').addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const s = view.settings;
@@ -3256,12 +3249,12 @@ function wire() {
     if (testing) send({ test_cat: null });
     testing = null;
   });
-  // WSJT-X's "Enable AP", of its menu "Decode".
+  // "Enable AP", of the menu "Decode".
   $('ap').addEventListener('change', (e) => {
     const decoding = { ...view.settings.decoding, ap: e.target.checked };
     send({ settings: { ...view.settings, decoding } });
   });
-  // JTDX's "AGCc".
+  // "AGCc".
   $('agcc').addEventListener('change', (e) => {
     const decoding = { ...view.settings.decoding, agcc: e.target.checked };
     send({ settings: { ...view.settings, decoding } });
@@ -3272,7 +3265,7 @@ function wire() {
   $('auto-queue').addEventListener('change', (e) => send({ automation: e.target.checked ? 'auto_queue' : 'manual' }));
   $('stop').addEventListener('click', () => send({ monitor: false }));
   $('monitor').addEventListener('click', () => send({ monitor: view.listening !== 'sound_card' }));
-  // As WSJT-X's "Erase": a click clears the right window, a second click within half a second
+  // "Erase": a click clears the right window, a second click within half a second
   // both (1 and 2 as in the engine's `Erase`).
   let erased = 0;
   $('erase').addEventListener('click', () => {
@@ -3280,12 +3273,12 @@ function wire() {
     send({ erase: now - erased < 500 ? 2 : 1 });
     erased = now;
   });
-  // "Enable Tx" lit, a click takes the permission away, as WSJT-X's button does.
+  // "Enable Tx" lit, a click takes the permission away.
   $('enable-tx').addEventListener('click', () => send(view.qso && view.qso.tx_enabled ? 'halt_tx' : 'enable_tx'));
   $('decode').addEventListener('click', () => send('decode_again'));
   $('halt-tx').addEventListener('click', () => send('halt_tx'));
   $('tune').addEventListener('click', () => send({ tune: !view.tuning }));
-  // WSJT-X's "Pwr": sent when let go, so the settings are not written at every step.
+  // "Pwr": sent when let go, so the settings are not written at every step.
   $('pwr').addEventListener('input', showPwr);
   // The meter and the scale of "Pwr" follow the panel's height.
   new ResizeObserver(() => { renderLevel(); drawPwrScale(); }).observe($('level-meter'));
@@ -3303,7 +3296,7 @@ function wire() {
   });
   const partner = () => (view.qso && view.qso.partner) || null;
   entry($('dx-call'), () => (partner() ? partner().call : ''), (call) => send({ dx_call: call }));
-  // What is not a square is not taken, as WSJT-X's box does not take it.
+  // What is not a square is not taken.
   entry($('dx-grid'), () => (partner() && partner().grid) || '', (text) => {
     const grid = text.trim();
     if (!grid) send({ dx_grid: null });
@@ -3318,7 +3311,7 @@ function wire() {
   $('filter-exclude').addEventListener('change', (e) => setFilter((f) => { f.exclude = e.target.checked; }));
   $('filter-hunt').addEventListener('change', (e) => setFilter((f) => { f.hunt = e.target.checked; }));
   continentButtons($('filter-continents'), (c) => setFilter((f) => { f.continents = toggled(f.continents, c); }));
-  // WSJT-Z's tab "Ignore".
+  // The tab "Ignore".
   $('auto-ignore').addEventListener('change', (e) => {
     const ignore = { ...view.settings.ignore, auto: e.target.checked };
     send({ settings: { ...view.settings, ignore } });
@@ -3338,11 +3331,11 @@ function wire() {
       ignored.blur();
     }
   });
-  // WSJT-Z's filtering.
+  // The filtering.
   for (const el of document.querySelectorAll('#filtering, #tab-filtering .news input, #tab-prefixes :is(select, input, textarea), #min-signal')) {
     el.addEventListener('change', sendFiltering);
   }
-  // WSJT-Z's tab "Alerts", and the fork's settings tab.
+  // The tab "Alerts", and the settings' tab "Alerts".
   for (const el of document.querySelectorAll('#tab-alerts .news input, #custom-alerts')) {
     el.addEventListener('change', sendAlerts);
   }
@@ -3356,7 +3349,7 @@ function wire() {
     sounds ??= new AudioContext();
     sounds.resume();
   });
-  // WSJT-Z's tab "Others".
+  // The tab "Others".
   for (const id of ['ms-enabled', 'ms-auto-call', 'ms-auto-cq', 'ms-alternate', 'treat-73', 'priority']) {
     $(id).addEventListener('change', sendOthers);
   }
@@ -3370,7 +3363,7 @@ function wire() {
     if (opened && !opened.parentElement.contains(e.target)) closeDropdown();
   });
   wireMacros();
-  // WSJT-X's keys, as the window has them: Esc halts Tx, F2 opens the settings, Ctrl+O the
+  // The keys, as the window has them: Esc halts Tx, F2 opens the settings, Ctrl+O the
   // recordings, Ctrl+L looks the partner up in CALL3.TXT and makes the messages again, Alt+1–6
   // send that message of tab "1" now and Ctrl+1–6 next. A dialog takes Esc for
   // itself, and an open menu is only closed by it. A browser may keep Ctrl or Alt with a digit
@@ -3402,7 +3395,7 @@ function wire() {
     }
   });
   for (const box of [$('band-activity'), $('rx-frequency')]) box.addEventListener('scroll', closeMenu);
-  // WSJT-X's "Lookup" and "Add" for CALL3.TXT. A right-click looks the callsign up on QRZ.com or
+  // "Lookup" and "Add" for CALL3.TXT. A right-click looks the callsign up on QRZ.com or
   // HamQTH, and so does a double-click on "Lookup" on QRZ.com.
   const site = (url) => (e) => {
     e.preventDefault();
@@ -3432,7 +3425,7 @@ function wire() {
   for (const el of [waterfall, $('scale'), spec2d]) {
     el.addEventListener('click', clickFrequency);
     el.addEventListener('contextmenu', clickFrequency);
-    // A double click decodes the last period again where its clicks put Rx (`freezeDecode`).
+    // A double click decodes the last period again where its clicks put Rx.
     el.addEventListener('dblclick', () => { if (view && !view.decoding) send('decode_again'); });
   }
   window.addEventListener('resize', setupWaterfall);
@@ -3534,13 +3527,13 @@ function wire() {
     closeDropdown();
     openRecordings();
   });
-  // WSJT-X's "Help" > "About".
+  // "Help" > "About".
   $('about-button').addEventListener('click', () => {
     closeDropdown();
     $('about-version').textContent = view.version ? `FT Station ${view.version}` : 'FT Station';
     $('about-dialog').showModal();
   });
-  // WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": "Confirm Delete" names the folder.
+  // "Delete all *.wav && *.c2 files in SaveDir": "Confirm Delete" names the folder.
   $('delete-saved-button').addEventListener('click', () => {
     closeDropdown();
     if (!view) return;

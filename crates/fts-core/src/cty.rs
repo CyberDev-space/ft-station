@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The DXCC entity of a callsign, from AD1C's `cty.dat`.
+//! Algorithm from WSJT-X `logbook/AD1CCty.cpp` and `Radio.cpp`, data from WSJT-X
+//! `widgets/displaytext.cpp` (GPL-3.0).
 //!
-//! Ported from WSJT-X 3.0.2: the file format and the lookup from `logbook/AD1CCty.cpp`, the part
-//! of a compound callsign that names the entity from `Radio.cpp` (`effective_prefix`), and the
-//! entities DARC counts and ARRL does not from `widgets/displaytext.cpp`.
+//! The DXCC entity of a callsign, from AD1C's `cty.dat`: the file format and the lookup, the part
+//! of a compound callsign that names the entity ([`effective_prefix`]), and the entities DARC
+//! counts and ARRL does not.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -102,10 +103,10 @@ pub struct Entity {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place<'a> {
     /// The DXCC entity. For a station in one of DARC's own WAE entities it is the DXCC entity
-    /// that one lies in, as in WSJT-X with "Include extra WAE entities" off: Sicily is Italy.
+    /// that one lies in, as with "Include extra WAE entities" off: Sicily is Italy.
     pub entity: &'a Entity,
     /// The entity the file lists the callsign under: for a station in one of DARC's own WAE
-    /// entities that one, as in WSJT-X with "Include extra WAE entities" on: Sicily.
+    /// entities that one, as with "Include extra WAE entities" on: Sicily.
     pub listed: &'a Entity,
     /// The zones, continent and position of the callsign itself, which `cty.dat` can set apart
     /// from the entity's: a US station in the 0 call area is in CQ zone 4, not 5.
@@ -135,7 +136,7 @@ impl fmt::Display for CtyError {
 impl std::error::Error for CtyError {}
 
 /// The entities DARC counts for WAE and ARRL does not, each with the primary prefix of the DXCC
-/// entity it lies in. WSJT-X folds them by name (`widgets/displaytext.cpp`).
+/// entity it lies in.
 const WAE_IN_DXCC: [(&str, &str); 6] = [
     ("4U1V", "OE"), // Vienna International Centre: Austria
     ("GM/s", "GM"), // Shetland Islands: Scotland
@@ -167,15 +168,14 @@ pub struct Cty {
     dxcc: Vec<usize>,
     by_primary_prefix: HashMap<String, usize>,
     /// By the prefix or callsign without `=` and without what it sets apart. Where the file has
-    /// one twice, the first counts, as in WSJT-X.
+    /// one twice, the first counts.
     prefixes: HashMap<String, Prefix>,
     /// `VER20250115`: the date of the file, as AD1C writes it into the file as a callsign.
     version: Option<String>,
 }
 
 impl Cty {
-    /// Read the text of a `cty.dat` (the "big" one, `cty.dat` of WSJT-X, or any other in the same
-    /// format).
+    /// Read the text of a `cty.dat` (the "big" one, or any other in the same format).
     ///
     /// An entity is a line of eight fields, each ending with `:` — name, CQ zone, ITU zone,
     /// continent, latitude, longitude (west positive), UTC less local time, primary prefix (with a
@@ -187,7 +187,7 @@ impl Cty {
         while let Some((number, line)) = lines.next() {
             let fields: Vec<&str> = line.split(':').collect();
             if fields.len() < 8 {
-                // WSJT-X passes over a line that is not an entity's.
+                // A line that is not an entity's is passed over.
                 continue;
             }
             let entity = cty.entities.len();
@@ -313,9 +313,9 @@ impl Cty {
     /// The entity of `call`, its zones and its position. `None` when `cty.dat` cannot place it,
     /// and for a station at sea or in the air (`/MM`, `/AM`), which is in no entity.
     ///
-    /// The search is WSJT-X's. A callsign listed whole in the file is taken as listed. Otherwise
-    /// the part that names the entity ([`effective_prefix`]) is cut shorter and shorter until it is
-    /// one of the file's prefixes.
+    /// A callsign listed whole in the file is taken as listed. Otherwise the part that names the
+    /// entity ([`effective_prefix`]) is cut shorter and shorter until it is one of the file's
+    /// prefixes.
     pub fn lookup(&self, call: &str) -> Option<Place<'_>> {
         let call = call.trim().to_ascii_uppercase();
         if call.is_empty() || !call.is_ascii() || call.ends_with("/MM") || call.ends_with("/AM") {
@@ -340,7 +340,7 @@ impl Cty {
     }
 
     fn place(&self, call: &str, p: &Prefix) -> Place<'_> {
-        // WSJT-X: "KG4 2x1 and 2x3 calls that map to Gitmo are mainland US not Gitmo".
+        // 2x1 and 2x3 callsigns of KG4, which the prefix maps to Guantanamo, are mainland US.
         let listed = if call.starts_with("KG4") && call.len() != 5 && call.len() != 3 {
             self.by_primary_prefix.get("K").copied().unwrap_or(p.entity)
         } else {
@@ -378,9 +378,9 @@ impl Cty {
 }
 
 /// The part of a callsign that names its entity: of `DL/K1ABC` and of `K1ABC/DL` the `DL`, of
-/// `EA3/F1UGD/P` the `EA3`, of `F1UGD/P` the whole `F1UGD`. Only the first `/` counts, as in
-/// WSJT-X: of the two sides of it the shorter is the prefix, unless it is a suffix that names no
-/// place (`/P`, `/QRP`, `/7`...).
+/// `EA3/F1UGD/P` the `EA3`, of `F1UGD/P` the whole `F1UGD`. Only the first `/` counts: of the two
+/// sides of it the shorter is the prefix, unless it is a suffix that names no place (`/P`, `/QRP`,
+/// `/7`...).
 pub fn effective_prefix(call: &str) -> &str {
     let Some(slash) = call.find('/') else {
         return call;
@@ -393,7 +393,7 @@ pub fn effective_prefix(call: &str) -> &str {
     }
 }
 
-/// WSJT-X's `non_prefix_suffix`: `^([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT)$`.
+/// A suffix that names no place: `^([0-9AMPQR]|QRP|F[DF]|[AM]M|L[HT]|LGT)$`.
 fn names_no_place(suffix: &str) -> bool {
     matches!(
         suffix,
@@ -409,8 +409,7 @@ pub(crate) mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    /// Entities of the `cty.dat` WSJT-X 3.0.2 ships (AD1C, `VER20250115`), each cut down to the
-    /// lines these tests need.
+    /// Entities of AD1C's `cty.dat` `VER20250115`, each cut down to the lines these tests need.
     pub(crate) const EXCERPT: &str = "\
 Spain:                    14:  37:  EU:   40.32:     3.43:    -1.0:  EA:
     AM,AN,AO,EA,EB,EC,ED,EE,EF,EG,EH,=AM95WARD,=EA1EEY/LGT;
@@ -499,7 +498,7 @@ Ukraine:                  16:  29:  EU:   50.00:   -30.00:    -2.0:  UR:
     fn a_station_at_sea_or_in_the_air_is_in_no_entity() {
         assert_eq!(prefix_of("UR3PKI/MM"), None);
         assert_eq!(prefix_of("K1ABC/AM"), None);
-        // Even one the file lists whole: WSJT-X asks first whether it is at sea.
+        // Even one the file lists whole: whether it is at sea is asked first.
         assert_eq!(prefix_of("UR3IDD/MM"), None);
     }
 
@@ -555,7 +554,7 @@ Ukraine:                  16:  29:  EU:   50.00:   -30.00:    -2.0:  UR:
     }
 
     #[test]
-    fn effective_prefix_follows_wsjtx() {
+    fn the_effective_prefix_is_the_part_that_names_the_entity() {
         for (call, prefix) in [
             ("UR3PKI", "UR3PKI"),
             ("DL/UR3PKI", "DL"),

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! FT Station in a desktop window laid out like WSJT-X's main window:
-//! "Band Activity" on the left, "Rx Frequency" on the right, the controls under them, the tabs
-//! "1", "UaHam" and "Call info" and WSJT-Z's "Ignore" and "Others", the indicators in the status
-//! bar. The waterfall is in the window
-//! itself rather than in WSJT-X's separate "Wide Graph".
+//! FT Station in a desktop window: "Band Activity" on the left, "Rx Frequency" on the right, the
+//! controls under them, the tabs "1", "UaHam", "Call info", "Ignore" and "Others", the indicators
+//! in the status bar. The waterfall is in the window itself, not in a window of its own.
 //!
 //! The window is a thin client of the engine, as the web page is: it shows what [`View`] folds
 //! from the engine's events and turns each click into an [`EngineCommand`]. The engine runs in
@@ -44,7 +42,7 @@ pub use text::{Lang, Words};
 use text::{Text, fill};
 use waterfall::Waterfall;
 
-/// The colours of WSJT-X's "Use Dark Style" and of the light look, which differ; the web page has
+/// The colours of "Use Dark Style" and of the light look, which differ; the web page has
 /// the same (`apps/ft-station-web/web/style.css`), so both builds look alike.
 struct Palette {
     bg: Color32,
@@ -76,8 +74,8 @@ struct Palette {
     /// is half.
     disabled: f32,
     faded: f32,
-    /// The frequency scale over the waterfall: WSJT-X's is black in its dark style and white
-    /// with black ticks without it.
+    /// The frequency scale over the waterfall: black in the dark look, and white with black
+    /// ticks in the light one.
     scale_bg: Color32,
     tick: Color32,
     tick_text: Color32,
@@ -106,7 +104,7 @@ const DARK: Palette = Palette {
     tx_on_text: Color32::WHITE,
     new_entity: Color32::from_rgb(0xe2, 0x7b, 0xf0),
     new_square: Color32::from_rgb(0x5f, 0xd0, 0xe6),
-    // WSJT-X's line between periods in its dark style.
+    // The line between periods in the dark look.
     separator: Color32::from_rgb(0xa2, 0xa2, 0xa2),
     warning: Color32::from_rgb(0xff, 0xcf, 0x66),
     error: Color32::from_rgb(0xff, 0x8a, 0x80),
@@ -176,12 +174,12 @@ fn palette_of(ctx: &egui::Context) -> &'static Palette {
     }
 }
 
-/// WSJT-Z's green of "Filtering" while it is on.
+/// The green of "Filtering" while it is on.
 const FILTERING_ON: Color32 = Color32::from_rgb(0x00, 0xaa, 0x00);
-/// Tx5 kept by a right-click: WSJT-X's `background-color: #ffff00`.
+/// Tx5 kept by a right-click: its box yellow, `#ffff00`.
 const KEPT: Color32 = Color32::from_rgb(0xff, 0xff, 0x00);
 const BACKGROUND_WAVE: Color32 = Color32::from_rgb(0x4a, 0x7f, 0xd0);
-/// WSJT-X's "Decode" while the decoder is busy: cyan, the text black.
+/// "Decode" while the decoder is busy: cyan, the text black.
 const DECODING: Color32 = Color32::from_rgb(0x00, 0xff, 0xff);
 /// The Tx watchdog's alarm, the web page's.
 const ALARM: Color32 = Color32::from_rgb(0xc6, 0x28, 0x28);
@@ -192,12 +190,12 @@ const AUTHOR_HOME: &str = "https://cyberdev.space";
 const AUTHOR_PICTURE: &[u8] = include_bytes!("../../../assets/author.png");
 const LICENSE: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
 
-/// WSJT-X's heading over the decodes, its last word translated as WSJT-X translates it.
+/// The heading over the decodes but for its last word, which comes translated.
 const HEADING: &str = "UTC     dB   DT Freq    ";
 /// From the edge of a decode window to the text of its lines.
 const INDENT: f32 = 8.0;
 /// The columns of a line after the message, in characters, as on the web page: the message
-/// and WSJT-X's marks after it, the flag's place, and the country, which takes what the window
+/// and the marks after it, the flag's place, and the country, which takes what the window
 /// has left between its least and its most. A message longer than its column moves those after
 /// it on its line alone.
 const MESSAGE_CHARS: usize = 27;
@@ -212,14 +210,14 @@ const NUMBER_CHARS: usize = 4;
 const FLAG_SIZE: egui::Vec2 = vec2(16.0, 12.0);
 /// The column of the "Pwr" slider.
 const PWR_WIDTH: f32 = 40.0;
-/// WSJT-X's boxes of Tx1–Tx6: the longest standard message fits.
+/// The boxes of Tx1–Tx6: the longest standard message fits.
 const MESSAGE_WIDTH: f32 = 210.0;
 const TXS: [Tx; 6] = [Tx::Tx1, Tx::Tx2, Tx::Tx3, Tx::Tx4, Tx::Tx5, Tx::Tx6];
 /// Events taken in one frame: a window long hidden catches up over a few frames.
 const EVENTS_PER_FRAME: usize = 2000;
 /// The settings window's page: its tabs fit across it in one row in either language, and its
 /// tallest tab, "Radio" with Hamlib on a serial port, in it. The window keeps its size from tab
-/// to tab, as WSJT-X's does, the screen allowing.
+/// to tab, the screen allowing.
 const SETTINGS_WIDTH: f32 = 940.0;
 const SETTINGS_HEIGHT: f32 = 640.0;
 /// The least the page is given on a low screen, where the window would not fit: it scrolls.
@@ -250,9 +248,7 @@ enum Tab {
     UaHam,
 }
 
-/// The tabs of the settings window: WSJT-X's settings dialog's (`Configuration.ui`) that the
-/// program has something for, in its order, then the fork's (`wsjtx/Configuration.cpp`) and
-/// WSJT-Z's, as on the main window.
+/// The tabs of the settings window, in their order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingsTab {
     General,
@@ -267,14 +263,14 @@ enum SettingsTab {
     Site,
     Language,
     Qrz,
-    Wsjtz,
+    Automation,
 }
 
 /// What a click on a decode asks.
 enum Pick {
     /// A double click: answer it.
     Call(u64),
-    /// WSJT-Z's "Ignore station" in its menu.
+    /// "Ignore station" in its menu.
     Ignore(u64),
 }
 
@@ -299,7 +295,7 @@ struct Draft {
     listed: Option<List>,
     /// "Save Directory"; empty is the folder in the configuration folder.
     save_dir: String,
-    /// WSJT-Z's permanent ignore list, one callsign a line.
+    /// The permanent ignore list, one callsign a line.
     permanent: String,
     /// "Names in the network", as typed: separated by spaces or commas.
     names: String,
@@ -310,12 +306,11 @@ struct Draft {
     picked_macro: Option<usize>,
     password: String,
     lang: Lang,
-    /// WSJT-X's "Test CAT": the transceiver settings the engine runs with until the window
-    /// closes.
+    /// "Test CAT": the transceiver settings the engine runs with until the window closes.
     testing: Option<settings::Rig>,
 }
 
-/// WSJT-X's "Log QSO" window while it is open: its fields as typed.
+/// The "Log QSO" window while it is open: its fields as typed.
 struct LogDraft {
     call: String,
     start: String,
@@ -334,7 +329,7 @@ struct LogDraft {
 }
 
 impl LogDraft {
-    /// The QSO with `p`, as `initLogQSO` takes DX Call, DX Grid, the reports and the start.
+    /// The QSO with `p`: DX Call, DX Grid, the reports and the start.
     fn take(&mut self, p: &Partner) {
         self.call.clone_from(&p.call);
         self.grid = p.grid.map(|g| g.to_string()).unwrap_or_default();
@@ -401,7 +396,7 @@ pub struct Station {
     waterfall: Waterfall,
     tab: Tab,
     /// The tallest the tabs have been: a shorter tab keeps the room, and the windows above stay
-    /// where they are, as under WSJT-X's tab widget.
+    /// where they are.
     tabs_height: f32,
     /// The height of the row of columns under the buttons, the last frame: the level meter and
     /// "Pwr" reach its foot, a pixel short, so they never make it taller themselves.
@@ -425,27 +420,27 @@ pub struct Station {
     dx_grid: Option<String>,
     report: Option<i8>,
     written: [Option<String>; 6],
-    /// WSJT-Z's ignore list as written, while it is.
+    /// The ignore list as written, while it is.
     ignored_edit: Option<String>,
     /// "AutoCall #" and "Auto CQ #" while they are dragged or typed into.
     turn_edit: [Option<u16>; 2],
-    /// WSJT-Z's "Min Signal", the prefixes by band and the CQ targets while they are written.
+    /// "Min Signal", the prefixes by band and the CQ targets while they are written.
     min_db_edit: Option<i32>,
     prefix_edit: Option<String>,
     targets_edit: Option<String>,
-    /// WSJT-Z's "Custom Alerts" as it is being written.
+    /// "Custom Alerts" as it is being written.
     custom_alerts_edit: Option<String>,
     lookup: String,
     draft: Option<Draft>,
-    /// The settings window opens on the tab it was closed on, as WSJT-X's does.
+    /// The settings window opens on the tab it was closed on.
     settings_tab: SettingsTab,
     /// The path and "at the pace of the air" in the "Open recordings" window while it is open.
     open: Option<(String, bool)>,
-    /// WSJT-X's "Confirm Delete" is up, for "Delete all *.wav && *.c2 files in SaveDir".
+    /// "Confirm Delete" is up, for "Delete all *.wav && *.c2 files in SaveDir".
     confirm_delete: bool,
     /// The folder dialog of "Select", over "Save Directory" or "Open recordings".
     browse: Option<Browse>,
-    /// The line of `CALL3.TXT` "Add" found the partner on, while WSJT-X's question whether to
+    /// The line of `CALL3.TXT` "Add" found the partner on, while the question whether to
     /// replace it is up.
     call3_has: Option<String>,
     log: Option<LogDraft>,
@@ -597,7 +592,7 @@ impl Station {
                         if c.rx {
                             self.outbox.push(EngineCommand::RxFrequency(c.hz));
                         }
-                        // WSJT-X's `setFreq4`: a transmission under way moves there at once.
+                        // A transmission under way moves there at once.
                         if c.tx {
                             self.outbox.push(EngineCommand::TxFrequencyNow(c.hz));
                         }
@@ -638,8 +633,8 @@ impl Station {
         ctx.request_repaint_after(Duration::from_millis(if busy { 50 } else { 250 }));
     }
 
-    /// When the watchdog takes the permission, WSJT-X asks the system for attention
-    /// (`QApplication::alert`): the window's entry in the taskbar flashes until it is looked at.
+    /// When the watchdog takes the permission, the window asks the system for attention: its
+    /// entry in the taskbar flashes until it is looked at.
     fn alert(&mut self, ctx: &egui::Context) {
         let tripped = self.view.qso.as_ref().is_some_and(|q| q.watchdog_tripped);
         if tripped && !self.runaway {
@@ -650,8 +645,8 @@ impl Station {
         self.runaway = tripped;
     }
 
-    /// WSJT-X restarts its Tx watchdog on every key and click in its main window; so does the
-    /// window, telling the engine at most once a second.
+    /// Every key and click in the window restarts the Tx watchdog, the engine told at most once
+    /// a second.
     fn activity(&mut self, ctx: &egui::Context) {
         let (pressed, now) = ctx.input(|i| {
             let pressed = i.events.iter().any(|e| {
@@ -669,9 +664,9 @@ impl Station {
         }
     }
 
-    /// WSJT-X's keys: Esc halts Tx, F2 opens the settings; and Ctrl+O the recordings, as WSJT-X's
-    /// "Open", and Ctrl+L looks the partner up in `CALL3.TXT`. Alt+1–6 send that message of tab "1" now, Ctrl+1–6 next (WSJT-X's shortcuts of
-    /// its "Now" buttons and "Next" radio buttons).
+    /// The keys: Esc halts Tx, F2 opens the settings, Ctrl+O the recordings, and Ctrl+L looks
+    /// the partner up in `CALL3.TXT`. Alt+1–6 send that message of tab "1" now and Ctrl+1–6 next,
+    /// as its "Now" buttons and "Next" radio buttons do.
     fn keys(&mut self, ctx: &egui::Context) {
         let open = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
         let digits = [
@@ -703,7 +698,7 @@ impl Station {
                 next,
             )
         });
-        // A window on top takes Esc for itself, as WSJT-X's dialogs do.
+        // A window on top takes Esc for itself.
         if self.draft.is_some()
             || self.open.is_some()
             || self.browse.is_some()
@@ -723,7 +718,7 @@ impl Station {
         if ctrl_o {
             self.open_recordings();
         }
-        // WSJT-X's Ctrl+L: "Lookup", and the standard messages made again.
+        // Ctrl+L: "Lookup", and the standard messages made again.
         if ctrl_l && self.view.qso.as_ref().is_some_and(|q| q.partner.is_some()) {
             self.outbox.push(EngineCommand::LookupCall3);
             self.outbox.push(EngineCommand::GenerateMessages);
@@ -772,7 +767,7 @@ impl Station {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            // WSJT-X's menu "View": "Wide Graph" shows the waterfall or hides it, in the window
+            // The menu "View": "Wide Graph" shows the waterfall or hides it, in the window
             // and on the page alike (the owner, 2026-12-18); hidden, the window is drawn a few
             // times a second instead of with every line of it. Its last item, "Use Dark Style",
             // the look of both.
@@ -807,9 +802,9 @@ impl Station {
                     }
                 }
             });
-            // WSJT-X's menu "Decode": the depth, and "Enable AP", which WSJT-X has for FT8 alone,
-            // its FT4 decoder trying what the QSO allows whenever it decodes. After them JTDX's
-            // "AGCc", a button of its main window, which is the decoder's switch as they are.
+            // The menu "Decode": the depth, and "Enable AP" for FT8 alone, the FT4 decoder trying
+            // what the QSO allows whenever it decodes. After them "AGCc", which is the decoder's
+            // switch as they are.
             ui.menu_button(t.decode_menu, |ui| {
                 let s = &self.view.settings;
                 let mut decoding = s.decoding.clone();
@@ -838,7 +833,7 @@ impl Station {
                     ui.close();
                 }
             });
-            // WSJT-X's menu "Save".
+            // The menu "Save".
             ui.menu_button(t.save_menu, |ui| {
                 let s = &self.view.settings;
                 let mut save = s.save.clone();
@@ -870,7 +865,7 @@ impl Station {
                     ui.close();
                 }
             });
-            // WSJT-X's menu "Help": "About".
+            // The menu "Help": "About".
             ui.menu_button(t.help_menu, |ui| {
                 if ui.button(t.about).clicked() {
                     self.about = true;
@@ -886,7 +881,7 @@ impl Station {
         let v = &self.view;
         let mut pick = None;
         ui.columns(2, |cols| {
-            // WSJT-X's line between periods before the first decode of each.
+            // A line between periods before the first decode of each.
             let band: Vec<Row> = v
                 .band_activity
                 .iter()
@@ -937,7 +932,7 @@ impl Station {
         let pal = palette(ui);
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            // WSJT-X's "CQ only", first in the row, which says "CQ/73" when 73s count too and
+            // "CQ only", first in the row, which says "CQ/73" when 73s count too and
             // which a Hound does not have.
             let s = &self.view.settings;
             if !s.hound {
@@ -972,16 +967,14 @@ impl Station {
             }
             let erase = ui.add(egui::Button::new(t.erase).min_size(size));
             if erase.on_hover_text(t.erase_tip).clicked() {
-                // WSJT-X's "Erase": the right window, and both when clicked again within half a
-                // second (`MainWindow::on_EraseButton_clicked`).
+                // "Erase": the right window, and both when clicked again within half a second.
                 let now = ui.input(|i| i.time);
                 let both = now - self.erased_at < 0.5;
                 self.erased_at = now;
                 self.outbox
                     .push(EngineCommand::Erase(if both { 2 } else { 1 }));
             }
-            // WSJT-X's "Decode": cyan while the decoder is busy, and not to be pressed then
-            // (`decodeBusy`).
+            // "Decode": cyan while the decoder is busy, and not to be pressed then.
             let busy = self.view.decoding;
             let mut name = RichText::new(t.decode);
             if busy {
@@ -1004,7 +997,7 @@ impl Station {
                 .add(lit(t.enable_tx, enabled, pal.tx_on, pal.tx).min_size(size))
                 .clicked()
             {
-                // Lit, it takes the permission away, as WSJT-X's button does.
+                // Lit, it takes the permission away.
                 self.outbox.push(if enabled {
                     EngineCommand::HaltTx
                 } else {
@@ -1017,7 +1010,7 @@ impl Station {
             {
                 self.outbox.push(EngineCommand::HaltTx);
             }
-            // WSJT-X writes the Tune watchdog's seconds on the button while tuning.
+            // The Tune watchdog's seconds on the button while tuning.
             let tuning = self.view.tuning.as_ref();
             let name = match tuning.and_then(|x| x.left_s) {
                 Some(s) => fill(t.seconds_left, &[&s]),
@@ -1027,7 +1020,7 @@ impl Station {
             if tune.on_hover_text(t.tune_tip).clicked() {
                 self.outbox.push(EngineCommand::Tune(tuning.is_none()));
             }
-            // WSJT-Z's "Pounce", where WSJT-Z has it.
+            // "Pounce", last in the row.
             let mut pounce = self.view.qso.as_ref().is_some_and(|q| q.pounce);
             let check = ui.checkbox(&mut pounce, t.pounce);
             if check.on_hover_text(t.pounce_tip).changed() {
@@ -1044,7 +1037,7 @@ impl Station {
             let b = gap(ui);
             self.frequency_column(ui, t);
             let c = gap(ui);
-            // The tabs leave room for WSJT-X's "Pwr" at the right edge of the panel.
+            // The tabs leave room for "Pwr" at the right edge of the panel.
             let width = (ui.available_width() - PWR_WIDTH - 8.0).max(0.0);
             ui.allocate_ui(vec2(width, 0.0), |ui| self.tabs(ui, t));
             let level = self.view.settings.audio.tx_level_db;
@@ -1062,7 +1055,7 @@ impl Station {
         ui.add_space(2.0);
     }
 
-    /// The band and the dial frequency, the clock and the level, where WSJT-X has them.
+    /// The left column: the band and the dial frequency, the clock and the level.
     fn dial_column(&mut self, ui: &mut egui::Ui, t: &Text) {
         let pal = palette(ui);
         let s = &self.view.settings;
@@ -1084,8 +1077,7 @@ impl Station {
                         }
                     });
                 combo.response.labelled_by(label.id);
-                // WSJT-X's "H" by the dial, red while FT8's Hound is on, and white on it in
-                // either look.
+                // "H" by the dial, red while FT8's Hound is on, and white on it in either look.
                 let name: egui::WidgetText = if s.hound {
                     RichText::new(t.hound_button).color(Color32::WHITE).into()
                 } else {
@@ -1134,7 +1126,7 @@ impl Station {
         });
     }
 
-    /// WSJT-X's "DX Call" and "DX Grid", typed into, and the reports of the QSO.
+    /// "DX Call" and "DX Grid", typed into, and the reports of the QSO.
     fn dx_column(&mut self, ui: &mut egui::Ui, t: &Text) {
         let pal = palette(ui);
         let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
@@ -1162,7 +1154,7 @@ impl Station {
                     field
                         .labelled_by(grid_label.id)
                         .on_hover_text(t.dx_grid_tip);
-                    // What is not a square is not taken, as WSJT-X's box does not take it.
+                    // What is not a square is not taken.
                     match typed.as_deref().map(str::trim) {
                         Some("") => self.outbox.push(EngineCommand::DxGrid(None)),
                         Some(text) => {
@@ -1179,7 +1171,7 @@ impl Station {
                 let (az, km) = (b.azimuth.to_string(), b.km.to_string());
                 ui.label(fill(t.bearing, &[&az, &km]));
             }
-            // WSJT-X's "Lookup" and "Add" under them, for `CALL3.TXT`. A right-click looks the
+            // "Lookup" and "Add" under them, for `CALL3.TXT`. A right-click looks the
             // callsign up on QRZ.com or HamQTH, and so does a double-click on "Lookup" on QRZ.com.
             let call = partner.map(|p| p.call.clone());
             ui.horizontal(|ui| {
@@ -1223,9 +1215,9 @@ impl Station {
         });
     }
 
-    /// "Tx even/1st", "Hold Tx Freq", the Tx and Rx frequencies; and beside them, where WSJT-Z has
-    /// them, "Auto CQ" and "Auto Call". A Hound has "Rx All Freqs" and its red label there, and
-    /// the rest is the Hound's, as WSJT-X sets it (`on_actionFT8_triggered`).
+    /// "Tx even/1st", "Hold Tx Freq", the Tx and Rx frequencies; and beside them "Auto CQ" and
+    /// "Auto Call". A Hound has "Rx All Freqs" and its red label there, and the rest is the
+    /// Hound's.
     fn frequency_column(&mut self, ui: &mut egui::Ui, t: &Text) {
         let pal = palette(ui);
         let s = &self.view.settings;
@@ -1247,8 +1239,7 @@ impl Station {
                 }
                 indicator(ui, t.hound, Some(ALARM), Color32::WHITE);
             }
-            // WSJT-X disables "Hold Tx Freq" and "Tx" while a transmission goes out with split
-            // (`transmitDisplay`).
+            // "Hold Tx Freq" and "Tx" are disabled while a transmission goes out with split.
             let held = self.view.tx_frequency_held();
             let mut hold = s.hold_tx || hound;
             let check = egui::Checkbox::new(&mut hold, t.hold_tx);
@@ -1264,7 +1255,7 @@ impl Station {
                     ui.horizontal(|ui| {
                         let hz =
                             drag_field(ui, label.id, &mut self.tx_edit, s.tx_hz, 0..=5000, t.hz);
-                        // WSJT-Z's "Auto" by it: a free Tx frequency, once. A right-click
+                        // "Auto" by it: a free Tx frequency, once. A right-click
                         // turns "Keep Tx on a quiet frequency" on or off, green while on.
                         let follow = s.free_freq.follow;
                         let auto = lit(t.free_freq_auto, follow, pal.monitor_on, pal.rx);
@@ -1294,7 +1285,7 @@ impl Station {
                     self.outbox.push(EngineCommand::RxFrequency(hz));
                 }
                 ui.end_row();
-                // WSJT-X's "Report", under the frequencies.
+                // "Report", under the frequencies.
                 let label = ui.label(t.report).on_hover_text(t.report_tip);
                 let report = self.view.qso.as_ref().map_or(-15, |q| q.report);
                 let db = drag_field(ui, label.id, &mut self.report, report, -50..=49, t.db);
@@ -1315,14 +1306,14 @@ impl Station {
                     self.outbox.push(EngineCommand::Automation(next));
                 }
             }
-            // WSJT-Z's "Mode Now", there while mode switching is on.
+            // "Mode Now", there while mode switching is on.
             if s.mode_switch.enabled && !hound {
                 let now = ui.button(t.mode_now).on_hover_text(t.mode_now_tip);
                 if now.clicked() {
                     self.outbox.push(EngineCommand::ModeNow);
                 }
             }
-            // WSJT-Z's "Filtering", green while it is on.
+            // "Filtering", green while it is on.
             let mut on = s.filtering.enabled;
             let title = RichText::new(t.filtering);
             let title = if on {
@@ -1372,7 +1363,7 @@ impl Station {
         });
     }
 
-    /// WSJT-X's tab "1": Tx1–Tx6 to write in, the one that goes out next picked under "Next",
+    /// Tab "1": Tx1–Tx6 to write in, the one that goes out next picked under "Next",
     /// and "Now" to send one at once; "Generate Std Msgs" over them. A Hound sends only Tx1 and
     /// Tx3.
     fn tab_tx(&mut self, ui: &mut egui::Ui, t: &Text) {
@@ -1387,11 +1378,11 @@ impl Station {
         let keep_tx5 = q.keep_tx5;
         let macros = self.view.settings.macros.clone();
         let mut macro_picked = None;
-        // WSJT-X's double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73
-        // or RRR, the standard 73 back. The first two are settings of the engine.
+        // Double-clicks on Tx1, Tx4 and Tx5, on "Next" or "Now": Tx1 skipped or not, RR73 or
+        // RRR, the standard 73 back. The first two are settings of the engine.
         let mut double = None;
-        // Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up in the room
-        // on the right.
+        // Tab "1" in two blocks: Tx1–Tx6 on the left, the queue of a pile-up in the room on the
+        // right.
         ui.horizontal_top(|ui| {
             let block = egui::Grid::new("tx1-6")
                 .num_columns(3)
@@ -1407,10 +1398,10 @@ impl Station {
                         .on_hover_text(t.now_tip);
                     ui.end_row();
                     for (n, tx) in TXS.into_iter().enumerate() {
-                        // WSJT-X's boxes and radio buttons have no words: a screen reader is given
+                        // The boxes and radio buttons have no words: a screen reader is given
                         // their names.
                         let name = format!("Tx{}", n + 1);
-                        // Tx1 skipped is greyed, as WSJT-X disables its box.
+                        // Tx1 skipped is greyed, its box disabled.
                         let written = &mut self.written[n];
                         let message = &messages[n];
                         let (field, typed) = ui
@@ -1418,12 +1409,12 @@ impl Station {
                                 if tx != Tx::Tx5 {
                                     return entry(ui, written, message, MESSAGE_WIDTH);
                                 }
-                                // WSJT-X's Tx5 is a box with "Tx Macros" to drop down.
+                                // Tx5 is a box with "Tx Macros" to drop down.
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     let arrow = ui.spacing().interact_size.y;
                                     let width = MESSAGE_WIDTH - arrow - 2.0;
-                                    // Kept, the box is yellow, as WSJT-X's stylesheet has it.
+                                    // Kept, the box is yellow.
                                     let got = ui
                                         .scope(|ui| {
                                             if keep_tx5 {
@@ -1461,7 +1452,7 @@ impl Station {
                             field.on_hover_text(t.free_text_tip);
                         }
                         if let Some(text) = typed {
-                            // Enter in Tx5 adds what is in it to "Tx Macros", as in WSJT-X.
+                            // Enter in Tx5 adds what is in it to "Tx Macros".
                             let enter = ui.input(|i| i.key_pressed(Key::Enter));
                             if tx == Tx::Tx5 && enter {
                                 self.outbox.push(EngineCommand::AddMacro(text.clone()));
@@ -1493,7 +1484,7 @@ impl Station {
                         if radio.double_clicked() || now.double_clicked() {
                             double = Some(tx);
                         }
-                        // WSJT-X's right-click on Tx5 keeps its text, or lets it go.
+                        // A right-click on Tx5 keeps its text, or lets it go.
                         if tx == Tx::Tx5 && (radio.secondary_clicked() || now.secondary_clicked()) {
                             self.outbox.push(EngineCommand::KeepTx5(!keep_tx5));
                         }
@@ -1512,7 +1503,7 @@ impl Station {
         }
         let s = &self.view.settings;
         match double {
-            // Not where WSJT-X does not let Tx1 be skipped (`elide_tx1_not_allowed`).
+            // Not where Tx1 cannot be skipped.
             Some(Tx::Tx1) if tx1_skipped.is_some() => {
                 self.outbox.push(EngineCommand::Settings(Box::new(Settings {
                     skip_tx1: !s.skip_tx1,
@@ -1523,7 +1514,7 @@ impl Station {
                 rr73: !s.rr73,
                 ..s.clone()
             }))),
-            // A kept text stays, as WSJT-X's `genStdMsgs` leaves it.
+            // A kept text stays.
             Some(Tx::Tx5) if !keep_tx5 => self.outbox.push(EngineCommand::Message {
                 tx: Tx::Tx5,
                 text: String::new(),
@@ -1612,8 +1603,8 @@ impl Station {
         });
     }
 
-    /// The fork's "UaHam" tab (`wsjtx/UaHam/StatusWidget.cpp`). The fork says there what the
-    /// country filter does; here it is switched there too, so that a hunt is one click away.
+    /// The "UaHam" tab: what the country filter does, and its switches, so that a hunt is one
+    /// click away.
     fn tab_uaham(&mut self, ui: &mut egui::Ui, t: &Text) {
         let v = &self.view;
         let mut filter = v.settings.filter.clone();
@@ -1655,8 +1646,7 @@ impl Station {
         }
     }
 
-    /// The fork's "Call info" tab (`wsjtx/UaHam/CallInfoWidget.cpp`): what QRZ.com has on a
-    /// callsign, for the operator's eyes only.
+    /// The "Call info" tab: what QRZ.com has on a callsign, for the operator's eyes only.
     fn tab_call_info(&mut self, ui: &mut egui::Ui, t: &Text) {
         let pal = palette(ui);
         ui.horizontal(|ui| {
@@ -1752,7 +1742,7 @@ impl Station {
             summary += &fill(t.heard_by_farthest, &[call, km]);
         }
         ui.label(summary);
-        // How they hear this station against how it hears them: FT8UA's "you are heard weakly".
+        // How they hear this station against how it hears them; weakly, in the warning colour.
         if let Some(b) = h.balance {
             ui.label(if b.weak {
                 let text = fill(t.heard_weak, &[&b.db.unsigned_abs(), &b.stations]);
@@ -1812,7 +1802,7 @@ impl Station {
             });
     }
 
-    /// WSJT-Z's "Ignore" tab: the ignore list, one callsign a line, written in or added to.
+    /// The "Ignore" tab: the ignore list, one callsign a line, written in or added to.
     fn tab_ignore(&mut self, ui: &mut egui::Ui, t: &Text) {
         let s = &self.view.settings;
         let label = ui
@@ -1868,7 +1858,7 @@ impl Station {
         }
     }
 
-    /// WSJT-Z's tab "Filtering": a station is filtered when one of the boxes checked is worked
+    /// The tab "Filtering": a station is filtered when one of the boxes checked is worked
     /// before, on this band or on any. Its continents are the UaHam tab's.
     fn tab_filtering(&mut self, ui: &mut egui::Ui, t: &Text) {
         let mut s = self.view.settings.clone();
@@ -1897,7 +1887,7 @@ impl Station {
         }
     }
 
-    /// WSJT-Z's tab "Prefixes": the prefixes of each band, "Ignore CQ DX from:" and the CQ
+    /// The tab "Prefixes": the prefixes of each band, "Ignore CQ DX from:" and the CQ
     /// targets.
     fn tab_prefixes(&mut self, ui: &mut egui::Ui, t: &Text) {
         let mut s = self.view.settings.clone();
@@ -1932,7 +1922,7 @@ impl Station {
             .spacing([8.0, 4.0])
             .show(ui, |ui| {
                 let label = ui.label(t.cq_dx_from).on_hover_text(t.cq_dx_from_tip);
-                // As WSJT-Z lists them, after its blank, which is off.
+                // "Off" first, then the continents in this order.
                 let codes = ["AF", "NA", "SA", "OC", "EU", "AS", "AN"];
                 let mut options = vec![(None, off)];
                 for code in codes {
@@ -1970,7 +1960,7 @@ impl Station {
         }
     }
 
-    /// WSJT-Z's tab "Alerts": a beep and a line in its log for a station calling CQ that is new
+    /// The tab "Alerts": a beep and a line in its log for a station calling CQ that is new
     /// as the boxes say, or whose callsign has one of the parts of "Custom Alerts" in it.
     fn tab_alerts(&mut self, ui: &mut egui::Ui, t: &Text) {
         let mut s = self.view.settings.clone();
@@ -2030,11 +2020,11 @@ impl Station {
         }
     }
 
-    /// WSJT-Z's "Others" tab: its mode switching between Auto Call and Auto CQ, "Treat 73's as
-    /// CQ", and the priority of Auto Call.
+    /// The "Others" tab: mode switching between Auto Call and Auto CQ, "Treat 73's as CQ", and
+    /// the priority of Auto Call.
     fn tab_others(&mut self, ui: &mut egui::Ui, t: &Text) {
         let mut s = self.view.settings.clone();
-        // A right-click makes it WSJT-Z's "Smart Mode Switching", or plain again.
+        // A right-click makes it "Smart Mode Switching", or plain again.
         let title = if s.mode_switch.smart {
             t.smart_mode_switching
         } else {
@@ -2068,7 +2058,7 @@ impl Station {
         });
         let treat_73 = ui.checkbox(&mut s.treat_73, t.treat_73);
         treat_73.on_hover_text(t.treat_73_tip);
-        // WSJT-Z's "Min Signal".
+        // "Min Signal".
         ui.horizontal(|ui| {
             let label = ui.label(t.min_signal).on_hover_text(t.min_signal_tip);
             let current = s.filtering.min_db;
@@ -2108,13 +2098,13 @@ impl Station {
 
     // ------------------------------------------------------------------ the status bar
 
-    /// WSJT-X's status bar: receiving or transmitting, the mode, the last message sent; then the
-    /// rig and the fork's UaHam indicators, which are not there while what they show is off.
+    /// The status bar: receiving or transmitting, the mode, the last message sent; then the rig
+    /// and the UaHam indicators, which are not there while what they show is off.
     fn status_bar(&self, ui: &mut egui::Ui, t: &Text) {
         let pal = palette(ui);
         let v = &self.view;
         ui.horizontal(|ui| {
-            // WSJT-X's "Tx: TUNE" while tuning.
+            // "Tx: TUNE" while tuning.
             let tune = v.tuning.as_ref().map(|x| ("TUNE", x.simulated));
             match v
                 .transmitting
@@ -2183,9 +2173,8 @@ impl Station {
                 let (text, colour, tip) = clock_summary(&v.clock, t, pal);
                 indicator(ui, text, None, colour).on_hover_text(tip);
             }
-            // WSJT-X's "HWD:Nm" in the same place, in a Hound's last two minutes of calling the
-            // Fox: yellow in the last one, red when it has taken the permission; "WD:1m" stands
-            // over "HWD:2m" (`guiUpdate`).
+            // "HWD:Nm" in the same place, in a Hound's last two minutes of calling the Fox: yellow
+            // in the last one, red when it has taken the permission; "WD:1m" stands over "HWD:2m".
             let hwd = v.qso.as_ref().and_then(|q| {
                 let n = q.hound_minutes.filter(|&n| n <= 2)?;
                 (n < 2 || q.watchdog_minutes != Some(1)).then_some(n)
@@ -2209,7 +2198,7 @@ impl Station {
                 };
                 indicator(ui, fill(t.watchdog_label, &[&n]), bg, colour);
             }
-            // WSJT-Z's "MS n/N" while its mode switching runs.
+            // "MS n/N" while mode switching runs.
             if let Some((left, turn)) = v.qso.as_ref().and_then(|q| q.mode_switch) {
                 indicator(
                     ui,
@@ -2305,10 +2294,9 @@ impl Station {
         self.open = Some((r.path.display().to_string(), r.realtime));
     }
 
-    /// WSJT-X's "Log QSO" (`on_logQSOButton_clicked`, `LogQSO::initLogQSO`): the window, filled
-    /// with the QSO the engine offers first, "Tx power" and "Comments" as "Retain" kept them. The
-    /// button leaves Tx alone, where WSJT-X's halts it with "Auto Seq" on
-    /// (`cease_auto_Tx_after_QSO`): a QSO left before is logged while the next one goes on.
+    /// "Log QSO": the window, filled with the QSO the engine offers first, "Tx power" and
+    /// "Comments" as "Retain" kept them. The button leaves Tx alone: a QSO left before is logged
+    /// while the next one goes on.
     fn open_log(&mut self) {
         let s = &self.view.settings;
         let now = now_ms(&self.view) as i64;
@@ -2344,8 +2332,7 @@ impl Station {
         self.log = Some(d);
     }
 
-    /// WSJT-X's settings dialog: its tabs, the fork's and WSJT-Z's, each with the groups WSJT-X
-    /// has on it; the web page's, field for field.
+    /// The settings window: its tabs, each with its groups; the web page's, field for field.
     fn settings_window(&mut self, ctx: &egui::Context, t: &Text) {
         let pal = palette_of(ctx);
         let Some(mut d) = self.draft.take() else {
@@ -2377,8 +2364,8 @@ impl Station {
             }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                // Thirteen tabs in a row, as close as WSJT-X's: in Ukrainian too, in a window as
-                // narrow as the main one may be.
+                // Thirteen tabs in a row, close together: in Ukrainian too, in a window as narrow
+                // as the main one may be.
                 ui.spacing_mut().item_spacing.x = 2.0;
                 ui.spacing_mut().button_padding.x = 2.0;
                 for (tab, name) in [
@@ -2394,7 +2381,7 @@ impl Station {
                     (SettingsTab::Site, t.site_tab),
                     (SettingsTab::Language, t.language_tab),
                     (SettingsTab::Qrz, t.callbook_tab),
-                    (SettingsTab::Wsjtz, t.automation_tab),
+                    (SettingsTab::Automation, t.automation_tab),
                 ] {
                     let button = ui.selectable_value(&mut self.settings_tab, tab, name);
                     if tab == SettingsTab::TxMacros {
@@ -2446,12 +2433,12 @@ impl Station {
                         });
                     }),
                     SettingsTab::Qrz => qrz_tab(ui, s, &mut d.password, t),
-                    SettingsTab::Wsjtz => wsjtz_tab(ui, s, &mut d.permanent, t),
+                    SettingsTab::Automation => automation_tab(ui, s, &mut d.permanent, t),
                 }
             });
             ui.separator();
-            // The folder on the left, and WSJT-X's buttons on the right in the order Windows
-            // gives them, in one row under the page.
+            // The folder on the left, and the buttons on the right in the order Windows gives
+            // them, in one row under the page.
             let dir = fill(t.config_dir, &[&self.view.config_dir.display()]);
             let folder = |ui: &mut egui::Ui| ui.label(RichText::new(dir).color(pal.dim).small());
             let (_, pressed) = egui::Sides::new()
@@ -2478,8 +2465,8 @@ impl Station {
         self.outbox.append(&mut radio);
         // The settings saved end "Test CAT" in the engine; closed without, it ends here.
         let tested = d.testing.is_some();
-        // Esc is "Cancel", as in WSJT-X's dialogs. A click beside the window does nothing, as
-        // there: it would lose what was changed.
+        // Esc is "Cancel". A click beside the window does nothing: it would lose what was
+        // changed.
         let escaped = || {
             modal.is_top_modal
                 && !modal.any_popup_open
@@ -2507,7 +2494,7 @@ impl Station {
             &mut s.qrz_user,
             &mut s.rig.host,
             &mut s.udp.server,
-            &mut s.n1mm.server,
+            &mut s.adif_broadcast.server,
         ] {
             *text = text.trim().to_string();
         }
@@ -2528,7 +2515,7 @@ impl Station {
         }
     }
 
-    /// WSJT-X's "File → Open", for a folder of "Save all" files or one of them: typed in, or
+    /// "Open recordings", for a folder of "Save all" files or one of them: typed in, or
     /// picked by "Select" in the folders the engine lists (the system's file dialog would need GTK
     /// on Linux and could not serve the page).
     fn open_window(&mut self, ctx: &egui::Context, t: &Text) {
@@ -2603,10 +2590,9 @@ impl Station {
         self.outbox.push(EngineCommand::Browse { dir: from, wav });
     }
 
-    /// The folder dialog of "Select", as WSJT-X's file dialog: the places, "Up" and the folder
-    /// typed in on top, its folders (and for "Open" its `.wav` files) under them. A click picks
-    /// one, a double-click goes into a folder or takes a file; "Select" takes what is picked, or
-    /// the folder itself.
+    /// The folder dialog of "Select": the places, "Up" and the folder typed in on top, its
+    /// folders (and for "Open" its `.wav` files) under them. A click picks one, a double-click
+    /// goes into a folder or takes a file; "Select" takes what is picked, or the folder itself.
     fn browse_window(&mut self, ctx: &egui::Context, t: &Text) {
         let Some(mut b) = self.browse.take() else {
             return;
@@ -2734,7 +2720,7 @@ struct Browse {
 }
 
 impl Station {
-    /// WSJT-X's "Add to CALL3.TXT" question: the line there, "Yes" replaces it.
+    /// The "Add to CALL3.TXT" question: the line there, "Yes" replaces it.
     fn call3_window(&mut self, ctx: &egui::Context, t: &Text) {
         let Some(line) = self.call3_has.take() else {
             return;
@@ -2761,8 +2747,7 @@ impl Station {
         }
     }
 
-    /// WSJT-X's "Confirm Delete" (`on_actionDelete_all_wav_files_in_SaveDir_triggered`): the
-    /// folder named, "Yes" and "No".
+    /// "Confirm Delete": the folder named, "Yes" and "No".
     fn delete_window(&mut self, ctx: &egui::Context, t: &Text) {
         let pal = palette_of(ctx);
         if !self.confirm_delete {
@@ -2795,7 +2780,7 @@ impl Station {
         }
     }
 
-    /// WSJT-X's "About": the program and its version, who made it and their blog, the license,
+    /// "About": the program and its version, who made it and their blog, the license,
     /// and that it comes with no warranty, as GPL-3.0's "Appropriate Legal Notices" ask.
     fn about_window(&mut self, ctx: &egui::Context, t: &Text) {
         if !self.about {
@@ -2839,8 +2824,8 @@ impl Station {
         }
     }
 
-    /// WSJT-X's "Log QSO" window: its fields in its order, the QSOs of the session to pick from,
-    /// and a line on how far the exchange went; "OK" while the fields make a QSO.
+    /// The "Log QSO" window: its fields, the QSOs of the session to pick from, and a line on how
+    /// far the exchange went; "OK" while the fields make a QSO.
     fn log_window(&mut self, ctx: &egui::Context, t: &Text) {
         let pal = palette_of(ctx);
         let Some(mut d) = self.log.take() else {
@@ -2963,13 +2948,13 @@ impl Station {
                     done = Some(true);
                 }
             });
-            // WSJT-X's "OK" is the button Enter presses.
+            // "OK" is the button Enter presses.
             if enter && entry.is_ok() {
                 done = Some(true);
             }
         });
-        // Esc is "Cancel", as in WSJT-X's dialogs, and a click beside the window does nothing:
-        // it would lose what was typed.
+        // Esc is "Cancel", and a click beside the window does nothing: it would lose what was
+        // typed.
         let escaped = || {
             modal.is_top_modal
                 && !modal.any_popup_open
@@ -3008,7 +2993,7 @@ impl eframe::App for Station {
 /// How far a quieter part of a coloured line goes from its text colour to its background.
 const QUIETER: f32 = 0.3;
 
-/// The web page's looks, dark and light: WSJT-X's "Use Dark Style" picks one ([`look`]).
+/// The web page's looks, dark and light: "Use Dark Style" picks one ([`look`]).
 fn style(ctx: &egui::Context) {
     for (theme, pal) in [(egui::Theme::Dark, &DARK), (egui::Theme::Light, &LIGHT)] {
         ctx.style_mut_of(theme, |s| {
@@ -3031,8 +3016,8 @@ fn style(ctx: &egui::Context) {
                 v.widgets.inactive.bg_stroke =
                     Stroke::new(1.0, Color32::from_rgb(0x9a, 0xa6, 0xb5));
             }
-            // Scroll bars in sight whenever there is more than is shown, as WSJT-X's and the
-            // page's are: egui's own show only under the mouse.
+            // Scroll bars in sight whenever there is more than is shown, as the page's are:
+            // egui's own show only under the mouse.
             s.spacing.scroll = egui::style::ScrollStyle::thin();
         });
     }
@@ -3056,7 +3041,7 @@ fn look(ctx: &egui::Context, dark: bool) {
 enum Row<'a> {
     Decode(&'a DecodeEvent),
     Transmit(&'a Transmission),
-    /// WSJT-X's "Blank line between decoding periods".
+    /// "Blank line between decoding periods".
     Separator {
         period: i64,
         text: &'a str,
@@ -3073,12 +3058,12 @@ impl Row<'_> {
     }
 }
 
-/// WSJT-X's mark of the mode in a line.
+/// The mark of the mode in a line.
 fn mode_mark(mode: Mode) -> char {
     if mode == Mode::Ft4 { '+' } else { '~' }
 }
 
-/// One of the two windows: its title, WSJT-X's heading and the lines, the newest at the bottom.
+/// One of the two windows: its title, the heading and the lines, the newest at the bottom.
 /// A double click on a decode answers it, and its menu ignores its sender. `numbered` for "Band
 /// Activity": a decode's line has its number in its period first.
 fn decode_window<'a>(
@@ -3186,10 +3171,9 @@ struct Look {
     flags: Option<egui::TextureId>,
 }
 
-/// A line as WSJT-X prints it, in the colours of WSJT-X's "Colors" tab that the engine gave it,
-/// or those a program on UDP asked for; then the country's flag and name with JTDX's mark of a
-/// new country, its mark of a new square, and the distance, in columns of their own. A decode's
-/// menu has WSJT-Z's "Ignore station".
+/// A line, in the colours of the "Colors" tab that the engine gave it, or those a program on UDP
+/// asked for; then the country's flag and name with the mark of a new country, the mark of a new
+/// square, and the distance, in columns of their own. A decode's menu has "Ignore station".
 fn line(
     ui: &mut egui::Ui,
     row: Row<'_>,
@@ -3236,7 +3220,7 @@ fn line(
             }
             bg = colours.background.map(rgb);
             fg = ink(colours.foreground, bg, pal.text);
-            // JTDX's marks: on a coloured line, in the line's colour.
+            // The marks: on a coloured line, in the line's colour.
             let dim = dim_on(fg, bg, pal);
             let lit = bg.is_some();
             background_wave = d.wave == Wave::Background;
@@ -3255,8 +3239,7 @@ fn line(
             job.append(&head, 0.0, format(fg));
             let message_at = job.text.chars().count();
             let message = if d.marks.worked { dim } else { fg };
-            // The words the fork's "Highlight orange:" and "Highlight blue:" paint, white on
-            // their colour.
+            // The words "Highlight orange:" and "Highlight blue:" paint, white on their colour.
             let text = format!("{:<22}", d.text);
             let mut rest = text.as_str();
             while !rest.is_empty() {
@@ -3272,9 +3255,8 @@ fn line(
                 job.append(&rest[word.len()..end], 0.0, format(message));
                 rest = &rest[end..];
             }
-            // WSJT-X's `?` for a message that fits the signal poorly, and for one that most
-            // likely nobody sent, while that doubt holds; as WSJT-X prints it before the number:
-            // `? a1`.
+            // A `?` for a message that fits the signal poorly, and for one that most likely
+            // nobody sent, while that doubt holds; before the number: `? a1`.
             let guess = d.low_confidence || d.marks.held;
             match d.apriori {
                 Some(a) if guess => job.append(&format!(" ? a{a}"), 0.0, format(dim)),
@@ -3282,7 +3264,7 @@ fn line(
                 None if guess => job.append(" ?", 0.0, format(dim)),
                 None => {}
             }
-            // WSJT-X's continent or zone in place of the country when one of them coloured it.
+            // The continent or zone in place of the country when one of them coloured it.
             let country = d.marks.note.as_ref().or(d.marks.country.as_ref());
             let km = d.marks.km.map(|km| format!(" {:>5} km", km.round()));
             let square = d.marks.new_square;
@@ -3377,7 +3359,7 @@ fn line(
                 );
             }
         }
-        // As WSJT-X's dark style draws it, grey right across the window (`insertText`).
+        // Grey right across the window.
         Row::Separator { text, .. } => {
             bg = Some(pal.separator);
             fg = Color32::BLACK;
@@ -3471,9 +3453,9 @@ fn rgb([r, g, b]: Rgb) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// The colour of the text of a line WSJT-X's "Colors" tab colours: its own, else one that reads
-/// on the line's background, as WSJT-X's black reads on its pale colours and the dark look's
-/// text on a dark one; on no background the window's own, `text`.
+/// The colour of the text of a line the "Colors" tab colours: its own, else one that reads on
+/// the line's background, black on a pale colour and the dark look's text on a dark one; on no
+/// background the window's own, `text`.
 fn ink(foreground: Option<Rgb>, background: Option<Color32>, text: Color32) -> Color32 {
     match (foreground, background) {
         (Some(c), _) => rgb(c),
@@ -3507,7 +3489,7 @@ fn highlight<'a>(list: &'a [Highlight], text: &str, period: i64) -> Option<&'a H
 
 // ---------------------------------------------------------------------- small pieces
 
-/// A button lit while what it starts is on, as WSJT-X lights "Monitor" and "Enable Tx".
+/// A button lit while what it starts is on, as "Monitor" and "Enable Tx" are.
 fn lit<'a>(
     text: impl Into<egui::WidgetText>,
     on: bool,
@@ -3530,9 +3512,8 @@ fn gap(ui: &mut egui::Ui) -> f32 {
     x
 }
 
-/// A box the operator types into, as WSJT-X's: it shows `current` until it is focused, and what
-/// is typed is set by Enter, a click elsewhere or a screen reader setting it; Esc leaves it as it
-/// was.
+/// A box the operator types into: it shows `current` until it is focused, and what is typed is
+/// set by Enter, a click elsewhere or a screen reader setting it; Esc leaves it as it was.
 fn entry(
     ui: &mut egui::Ui,
     edit: &mut Option<String>,
@@ -3574,7 +3555,7 @@ fn indicator(
         .inner
 }
 
-/// WSJT-Z's six boxes of "New" or "New on band", in its two columns.
+/// The six boxes of "New" or "New on band", in two columns.
 fn news_boxes(ui: &mut egui::Ui, id: &str, news: &mut News, t: &Text) {
     let [call, dxcc, continent, grid, cq_zone, itu_zone] = t.news;
     egui::Grid::new(id).num_columns(2).show(ui, |ui| {
@@ -3666,10 +3647,10 @@ fn drag_field<N: egui::emath::Numeric>(
     (set && value != current).then_some(value)
 }
 
-/// WSJT-X's "Pwr": the transmit level, dB below full scale, sent once set: at the end of a drag,
-/// or at a key. A drag sends nothing on its way, so the settings are not written at every step.
-/// As tall as the panel lets it (`height`), filled from below up to the level, with a scale in
-/// dB beside it and the level under it: WSJT-X's has neither, and only its tip tells the level.
+/// "Pwr": the transmit level, dB below full scale, sent once set: at the end of a drag, or at a
+/// key. A drag sends nothing on its way, so the settings are not written at every step. As tall
+/// as the panel lets it (`height`), filled from below up to the level, with a scale in dB beside
+/// it and the level under it.
 fn pwr_slider(
     ui: &mut egui::Ui,
     edit: &mut Option<f32>,
@@ -3734,17 +3715,15 @@ fn pwr_slider(
     .inner
 }
 
-/// The input level as JTDX's meter shows it (`meterwidget.cpp`, `signalmeter.cpp`): the highest
-/// sample of a reading in dB of the 16-bit samples (`lib/symspec.f90`), that is its dBFS + 90.3, on
-/// a scale of 0 to "90+". Here a column of segments, 2 dB each (3 where it is short), as tall as
-/// the panel lets it (`height`), with a tick every 5 dB and a number every 10. A segment is lit in
-/// its zone's colour: amber under 30 dB, too quiet for JTDX; green to 80; yellow to 89, close to
-/// full scale; red over, where JTDX shows light red. The highest of the last ten readings, which
-/// JTDX takes one a half symbol (`m_FFTSize = m_nsps / 2`), so 0.8 s of FT8, stays lit in white.
-/// The reading beside it in its zone's colour, clipping in red under it.
+/// The input level: the highest sample of a reading in dB of the 16-bit samples, that is its
+/// dBFS + 90.3, on a scale of 0 to "90+". A column of segments, 2 dB each (3 where it is short),
+/// as tall as the panel lets it (`height`), with a tick every 5 dB and a number every 10. A
+/// segment is lit in its zone's colour: amber under 30 dB, too quiet; green to 80; yellow to 89,
+/// close to full scale; red over. The highest of the last 0.8 s, ten half symbols of FT8, stays
+/// lit in white. The reading beside it in its zone's colour, clipping in red under it.
 fn level_meter(ui: &mut egui::Ui, level: Option<&AudioLevel>, height: f32, t: &Text) {
     let pal = palette(ui);
-    /// 20·log10(32768): a full-scale sample in WSJT-X's dB.
+    /// 20·log10(32768): a full-scale sample in dB of the 16-bit samples.
     const FULL_SCALE_DB: f32 = 90.3;
     const TOP_DB: f32 = 90.0;
     ui.horizontal_top(|ui| {
@@ -3964,8 +3943,8 @@ fn meter_scale(kind: MeterKind) -> &'static [(f32, &'static str)] {
     }
 }
 
-/// The colour of a meter at a place on it: SWR's is green to 1.5, yellow to 2 and red over it,
-/// as WSJT-X colours its SWR; ALC's red over half its scale.
+/// The colour of a meter at a place on it: SWR's is green to 1.5, yellow to 2 and red over it;
+/// ALC's red over half its scale.
 fn meter_colour(kind: MeterKind, place: f32) -> Color32 {
     const AMBER: Color32 = Color32::from_rgb(0xff, 0xb4, 0x00);
     const GREEN: Color32 = Color32::from_rgb(0x3f, 0xd4, 0x6b);
@@ -3981,8 +3960,7 @@ fn meter_colour(kind: MeterKind, place: f32) -> Color32 {
     }
 }
 
-/// A reading as its meter says it; none for an SWR under 1, which is no reading, as WSJT-X
-/// takes it.
+/// A reading as its meter says it; none for an SWR under 1, which is no reading.
 fn meter_text(kind: MeterKind, value: f32) -> Option<String> {
     match kind {
         MeterKind::Power => Some(format!("{:.0}%", value * 100.0)),
@@ -4101,7 +4079,7 @@ fn flag_place(ui: &mut egui::Ui, flags: Option<egui::TextureId>, flag: Option<&s
     }
 }
 
-/// The time, UTC, as WSJT-X's clock shows it.
+/// The time, UTC, as the clock shows it.
 fn utc_now(v: &View) -> String {
     let s = now_ms(v) / 1000;
     format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60)
@@ -4115,8 +4093,7 @@ fn band_near(v: &View) -> Option<&str> {
         .map(|f| f.band.as_str())
 }
 
-/// The dial frequency typed: megahertz, or kilohertz from 1000 up, as WSJT-X's frequency box takes
-/// them.
+/// The dial frequency typed: megahertz, or kilohertz from 1000 up.
 pub fn dial_from_text(text: &str) -> Option<u64> {
     let clean: String = text
         .chars()
@@ -4143,7 +4120,7 @@ fn rig_summary(v: &View, t: &Text, pal: &Palette) -> (String, Color32) {
     if v.rig.connected {
         let mhz = format!("{:.6}", v.rig.dial_hz as f64 / 1e6);
         let mut text = fill(t.rig_connected, &[&mhz]);
-        // WSJT-X's "S" by the dial while the transceiver transmits with split.
+        // "S" by the dial while the transceiver transmits with split.
         if v.rig.split {
             text.push_str("  S");
         }
@@ -4218,8 +4195,8 @@ fn port_text(port: Option<u16>) -> String {
 
 // ---------------------------------------------------------------------- the settings window
 
-/// A group box of WSJT-X's settings, across the page: its title, then `add`'s rows of a name
-/// and a field.
+/// A group box of the settings, across the page: its title, then `add`'s rows of a name and a
+/// field.
 fn section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     group(ui, RichText::new(title).strong(), |ui| form(ui, title, add));
 }
@@ -4270,8 +4247,8 @@ fn number_row<N: egui::emath::Numeric>(
     ui.end_row();
 }
 
-/// A spin box of WSJT-X's for a watchdog, "Tx watchdog:" in minutes or "Tune watchdog:" in
-/// seconds: `(name, suffix, max)`, and "Disabled" at 0.
+/// A spin box for a watchdog, "Tx watchdog:" in minutes or "Tune watchdog:" in seconds:
+/// `(name, suffix, max)`, and "Disabled" at 0.
 fn watchdog_row(
     ui: &mut egui::Ui,
     value: &mut u32,
@@ -4288,7 +4265,7 @@ fn watchdog_row(
     ui.end_row();
 }
 
-/// A watchdog's number as WSJT-X's spin box shows it.
+/// A watchdog's number as its spin box shows it.
 fn watchdog_text(n: f64, suffix: &str, t: &Text) -> String {
     if n == 0.0 {
         t.disabled.to_string()
@@ -4362,7 +4339,7 @@ fn device_options(
     out
 }
 
-/// WSJT-X's "General": "Station Details", and of "Behavior" what the program has.
+/// "General": "Station Details", and of "Behavior" what the program has.
 fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     section(ui, t.station_details, |ui| {
         text_row(ui, t.my_call, &mut s.my_call);
@@ -4401,17 +4378,17 @@ fn general_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
-/// WSJT-X's name for `rigctld` among Hamlib's transceivers.
+/// The name of `rigctld` among Hamlib's transceivers.
 const NET_RIGCTL: &str = "Hamlib NET rigctl";
-/// WSJT-X's names of OmniRig's rigs.
+/// The names of OmniRig's rigs.
 const OMNIRIG: [(RigKind, &str); 2] = [
     (RigKind::OmniRig1, "OmniRig Rig 1"),
     (RigKind::OmniRig2, "OmniRig Rig 2"),
 ];
 
-/// WSJT-X's "Radio" (`Configuration.ui`; `Configuration::impl::set_rig_invariants` for what
-/// can be changed with which transceiver). "Rig:" lists Hamlib's transceivers, "Hamlib NET
-/// rigctl" among them, which the program speaks to itself, and OmniRig's rigs on Windows.
+/// "Radio", where what can be changed depends on the transceiver. "Rig:" lists Hamlib's
+/// transceivers, "Hamlib NET rigctl" among them, which the program speaks to itself, and
+/// OmniRig's rigs on Windows.
 fn radio_tab(
     ui: &mut egui::Ui,
     d: &mut Draft,
@@ -4432,7 +4409,7 @@ fn radio_tab(
         RigKind::Hamlib => model.map_or((CatPort::Serial, true, true), |m| {
             (m.port, m.cat_ptt, m.mic_data)
         }),
-        // WSJT-X's: COM is no port to give, and OmniRig's own settings choose the input.
+        // OmniRig: COM is no port to give, and its own settings choose the input.
         RigKind::OmniRig1 | RigKind::OmniRig2 => (CatPort::None, true, false),
     };
     if !cat_ptt && r.ptt == PttMethod::Cat {
@@ -4448,7 +4425,7 @@ fn radio_tab(
         form(ui, "rig", |ui| {
             rig_row(ui, r, rigs, t);
             let label = ui.label(t.poll_interval);
-            // WSJT-X's whole seconds, and tenths below them: OmniRig polls every 0.1 s.
+            // Seconds, and tenths of them: OmniRig polls every 0.1 s.
             let mut seconds = (r.poll_ms as f64 / 1000.0).clamp(0.1, 99.0);
             let field = egui::DragValue::new(&mut seconds)
                 .range(0.1..=99.0)
@@ -4520,7 +4497,7 @@ fn radio_tab(
             }
             commands.push(EngineCommand::TestPtt(!on));
         }
-        // What WSJT-X's "Rig failure" says.
+        // The transceiver's error, while it is tested.
         if let (true, Some(e)) = (tested, &status.error) {
             ui.label(RichText::new(e).color(pal.error));
         }
@@ -4600,8 +4577,8 @@ fn radio_tab(
             });
         });
     });
-    // WSJT-X's "Rig Data", which it has not for OmniRig's rigs: the meters read while
-    // transmitting, and the SWR that halts it.
+    // "Rig Data", not for OmniRig's rigs: the meters read while transmitting, and the SWR that
+    // halts it.
     let meters = matches!(r.kind, RigKind::Rigctld | RigKind::Hamlib);
     ui.add_enabled_ui(meters, |ui| {
         group(ui, RichText::new(t.rig_data).strong(), |ui| {
@@ -4693,7 +4670,7 @@ fn hamlib_update(ui: &mut egui::Ui, u: &HamlibUpdate, commands: &mut Vec<EngineC
     }
 }
 
-/// WSJT-X's "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among
+/// "Rig:": "None", then Hamlib's transceivers by name, "Hamlib NET rigctl" among
 /// them, and OmniRig's rigs where the engine has OmniRig. Without the library, the one chosen is
 /// still named.
 fn rig_row(ui: &mut egui::Ui, r: &mut settings::Rig, rigs: Option<&Rigs>, t: &Text) {
@@ -4745,7 +4722,7 @@ fn rig_row(ui: &mut egui::Ui, r: &mut settings::Rig, rigs: Option<&Rigs>, t: &Te
     ui.end_row();
 }
 
-/// A row of a name and a field with WSJT-X's tooltip.
+/// A row of a name and a field with a tooltip.
 fn tip_row(ui: &mut egui::Ui, name: &str, tip: &str, value: &mut String) {
     let label = ui.label(name);
     let edit = TextEdit::singleline(value).desired_width(FIELD_WIDTH);
@@ -4753,8 +4730,8 @@ fn tip_row(ui: &mut egui::Ui, name: &str, tip: &str, value: &mut String) {
     ui.end_row();
 }
 
-/// WSJT-X's port combo box, which takes a name typed in too: the field, and the serial ports
-/// there are to pick from. `hint` stands in the field while it is empty.
+/// A port's combo box, which takes a name typed in too: the field, and the serial ports there
+/// are to pick from. `hint` stands in the field while it is empty.
 fn port_row(
     ui: &mut egui::Ui,
     (name, tip, hint): (&str, &str, &str),
@@ -4787,7 +4764,7 @@ fn port_row(
     ui.end_row();
 }
 
-/// WSJT-X's "Serial Port Parameters". The force of a control line PTT keys on the CAT port
+/// "Serial Port Parameters". The force of a control line PTT keys on the CAT port
 /// is the PTT's, and RTS is the port's own with hardware handshake.
 fn serial_parameters(ui: &mut egui::Ui, r: &mut settings::Rig, ptt_on_cat_port: bool, t: &Text) {
     group(ui, RichText::new(t.serial_port_parameters).strong(), |ui| {
@@ -4851,7 +4828,7 @@ fn serial_parameters(ui: &mut egui::Ui, r: &mut settings::Rig, ptt_on_cat_port: 
     });
 }
 
-/// A row of WSJT-X's radio buttons in a group box of their own.
+/// A row of radio buttons in a group box of their own.
 fn radios_row<T: PartialEq + Copy>(
     ui: &mut egui::Ui,
     (name, tip): (&str, &str),
@@ -4889,7 +4866,7 @@ fn line_combo(ui: &mut egui::Ui, name: &str, line: &mut ControlLine, enabled: bo
     });
 }
 
-/// WSJT-X's "Audio": "Soundcard" and "Save Directory"; whether its "Select" was clicked.
+/// "Audio": "Soundcard" and "Save Directory"; whether its "Select" was clicked.
 fn audio_tab(
     ui: &mut egui::Ui,
     s: &mut Settings,
@@ -4926,8 +4903,8 @@ fn audio_tab(
     select
 }
 
-/// WSJT-X's "Tx Macros": a text, "Add" and "Delete" in a row, and the list under them; the
-/// macro clicked is the one "Delete" takes.
+/// "Tx Macros": a text, "Add" and "Delete" in a row, and the list under them; the macro clicked
+/// is the one "Delete" takes.
 fn macros_tab(
     ui: &mut egui::Ui,
     s: &mut Settings,
@@ -4944,7 +4921,7 @@ fn macros_tab(
                 .accesskit_node_builder(field.id, |node| node.set_label(t.new_macro));
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if ui.button(t.add).clicked() || enter {
-                // Upper case, as WSJT-X makes it; the engine keeps it as it goes out.
+                // Upper case; the engine keeps it as it goes out.
                 let text = new.trim().to_ascii_uppercase();
                 if !text.is_empty() && !s.macros.contains(&text) {
                     s.macros.push(text);
@@ -4960,8 +4937,7 @@ fn macros_tab(
             }
         });
         ui.add_space(4.0);
-        // Dragged, a macro moves, as in WSJT-X's list (`QAbstractItemView::InternalMove`), and the
-        // one picked stays picked.
+        // Dragged, a macro moves, and the one picked stays picked.
         let mut moved = None;
         for (i, text) in s.macros.iter().enumerate() {
             let line = RichText::new(text).monospace();
@@ -4996,8 +4972,8 @@ fn macros_tab(
     });
 }
 
-/// WSJT-X's "Reporting": "Network Services", "UDP Server" and "Secondary UDP Server". The UDP
-/// server is turned on and off by its group's box, where WSJT-X has an empty name for off.
+/// "Reporting": "Network Services", "UDP Server" and "Secondary UDP Server". The UDP server is
+/// turned on and off by its group's box.
 fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, names: &mut String, t: &Text) {
     let pal = palette(ui);
     section(ui, t.network_services, |ui| {
@@ -5015,9 +4991,9 @@ fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, names: &mut String, t: &Te
         });
     });
     section(ui, t.secondary_udp, |ui| {
-        check_row(ui, &mut s.n1mm.enabled, t.n1mm_enabled);
-        text_row(ui, t.server_name, &mut s.n1mm.server);
-        number_row(ui, t.server_port, &mut s.n1mm.port, 1..=65535);
+        check_row(ui, &mut s.adif_broadcast.enabled, t.adif_broadcast_enabled);
+        text_row(ui, t.server_name, &mut s.adif_broadcast.server);
+        number_row(ui, t.server_port, &mut s.adif_broadcast.port, 1..=65535);
     });
     // The program's own, as on the web page: who the web page is served to.
     group(ui, RichText::new(t.web_group).strong(), |ui| {
@@ -5034,9 +5010,9 @@ fn reporting_tab(ui: &mut egui::Ui, s: &mut Settings, names: &mut String, t: &Te
     });
 }
 
-/// WSJT-X's "Colors" (`Configuration.ui`): its list of decode highlighting, the buttons under it
-/// and the boxes under them; its LoTW group is left out. True when "Rescan ADIF
-/// Log" is pressed, which goes to the engine at once, as WSJT-X rescans before "OK".
+/// "Colors": its list of decode highlighting, the buttons under it and the boxes under them; its
+/// LoTW group is left out. True when "Rescan ADIF Log" is pressed, which goes to the engine at
+/// once, before "OK".
 fn colors_tab(ui: &mut egui::Ui, h: &mut Highlighting, t: &Text) -> bool {
     let mut rescan = false;
     group(ui, RichText::new(t.decode_highlighting).strong(), |ui| {
@@ -5058,7 +5034,7 @@ fn colors_tab(ui: &mut egui::Ui, h: &mut Highlighting, t: &Text) -> bool {
             .on_hover_text(t.only_fields_tip);
         ui.checkbox(&mut h.wae, t.wae);
         ui.checkbox(&mut h.also_73, t.also_73);
-        // The fork's "Highlight orange:" and "Highlight blue:".
+        // "Highlight orange:" and "Highlight blue:".
         let lists = [
             (
                 &mut h.orange,
@@ -5086,7 +5062,7 @@ fn colors_tab(ui: &mut egui::Ui, h: &mut Highlighting, t: &Text) -> bool {
     rescan
 }
 
-/// The name WSJT-X's list gives a kind of highlighting.
+/// The name the list gives a kind of highlighting.
 fn kind_name(kind: Kind, t: &Text) -> &'static str {
     use Kind::*;
     t.kinds[match kind {
@@ -5108,7 +5084,7 @@ fn kind_name(kind: Kind, t: &Text) -> &'static str {
     }]
 }
 
-/// An item as WSJT-X's list writes it: its name, and which of its colours are unset.
+/// An item as the list writes it: its name, and which of its colours are unset.
 fn item_text(item: &Item, t: &Text) -> String {
     let unset: Vec<&str> = [(item.foreground, t.fg_unset), (item.background, t.bg_unset)]
         .into_iter()
@@ -5128,7 +5104,7 @@ fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
     items.insert(if to > from { to - 1 } else { to }, item);
 }
 
-/// WSJT-X's `DecodeHighlightingListView`: each item a box with its name in its colours. A click
+/// The list of decode highlighting: each item a box with its name in its colours. A click
 /// checks it; its menu sets and unsets the colours or resets it to Default 1's; dragging it moves
 /// it, higher in the list being higher in priority.
 fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
@@ -5225,12 +5201,12 @@ fn highlight_list(ui: &mut egui::Ui, items: &mut Vec<Item>, t: &Text) {
     }
 }
 
-/// The fork's tab "Alerts" (WSJT-X improved): "Enable Audio Alerts", its boxes of what is new in
-/// two columns, on any band and on this one, a line, the others, "Test", and its notes. True when
-/// "Test" is clicked, which plays at once.
+/// The tab "Alerts": "Enable Audio Alerts", its boxes of what is new in two columns, on any band
+/// and on this one, a line, the others, "Test", and its notes. True when "Test" is clicked,
+/// which plays at once.
 fn alerts_tab(ui: &mut egui::Ui, a: &mut settings::Alerts, t: &Text) -> bool {
     let pal = palette(ui);
-    // A button that stays down while they are on, as the fork's.
+    // A button that stays down while they are on.
     let toggle = ui.add(egui::Button::new(t.enable_alerts).selected(a.enabled));
     if toggle.on_hover_text(t.enable_alerts_tip).clicked() {
         a.enabled = !a.enabled;
@@ -5273,7 +5249,7 @@ fn alerts_tab(ui: &mut egui::Ui, a: &mut settings::Alerts, t: &Text) -> bool {
     test
 }
 
-/// WSJT-X's "Advanced", where its decoding parameters are: the program's own.
+/// "Advanced", where the decoding parameters are: the program's own.
 fn advanced_tab(
     ui: &mut egui::Ui,
     s: &mut Settings,
@@ -5298,8 +5274,8 @@ fn advanced_tab(
         number_row(ui, t.band_from, &mut s.decoding.low_hz, 0..=5000);
         number_row(ui, t.band_to, &mut s.decoding.high_hz, 0..=5000);
     });
-    // WSJT-X's checkable group "Special operating activity", with the one activity of it there
-    // is here.
+    // The checkable group "Special operating activity", with the one activity of it there is
+    // here.
     ui.group(|ui| {
         ui.set_width(ui.available_width());
         ui.checkbox(&mut s.hound, RichText::new(t.special_activity).strong());
@@ -5351,11 +5327,10 @@ fn clock_summary(c: &ClockStatus, t: &Text, pal: &Palette) -> (String, Color32, 
     }
 }
 
-/// "Country Filter", the fork's "UaHam Filter" (`UaHam/SettingsTabs.cpp`, `FilterSettingsWidget`), made of two
-/// lists: the group "Country filter" with a switch for each and the continents, what the filter
-/// does, and the countries of `cty.dat`, each with a tick to exclude it and a tick to hunt it,
-/// of which it has one at most. The list is found in by typing, and narrowed to the excluded or
-/// to the wanted (`listed`).
+/// "Country Filter", made of two lists: the group "Country filter" with a switch for each and
+/// the continents, what the filter does, and the countries of `cty.dat`, each with a tick to
+/// exclude it and a tick to hunt it, of which it has one at most. The list is found in by
+/// typing, and narrowed to the excluded or to the wanted (`listed`).
 fn filter_tab(
     ui: &mut egui::Ui,
     s: &mut Settings,
@@ -5493,7 +5468,7 @@ fn close_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
     response.on_hover_text(name)
 }
 
-/// "Award Site", the fork's "UaHam Site".
+/// "Award Site".
 fn site_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     loose(ui, |ui| {
         ui.checkbox(&mut s.site.enabled, t.site_enabled);
@@ -5503,7 +5478,7 @@ fn site_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
-/// "Callbook", the fork's "QRZ". The password is never shown: what is typed replaces it.
+/// "Callbook". The password is never shown: what is typed replaces it.
 fn qrz_tab(ui: &mut egui::Ui, s: &mut Settings, password: &mut String, t: &Text) {
     loose(ui, |ui| {
         form(ui, "qrz", |ui| {
@@ -5518,8 +5493,8 @@ fn qrz_tab(ui: &mut egui::Ui, s: &mut Settings, password: &mut String, t: &Text)
     });
 }
 
-/// "Automation", WSJT-Z's tab "WSJT-Z": its group "Ignore List".
-fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Text) {
+/// "Automation": its group "Ignore List".
+fn automation_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Text) {
     section(ui, t.ignore_list, |ui| {
         let label = ui.label(t.permanent_ignore);
         let edit = TextEdit::multiline(permanent)
@@ -5532,10 +5507,10 @@ fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Te
         let reset = (t.reset_interval, t.minutes, 999);
         watchdog_row(ui, &mut s.ignore.reset_minutes, reset, t);
     });
-    // WSJT-Z's "Apply filtering to stations calling us", of its tab "Misc".
+    // "Apply filtering to stations calling us".
     let callers = ui.checkbox(&mut s.filtering.callers, t.filter_callers);
     callers.on_hover_text(t.filter_callers_tip);
-    // WSJT-Z's "Find free freq after auto band/mode change", where its "Auto" looks.
+    // "Find free freq after auto band/mode change", and where "Auto" looks.
     let free = &mut s.free_freq;
     ui.group(|ui| {
         ui.set_width(ui.available_width());
@@ -5573,8 +5548,8 @@ mod tests {
 
     #[test]
     fn a_coloured_line_has_text_that_reads_on_it() {
-        // WSJT-X's pale colours take its black; a dark one the window's own; an item's own colour
-        // is its own.
+        // A pale colour takes black; a dark one the window's own; an item's own colour is its
+        // own.
         for pal in [&DARK, &LIGHT] {
             let pale = Some(rgb([0x66, 0xff, 0x66]));
             assert_eq!(ink(None, pale, pal.text), Color32::BLACK);
@@ -5653,7 +5628,7 @@ mod tests {
     }
 
     #[test]
-    fn an_item_is_written_and_moved_as_in_wsjtxs_list() {
+    fn an_item_of_the_highlighting_list_is_written_and_moved() {
         let t = Lang::En.text();
         let mut items = highlight::default_2();
         assert_eq!(item_text(&items[0], t), "My Call in message");
@@ -5706,7 +5681,7 @@ mod tests {
     }
 
     #[test]
-    fn the_watchdog_fields_read_as_wsjtx_writes_them() {
+    fn the_watchdog_fields_read_what_they_write() {
         let t = Lang::En.text();
         assert_eq!(watchdog_text(6.0, t.minutes, t), "6 minutes");
         assert_eq!(watchdog_text(90.0, t.seconds, t), "90 seconds");

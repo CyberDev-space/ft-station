@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The computer's clock, which the periods follow: WSJT-X's rule that the station's clock is set
-//! to within a second of UTC holds here too.
+//! The computer's clock, which the periods follow: the station's clock is to be set to within a
+//! second of UTC.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

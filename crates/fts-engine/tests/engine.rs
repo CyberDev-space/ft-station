@@ -144,7 +144,7 @@ fn a_recorded_series_gives_the_decoders_decodes() {
         .collect();
     assert_eq!(periods.len(), 3);
     assert!(periods.iter().all(|&(_, tx)| !tx));
-    // The time of a decode is its period's start, as WSJT-X prints it.
+    // The time of a decode is its period's start.
     let first = events.iter().find_map(|e| match e {
         EngineEvent::Decode(d) => Some(d.time.clone()),
         _ => None,
@@ -167,7 +167,7 @@ fn a_recorded_series_gives_the_decoders_decodes() {
     );
 }
 
-/// A double-click on a decode, as in WSJT-X: Rx goes to the station, and Tx with it unless held;
+/// A double-click on a decode: Rx goes to the station, and Tx with it unless held;
 /// the station is looked up on QRZ.com; only the decodes near Rx go to the Rx Frequency window.
 #[test]
 fn a_double_click_moves_the_frequencies_and_looks_the_station_up() {
@@ -251,8 +251,8 @@ fn a_double_click_moves_the_frequencies_and_looks_the_station_up() {
     );
 }
 
-/// One FT8 period at 12 kHz: `text` at 1500 Hz where WSJT-X puts it, over noise; silence
-/// (noise) for `None`.
+/// One FT8 period at 12 kHz: `text` at 1500 Hz, starting when a transmission starts, over
+/// noise; silence (noise) for `None`.
 fn period_audio(text: Option<&str>, seed: u32) -> Vec<i16> {
     let mut samples = vec![0i32; 180_000];
     if let Some(text) = text {
@@ -276,8 +276,8 @@ fn period_audio(text: Option<&str>, seed: u32) -> Vec<i16> {
         .collect()
 }
 
-/// WSJT-X's "Decode": the last period once more, around the Rx frequency, here beyond the band
-/// the decoder searches. The decoder is busy meanwhile, and a notice says what it found.
+/// "Decode": the last period once more, around the Rx frequency, here beyond the band the
+/// decoder searches. The decoder is busy meanwhile, and a notice says what it found.
 #[test]
 fn decode_takes_the_last_period_again_where_rx_is() {
     let dir = temp_dir("decode-again");
@@ -371,9 +371,8 @@ fn decode_takes_the_last_period_again_where_rx_is() {
     );
 }
 
-/// The decoder takes the station at the Rx frequency first, as WSJT-X's takes the one at
-/// `nfqso` first: a fast wave that the reply deadline cuts short has the station the operator
-/// works, whose frequency a double click puts Rx on.
+/// The decoder takes the station at the Rx frequency first: a fast wave that the reply deadline
+/// cuts short has the station the operator works, whose frequency a double click puts Rx on.
 #[test]
 fn the_station_at_the_rx_frequency_is_decoded_first() {
     let rec = temp_dir("rx-first");
@@ -416,8 +415,8 @@ fn the_station_at_the_rx_frequency_is_decoded_first() {
     assert_eq!(fast(1000), ["CQ K1ABC FN42", "UR3PKI W9XYZ RR73"]);
 }
 
-/// WSJT-X's "Enable AP": with the QSO told, the partner's RR73 under the noise at Rx is found by
-/// the fast wave, in time to answer it; with AP off it is not.
+/// "Enable AP": with the QSO told, the partner's RR73 under the noise at Rx is found by the fast
+/// wave, in time to answer it; with AP off it is not.
 #[test]
 fn the_partners_reply_is_found_under_the_noise() {
     let rec = temp_dir("ap");
@@ -471,9 +470,9 @@ fn the_partners_reply_is_found_under_the_noise() {
     assert_eq!(fast(false), [] as [String; 0]);
 }
 
-/// JTDX's "AGCc": a receiver with its AGC on holds its gain raised until the stations of a
-/// period come up, and weak signals are lost to the loud start. Switched on, the start is evened
-/// out before the period is decoded, and they are found.
+/// "AGCc": a receiver with its AGC on holds its gain raised until the stations of a period come
+/// up, and weak signals are lost to the loud start. Switched on, the start is evened out before
+/// the period is decoded, and they are found.
 #[test]
 fn agcc_evens_out_the_start_of_a_period() {
     let rec = temp_dir("agcc");
@@ -677,9 +676,9 @@ fn rig_status(events: &EngineEvents, f: impl Fn(&RigStatus) -> bool) -> RigStatu
     }
 }
 
-/// WSJT-X's "Test CAT" and "Test PTT": the transceiver runs with settings not kept yet; PTT
-/// goes on with nothing to transmit, and "Halt Tx" releases it; the end of the test puts the
-/// settings' own transceiver back, here none.
+/// "Test CAT" and "Test PTT": the transceiver runs with settings not kept yet; PTT goes on with
+/// nothing to transmit, and "Halt Tx" releases it; the end of the test puts the settings' own
+/// transceiver back, here none.
 #[test]
 fn test_cat_and_test_ptt() {
     let dir = temp_dir("test-cat");

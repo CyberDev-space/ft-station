@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Protocol of WSJT-X, UaHam fork, `UaHam/SiteServer.cpp` and `UaHam/QsoPayload.cpp` (GPL-3.0).
+//!
 //! The WebSocket endpoint uahamaward.com's log pages connect to, and the JSON of a QSO for it.
 //!
-//! Ported from the owner's fork of WSJT-X 3.0.2: `UaHam/SiteServer.cpp` (127.0.0.1 only; the
-//! port asked for or the first free one of the 20 from it; a greeting to each page as it
-//! connects, before it hears anything else; a QSO to every page connected) and
-//! `UaHam/QsoPayload.cpp` (the JSON of an ADIF record). The site reads them in
+//! It listens on 127.0.0.1 only, on the port asked for or the first free one of the 20 from it,
+//! greets each page as it connects, before the page hears anything else, and sends a QSO to every
+//! page connected, as the JSON of its ADIF record. The site reads them in
 //! `frontend/src/hooks/useLocalBridge.ts` of UaHamAward. Objects go out with their keys in
-//! alphabetical order, as `QJsonObject` writes them.
+//! alphabetical order.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.
 #![warn(
@@ -25,7 +26,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tungstenite::Message;
 
-/// Ports tried, the one asked for included: `SiteServer::PORT_SCAN_SPAN`.
+/// Ports tried, the one asked for included.
 pub const PORT_SCAN_SPAN: u16 = 20;
 /// What the greeting calls this program. Not a bare number, on purpose: the site compares a bare
 /// number with the latest bridge's and would ask the operator to update a program that is not
@@ -242,7 +243,7 @@ pub fn greeting(ws_port: u16, now_iso: &str) -> String {
     .to_string()
 }
 
-/// Now, as `QDateTime::toString(Qt::ISODate)` writes UTC: `2026-12-04T10:15:30Z`.
+/// Now, as an ISO time in UTC: `2026-12-04T10:15:30Z`.
 pub fn now_iso() -> String {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -260,9 +261,8 @@ pub fn iso(unix_seconds: i64) -> String {
     )
 }
 
-/// The JSON of one ADIF record (without its `<eor>`) for the site: `qso_payload_from_adif`. An
-/// empty object when the record has no callsign. `now_iso` is the time of a record that does not
-/// say when the QSO was.
+/// The JSON of one ADIF record (without its `<eor>`) for the site. An empty object when the
+/// record has no callsign. `now_iso` is the time of a record that does not say when the QSO was.
 pub fn qso_payload(record: &str, now_iso: &str) -> Map<String, Value> {
     let mut call = String::new();
     let mut band = String::new();
@@ -437,8 +437,8 @@ mod tests {
     const NOW: &str = "2026-12-04T10:20:00Z";
 
     #[test]
-    fn a_record_of_wsjtx_goes_as_qso_payload_cpp_makes_it() {
-        // A record as WSJT-X writes it, with the type of a field and a padded value.
+    fn a_record_makes_the_payload_the_site_reads() {
+        // A record with the type of a field and a padded value.
         let record = "<call:5>K1ABC <gridsquare:4>FN42 <mode:4>MFSK <submode:3>FT4 \
                       <rst_sent:3>-10 <rst_rcvd:3>+05 <qso_date:8:D>20261204 <time_on:4>1015 \
                       <qso_date_off:8>20261204 <time_off:6>101645 <band:3>20M \
@@ -460,7 +460,7 @@ mod tests {
             })
             .to_string()
         );
-        // Keys in alphabetical order, as QJsonDocument writes them.
+        // Keys in alphabetical order.
         assert!(
             payload
                 .to_string()
@@ -469,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn the_edges_of_qso_payload_cpp() {
+    fn the_edges_of_qso_payload() {
         // A value longer than declared is cut; MODE stays when it is not MFSK; six digits of
         // time; a frequency of whole kilohertz.
         let p = qso_payload(
@@ -499,7 +499,7 @@ mod tests {
         let changes = Arc::new(Mutex::new(Vec::new()));
         let c = changes.clone();
         let server = SiteServer::start(0, move |n| c.lock().unwrap().push(n)).unwrap();
-        // Rule 7: this machine alone, as `SiteServer.cpp` listens (`QHostAddress::LocalHost`).
+        // Rule 7: this machine alone.
         assert!(server.addr.ip().is_loopback());
         let port = server.port();
         let (mut ws, _) =
@@ -535,8 +535,7 @@ mod tests {
         assert_eq!(changes.lock().unwrap().as_slice(), &[1, 0]);
     }
 
-    /// Rule 7: the port asked for from the start is the one the site tries first, 8080
-    /// (`UaHamSitePort` of the fork's `Configuration.cpp`).
+    /// Rule 7: the port asked for from the start is the one the site tries first, 8080.
     #[test]
     fn the_port_is_the_one_the_site_tries_first() {
         assert_eq!(crate::settings::Site::default().port, 8080);

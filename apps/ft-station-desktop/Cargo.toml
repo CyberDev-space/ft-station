@@ -1,7 +1,7 @@
 [package]
 name = "ft-station-desktop"
 build = "../../assets/exe-icon.rs"
-description = "FT Station in a desktop window laid out like WSJT-X's main window"
+description = "FT Station in a desktop window"
 version.workspace = true
 edition.workspace = true
 # eframe 0.36 and later want Rust 1.95; the libraries of the workspace build with 1.93.
