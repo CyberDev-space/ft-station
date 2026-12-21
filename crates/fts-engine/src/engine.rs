@@ -296,6 +296,10 @@ struct SoundWatch {
     /// When the last sound that was not silence came, by the clock ([`now_ms`]).
     since: f64,
     told: bool,
+    /// When this station was last seen transmitting, by the clock. Many transceivers send
+    /// nothing but zeros while they transmit, and the lab's Malamute sends nothing at all
+    /// (2026-12-21): what a receiver does not send then is neither quiet nor lost.
+    keyed: Option<f64>,
 }
 
 impl SoundWatch {
@@ -309,7 +313,20 @@ impl SoundWatch {
         Self {
             since: now,
             told: false,
+            keyed: None,
         }
+    }
+
+    /// The station transmits at `now`: the watch starts again once it is over.
+    fn keyed(&mut self, now: f64) {
+        self.since = now;
+        self.keyed = Some(now);
+    }
+
+    /// Whether the sound missing from `from` on, by the clock, began while the station was
+    /// transmitting.
+    fn keyed_from(&self, from: f64) -> bool {
+        self.keyed.is_some_and(|at| from <= at)
     }
 
     /// `samples` came at `now`: whether to tell that sound comes again.
@@ -1037,6 +1054,11 @@ impl State {
     fn tick(&mut self, now: f64) {
         self.wspr_guard();
         self.watch_clock();
+        if self.ptt_on()
+            && let Some(sound) = &mut self.sound
+        {
+            sound.keyed(now);
+        }
         if let Some(sound) = &mut self.sound
             && sound.quiet(now)
         {
@@ -2072,13 +2094,16 @@ impl State {
         }
         let mut ready = Vec::new();
         let lost = self.assembler.push(t0_ms, samples, &mut ready);
-        if lost > 0 {
+        let lost_s = lost as f64 / f64::from(crate::rx::RATE);
+        // What the receiver did not send while the station transmitted is no audio lost.
+        let keyed = self
+            .sound
+            .as_ref()
+            .is_some_and(|s| s.keyed_from(now - lost_s * 1000.0));
+        if lost > 0 && !keyed {
             self.notice(
                 Level::Error,
-                format!(
-                    "sound: {:.1} s of received audio was lost",
-                    lost as f64 / f64::from(crate::rx::RATE)
-                ),
+                format!("sound: {lost_s:.1} s of received audio was lost"),
             );
         }
         for r in ready {
@@ -5659,6 +5684,53 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
         state.command(EngineCommand::Settings(Box::new(s)));
         assert_eq!(clocks(&ev_rx), [ClockStatus::default()]);
         assert!(ahead(&state).abs() < 1.0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A transceiver that sends no sound while this station transmits, as the lab's Malamute
+    /// does (2026-12-21), is no sound card gone quiet and loses no audio worth telling. Once the
+    /// transmission is over, the watch starts again.
+    #[test]
+    fn a_receiver_silent_while_this_station_transmits_is_not_told() {
+        let (mut state, ev_rx, dir) = ur3pki("engine-sound-keyed", Settings::default());
+        let told = |rx: &mpsc::Receiver<EngineEvent>| {
+            let notices = rx.try_iter().filter_map(|e| match e {
+                EngineEvent::Notice(n) => Some(n.text),
+                _ => None,
+            });
+            notices.collect::<Vec<_>>()
+        };
+        told(&ev_rx);
+        let start = 1000.0 * 15_000.0;
+        let sound = |state: &mut State, blocks: std::ops::Range<i32>| {
+            for i in blocks {
+                state.audio(start + f64::from(i) * 10.0, &vec![1; 120]);
+            }
+        };
+        let later = |state: &mut State, ms: f64| {
+            state.clock_offset_ms += ms;
+            state.tick(state.now_ms());
+        };
+        state.sound = Some(SoundWatch::new(state.now_ms()));
+        // A second of sound, a transmission of 12.6 s with none, and none for a second more.
+        sound(&mut state, 0..100);
+        state.tx = Some(keyed_run(0, 1500, 0));
+        later(&mut state, 12_600.0);
+        state.tx = None;
+        later(&mut state, 1000.0);
+        sound(&mut state, 1460..1600);
+        assert_eq!(told(&ev_rx), Vec::<String>::new());
+        // Ten seconds of none with nothing on the air.
+        later(&mut state, 10_000.0);
+        sound(&mut state, 2600..2610);
+        assert_eq!(
+            told(&ev_rx),
+            [
+                "sound: nothing has come from the sound card for 5 s",
+                "sound: coming in again",
+                "sound: 10.0 s of received audio was lost"
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
