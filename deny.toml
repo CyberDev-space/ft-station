@@ -21,6 +21,9 @@ allow = [
     "OFL-1.1", "Ubuntu-font-1.0", "GPL-3.0-only",
 ]
 confidence-threshold = 0.8
+# The dependencies of the tests as well: cargo-deny leaves them out unless told, and they run on
+# the owner's machine like any other code.
+include-dev = true
 
 [bans]
 multiple-versions = "allow"
