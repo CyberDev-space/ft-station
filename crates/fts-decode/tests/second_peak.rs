@@ -38,6 +38,10 @@ fn on_air(frames: &[(&[f32], f32)], seed: u64) -> Vec<i16> {
 }
 
 /// The frame of `text` at 1500 Hz, at `snr_db` in 2500 Hz as WSJT-X gives it.
+#[expect(
+    clippy::expect_used,
+    reason = "a helper of the tests, which Clippy does not take for test code: a text that does not encode is a fault of the test"
+)]
 fn frame(text: &str, snr_db: f32) -> Vec<f32> {
     // 2500 / 6000 of the noise's power is in 2500 Hz.
     let amplitude = 1000.0 * (2.0 * 10f32.powf(snr_db / 10.0) * 2500.0 / 6000.0).sqrt();

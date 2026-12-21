@@ -44,6 +44,10 @@ fn on_air(mode: CoreMode, text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
 }
 
 /// [`on_air`] with the RR73 in the code `square` says.
+#[expect(
+    clippy::expect_used,
+    reason = "a helper of the tests, which Clippy does not take for test code: a text that does not encode is a fault of the test"
+)]
 fn on_air_as(square: bool, mode: CoreMode, text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
     let options = EncodeOptions::new().grid_rr73(square);
     let tx = encode_with(mode, text, &options).expect("a message that encodes");

@@ -43,6 +43,10 @@ fn on_air(text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
     on_air_in(CoreMode::Ft8, text, amplitude, seed)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "a helper of the tests, which Clippy does not take for test code: a text that does not encode is a fault of the test"
+)]
 fn on_air_in(mode: CoreMode, text: &str, amplitude: i16, seed: u64) -> Vec<i16> {
     let tx = encode(mode, text).expect("a message that encodes");
     let frame = tx.synthesize_i16(&TxAudio::new(SAMPLE_RATE, 1500.0), amplitude);

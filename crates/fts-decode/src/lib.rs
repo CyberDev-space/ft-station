@@ -824,6 +824,10 @@ impl Mode for Ft8 {
         extras.filter = MessageFilter::AlsoAccept(also_accept);
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the strategy is SinglePass, set here: mfsk-core refuses candidates only to SicEarly and a sniper"
+    )]
     fn at_rx(decoder: &mut Decoder<Self>, audio: &[i16], hint: ApHint) -> Vec<Row<DecodeResult>> {
         // No candidate and no hypothesis: what is left of the decode is the list at Rx.
         let extras = decoder.extras_mut();
@@ -847,6 +851,10 @@ impl Mode for Ft8 {
         let extras = decoder.extras_mut();
         extras.tuning.strategy = Some(Ft8Strategy::SinglePass);
         extras.a7_list = Some(list);
+        #[expect(
+            clippy::expect_used,
+            reason = "the strategy is SinglePass, set above: mfsk-core refuses candidates only to SicEarly and a sniper"
+        )]
         let result = decoder
             .decode_candidates(&SlotInput::i16(audio).list_budget(keep_going), &[])
             .expect("a single pass takes the candidates it is given");
@@ -866,6 +874,10 @@ impl Mode for Ft8 {
         decoder.extras_mut().baseline_band = band;
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "the strategy is SinglePass, set here: mfsk-core refuses candidates only to SicEarly and a sniper"
+    )]
     fn look_for(
         decoder: &mut Decoder<Self>,
         audio: &[i16],
@@ -1767,6 +1779,10 @@ impl<P: Mode> Session<P> {
         }
         self.configure(unit, unit == Unit::Deep);
         let result = match unit {
+            #[expect(
+                clippy::unreachable,
+                reason = "AtRx has returned above, and the background's queue holds no unit of the fast phase"
+            )]
             Unit::Fast(_) | Unit::AtRx => unreachable!("not a decode of the background"),
             // The list is read within the background's time too: it gives way to the next
             // period's decode as the candidates do.
