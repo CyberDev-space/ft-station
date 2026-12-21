@@ -48,6 +48,8 @@ const EVENTS_BUFFER: usize = 1024;
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
+/// The picture of the author's blog, in "About".
+const AUTHOR_PNG: &[u8] = include_bytes!("../../../assets/author.png");
 
 /// WSJT-X's waterfall palettes, as the window paints with them (`fts_engine::palette`): pairs of
 /// a name and its 256 colours, `rrggbb` each, in WSJT-X's order.
@@ -283,7 +285,8 @@ struct App {
 }
 
 /// The page, its script and style, the waterfall's palettes, the default colours of decodes, the
-/// flags of the countries and where each of them is, and the WebSocket at `/ws`. It asks who connects ([`Reach`]), so it is served with the addresses
+/// flags of the countries and where each of them is, the picture of the author's blog, and the
+/// WebSocket at `/ws`. It asks who connects ([`Reach`]), so it is served with the addresses
 /// of the connections, as [`serve`] does.
 pub fn router(hub: Arc<Hub>, access: Access) -> Router {
     let app = App {
@@ -318,6 +321,10 @@ pub fn router(hub: Arc<Hub>, access: Access) -> Router {
         .route(
             "/flags.css",
             get(|| async { page("text/css; charset=utf-8", FLAGS_CSS.as_str()) }),
+        )
+        .route(
+            "/author.png",
+            get(|| async { page("image/png", AUTHOR_PNG) }),
         )
         .route("/ws", get(websocket))
         .fallback(|| async { StatusCode::NOT_FOUND })

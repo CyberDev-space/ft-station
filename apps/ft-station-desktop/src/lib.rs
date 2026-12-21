@@ -186,6 +186,12 @@ const DECODING: Color32 = Color32::from_rgb(0x00, 0xff, 0xff);
 /// The Tx watchdog's alarm, the web page's.
 const ALARM: Color32 = Color32::from_rgb(0xc6, 0x28, 0x28);
 
+/// Who made the program: in the window's title and in "About", with the blog and its picture.
+pub const AUTHOR: &str = "UR3PKI";
+const AUTHOR_HOME: &str = "https://cyberdev.space";
+const AUTHOR_PICTURE: &[u8] = include_bytes!("../../../assets/author.png");
+const LICENSE: &str = "https://www.gnu.org/licenses/gpl-3.0.html";
+
 /// WSJT-X's heading over the decodes, its last word translated as WSJT-X translates it.
 const HEADING: &str = "UTC     dB   DT Freq    ";
 /// From the edge of a decode window to the text of its lines.
@@ -226,7 +232,7 @@ const FIELD_WIDTH: f32 = 220.0;
 /// Every spin box of the window and of the settings, so that those of a block line up: as wide as
 /// "4000 Hz" in either language.
 const SPIN_WIDTH: f32 = 72.0;
-/// The least of the list of countries on "UaHam Filter", which takes what the page has left,
+/// The least of the list of countries on "Country Filter", which takes what the page has left,
 /// and a column of ticks in it.
 const COUNTRIES_HEIGHT: f32 = 120.0;
 const TICK_WIDTH: f32 = 76.0;
@@ -234,7 +240,6 @@ const TICK_WIDTH: f32 = 76.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
     Tx,
-    UaHam,
     CallInfo,
     HeardBy,
     Filtering,
@@ -242,6 +247,7 @@ enum Tab {
     Ignore,
     Alerts,
     Others,
+    UaHam,
 }
 
 /// The tabs of the settings window: WSJT-X's settings dialog's (`Configuration.ui`) that the
@@ -287,7 +293,7 @@ enum Said {
 /// The settings window while it is open: the changes, kept apart until "Save".
 struct Draft {
     settings: Settings,
-    /// What is typed to find a country on "UaHam Filter", and the list shown there: every
+    /// What is typed to find a country on "Country Filter", and the list shown there: every
     /// country when none.
     find: String,
     listed: Option<List>,
@@ -443,6 +449,10 @@ pub struct Station {
     /// replace it is up.
     call3_has: Option<String>,
     log: Option<LogDraft>,
+    /// "About" is up.
+    about: bool,
+    /// The picture of the author's blog, made a texture with the window's style.
+    author: Option<egui::TextureHandle>,
 }
 
 impl Station {
@@ -503,6 +513,8 @@ impl Station {
             browse: None,
             call3_has: None,
             log: None,
+            about: false,
+            author: None,
         }
     }
 
@@ -562,6 +574,7 @@ impl Station {
         if !self.styled {
             style(&ctx);
             self.flags = Some(flags_texture(&ctx));
+            self.author = author_texture(&ctx);
             self.styled = true;
         }
         self.pump();
@@ -613,6 +626,7 @@ impl Station {
         self.delete_window(&ctx, t);
         self.call3_window(&ctx, t);
         self.log_window(&ctx, t);
+        self.about_window(&ctx, t);
 
         for c in std::mem::take(&mut self.outbox) {
             (self.commands)(c);
@@ -696,6 +710,7 @@ impl Station {
             || self.log.is_some()
             || self.confirm_delete
             || self.call3_has.is_some()
+            || self.about
         {
             return;
         }
@@ -852,6 +867,13 @@ impl Station {
                     let settings = Settings { save, ..s.clone() };
                     self.outbox
                         .push(EngineCommand::Settings(Box::new(settings)));
+                    ui.close();
+                }
+            });
+            // WSJT-X's menu "Help": "About".
+            ui.menu_button(t.help_menu, |ui| {
+                if ui.button(t.about).clicked() {
+                    self.about = true;
                     ui.close();
                 }
             });
@@ -1325,7 +1347,6 @@ impl Station {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 ui.spacing_mut().button_padding.x = 3.0;
                 ui.selectable_value(&mut self.tab, Tab::Tx, "1");
-                ui.selectable_value(&mut self.tab, Tab::UaHam, "UaHam");
                 ui.selectable_value(&mut self.tab, Tab::CallInfo, t.call_info);
                 ui.selectable_value(&mut self.tab, Tab::HeardBy, t.heard_by_tab);
                 ui.selectable_value(&mut self.tab, Tab::Filtering, t.filtering);
@@ -1333,6 +1354,7 @@ impl Station {
                 ui.selectable_value(&mut self.tab, Tab::Ignore, t.ignore_tab);
                 ui.selectable_value(&mut self.tab, Tab::Alerts, t.alerts_tab);
                 ui.selectable_value(&mut self.tab, Tab::Others, t.others_tab);
+                ui.selectable_value(&mut self.tab, Tab::UaHam, "UaHam");
             });
             ui.separator();
             match self.tab {
@@ -2371,8 +2393,8 @@ impl Station {
                     (SettingsTab::Filter, t.filter_tab),
                     (SettingsTab::Site, t.site_tab),
                     (SettingsTab::Language, t.language_tab),
-                    (SettingsTab::Qrz, "QRZ"),
-                    (SettingsTab::Wsjtz, "WSJT-Z"),
+                    (SettingsTab::Qrz, t.callbook_tab),
+                    (SettingsTab::Wsjtz, t.automation_tab),
                 ] {
                     let button = ui.selectable_value(&mut self.settings_tab, tab, name);
                     if tab == SettingsTab::TxMacros {
@@ -2770,6 +2792,50 @@ impl Station {
         }
         if done.is_some() || modal.should_close() {
             self.confirm_delete = false;
+        }
+    }
+
+    /// WSJT-X's "About": the program and its version, who made it and their blog, the license,
+    /// and that it comes with no warranty, as GPL-3.0's "Appropriate Legal Notices" ask.
+    fn about_window(&mut self, ctx: &egui::Context, t: &Text) {
+        if !self.about {
+            return;
+        }
+        let pal = palette_of(ctx);
+        let mut done = false;
+        let modal = egui::Modal::new(egui::Id::unique("about")).show(ctx, |ui| {
+            ui.set_min_width(340.0);
+            ui.set_max_width(400.0);
+            let title = |ui: &mut egui::Ui| ui.heading(t.about);
+            let (_, closed) =
+                egui::Sides::new().show(ui, title, |ui| close_button(ui, t.close).clicked());
+            done |= closed;
+            ui.label(RichText::new(format!("FT Station {}", fts_engine::VERSION)).strong());
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if let Some(picture) = &self.author {
+                    ui.add(egui::Image::new(picture).fit_to_exact_size(vec2(96.0, 96.0)));
+                }
+                ui.vertical(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(RichText::new(AUTHOR).size(20.0).strong());
+                    ui.label(t.author_role);
+                    ui.hyperlink_to("cyberdev.space", AUTHOR_HOME);
+                });
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new(format!("© 2026 {AUTHOR} ·")).color(pal.dim));
+                ui.hyperlink_to("GPL-3.0", LICENSE);
+            });
+            ui.add(egui::Label::new(RichText::new(t.disclaimer).color(pal.dim)).wrap());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                done |= ui.button(t.ok).clicked();
+            });
+        });
+        if done || modal.should_close() {
+            self.about = false;
         }
     }
 
@@ -3384,6 +3450,21 @@ fn flags_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let size = [frame.width as usize, frame.height as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels[..frame.buffer_size()]);
     ctx.load_texture("flags", image, egui::TextureOptions::LINEAR)
+}
+
+/// The picture of the author's blog as a texture, for "About": none if it cannot be read.
+fn author_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(AUTHOR_PICTURE))
+        .read_info()
+        .ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut pixels).ok()?;
+    if (frame.color_type, frame.bit_depth) != (png::ColorType::Rgba, png::BitDepth::Eight) {
+        return None;
+    }
+    let size = [frame.width as usize, frame.height as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, pixels.get(..frame.buffer_size())?);
+    Some(ctx.load_texture("author", image, egui::TextureOptions::LINEAR))
 }
 
 fn rgb([r, g, b]: Rgb) -> Color32 {
@@ -5221,7 +5302,7 @@ fn clock_summary(c: &ClockStatus, t: &Text, pal: &Palette) -> (String, Color32, 
     }
 }
 
-/// The fork's "UaHam Filter" (`UaHam/SettingsTabs.cpp`, `FilterSettingsWidget`), made of two
+/// "Country Filter", the fork's "UaHam Filter" (`UaHam/SettingsTabs.cpp`, `FilterSettingsWidget`), made of two
 /// lists: the group "Country filter" with a switch for each and the continents, what the filter
 /// does, and the countries of `cty.dat`, each with a tick to exclude it and a tick to hunt it,
 /// of which it has one at most. The list is found in by typing, and narrowed to the excluded or
@@ -5363,7 +5444,7 @@ fn close_button(ui: &mut egui::Ui, name: &str) -> egui::Response {
     response.on_hover_text(name)
 }
 
-/// The fork's "UaHam Site".
+/// "Award Site", the fork's "UaHam Site".
 fn site_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     loose(ui, |ui| {
         ui.checkbox(&mut s.site.enabled, t.site_enabled);
@@ -5373,7 +5454,7 @@ fn site_tab(ui: &mut egui::Ui, s: &mut Settings, t: &Text) {
     });
 }
 
-/// The fork's "QRZ". The password is never shown: what is typed replaces it.
+/// "Callbook", the fork's "QRZ". The password is never shown: what is typed replaces it.
 fn qrz_tab(ui: &mut egui::Ui, s: &mut Settings, password: &mut String, t: &Text) {
     loose(ui, |ui| {
         form(ui, "qrz", |ui| {
@@ -5388,7 +5469,7 @@ fn qrz_tab(ui: &mut egui::Ui, s: &mut Settings, password: &mut String, t: &Text)
     });
 }
 
-/// WSJT-Z's "WSJT-Z": its group "Ignore List".
+/// "Automation", WSJT-Z's tab "WSJT-Z": its group "Ignore List".
 fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Text) {
     section(ui, t.ignore_list, |ui| {
         let label = ui.label(t.permanent_ignore);
@@ -5423,6 +5504,12 @@ fn wsjtz_tab(ui: &mut egui::Ui, s: &mut Settings, permanent: &mut String, t: &Te
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_authors_picture_is_read() {
+        let picture = author_texture(&egui::Context::default()).unwrap();
+        assert_eq!(picture.resolution(), [192, 192]);
+    }
 
     #[test]
     fn the_dial_takes_megahertz_and_kilohertz() {

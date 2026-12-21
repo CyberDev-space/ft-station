@@ -591,7 +591,7 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     h.run();
     h.get_by_label("Rescan ADIF Log").click();
     h.run();
-    h.get_by_label("QRZ").click();
+    h.get_by_label("Callbook").click();
     h.run();
     h.get_by_label("Password:")
         .set_text_value_accesskit("secret");
@@ -714,6 +714,42 @@ fn every_command_the_web_page_gives_the_window_gives_too() {
     assert!(missing.is_empty(), "not given from the window: {missing:?}");
     assert!(!given.contains("shutdown"));
     assert!(!given.contains("notice"));
+}
+
+/// WSJT-X's "Help" > "About": the program and its version, who made it, their blog and the
+/// license. Esc closes it and halts nothing, as in WSJT-X's dialogs; so does "OK".
+#[test]
+fn about_says_who_made_the_program() {
+    let (mut h, sent) = window(Lang::En, &[]);
+    h.run();
+    let callsigns = h.query_all_by_label("UR3PKI").count();
+    for close in [Key::Escape, Key::Enter] {
+        h.get_by_label("Help").click();
+        h.run();
+        h.get_by_label("About FT Station").click();
+        h.run();
+        h.get_by_label(&format!("FT Station {}", fts_engine::VERSION));
+        assert_eq!(h.query_all_by_label("UR3PKI").count(), callsigns + 1);
+        h.get_by_label("Software engineer");
+        h.get_by_label("cyberdev.space");
+        h.get_by_label("GPL-3.0");
+        h.get_by_label_contains("You use it at your own risk");
+        if close == Key::Escape {
+            h.key_press(close);
+        } else {
+            h.get_by_label("OK").click();
+        }
+        h.run();
+        assert!(h.query_by_label("Software engineer").is_none());
+        assert_eq!(taken(&sent), []);
+    }
+    let (mut h, _) = window(Lang::Uk, &[]);
+    h.run();
+    h.get_by_label("Довідка").click();
+    h.run();
+    h.get_by_label("Про FT Station").click();
+    h.run();
+    h.get_by_label("Розробник програмного забезпечення");
 }
 
 #[test]
@@ -1674,10 +1710,10 @@ fn wsjtz_driven() -> Vec<EngineCommand> {
     h.state_mut().apply(&EngineEvent::Settings(s));
     h.run();
     h.get_by_label("Smart Mode Switching");
-    // The settings' tab "WSJT-Z": where "Auto" looks, and whether Auto CQ's turn starts there.
+    // The settings' tab "Automation", WSJT-Z's "WSJT-Z": where "Auto" looks, and whether Auto CQ's turn starts there.
     h.key_press(Key::F2);
     h.run();
-    h.get_by_label("WSJT-Z").click();
+    h.get_by_label("Automation").click();
     h.run();
     h.get_by_label("Find free freq after auto band/mode change")
         .click();
@@ -1929,7 +1965,7 @@ fn wsjt_z_filtering_is_set_from_the_window() {
 
     h.key_press(Key::F2);
     h.run();
-    h.get_by_label("WSJT-Z").click();
+    h.get_by_label("Automation").click();
     h.run();
     h.get_by_label("Apply filtering to stations calling us")
         .click();
@@ -2762,11 +2798,11 @@ fn the_settings_are_in_wsjtxs_tabs() {
         ("Reporting", "Звітування", "UDP Server port number:"),
         ("Colors", "Кольори", "Highlight by Mode"),
         ("Advanced", "Додатково", "Fast phase:"),
-        ("UaHam Filter", "Фільтр країн", "Untick the shown"),
-        ("UaHam Site", "Сайт UaHam", "WebSocket port:"),
+        ("Country Filter", "Фільтр країн", "Untick the shown"),
+        ("Award Site", "Сайт дипломів", "WebSocket port:"),
         ("Language", "Мова", "Interface language:"),
-        ("QRZ", "QRZ", "QRZ.com user:"),
-        ("WSJT-Z", "WSJT-Z", "Permanent Ignore list:"),
+        ("Callbook", "Довідник", "QRZ.com user:"),
+        ("Automation", "Автоматизація", "Permanent Ignore list:"),
     ];
     let (mut h, sent) = window(Lang::En, &[]);
     h.run();
@@ -2796,7 +2832,7 @@ fn the_settings_are_in_wsjtxs_tabs() {
     h.run();
     h.get_by_label("Data/Pkt").click();
     h.run();
-    h.get_by_label("UaHam Filter").click();
+    h.get_by_label("Country Filter").click();
     h.run();
     h.get_by_label("Hunt: show only the wanted countries")
         .click();
@@ -3012,11 +3048,11 @@ fn the_settings_window_stands_still() {
         "Colors",
         "Advanced",
         "Alerts",
-        "UaHam Filter",
-        "UaHam Site",
+        "Country Filter",
+        "Award Site",
         "Language",
-        "QRZ",
-        "WSJT-Z",
+        "Callbook",
+        "Automation",
     ];
     let ukrainian = [
         "Загальні",
@@ -3028,10 +3064,10 @@ fn the_settings_window_stands_still() {
         "Додатково",
         "Сповіщення",
         "Фільтр країн",
-        "Сайт UaHam",
+        "Сайт дипломів",
         "Мова",
-        "QRZ",
-        "WSJT-Z",
+        "Довідник",
+        "Автоматизація",
     ];
     let countries = (0..340).map(|i| Country {
         name: format!("Country {i}"),
@@ -3109,7 +3145,7 @@ fn settings_sent(sent: &Sent) -> Settings {
     settings.expect("the settings are sent")
 }
 
-/// "UaHam Filter", the fork's `FilterSettingsWidget` made of two lists: a country of `cty.dat`
+/// "Country Filter", the fork's "Country Filter", `FilterSettingsWidget` made of two lists: a country of `cty.dat`
 /// has a tick to exclude it and a tick to hunt it, and one of the two at most; the list is found
 /// in by typing a part of a name or a prefix, and narrowed to the countries of one list; a prefix
 /// kept from another `cty.dat` is there to untick.
@@ -3137,7 +3173,7 @@ fn the_countries_of_the_filter_are_ticked_on_two_lists() {
     h.run();
     h.key_press(Key::F2);
     h.run();
-    h.get_by_label("UaHam Filter").click();
+    h.get_by_label("Country Filter").click();
     h.run();
     for head in ["Exclude", "Hunt", "Country"] {
         h.get_by_label(head);
@@ -3752,11 +3788,11 @@ fn pictures_of_the_window() {
         ("Reporting", "settings-reporting.png"),
         ("Colors", "settings-colors.png"),
         ("Advanced", "settings-advanced.png"),
-        ("UaHam Filter", "settings-filter.png"),
-        ("UaHam Site", "settings-site.png"),
+        ("Country Filter", "settings-filter.png"),
+        ("Award Site", "settings-site.png"),
         ("Language", "settings-language.png"),
-        ("QRZ", "settings-qrz.png"),
-        ("WSJT-Z", "settings-wsjtz.png"),
+        ("Callbook", "settings-callbook.png"),
+        ("Automation", "settings-automation.png"),
     ] {
         h.get_by_label(tab).click();
         h.run();
@@ -3797,6 +3833,21 @@ fn pictures_of_the_window() {
             "Записати QSO"
         };
         h.get_by_label(button).click();
+        h.run();
+        h.run_steps(5);
+        picture(&mut h, name);
+    }
+
+    // "Help" > "About", in both languages.
+    for (lang, help, about, name) in [
+        (Lang::En, "Help", "About FT Station", "about.png"),
+        (Lang::Uk, "Довідка", "Про FT Station", "about-uk.png"),
+    ] {
+        let (mut h, _) = window(lang, &[]);
+        h.run();
+        h.get_by_label(help).click();
+        h.run();
+        h.get_by_label(about).click();
         h.run();
         h.run_steps(5);
         picture(&mut h, name);

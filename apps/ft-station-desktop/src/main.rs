@@ -88,7 +88,11 @@ fn main() -> ExitCode {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(format!("FT Station {}", fts_engine::VERSION))
+            .with_title(format!(
+                "FT Station {} by {}",
+                fts_engine::VERSION,
+                ft_station_desktop::AUTHOR
+            ))
             .with_app_id("ft-station")
             .with_inner_size([1280.0, 860.0])
             .with_min_inner_size([980.0, 640.0])
@@ -185,56 +189,76 @@ fn direct3d() -> eframe::WgpuConfiguration {
     options
 }
 
-/// The program's own icon, the web page's: a trace across a dark square.
+/// The program's own icon, the window's: [`draw_icon`] at 128 px.
 fn icon() -> egui::IconData {
-    const N: usize = 64;
-    // The web icon's path, in its 32 units.
-    const TRACE: [(f32, f32); 7] = [
-        (5.0, 22.0),
-        (9.0, 22.0),
-        (12.0, 10.0),
-        (16.0, 26.0),
-        (19.0, 16.0),
-        (21.0, 22.0),
-        (27.0, 22.0),
-    ];
-    let scale = N as f32 / 32.0;
-    let mut rgba = Vec::with_capacity(N * N * 4);
-    for y in 0..N {
-        for x in 0..N {
-            let (px, py) = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
-            // The square, its corners rounded by 6.
-            let (qx, qy) = ((px - 16.0).abs() - 10.0, (py - 16.0).abs() - 10.0);
-            let outside = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - 6.0;
-            let square = (0.5 - outside * scale).clamp(0.0, 1.0);
-            // The trace, 2.4 wide.
-            let d = TRACE
-                .windows(2)
-                .map(|w| distance((px, py), w[0], w[1]))
-                .fold(f32::MAX, f32::min);
-            let trace = (0.5 - (d - 1.2) * scale).clamp(0.0, 1.0);
-            let mix =
-                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * trace).round() as u8;
-            rgba.extend([
-                mix(0x10, 0x46),
-                mix(0x18, 0xd3),
-                mix(0x26, 0x9a),
-                (square * 255.0).round() as u8,
-            ]);
-        }
-    }
+    const N: usize = 128;
     egui::IconData {
-        rgba,
+        rgba: draw_icon(N),
         width: N as u32,
         height: N as u32,
     }
 }
 
-/// From a point to a segment.
-fn distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+/// FT8's Costas array, the tones of its sync blocks: the heights of the bars under the letters.
+const COSTAS: [u8; 7] = [3, 1, 4, 0, 6, 5, 2];
+/// The square's blue at its top and at its bottom, `#1552c0` and `#051d52`.
+const BLUE: [[f32; 3]; 2] = [[21.0, 82.0, 192.0], [5.0, 29.0, 82.0]];
+/// The letters' and the bars' yellow, `#ffd500`, and their glow's, `#ffc800`.
+const YELLOW: [f32; 3] = [255.0, 213.0, 0.0];
+const GLOW: [f32; 3] = [255.0, 200.0, 0.0];
+
+/// The icon at `n` px, RGBA: "FT" in yellow over a row of bars, the tones of FT8, on a square of
+/// blue darkening downwards. It is drawn in units of 64 a side. The page's icon (`index.html`),
+/// `assets/ft-station.ico` and `assets/ft-station.png` are the same drawing.
+fn draw_icon(n: usize) -> Vec<u8> {
+    // The letters and the bars, each a box with rounded corners: (x0, y0, x1, y1, radius).
+    let mut boxes = vec![
+        (11.0, 10.0, 18.0, 40.0, 1.6),
+        (11.0, 10.0, 29.0, 17.0, 1.6),
+        (11.0, 22.0, 26.0, 28.3, 1.6),
+        (32.0, 10.0, 54.0, 17.0, 1.6),
+        (39.5, 10.0, 46.5, 40.0, 1.6),
+    ];
+    let cell = 43.0 / 7.0;
+    for (k, tone) in COSTAS.iter().enumerate() {
+        let x0 = 11.0 + k as f32 * cell + 0.5;
+        let height = 2.2 + f32::from(*tone) * 1.05;
+        boxes.push((x0, 54.0 - height, x0 + cell - 1.2, 54.0, 0.9));
+    }
+    let scale = n as f32 / 64.0;
+    let mut rgba = Vec::with_capacity(n * n * 4);
+    for y in 0..n {
+        for x in 0..n {
+            let p = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
+            let square =
+                (0.5 - rounded_box(p, (2.0, 2.0, 62.0, 62.0, 13.0)) * scale).clamp(0.0, 1.0);
+            let d = boxes
+                .iter()
+                .map(|b| rounded_box(p, *b))
+                .fold(f32::MAX, f32::min);
+            let ink = (0.5 - d * scale).clamp(0.0, 1.0);
+            // The yellow glows around the letters and the bars.
+            let glow = 0.45 * (-(d.max(0.0) / 1.6).powi(2)).exp();
+            let color = |c: usize| {
+                let blue = lerp(BLUE[0][c], BLUE[1][c], p.1 / 64.0);
+                lerp(lerp(blue, GLOW[c], glow), YELLOW[c], ink)
+            };
+            rgba.extend([color(0), color(1), color(2), square * 255.0].map(|v| v.round() as u8));
+        }
+    }
+    rgba
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// From a point to a box with rounded corners, `(x0, y0, x1, y1, radius)`: negative inside.
+fn rounded_box(p: (f32, f32), b: (f32, f32, f32, f32, f32)) -> f32 {
+    let (x0, y0, x1, y1, r) = b;
+    let qx = (p.0 - (x0 + x1) / 2.0).abs() - (x1 - x0) / 2.0 + r;
+    let qy = (p.1 - (y0 + y1) / 2.0).abs() - (y1 - y0) / 2.0 + r;
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
 }
 
 #[cfg(test)]
@@ -254,12 +278,98 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_a_dark_square_with_a_green_trace() {
+    fn the_icon_is_ft_in_yellow_over_the_tones_of_ft8_on_blue() {
         let icon = icon();
-        assert_eq!(icon.rgba.len(), 64 * 64 * 4);
-        let at = |x: usize, y: usize| &icon.rgba[(y * 64 + x) * 4..][..4];
+        assert_eq!(icon.rgba.len(), 128 * 128 * 4);
+        // At a point in the drawing's units of 64.
+        let at = |x: usize, y: usize| &icon.rgba[(y * 2 * 128 + x * 2) * 4..][..4];
         assert_eq!(at(0, 0)[3], 0, "the corner is rounded off");
-        assert_eq!(at(32, 4), [0x10, 0x18, 0x26, 255]);
-        assert_eq!(at(10, 44)[1], 0xd3, "on the trace");
+        assert_eq!(at(14, 25), [255, 213, 0, 255], "the F");
+        assert_eq!(at(43, 25), [255, 213, 0, 255], "the T");
+        let sky = at(30, 34);
+        assert!(
+            sky[2] > 100 && sky[0] < 30 && sky[3] == 255,
+            "blue: {sky:?}"
+        );
+        // The fifth bar is the highest tone, the fourth the lowest.
+        assert_eq!(at(38, 47), [255, 213, 0, 255]);
+        assert!(at(32, 47)[2] > 60, "{:?}", at(32, 47));
+    }
+
+    const ICO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/ft-station.ico");
+    const PNG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/ft-station.png");
+    /// The sizes Windows asks an exe's icon for.
+    const ICO_SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+
+    fn encode(n: u32) -> Vec<u8> {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, n, n);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&draw_icon(n as usize)).unwrap();
+        writer.finish().unwrap();
+        png
+    }
+
+    fn decode(png: &[u8]) -> (u32, Vec<u8>) {
+        let mut reader = png::Decoder::new(io::Cursor::new(png)).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        pixels.truncate(frame.buffer_size());
+        (frame.width, pixels)
+    }
+
+    /// `assets/ft-station.ico`, the exe's icon on Windows, and `assets/ft-station.png` are
+    /// [`draw_icon`] at their sizes, but for a step of rounding: a change of the drawing is to be
+    /// written into them by `draw_the_icon_files`.
+    #[test]
+    fn the_icon_files_are_the_drawing() {
+        let same = |png: &[u8]| {
+            let (n, pixels) = decode(png);
+            let drawn = draw_icon(n as usize);
+            assert!(
+                pixels.len() == drawn.len()
+                    && pixels.iter().zip(&drawn).all(|(a, b)| a.abs_diff(*b) <= 1),
+                "{n} px: not the drawing; cargo test -p ft-station-desktop --bin ft-station-desktop -- --ignored draw_the_icon_files"
+            );
+            n
+        };
+        let ico = std::fs::read(ICO).unwrap();
+        let count = usize::from(u16::from_le_bytes([ico[4], ico[5]]));
+        let sizes: Vec<u32> = (0..count)
+            .map(|i| {
+                let entry = &ico[6 + 16 * i..][..16];
+                let length = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+                let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+                same(&ico[offset..][..length])
+            })
+            .collect();
+        assert_eq!(sizes, ICO_SIZES);
+        assert_eq!(same(&std::fs::read(PNG).unwrap()), 256);
+    }
+
+    #[test]
+    #[ignore = "writes the icon's files in assets/: run it once the drawing changes"]
+    fn draw_the_icon_files() {
+        let images: Vec<Vec<u8>> = ICO_SIZES.iter().map(|n| encode(*n)).collect();
+        let count = u16::try_from(images.len()).unwrap();
+        let mut ico = [0, 0, 1, 0].to_vec();
+        ico.extend(count.to_le_bytes());
+        let mut offset = 6 + 16 * images.len();
+        for (n, png) in ICO_SIZES.iter().zip(&images) {
+            // 256 is written as 0.
+            let side = u8::try_from(*n % 256).unwrap();
+            ico.extend([side, side, 0, 0, 1, 0, 32, 0]);
+            ico.extend(u32::try_from(png.len()).unwrap().to_le_bytes());
+            ico.extend(u32::try_from(offset).unwrap().to_le_bytes());
+            offset += png.len();
+        }
+        for png in &images {
+            ico.extend(png);
+        }
+        std::fs::write(ICO, ico).unwrap();
+        std::fs::write(PNG, encode(256)).unwrap();
     }
 }

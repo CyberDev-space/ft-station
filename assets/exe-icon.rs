@@ -1,7 +1,7 @@
 //! The build script of both programs: the exe's icon on Windows, for Explorer, shortcuts and the
-//! taskbar. `ft-station.ico` beside it is the trace of `icon()` in the window's `main.rs`, the
-//! window's and the web page's icon, drawn by the same formula at each size Windows asks for. On
-//! the other systems nothing is done.
+//! taskbar. `ft-station.ico` beside it is `draw_icon` of the window's `main.rs`, the window's and
+//! the web page's icon, at each size Windows asks for; a test there keeps them the same. On the
+//! other systems nothing is done.
 
 #![expect(
     clippy::print_stdout,

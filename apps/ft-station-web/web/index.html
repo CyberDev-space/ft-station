@@ -4,8 +4,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FT Station</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23101826'/%3E%3Cpath d='M5 22h4l3-12 4 16 3-10 2 6h6' fill='none' stroke='%2346d39a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<title>FT Station by UR3PKI</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='b' x1='0' y1='0' x2='0' y2='64' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%231552c0'/%3E%3Cstop offset='1' stop-color='%23051d52'/%3E%3C/linearGradient%3E%3Cfilter id='g' x='-50%25' y='-50%25' width='200%25' height='200%25'%3E%3CfeGaussianBlur stdDeviation='1.6'/%3E%3C/filter%3E%3Cg id='f'%3E%3Crect x='11' y='10' width='7' height='30' rx='1.6'/%3E%3Crect x='11' y='10' width='18' height='7' rx='1.6'/%3E%3Crect x='11' y='22' width='15' height='6.3' rx='1.6'/%3E%3Crect x='32' y='10' width='22' height='7' rx='1.6'/%3E%3Crect x='39.5' y='10' width='7' height='30' rx='1.6'/%3E%3Crect x='11.50' y='48.65' width='4.94' height='5.35' rx='.9'/%3E%3Crect x='17.64' y='50.75' width='4.94' height='3.25' rx='.9'/%3E%3Crect x='23.79' y='47.60' width='4.94' height='6.40' rx='.9'/%3E%3Crect x='29.93' y='51.80' width='4.94' height='2.20' rx='.9'/%3E%3Crect x='36.07' y='45.50' width='4.94' height='8.50' rx='.9'/%3E%3Crect x='42.21' y='46.55' width='4.94' height='7.45' rx='.9'/%3E%3Crect x='48.36' y='49.70' width='4.94' height='4.30' rx='.9'/%3E%3C/g%3E%3C/defs%3E%3Crect x='2' y='2' width='60' height='60' rx='13' fill='url(%23b)'/%3E%3Cuse href='%23f' fill='%23ffc800' opacity='.9' filter='url(%23g)'/%3E%3Cuse href='%23f' fill='%23ffd500'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="flags.css">
 <script src="app.js" defer></script>
@@ -67,6 +67,12 @@
       <label><input type="radio" name="menu-all-txt" value="yearly"> <span data-i18n="all_txt_yearly">Split ALL.TXT yearly</span></label>
       <label><input type="radio" name="menu-all-txt" value="monthly"> <span data-i18n="all_txt_monthly">Split ALL.TXT monthly</span></label>
       <label><input type="radio" name="menu-all-txt" value="off"> <span data-i18n="all_txt_off">Disable writing of ALL.TXT</span></label>
+    </div>
+  </div>
+  <div class="menu-root">
+    <button type="button" class="menu-title" id="m-help" aria-expanded="false" aria-controls="menu-help" data-i18n="help_menu">Help</button>
+    <div class="dropdown" id="menu-help" role="group" aria-labelledby="m-help" hidden>
+      <button type="button" id="about-button" data-i18n="about">About FT Station</button>
     </div>
   </div>
 </header>
@@ -207,7 +213,6 @@
     <div class="tabs">
       <nav>
         <button class="tab" data-tab="tab-1">1</button>
-        <button class="tab" data-tab="tab-uaham">UaHam</button>
         <button class="tab" data-tab="tab-callinfo" data-i18n="call_info">Call info</button>
         <button class="tab" data-tab="tab-heardby" data-i18n="heard_by_tab">Heard by</button>
         <button class="tab" data-tab="tab-filtering" data-i18n="filtering">Filtering</button>
@@ -215,6 +220,7 @@
         <button class="tab" data-tab="tab-ignore" data-i18n="ignore_tab">Ignore</button>
         <button class="tab" data-tab="tab-alerts" data-i18n="alerts_tab">Alerts</button>
         <button class="tab" data-tab="tab-others" data-i18n="others_tab">Others</button>
+        <button class="tab" data-tab="tab-uaham">UaHam</button>
       </nav>
       <!-- Tab "1" in two blocks: WSJT-X's Tx1–Tx6 on the left, the queue of a pile-up on the right. -->
       <div class="tab-page" id="tab-1">
@@ -441,6 +447,26 @@
   </form>
 </dialog>
 
+<!-- WSJT-X's "Help" > "About": the program, who made it and their blog, the license, and that
+     it comes with no warranty, as GPL-3.0's "Appropriate Legal Notices" ask. -->
+<dialog id="about-dialog">
+  <h3 data-i18n="about">About FT Station</h3>
+  <p><strong id="about-version">FT Station</strong></p>
+  <div class="about-author">
+    <img src="author.png" alt="" width="96" height="96">
+    <div>
+      <div class="about-call">UR3PKI</div>
+      <div data-i18n="author_role">Software engineer</div>
+      <a href="https://cyberdev.space" target="_blank" rel="noopener noreferrer">cyberdev.space</a>
+    </div>
+  </div>
+  <p class="hint">© 2026 UR3PKI · <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GPL-3.0</a></p>
+  <p class="hint" data-i18n="disclaimer">FT Station comes with no warranty. You use it at your own risk: its author is not liable for any damage its use may cause.</p>
+  <div class="dialog-buttons">
+    <button type="button" class="cancel" data-i18n="ok" autofocus>OK</button>
+  </div>
+</dialog>
+
 <dialog id="delete-dialog">
   <form id="delete-form">
     <h3 data-i18n="confirm_delete">Confirm Delete</h3>
@@ -509,11 +535,11 @@
       <button type="button" role="tab" aria-selected="false" data-page="set-colors" data-i18n="colors">Colors</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-advanced" data-i18n="advanced">Advanced</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-alerts" data-i18n="alerts_tab">Alerts</button>
-      <button type="button" role="tab" aria-selected="false" data-page="set-filter" data-i18n="filter_tab">UaHam Filter</button>
-      <button type="button" role="tab" aria-selected="false" data-page="set-site" data-i18n="site_tab">UaHam Site</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-filter" data-i18n="filter_tab">Country Filter</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-site" data-i18n="site_tab">Award Site</button>
       <button type="button" role="tab" aria-selected="false" data-page="set-language" data-i18n="language_tab">Language</button>
-      <button type="button" role="tab" aria-selected="false" data-page="set-qrz">QRZ</button>
-      <button type="button" role="tab" aria-selected="false" data-page="set-wsjtz">WSJT-Z</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-qrz" data-i18n="callbook_tab">Callbook</button>
+      <button type="button" role="tab" aria-selected="false" data-page="set-wsjtz" data-i18n="automation_tab">Automation</button>
     </nav>
     <div class="settings-pages">
       <div class="settings-page" id="set-general" role="tabpanel">

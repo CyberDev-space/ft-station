@@ -29,6 +29,8 @@ const STRINGS = {
     remove_after_30_days: 'Remove saved files after 30 days',
     all_txt_one: "Don't split ALL.TXT", all_txt_yearly: 'Split ALL.TXT yearly',
     all_txt_monthly: 'Split ALL.TXT monthly', all_txt_off: 'Disable writing of ALL.TXT',
+    help_menu: 'Help', about: 'About FT Station', author_role: 'Software engineer',
+    disclaimer: 'FT Station comes with no warranty. You use it at your own risk: its author is not liable for any damage its use may cause.',
     band_activity: 'Band Activity', rx_frequency: 'Rx Frequency', number: '#', message: 'Message',
     controls: 'Controls', start: 'Start', start_tip: 'Frequency at left edge of waterfall',
     bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Compression factor for frequency scale',
@@ -294,7 +296,7 @@ const STRINGS = {
     web_lan_tip: 'Off: the page is served to this machine only. On: to the machines of the local network too, at this machine\'s address and the same port. Started with --listen, the program serves the address named there and this changes nothing. The window build serves the page only while this is on.',
     web_names: 'Names in the network:',
     web_names_tip: 'Names the page is opened by besides this machine\'s address, such as the one a proxy of the network gives it (ft.lan); several are separated by spaces. By a name not here the page does not open, so that a site of the internet cannot reach the station by a name of its own.',
-    filter_tab: 'UaHam Filter', country_filter_group: 'Country filter',
+    filter_tab: 'Country Filter', country_filter_group: 'Country filter',
     filter_exclude: 'Exclude: hide the excluded countries and never work them',
     filter_hunt: 'Hunt: show only the wanted countries',
     filter_continents: 'Only the continents:',
@@ -309,12 +311,12 @@ const STRINGS = {
     no_cty: 'There is no cty.dat, so there are no countries to tick, and the filter cannot tell one from another.',
     hunt_empty: 'The hunt does nothing until a country is wanted.',
     quick_exclude: 'Exclude (%1)',
-    quick_exclude_tip: 'Hide the excluded countries and never work them. The lists are in Settings, UaHam Filter.',
+    quick_exclude_tip: 'Hide the excluded countries and never work them. The lists are in Settings, Country Filter.',
     quick_hunt: 'Hunt (%1)',
     quick_hunt_tip: 'Show only the wanted countries. Switched off, it leaves the exclusions as they are.',
     quick_continents: 'Continents:',
     quick_continents_tip: 'Show only the continents pressed; with none pressed, all of them.',
-    site_tab: 'UaHam Site', site_enabled: 'Send logged QSOs to uahamaward.com',
+    site_tab: 'Award Site', callbook_tab: 'Callbook', automation_tab: 'Automation', site_enabled: 'Send logged QSOs to uahamaward.com',
     websocket_port: 'WebSocket port:',
     language_tab: 'Language', language: 'Interface language:',
     off: 'off',
@@ -329,7 +331,7 @@ const STRINGS = {
     site_connected: 'UaHam: connected, %1 sent', site_waiting: 'UaHam: waiting on %1', site_unsent: ', %1 not sent yet',
     connected_on_port: 'connected on port %1', waiting_on_port: 'waiting for a browser on port %1',
     site_error: 'error: %1',
-    add_qrz: 'Add a QRZ.com account under Settings → QRZ to see who this is.',
+    add_qrz: 'Add a QRZ.com account under Settings → Callbook to see who this is.',
     open_qrz: 'Open on qrz.com', qrz_failed: 'QRZ.com: %1',
     logged: 'QSO with %1 logged', logged_simulated: 'QSO with %1 complete (a recording: not logged)',
     playback_done: 'Recordings played',
@@ -369,6 +371,8 @@ const STRINGS = {
     remove_after_30_days: 'Видаляти збережені файли через 30 днів',
     all_txt_one: 'Не розділяти ALL.TXT', all_txt_yearly: 'Розділяти ALL.TXT щороку',
     all_txt_monthly: 'Розділяти ALL.TXT щомісяця', all_txt_off: 'Не вести ALL.TXT',
+    help_menu: 'Довідка', about: 'Про FT Station', author_role: 'Розробник програмного забезпечення',
+    disclaimer: 'FT Station надається без жодних гарантій. Ви користуєтеся нею на власний ризик: автор не несе відповідальності за будь-яку шкоду від її використання.',
     band_activity: 'Активність на діапазоні', rx_frequency: 'Частота прийому', number: '№', message: 'Повідомлення',
     controls: 'Керування', start: 'Початок', start_tip: 'Частота на лівому краю водоспаду',
     bins_per_pixel: 'Bins/Pixel', bins_per_pixel_tip: 'Коефіцієнт стиснення шкали частот',
@@ -653,7 +657,7 @@ const STRINGS = {
     quick_hunt_tip: 'Показувати тільки потрібні країни. Якщо вимкнути, виключення лишаються як були.',
     quick_continents: 'Континенти:',
     quick_continents_tip: 'Показувати лише натиснуті континенти; якщо не натиснуто жодного — усі.',
-    site_tab: 'Сайт UaHam', site_enabled: 'Надсилати записані QSO на uahamaward.com',
+    site_tab: 'Сайт дипломів', callbook_tab: 'Довідник', automation_tab: 'Автоматизація', site_enabled: 'Надсилати записані QSO на uahamaward.com',
     websocket_port: 'Порт WebSocket:',
     language_tab: 'Мова', language: 'Мова інтерфейсу:',
     off: 'вимкнено',
@@ -669,7 +673,7 @@ const STRINGS = {
     site_connected: 'UaHam: підключено, надіслано %1', site_waiting: 'UaHam: очікує на порту %1', site_unsent: ', ще не надіслано %1',
     connected_on_port: 'підключено на порту %1', waiting_on_port: 'очікує на браузер на порту %1',
     site_error: 'помилка: %1',
-    add_qrz: 'Додайте обліковий запис QRZ.com у Налаштування → QRZ, щоб бачити, хто це.',
+    add_qrz: 'Додайте обліковий запис QRZ.com у Налаштування → Довідник, щоб бачити, хто це.',
     open_qrz: 'Відкрити на qrz.com', qrz_failed: 'QRZ.com: %1',
     logged: 'QSO з %1 записано в журнал', logged_simulated: 'QSO з %1 завершено (запис: у журнал не йде)',
     playback_done: 'Записи відтворено',
@@ -1397,7 +1401,13 @@ function sendWaterfall(change) {
 
 // ---------------------------------------------------------------- the controls
 
+// The window's title, as WSJT-X's: the program, its version, and who made it.
+function entitle() {
+  document.title = `FT Station ${view.version} by UR3PKI`;
+}
+
 function renderAll() {
+  entitle();
   renderSettings();
   renderListening();
   renderWindows();
@@ -3485,6 +3495,12 @@ function wire() {
   $('open-button').addEventListener('click', () => {
     closeDropdown();
     openRecordings();
+  });
+  // WSJT-X's "Help" > "About".
+  $('about-button').addEventListener('click', () => {
+    closeDropdown();
+    $('about-version').textContent = view.version ? `FT Station ${view.version}` : 'FT Station';
+    $('about-dialog').showModal();
   });
   // WSJT-X's "Delete all *.wav && *.c2 files in SaveDir": "Confirm Delete" names the folder.
   $('delete-saved-button').addEventListener('click', () => {

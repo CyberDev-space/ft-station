@@ -760,6 +760,7 @@ async fn the_page_is_served_with_its_policy() {
         ("/highlighting.json", "application/json"),
         ("/flags.png", "image/png"),
         ("/flags.css", "text/css"),
+        ("/author.png", "image/png"),
     ] {
         let mut s = TcpStream::connect(addr).await.unwrap();
         let request = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
@@ -779,6 +780,10 @@ async fn the_page_is_served_with_its_policy() {
     }
     // The flags, and where each of them is: Ukraine's in the row of `u`, the column of `a`.
     assert_eq!(bodies["/flags.png"], fts_engine::flags::PICTURE);
+    assert_eq!(
+        bodies["/author.png"],
+        include_bytes!("../../../assets/author.png")
+    );
     let css = String::from_utf8(bodies["/flags.css"].clone()).unwrap();
     assert!(
         css.contains(

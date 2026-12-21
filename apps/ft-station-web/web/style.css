@@ -498,6 +498,9 @@ dialog#browse-dialog { width: min(640px, 95vw); }
 #test-cat.failed { background: var(--tx-on); border-color: var(--tx); }
 #test-ptt[aria-pressed=true] { background: var(--tx-on); border-color: var(--tx); }
 .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+dialog#about-dialog { min-width: 340px; max-width: min(420px, 95vw); }
+.about-author { display: flex; align-items: center; gap: 14px; margin: 10px 0; }
+.about-call { font-size: 20px; font-weight: bold; }
 /* WSJT-X's "Log QSO": a name, and its field beside it. */
 .log-fields { display: grid; grid-template-columns: max-content auto; gap: 4px 10px; align-items: center; }
 .log-fields > label { color: var(--dim); }
