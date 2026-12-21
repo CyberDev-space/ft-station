@@ -27,7 +27,9 @@ listing() { # every file the gate depends on, with the hash of what is in it
     git ls-files -c -o --exclude-standard -z -- "${PATHS[@]}" 2>/dev/null |
         { xargs -0 -r sha256sum 2>/dev/null || true; }
 }
-state() { listing | sha256sum | cut -d' ' -f1; }
+# Sorted: git lists a file nobody has staged before the rest, and a commit that adds a file
+# would change the state of a tree whose files are what they were.
+state() { listing | LC_ALL=C sort | sha256sum | cut -d' ' -f1; }
 
 # What the owner would look for in the diff, counted: the gate's last line.
 summary() {
