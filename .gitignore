@@ -4,7 +4,11 @@ target/
 bench-data/
 # The developer's own documents: the plan, the rules, the notes and the bench. They stay on the
 # developer's machine.
-/docs/
+/docs/*
+# But the measurements on the operator's own recordings, which are public.
+!/docs/bench/
+/docs/bench/*
+!/docs/bench/own-recordings.md
 /CLAUDE.md
 /REVIEW.md
 /.claude/skills/
