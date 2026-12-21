@@ -37,6 +37,10 @@ summary() {
     local in_cfg_attr='.*cfg_attr\(.*[^.[:alnum:]_](allow|expect)\('
     local on_its_line='[[:space:]]*(allow|expect)\(([[:space:]]*[a-z_]+(::[a-z_]+)*[[:space:]]*[,)]|[[:space:]]*$)'
     d=$(git diff HEAD -U0 -- "${PATHS[@]}" 2>/dev/null | grep -E '^[+-][^+-]' || true)
+    # A file git does not know yet is new from its first line to its last: without this, nothing
+    # that a module nobody has staged adds would be counted.
+    d+=$'\n'$(git ls-files -o --exclude-standard -z -- "${PATHS[@]}" 2>/dev/null |
+        { grep -z '\.rs$' || true; } | xargs -0 -r sed 's/^/+/' 2>/dev/null || true)
     count() { grep -cE -- "$1" <<<"$d" || true; }
     printf 'tests +%s -%s, suppressions +%s, #[ignore] +%s, unsafe +%s, new packages %s, untracked files %s' \
         "$(count '^\+[[:space:]]*#\[(tokio::)?test')" "$(count '^-[[:space:]]*#\[(tokio::)?test')" \
@@ -174,11 +178,12 @@ step page-lint npx --yes "$BIOME" lint --error-on-warnings apps/ft-station-web/w
 
 if bench; then busy "Clippy, the tests and the documentation not run"; fi
 
-step clippy cargo clippy --workspace --all-targets --locked --message-format=short
+# A finding is printed whole, with the lint's name and its advice. The short form saved lines and
+# cost a second run, and Cargo keeps the output with the build: the second run repeated it.
+step clippy cargo clippy --workspace --all-targets --locked
 if [[ $mode != --ci ]]; then
     # The code under cfg(windows), which no test here compiles.
-    step clippy-windows cargo clippy --workspace --all-targets --locked --message-format=short \
-        --target x86_64-pc-windows-gnu
+    step clippy-windows cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu
 fi
 step tests cargo test --workspace --locked
 step docs env RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps --locked

@@ -17,6 +17,12 @@ base=${1:-HEAD}
 diff=$(mktemp)
 trap 'rm -f "$diff"' EXIT
 git diff "$base" -- crates/fts-core/src >"$diff"
+# A file git does not know yet is in no diff: a new module would pass as "nothing changed", with
+# no mutant tried.
+git ls-files -o --exclude-standard -z -- crates/fts-core/src |
+    while IFS= read -r -d '' new; do
+        git diff --no-index -- /dev/null "$new" >>"$diff" || true
+    done
 if [[ ! -s $diff ]]; then
     echo "mutants: crates/fts-core/src is as in $base"
     exit 0
