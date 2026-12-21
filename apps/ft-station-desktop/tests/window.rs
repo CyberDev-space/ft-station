@@ -2093,7 +2093,9 @@ fn browse_driven() -> Vec<EngineCommand> {
         .apply(&folder("/data", &["logs", "save"], &[]));
     h.run();
     h.run_steps(30);
-    let row = h.get_by_label("save/");
+    // A folder ends in the system's separator: "save\" on Windows.
+    let save = format!("save{}", std::path::MAIN_SEPARATOR);
+    let row = h.get_by_label(&save);
     row.click();
     row.click();
     h.run();

@@ -96,9 +96,12 @@ jobs:
       - name: ALSA headers for cpal
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+      # Kept when a step fails too: a failure on one system is fixed in the next push, which then
+      # does not build everything again.
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+          cache-on-failure: true
       - uses: actions/setup-python@v6
         with:
           python-version: '3.x'
@@ -106,7 +109,8 @@ jobs:
       - name: What goes beside the programs
         run: python .github/scripts/bundle.py "$TARGET" "bundle/$TARGET"
       # On 64-bit Windows the transceiver tests drive the Hamlib that goes beside the programs,
-      # loaded as the programs load it.
+      # loaded as the programs load it. Every test is run, so that one push shows all that fails
+      # on a system.
       - name: Test
         if: matrix.test
         run: |
@@ -114,7 +118,7 @@ jobs:
             FTS_HAMLIB=$(cygpath -w "$PWD/bundle/$TARGET/libhamlib-4.dll")
             export FTS_HAMLIB FTS_HAMLIB_REQUIRED=1
           fi
-          cargo test --workspace --locked
+          cargo test --workspace --locked --no-fail-fast
       - name: Build
         run: cargo build --release --locked --target "$TARGET" -p ft-station-web -p ft-station-desktop
       # The archives promise glibc 2.35, which Ubuntu 22.04 and Debian 12 have.
