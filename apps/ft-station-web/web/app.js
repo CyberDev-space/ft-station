@@ -1278,7 +1278,7 @@ function drawOverlay() {
   }
 }
 
-// A binary frame: 0x01, then the brightness of each bin from 0 Hz up (rule 8); 0x02,
+// A binary frame: 0x01, then the brightness of each bin from 0 Hz up; 0x02,
 // the spectrum under the waterfall for that line, a height a bin; 0x03, the stamp of the line
 // that comes next, as UTF-8.
 function spectrumLine(frame) {
@@ -1850,7 +1850,7 @@ function standingText(c, period) {
 }
 
 // The mark a line from a station in the queue carries after its message: what became of the
-// station there, whichever line of its it is (the owner's decision, 2026-12-18).
+// station there, whichever line of its it is.
 const STANDING_MARK = { Working: '▶', Calling: '•', Postponed: '⏸', Back: '↩', Logged: '✔', Gone: '↗' };
 
 function markQueue(lines = document.querySelectorAll('.line[data-caller]')) {

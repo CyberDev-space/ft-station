@@ -348,7 +348,7 @@ pub struct Decoding {
     pub high_hz: u32,
     /// WSJT-X's "Enable AP" of FT8, in its menu "Decode": a-priori decoding, which finds the
     /// partner's reply under the noise near Rx in time to answer it. On here, where WSJT-X starts
-    /// with it off: the owner's decision of 2026-12-05. FT4 has no such switch in WSJT-X, its
+    /// with it off. FT4 has no such switch in WSJT-X, its
     /// decoder trying what the QSO allows whenever it decodes.
     pub ap: bool,
     /// JTDX's "AGCc": a receiver with its AGC on holds its gain raised from the end of one
@@ -382,7 +382,7 @@ impl Default for Decoding {
 pub const WSJTX_BIN_HZ: f32 = 12_000.0 / 16_384.0;
 
 /// The controls of WSJT-X's "Wide Graph" (`widegraph.ui`), with its defaults (`widegraph.cpp`)
-/// but "N Avg": 1, the 16 lines a second of rule 8.
+/// but "N Avg": 1, for 16 lines a second.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Waterfall {

@@ -2508,7 +2508,7 @@ impl Station {
 
     /// WSJT-X's "File → Open", for a folder of "Save all" files or one of them: typed in, or
     /// picked by "Select" in the folders the engine lists (the system's file dialog would need GTK
-    /// on Linux, rule 9, and could not serve the page).
+    /// on Linux and could not serve the page).
     fn open_window(&mut self, ctx: &egui::Context, t: &Text) {
         let pal = palette_of(ctx);
         let Some((mut path, mut realtime)) = self.open.take() else {
@@ -3095,7 +3095,7 @@ fn standing_text(c: &fts_engine::api::Caller, t: &Text, period: f32) -> String {
 }
 
 /// The mark a line from a station in the queue carries after its message: what became of the
-/// station there (the owner's decision, 2026-12-18).
+/// station there.
 fn standing_mark(c: &fts_engine::api::Caller) -> &'static str {
     use fts_engine::api::Standing;
     match c.standing {

@@ -2,12 +2,12 @@
 """The guards of the rules, each held by a test that fails without it.
 
 scripts/guards.toml names the guards: the lines of code that keep a rule of the project, what takes
-each of them away, and the tests that fail when it is gone. docs/invariants.md is the map made of
-them.
+each of them away, and the tests that fail when it is gone. docs/invariants.md, on the developer's
+machine only, is the map made of them.
 
   scripts/guards.py --check    the gate's step, which runs nothing: every guard is in its file
                                as written, exactly once, every test named for it exists, and so
-                               does every test docs/invariants.md names
+                               does every test docs/invariants.md names, where it is
   scripts/guards.py [word...]  takes each guard away in turn, runs its tests and puts it back;
                                with words, only the guards of those rules and the ones whose
                                names have one of the words. 5-30 s a guard, a quarter of an hour
@@ -138,11 +138,13 @@ def faults(suites, guards, tests):
         for test in held or []:
             if not any(test in names for _, names in run):
                 said.append(f"{where}: no test {test} among those `{g['suite']}` runs")
-    try:
-        cited = CITED.findall(MAP.read_text())
-    except OSError as e:
-        said.append(f"docs/invariants.md: {e}")
-        cited = []
+    # The map is on the developer's machine only, which git ignores: elsewhere (CI) none is read.
+    cited = []
+    if MAP.exists():
+        try:
+            cited = CITED.findall(MAP.read_text())
+        except OSError as e:
+            said.append(f"docs/invariants.md: {e}")
     for package, test in cited:
         if package in tests and not any(test in names for names in tests[package].values()):
             said.append(f"docs/invariants.md: no test {test} in {package}")

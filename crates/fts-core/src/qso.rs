@@ -1302,7 +1302,7 @@ impl QsoStateMachine {
             }
             if !self.tx_enabled {
                 // Manual mode: the next station calling is made ready, as "Next" would, and the
-                // operator allows it (the owner's decision, 2026-12-18; rule 5).
+                // operator allows it: only a person turns transmitting on.
                 if self.settings.automation == Automation::Manual
                     && !hound
                     && self.heard_period == before
@@ -1461,7 +1461,7 @@ impl QsoStateMachine {
         by_priority(self.settings.priority, cqs).map(|h| (h.clone(), latest))
     }
 
-    /// The owner's decision of 2026-12-18: one back with its R-report has our RR73 at once, in
+    /// One back with its R-report has our RR73 at once, in
     /// the first period in which the partner of the QSO under way sent nothing new, and the QSO
     /// under way goes on. The returned QSO is logged; the partner's messages and their count stay
     /// as they were. True if the RR73 went out.

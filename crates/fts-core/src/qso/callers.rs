@@ -178,7 +178,7 @@ impl QsoStateMachine {
         })
     }
 
-    /// The order of the queue, highest first (the owner's decision, 2026-12-18): one back with its
+    /// The order of the queue, highest first: one back with its
     /// R-report, as our RR73 ends its QSO; then a new country; then the stronger; of equals, the
     /// one that called first.
     pub(super) fn queue_key(&self, h: &Heard) -> (bool, bool, i32, Reverse<u64>) {

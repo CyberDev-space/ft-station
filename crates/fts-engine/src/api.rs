@@ -459,8 +459,8 @@ pub struct AudioLevel {
     /// The highest sample, dB below full scale.
     pub peak_db: f32,
     /// The share of samples that sit on a clipping level: full scale, or the flat top a clipped
-    /// signal keeps after it has been turned down (`docs/bench/own-recordings.md`, "The station's
-    /// sound path"). Anything above zero means the level before the sound card is too high.
+    /// signal keeps after it has been turned down. Anything above zero means the level before the
+    /// sound card is too high.
     pub clipped: f32,
 }
 

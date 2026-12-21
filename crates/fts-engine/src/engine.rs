@@ -2722,8 +2722,7 @@ impl State {
         fetcher.ask(&call, self.asking.seq);
     }
 
-    /// PSK Reporter's answer: its reports join the panel, an excluded country's left out
-    /// (rule 13).
+    /// PSK Reporter's answer: its reports join the panel, an excluded country's left out.
     fn psk_heard(&mut self, answer: heard_by::Answer) {
         match answer {
             Err(e) => self.heard_error = Some(e),
@@ -7467,8 +7466,8 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
     /// WSJT-Z's beep and the head of its log once a period, its lines for each CQ it takes; the
     /// fork's "Test" at once. Nothing is played on the speaker of the computer the tests run on.
     /// The panel "Heard by": PSK Reporter's reports of this station, with the transmission each
-    /// heard, and the stations that answered it on the air; an excluded country's in neither
-    /// (rule 13). PSK Reporter is asked only with the box ticked, and not before five
+    /// heard, and the stations that answered it on the air; an excluded country's in neither.
+    /// PSK Reporter is asked only with the box ticked, and not before five
     /// minutes after a transmission.
     #[test]
     fn the_panel_heard_by_shows_who_hears_this_station() {

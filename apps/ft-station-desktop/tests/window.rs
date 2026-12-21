@@ -2192,7 +2192,7 @@ fn a_long_queue_scrolls_and_next_caller_stays_in_sight() {
     assert!(next.bottom() <= tx6.bottom() + 30.0, "{next:?} {tx6:?}");
 }
 
-/// What became of a station in the queue (the owner's decision, 2026-12-18): the queue says it,
+/// What became of a station in the queue: the queue says it,
 /// a station gone to another and called once "gone, no answer"; a line from a station in the
 /// queue carries its mark after the message, and its tip says the same words.
 #[test]

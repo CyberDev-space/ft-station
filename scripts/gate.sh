@@ -20,13 +20,15 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # What a gate run depends on. A change to anything else (documents, notes) needs no new run.
 PATHS=(Cargo.toml Cargo.lock clippy.toml deny.toml rust-toolchain.toml biome.jsonc
-       crates apps bench assets testdata scripts .github docs/invariants.md)
+       crates apps bench assets testdata scripts .github)
 STAMPS="$(git rev-parse --git-dir)/gate"
 BIOME=@biomejs/biome@2.6.11
 
 listing() { # every file the gate depends on, with the hash of what is in it
     git ls-files -c -o --exclude-standard -z -- "${PATHS[@]}" 2>/dev/null |
         { xargs -0 -r sha256sum 2>/dev/null || true; }
+    # The map of the rules, which git ignores: it is on the developer's machine only.
+    if [[ -f docs/invariants.md ]]; then sha256sum docs/invariants.md; fi
 }
 # Sorted: git lists a file nobody has staged before the rest, and a commit that adds a file
 # would change the state of a tree whose files are what they were.

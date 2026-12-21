@@ -2,7 +2,7 @@
 //! The web build: the engine's API behind a page and one WebSocket.
 //!
 //! Nothing is decided here. A command from a page goes to the engine as it came; an event of the
-//! engine goes to every page as it came, the waterfall as binary frames (rule 8).
+//! engine goes to every page as it came, the waterfall as binary frames.
 //! What the server keeps is [`View`], so that a page that opens late, or falls behind, is given
 //! the state of things before the events that change it.
 
@@ -40,7 +40,7 @@ pub const SPECTRUM_FRAME: u8 = 0x01;
 pub const GRAPH_FRAME: u8 = 0x02;
 /// The stamp of the line that comes next, the first of a period: 0x03, then its UTF-8 text.
 pub const STAMP_FRAME: u8 = 0x03;
-/// Waterfall lines a page may fall behind by; it misses the older ones (rule 8).
+/// Waterfall lines a page may fall behind by; it misses the older ones.
 const SPECTRUM_BUFFER: usize = 32;
 /// Events a page may fall behind by before it is given the whole view again.
 const EVENTS_BUFFER: usize = 1024;

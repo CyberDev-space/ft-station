@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! WSJT-X's waterfall palettes, the colours of `wsjtx/Palettes/*.pal` spread over 256 as
 //! `WFPalette::interpolate` (`wsjtx/WFPalette.cpp`) spreads them. A palette is data, the same in
-//! both interfaces: the engine sends brightness 0–255 (rule 8) and an interface paints
+//! both interfaces: the engine sends brightness 0–255 and an interface paints
 //! it with [`colours`].
 
 /// WSJT-X's palette until the operator picks another.

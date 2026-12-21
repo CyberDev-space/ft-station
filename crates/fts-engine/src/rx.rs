@@ -161,8 +161,7 @@ impl Assembler {
 /// all that is sent. The USB input of an SDR Malamute runs at 48 177 Hz, 0.37 % over, while
 /// its output takes the 48 000 it says: on a busy band a fifth to a quarter of the messages
 /// are lost to that, and Windows marks a break in the input every 2.7 s, when one more packet
-/// has come than it counted on
-/// (`docs/bench/own-recordings.md`, "Sample rate of the transceiver's audio").
+/// has come than it counted on.
 ///
 /// Frames are counted against a steady clock, with a mark every second, and the rate is the
 /// slope of the line through the marks of the last two minutes. It is taken into use once it is
@@ -263,7 +262,7 @@ impl TrueRate {
 /// The level of the input, worked out on the device's own samples before resampling, a quarter
 /// of a second at a time.
 ///
-/// Clipping shows in two ways (`docs/bench/own-recordings.md`, "The station's sound path"):
+/// Clipping shows in two ways:
 /// samples at full scale, and the flat tops a clipped signal keeps after something after the
 /// clipping (the Windows volume slider) has turned it down. A flat top is three or more equal
 /// samples in a row at the highest or the lowest value of the block: the peak of a band-limited

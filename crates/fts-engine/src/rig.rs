@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The transceiver: frequency, mode and PTT, through Hamlib, which the program does not
-//! rewrite (rule 9): its `rigctld` over TCP, spoken to by the program itself, or
+//! rewrite: its `rigctld` over TCP, spoken to by the program itself, or
 //! the library, loaded while the program runs ([`crate::hamlib`]). On Windows, through OmniRig
 //! too, as WSJT-X's "OmniRig Rig 1" and "OmniRig Rig 2" (`crate::omnirig`).
 //!

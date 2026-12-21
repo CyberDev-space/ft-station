@@ -17,7 +17,7 @@ fts-engine = { path = "../../crates/fts-engine" }
 ft-station-web = { path = "../ft-station-web" }
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time"] }
 # wgpu draws with what each system has (Vulkan, Metal, Direct3D 12) and is loaded at run time:
-# nothing to install to build it (rule 9).
+# nothing to install to build it.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "links", "persistence", "wayland", "wgpu", "x11"] }
 # Ctrl+C and the system's "end" reach the window, which closes and so releases PTT.
 ctrlc = { version = "3.5", features = ["termination"] }

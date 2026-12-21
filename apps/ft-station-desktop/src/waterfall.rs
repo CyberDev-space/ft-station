@@ -8,7 +8,7 @@
 //!
 //! The lines go into a texture used as a ring: each new line overwrites the oldest row, one row is
 //! sent to the graphics card, and the picture is drawn from two parts of the ring. It is what the
-//! web page does by shifting its canvas a line down (rule 8), without moving the rest.
+//! web page does by shifting its canvas a line down, without moving the rest.
 //! The lines are kept as they came, so a new start, compression, palette or width draws them all
 //! again.
 

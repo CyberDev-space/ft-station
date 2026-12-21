@@ -1,6 +1,6 @@
 //! WSJT-X's `CALL3.TXT`: callsigns and their locators, one `CALL,GRID,...` to a line in the order
 //! of the callsigns, `//` before a comment (`MainWindow::lookup` and `on_addButton_clicked`,
-//! WSJT-X 3.0.2 `widgets/mainwindow.cpp`). Only a source of locators (rule 4): the
+//! WSJT-X 3.0.2 `widgets/mainwindow.cpp`). Only a source of locators: the
 //! decoder does not look at it.
 
 // The narrowing casts, allowed in the DSP, are watched where numbers come from outside.

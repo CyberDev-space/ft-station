@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The transceiver through the Hamlib library, loaded while the program runs rather than linked
-//! when it is built (the owner's decision of 2026-12-04; rule 9). Building and CI
+//! when it is built. Building and CI
 //! need no Hamlib, and without it the program still has `rigctld` and VOX. The operator updates
 //! Hamlib as WSJT-X's users do. Hamlib is LGPL-2.1-or-later, which a GPL-3.0 program may load.
 //!

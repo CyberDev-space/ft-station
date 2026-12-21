@@ -7,7 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A kind of decode WSJT-X colours, by its name in the list. WSJT-X's "LoTW User" is left out.
+/// A kind of decode WSJT-X colours, by its name in the list. WSJT-X's "LoTW User" is left
+/// out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {

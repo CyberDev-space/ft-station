@@ -1,8 +1,8 @@
 name: Platforms
 
 # All six targets, by hand only: Actions -> Platforms -> Run workflow, or
-# `gh workflow run platforms.yml`. It becomes part of every commit's CI once the program
-# works as planned on Linux x86_64. Until then nobody is expected
+# `gh workflow run platforms.yml`. It becomes part of every commit's CI once the
+# program works as planned on Linux x86_64. Until then nobody is expected
 # to watch it or to fix what it finds.
 #
 # `-f systems=linux` (or windows, macos) runs one system's two targets alone: a run for one
