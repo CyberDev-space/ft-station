@@ -22,10 +22,11 @@ PATHS=(Cargo.toml Cargo.lock clippy.toml deny.toml rust-toolchain.toml biome.jso
 STAMPS="$(git rev-parse --git-dir)/gate"
 BIOME=@biomejs/biome@2.6.11
 
-state() {
+listing() { # every file the gate depends on, with the hash of what is in it
     git ls-files -c -o --exclude-standard -z -- "${PATHS[@]}" 2>/dev/null |
-        { xargs -0 -r sha256sum 2>/dev/null || true; } | sha256sum | cut -d' ' -f1
+        { xargs -0 -r sha256sum 2>/dev/null || true; }
 }
+state() { listing | sha256sum | cut -d' ' -f1; }
 
 # What the owner would look for in the diff, counted: the gate's last line.
 summary() {
@@ -133,10 +134,15 @@ export CARGO_TERM_COLOR=never
 
 if [[ $mode == --fix ]]; then
     if bench; then busy "nothing fixed and nothing checked"; fi
+    before=$(listing | sort)
     cargo fmt --all
     # `--fix` implies all targets; it applies only what the lints mark as safe to apply.
     cargo clippy --workspace --all-targets --locked --fix --allow-dirty --allow-staged >/dev/null 2>&1 || true
     cargo fmt --all
+    # What the tools rewrote, to be read: a lint's fix is safe for the compiler, not for the meaning
+    # (one has put a word of a sentence in backticks before now).
+    fixed=$(comm -13 <(printf '%s\n' "$before") <(listing | sort) | sed 's/^[0-9a-f]*  //' | tr '\n' ' ')
+    echo "fix   ${fixed:+rewritten by the tools, read the diff: }${fixed:-nothing to rewrite}"
 fi
 
 # Every warning of the local crates is an error here and nowhere else; it does not rebuild
@@ -160,7 +166,8 @@ step() { # name, command...: one line when it passes, the end of its output when
 checked=$(state)
 
 # What compiles nothing comes first, and runs beside the bench too.
-step fmt cargo fmt --all --check
+# rustfmt colours its diff by the terminal's name, whatever its output goes to.
+step fmt cargo fmt --all --check -- --color never
 step dependencies cargo deny --locked check bans licenses sources
 step page-syntax node --check apps/ft-station-web/web/app.js
 step page-lint npx --yes "$BIOME" lint --error-on-warnings apps/ft-station-web/web
