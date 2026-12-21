@@ -4,7 +4,8 @@
 #
 #   scripts/gate.sh                  the whole gate; a pass stamps the tree's state green
 #   scripts/gate.sh --fix            formatting and the lints' own fixes first, then the gate
-#   scripts/gate.sh --ci             the gate without the Windows lint pass and without the stamp
+#   scripts/gate.sh --ci             the gate without the Windows lint pass and without the stamps:
+#                                    the decoder's tests run whatever has changed
 #   scripts/gate.sh --session-start  hook: remembers the state a session started from
 #   scripts/gate.sh --edited         hook: marks a session that has edited what the gate checks
 #   scripts/gate.sh --stop-hook      hook: runs nothing; says once that a changed tree has not passed
@@ -201,7 +202,31 @@ if [[ $mode != --ci ]]; then
     # The code under cfg(windows), which no test here compiles.
     step clippy-windows cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu
 fi
-step tests cargo test --workspace --locked
+# Rule 12, and where its time goes: fts-decode's tests decode the recordings, 185 s of the 198 the
+# tests took on 2026-12-21. By rule 2 the same inputs give the same decodes, so they run again only
+# when something they depend on has changed since they last passed here: the decoder, the
+# recordings, a manifest (the features the packages ask of a dependency are unified), the lock
+# file, the compiler and the flags it is given, or this script. CI runs them every time.
+decoder_inputs() {
+    {
+        git ls-files -c -o --exclude-standard -z -- crates/fts-decode testdata Cargo.lock \
+            rust-toolchain.toml ':(glob)**/Cargo.toml' .cargo scripts/gate.sh | xargs -0 -r sha256sum
+        rustc -vV
+        env | grep -E '^(RUSTC|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_|CARGO_PROFILE_|CARGO_TARGET_)' || true
+    } | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+decoder=$(decoder_inputs) passed_before=
+if [[ $mode != --ci && -f $STAMPS/decoder && $(<"$STAMPS/decoder") == "$decoder" ]]; then
+    passed_before=1
+    step tests cargo test --workspace --locked --exclude fts-decode
+else
+    step tests cargo test --workspace --locked
+    # Stamped only if nothing they depend on changed while they ran.
+    if [[ $mode != --ci && $(decoder_inputs) == "$decoder" ]]; then
+        mkdir -p "$STAMPS"
+        echo "$decoder" >"$STAMPS/decoder"
+    fi
+fi
 step docs env RUSTDOCFLAGS=-Dwarnings cargo doc --workspace --no-deps --locked
 
 # New advisories appear without any change here: reported, never a reason to fail a change.
@@ -218,6 +243,10 @@ fi
 # (FTS_HAMLIB names one elsewhere); CI installs it. Said, so that green is not taken for more.
 if [[ -z ${FTS_HAMLIB:-} && $(ldconfig -p 2>/dev/null || true) != *libhamlib.so.4* ]]; then
     echo "note  hamlib: no libhamlib.so.4 here, the tests that need it passed by"
+fi
+if [[ -n $passed_before ]]; then
+    echo "note  decoder: its tests not run, nothing they depend on has changed since they passed" \
+        "(rm $STAMPS/decoder to run them)"
 fi
 
 if [[ $(state) != "$checked" ]]; then
