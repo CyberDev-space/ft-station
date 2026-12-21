@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! What a session is told of the QSO, and WSJT-X's "Enable AP": the partner's reply is found
-//! under the noise near Rx, as WSJT-X finds it, and with AP off nothing is taken as known.
+//! What a session is told of the QSO, and "Enable AP": the partner's reply is found under the
+//! noise near Rx, and with AP off nothing is taken as known.
 //!
 //! The signals are synthetic, one station at 1500 Hz in noise that is the same on every machine.
 
@@ -32,8 +32,8 @@ fn noise_of(samples: usize, seed: u64) -> Vec<i16> {
         .collect()
 }
 
-/// The two codes RR73 goes out in. Nearly every station sends the square RR73: WSJT-X up to
-/// 3.2 and the programs that follow it pack it so. WSJT-X 3.3 sends an acknowledgment.
+/// The two codes RR73 goes out in. Nearly every station sends the square RR73, the rest an
+/// acknowledgment.
 const SQUARE: bool = true;
 const ACKNOWLEDGMENT: bool = false;
 
@@ -141,8 +141,8 @@ fn the_partners_rr73_is_found_under_the_noise_with_the_qso_known() {
     }
 }
 
-/// WSJT-X's a8, the look at Rx for what the partner could send, cannot be stopped, and the reply
-/// deadline does not wait for it (rule 3): it is the first thing the background phase does.
+/// The look at Rx for what the partner could send (a8) cannot be stopped, and the reply deadline
+/// does not wait for it (rule 3): it is the first thing the background phase does.
 #[test]
 fn rx_is_looked_at_once_the_fast_wave_is_out() {
     let noise = noise_of(180_000, 7);
@@ -168,8 +168,7 @@ fn rx_is_looked_at_once_the_fast_wave_is_out() {
     assert_eq!(ft4.looks_at_rx(), 0);
 }
 
-/// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode within 3 Hz of Rx there is nothing to
-/// look for, and a period is looked at once.
+/// With a decode within 3 Hz of Rx there is nothing to look for, and a period is looked at once.
 #[test]
 fn rx_is_not_looked_at_with_a_decode_there() {
     let mut session = in_qso::<Ft8>();
@@ -187,8 +186,8 @@ fn rx_is_not_looked_at_with_a_decode_there() {
     assert_eq!(session.looks_at_rx(), 2);
 }
 
-/// WSJT-X's `la8` (`lib/ft8_decode.f90`): a message found in the list (a7) that names the
-/// partner is the partner's, and Rx is not looked at.
+/// A message found in the list (a7) that names the partner is the partner's, and Rx is not
+/// looked at.
 #[test]
 fn rx_is_not_looked_at_when_the_list_has_the_partner() {
     let report = "UR3PKI W9XYZ R-05";
@@ -223,7 +222,7 @@ fn rx_is_not_looked_at_when_the_list_has_the_partner() {
 
 #[test]
 fn only_near_rx_or_tx() {
-    // WSJT-X's `napwid`: what names the partner is tried within 50 Hz of Rx or Tx.
+    // What names the partner is tried within 50 Hz of Rx or Tx.
     let faint = on_air(CoreMode::Ft8, RR73, FAINT, 101);
     let mut away = in_qso::<Ft8>();
     away.set_rx_freq(Some(1600.0));
@@ -234,19 +233,19 @@ fn only_near_rx_or_tx() {
 
 #[test]
 fn an_operator_who_only_listens_is_called_by_nobody() {
-    // WSJT-X's `lapcqonly`: with "Enable Tx" off for 300 s nothing of the QSO is taken as known.
+    // With "Enable Tx" off for 300 s nothing of the QSO is taken as known.
     let faint = on_air(CoreMode::Ft8, RR73, FAINT, 101);
     let mut listening = Ft8Session::new();
     listening.set_rx_freq(Some(1500.0));
     listening.set_tx_freq(Some(1200.0));
-    // No DX Grid: with one WSJT-X still looks at Rx for what the partner could send (a8).
+    // No DX Grid: with one, Rx is still looked at for what the partner could send (a8).
     listening.set_qso("UR3PKI", "KO21", "W9XYZ", "", QsoProgress::RogerReport);
     listening.set_cq_only(true);
     assert!(listening.decode(12, &faint).is_empty());
     listening.set_cq_only(false);
     assert_eq!(texts(&listening.decode(14, &faint)), [RR73]);
 
-    // FT4's decoder is told the same (`ft4_decode.f90`).
+    // FT4's decoder is told the same.
     let mut found = 0;
     for seed in 101..111 {
         let faint = on_air(CoreMode::Ft4, RR73, FAINT_FT4, seed);
@@ -321,7 +320,7 @@ fn ft4_finds_it_too_and_has_no_switch() {
                 "seed {seed}: the signal is not under the noise"
             );
             let with = in_qso::<Ft4>().decode_fast(12, &faint, &unlimited);
-            // WSJT-X's FT4 decoder tries what the QSO allows whatever "Enable AP" says.
+            // FT4's decoder tries what the QSO allows whatever "Enable AP" says.
             let mut off = in_qso::<Ft4>();
             off.set_ap(false);
             assert_eq!(off.decode_fast(12, &faint, &unlimited), with, "seed {seed}");

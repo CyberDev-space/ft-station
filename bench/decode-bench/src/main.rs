@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Compares decoders on recorded periods: this project's, and WSJT-X's `jt9` in its file mode.
+//! Compares decoders on recorded periods: this project's, and a reference decoder in its file
+//! mode (`--jt9`).
 //!
 //! ```text
 //! decode-bench [--mode ft8|ft4] [--band LOW HIGH] [--fast quick|normal|deep]
@@ -10,31 +11,30 @@
 //! ```
 //!
 //! For every 12 kHz WAV file found it prints, per decoder, how many distinct messages were
-//! decoded and how long it took, then a summary against `jt9` (when `--jt9` is given) or alone.
-//! For this project's decoder it also says what the fast phase alone found, how long that took
-//! and in how many periods it was done within `--deadline` (1 s unless given); `--fast` sets the
-//! depth of the fast phase and `--preset` how much the background phase does. `--cut` stops the
-//! fast phase after that many seconds, as a station on the air does when the deadline comes
-//! (its search `fts_decode::TAIL_TIME` earlier, the look in the list at the deadline itself):
-//! what the phase had not found by then is left to the background. `--rx` is the operator's Rx
-//! frequency, as the station gives it to the decoder: the one there is decoded first. `--tx` is
-//! the Tx frequency and `--qso` the QSO, as the station gives them for a-priori decoding: the
-//! operator's callsign and square, the partner's (`-` for none), and where the QSO stands, one of
-//! `calling`, `replying`, `report`, `roger-report`, `rogers`, `signoff`. `--no-ap` is WSJT-X's
-//! "Enable AP" switched off, `--cq-only` WSJT-X's `lapcqonly` (the operator has not been
-//! transmitting for five minutes), `--dx-search` JTDX's search for DX Call (the operator has one
-//! and is not in a QSO with it: `fts_decode::Session::set_dx_search`), and `--agcc` JTDX's "AGCc"
-//! switched on: the receiver's gain at the start of each period is evened out before the period is
-//! decoded.
+//! decoded and how long it took, then a summary against the reference decoder (when `--jt9` is
+//! given) or alone. For this project's decoder it also says what the fast phase alone found, how
+//! long that took and in how many periods it was done within `--deadline` (1 s unless given);
+//! `--fast` sets the depth of the fast phase and `--preset` how much the background phase does.
+//! `--cut` stops the fast phase after that many seconds, as a station on the air does when the
+//! deadline comes (its search `fts_decode::TAIL_TIME` earlier, the look in the list at the
+//! deadline itself): what the phase had not found by then is left to the background. `--rx` is
+//! the operator's Rx frequency, as the station gives it to the decoder: the one there is decoded
+//! first. `--tx` is the Tx frequency and `--qso` the QSO, as the station gives them for a-priori
+//! decoding: the operator's callsign and square, the partner's (`-` for none), and where the QSO
+//! stands, one of `calling`, `replying`, `report`, `roger-report`, `rogers`, `signoff`. `--no-ap`
+//! is "Enable AP" switched off, `--cq-only` says the operator has not been transmitting for five
+//! minutes, `--dx-search` turns on the search for DX Call (the operator has one and is not in a
+//! QSO with it: `fts_decode::Session::set_dx_search`), and `--agcc` is "AGCc" switched on: the
+//! receiver's gain at the start of each period is evened out before the period is decoded.
 //!
 //! `--band` is the audio band every decoder searches, in Hz: 200 to 3000 unless given.
 //!
 //! `--series` takes the recordings for consecutive periods of one receiver: one session of
-//! this project's decoder and one `jt9` process decode them all, so what a decoder remembers
-//! from one period it has in the next. The number of a period is the time in the name of its
-//! file (`261203_072115.wav`), or, when no name carries one, the place of the file in the order
-//! given. Without it every recording gets a new session and a new process, and nothing is
-//! remembered.
+//! this project's decoder and one process of the reference decoder decode them all, so what a
+//! decoder remembers from one period it has in the next. The number of a period is the time in
+//! the name of its file (`261203_072115.wav`), or, when no name carries one, the place of the
+//! file in the order given. Without it every recording gets a new session and a new process, and
+//! nothing is remembered.
 //!
 //! `--false` counts false decodes. Instead of each recording it decodes three versions of it
 //! that hold no signal: reversed in time, mirrored in frequency, and both. The band is as busy
@@ -47,7 +47,7 @@
 //! message the recording itself holds, read where the version put the station that sent it,
 //! from its image or its reversal (`read_from_its_version`).
 //!
-//! `--csv` writes one line per decoder, file and message (`low` is WSJT-X's `?`, the mark of a
+//! `--csv` writes one line per decoder, file and message (`low` is `?`, the mark of a
 //! message found with something assumed that fits the signal poorly); `--times` one line per
 //! decoder and file, with the number of messages and the seconds it took. `--diff` lists the
 //! messages only one side decoded. Two decodes are the same message when their texts agree apart
@@ -447,10 +447,10 @@ struct Message {
     text: String,
     /// This project's decoder only: which phase found it.
     wave: Option<Wave>,
-    /// What the decoder assumed about the message to arrive at it: the number WSJT-X prints after
-    /// the text as `a1` or `a7`.
+    /// What the decoder assumed about the message to arrive at it: the number printed after the
+    /// text as `a1` or `a7`.
     apriori: Option<u8>,
-    /// WSJT-X's `?` before that number: such a message fits the signal poorly.
+    /// The `?` before that number: such a message fits the signal poorly.
     low_confidence: bool,
 }
 
@@ -462,7 +462,7 @@ struct FileResult {
     fast_seconds: Option<f64>,
 }
 
-/// The number of the period a recording holds, from the time WSJT-X puts in its name
+/// The number of the period a recording holds, from the time in its name
 /// (`261203_072115.wav`): the index of the period in the day. FT4's names carry the time rounded
 /// down to a second, 7 for 7.5.
 fn period_of(path: &Path, mode: Mode) -> Option<i64> {
@@ -558,9 +558,9 @@ fn run_fts<P: fts_decode::Mode>(
     }
 }
 
-/// `jt9` in its file mode, about to be given its files. It runs in a scratch directory: it
-/// writes `decoded.txt`, `timer.out` and FFTW wisdom where it runs. `multithread` selects WSJT-X
-/// 3's multithreaded FT8 decoder.
+/// The reference decoder in its file mode, about to be given its files. It runs in a scratch
+/// directory: it writes `decoded.txt`, `timer.out` and FFTW wisdom where it runs. `multithread`
+/// selects its multithreaded FT8 decoder.
 fn jt9_command(args: &Args, scratch: &Path, multithread: bool) -> Command {
     let jt9 = args.jt9.as_ref().unwrap();
     let mut cmd = Command::new(jt9);
@@ -583,7 +583,7 @@ fn jt9_command(args: &Args, scratch: &Path, multithread: bool) -> Command {
     cmd
 }
 
-/// What `jt9` printed, with its files run, and how long it took.
+/// What the reference decoder printed, with its files run, and how long it took.
 fn jt9_output(args: &Args, mut cmd: Command) -> (String, f64) {
     let t = Instant::now();
     let out = cmd
@@ -593,7 +593,7 @@ fn jt9_output(args: &Args, mut cmd: Command) -> (String, f64) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), seconds)
 }
 
-/// The messages among the lines `jt9` printed for one file, each text once.
+/// The messages among the lines the reference decoder printed for one file, each text once.
 fn jt9_messages(lines: &str) -> Vec<Message> {
     let mut messages: Vec<Message> = Vec::new();
     for line in lines.lines() {
@@ -606,7 +606,7 @@ fn jt9_messages(lines: &str) -> Vec<Message> {
     messages
 }
 
-/// `jt9` on one file.
+/// The reference decoder on one file.
 fn run_jt9(args: &Args, scratch: &Path, multithread: bool, wav: &Path) -> FileResult {
     let mut cmd = jt9_command(args, scratch, multithread);
     cmd.arg(wav);
@@ -618,9 +618,9 @@ fn run_jt9(args: &Args, scratch: &Path, multithread: bool, wav: &Path) -> FileRe
     }
 }
 
-/// `jt9` on a series of files in one process, where it keeps from one file to the next what it
-/// keeps from one period to the next on the air. It prints `<DecodeFinished>` after each file.
-/// The time is the mean of the run.
+/// The reference decoder on a series of files in one process, where it keeps from one file to
+/// the next what it keeps from one period to the next on the air. It prints `<DecodeFinished>`
+/// after each file. The time is the mean of the run.
 fn run_jt9_series(
     args: &Args,
     scratch: &Path,
@@ -684,8 +684,8 @@ struct Found {
 }
 
 /// Every recording on its own, or the versions of it that hold no signal: a new session of this
-/// project's decoder and a new `jt9` process for each, with nothing remembered from one to the
-/// next.
+/// project's decoder and a new process of the reference decoder for each, with nothing
+/// remembered from one to the next.
 fn each_alone(args: &Args, wavs: &[PathBuf], engines: &[String], scratch: &Path) -> Found {
     let mut names: Vec<String> = Vec::new();
     let mut results: Vec<Vec<FileResult>> = engines.iter().map(|_| Vec::new()).collect();
@@ -699,8 +699,8 @@ fn each_alone(args: &Args, wavs: &[PathBuf], engines: &[String], scratch: &Path)
             }
         };
         recordings += 1;
-        // The periods to decode: the recording, or the versions of it that hold no signal. `jt9`
-        // reads a file, so those are written out for it.
+        // The periods to decode: the recording, or the versions of it that hold no signal. The
+        // reference decoder reads a file, so those are written out for it.
         let mut periods: Vec<(String, Vec<i16>, PathBuf)> = Vec::new();
         if args.no_signal {
             for (what, make) in NO_SIGNAL {
@@ -759,7 +759,7 @@ fn series_of(args: &Args, wavs: &[PathBuf]) -> Vec<(PathBuf, i64, Vec<i16>)> {
 }
 
 /// The recordings as the periods of one receiver, in the order given: one session of this
-/// project's decoder and one `jt9` process for all of them.
+/// project's decoder and one process of the reference decoder for all of them.
 fn in_series(args: &Args, wavs: &[PathBuf], engines: &[String], scratch: &Path) -> Found {
     let series = series_of(args, wavs);
     let mut fts = Fts::new(args);
@@ -1126,7 +1126,7 @@ mod tests {
     use fts_core as _;
 
     #[test]
-    fn a_jt9_line_is_read() {
+    fn an_ft8_line_is_read() {
         let d = parse_jt9_line("110115  11  0.9 1234 ~  GJ0KYZ RK9AX MO05                       ")
             .unwrap();
         assert_eq!(d.text, "GJ0KYZ RK9AX MO05");

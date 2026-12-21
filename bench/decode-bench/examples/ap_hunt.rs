@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What looking for DX Call across the band gives an operator who waits for that station with
-//! "Enable Tx" off (JTDX's search for the DX call, `fts_decode::Session::set_dx_search`): of the
-//! CQs and of the RR73s and 73s that end a QSO which only the background phase finds, after the
-//! reply deadline, how many the fast phase finds once the decoder looks for their sender.
+//! "Enable Tx" off (`fts_decode::Session::set_dx_search`): of the CQs and of the RR73s and 73s
+//! that end a QSO which only the background phase finds, after the reply deadline, how many the
+//! fast phase finds once the decoder looks for their sender.
 //!
 //! ```text
 //! cargo run --release -p decode-bench --example ap_hunt -- WAV...
@@ -11,8 +11,8 @@
 //! The recordings are one receiver's consecutive periods of FT8, decoded in order by one
 //! session, as `ap_qso` decodes them. A message looked at is a CQ (`CQ X` with a square or
 //! none) or the end of a QSO (`Y X RR73`, `Y X 73`) whose sender `X` is a callsign in full: a
-//! standard one, or another, sent as WSJT-X sends it (`CQ PJ4/K1ABC`, `<Y> PJ4/K1ABC RR73`,
-//! `CQ K1ABC/P FN42`), which is counted apart (`CQ ns`, `end ns`). For each of them only the
+//! standard one, or another (`CQ PJ4/K1ABC`, `<Y> PJ4/K1ABC RR73`, `CQ K1ABC/P FN42`), which is
+//! counted apart (`CQ ns`, `end ns`). For each of them only the
 //! background phase found, the period is decoded again by the fast phase of three new sessions,
 //! Rx on the message and no Tx: one told nothing; one told that the operator has `X` in DX
 //! Call, with the square heard from it before, if any, and has not transmitted for five
@@ -20,9 +20,9 @@
 //! operator, its CQ among it (a8, the background's first unit, out 0.2 s after the fast wave);
 //! and one told the same and to look for `X` across the band. A told session knows `X` in full,
 //! as the station's does once it is in DX Call, and a callsign sent as a hash is the same
-//! whether a session resolves it or not. Printed: each message and what found it (`a10?`: with
-//! WSJT-X's `?`), then what the searching session found that the period's whole decode did not,
-//! which may be false.
+//! whether a session resolves it or not. Printed: each message and what found it (`a10?`: of low
+//! confidence, with `?`), then what the searching session found that the period's whole decode
+//! did not, which may be false.
 
 use std::collections::HashMap;
 use std::path::Path;

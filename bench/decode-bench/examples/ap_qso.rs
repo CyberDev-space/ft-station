@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What telling the decoder the QSO gives the operator: of the replies only the background phase
 //! finds, after the reply deadline, how many the fast phase finds once the decoder knows the QSO
-//! they belong to, as WSJT-X's does with "Enable AP".
+//! they belong to, as it does with "Enable AP".
 //!
 //! ```text
 //! cargo run --release -p decode-bench --example ap_qso -- [--mode ft8|ft4] [--told FILE] WAV...
@@ -20,8 +20,8 @@
 //! is out 0.2 s after the fast wave. Printed: each reply and whether the two found it, then what
 //! the told session found that the period's whole decode did not, which may be false.
 //!
-//! A reply from a station whose callsign is not a standard one, as WSJT-X sends it, with a hash
-//! for one of the two callsigns (`UR3PKI <PJ4/K1ABC> -10`, `<UR3PKI> PJ4/K1ABC RR73`), is counted
+//! A reply from a station whose callsign is not a standard one, sent with a hash for one of the
+//! two callsigns (`UR3PKI <PJ4/K1ABC> -10`, `<UR3PKI> PJ4/K1ABC RR73`), is counted
 //! apart (`ns`), once the decode resolved the hash. The told session knows `B` in full, as the
 //! station's does once it is in DX Call, and a callsign sent as a hash is the same whether a
 //! session resolves it or not.

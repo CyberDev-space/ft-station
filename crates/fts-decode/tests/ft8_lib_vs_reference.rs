@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The regression floor: ft8_lib's 22 on-air FT8 recordings against what WSJT-X's `jt9` decodes
-//! from them.
+//! The regression floor: ft8_lib's 22 on-air FT8 recordings against the reference decodes of
+//! them.
 //!
-//! The reference is `testdata/ft8/ft8_lib/ft8_lib_jt9_beta6.tsv`: every line
-//! `jt9 -8 -d 3 -L 200 -H 3000` of WSJT-X v3.3.0-beta6 printed, 402 decodes (from mfsk-core's
+//! The reference is `testdata/ft8/ft8_lib/ft8_lib_jt9_beta6.tsv`: every decode of the
+//! recordings at full depth over 200 to 3000 Hz, 402 of them (from mfsk-core's
 //! `tests/fixtures/`; see `testdata/SOURCES.md`). mfsk-core holds itself to all 402 in its own
 //! `tests/ft8_real_recordings_vs_jt9.rs`; this test holds *this project's* session to the same,
 //! so that a change of the pinned revision, of the session's parameters or of the layers built
 //! on top cannot lose a decode unnoticed. All 402 have to be in the fast wave of a session whose
-//! fast phase runs at full depth: that phase is `jt9 -d 3`'s equal.
+//! fast phase runs at full depth: that phase is as deep as the reference.
 //!
-//! Decodes `jt9` lacks are allowed only from [`ATTESTED`], each with the evidence there is of
-//! its being a real signal; anything else fails as a phantom. The same recordings played
+//! Decodes the reference lacks are allowed only from [`ATTESTED`], each with the evidence there
+//! is of its being a real signal; anything else fails as a phantom. The same recordings played
 //! backwards hold no signal at all, and there only [`FALSE_WHEN_REVERSED`] may be decoded: a
 //! change that adds false decodes fails here.
 //!
@@ -27,7 +27,7 @@ use fts_decode::{FastDepth, Ft8Session, Wave};
 const REFERENCE: &str = include_str!("../../../testdata/ft8/ft8_lib/ft8_lib_jt9_beta6.tsv");
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/ft8/ft8_lib/");
 
-/// (recording, message): the decodes `jt9` lacks that are taken for real signals.
+/// (recording, message): the decodes the reference lacks that are taken for real signals.
 const ATTESTED: &[(&str, &str)] = &[
     // Fast wave. mfsk-core attests these six, with its evidence for each, in its own test. It
     // leaves the first undecided; `CQ YC2FCE OI42` below settles it.
@@ -37,7 +37,7 @@ const ATTESTED: &[(&str, &str)] = &[
     ("websdr_test4", "CQ CU2DX HM77"),
     ("websdr_test7", "CU2DX R2DQA KO96"),
     ("websdr_test7", "EA8PP JH0INP PM96"),
-    // The end of the QSO `jt9` decodes in the four periods before (`EA8BEV LU3DW -14` and
+    // The end of the QSO the reference has in the four periods before (`EA8BEV LU3DW -14` and
     // `-13`, `LU3DW EA8BEV R-03`), on LU3DW's frequency and at his DT, -1.5 s: his signal
     // starts a second before the recording does. ft8_lib's own list of this recording has it
     // (`websdr_test13.txt`). It is decoded since the fine sync compares its positions over the
@@ -45,50 +45,51 @@ const ATTESTED: &[(&str, &str)] = &[
     ("websdr_test13", "EA8BEV LU3DW RR73"),
     // Under a stronger signal: 1357 Hz and -2 dB, while `RA1CP OM7JG JN98` (+14 dB) and
     // `RA1CP R2ZBK KO80` sit at 1385 Hz, inside its eight tones. In the next period DL8FBD
-    // answers it with `ON6OM DL8FBD 73`, which `jt9` decodes (`websdr_test5`): a 73 follows an
-    // RR73. Decoded since some passes of the coarse search score the magnitude of the spectrum
-    // and not its power, as JTDX's do (the library's `search_cells`): a strong tone among the
-    // bins taken for a signal's noise weighs less there.
+    // answers it with `ON6OM DL8FBD 73`, which the reference has (`websdr_test5`): a 73 follows
+    // an RR73. Decoded since some passes of the coarse search score the magnitude of the
+    // spectrum and not its power (the library's `search_cells`): a strong tone among the bins
+    // taken for a signal's noise weighs less there.
     ("websdr_test4", "DL8FBD ON6OM RR73"),
     // Six hertz below `EA8TH F8DBF R-04` (+2 dB) and 0.4 s later, at -6 dB. ft8_lib's own list of
     // the recording has it (`websdr_test6.txt`), UT9LB answers RZ3OA on the same frequency two
-    // periods later (`RZ3OA UT9LB -06`, which `jt9` decodes in `websdr_test8`), and KN89 is in
-    // Ukraine, the country of the callsign. Decoded since `search_cells`, as the one above.
+    // periods later (`RZ3OA UT9LB -06`, which the reference has in `websdr_test8`), and KN89 is
+    // in Ukraine, the country of the callsign. Decoded since `search_cells`, as the one above.
     ("websdr_test6", "CQ UT9LB KN89"),
     // Since the coarse search looks 3.0 s either side of where a signal should start (the
-    // library's `sync_lag`), where `jt9` looks 2.5 s: stations whose clock is late, and what lies
-    // under them, which `jt9` cannot take out of the audio without finding them first.
+    // library's `sync_lag`), where the reference's decoder looks 2.5 s: stations whose clock is
+    // late, and what lies under them, which that decoder cannot take out of the audio without
+    // finding them first.
     //
-    // UA9SIX repeats the report `jt9` decodes from it two periods earlier (`websdr_test1`, 1517
-    // Hz, DT 2.4 s), on the same frequency, now at DT 2.55 s.
+    // UA9SIX repeats the report the reference has from it two periods earlier (`websdr_test1`,
+    // 1517 Hz, DT 2.4 s), on the same frequency, now at DT 2.55 s.
     ("websdr_test3", "GM0LIR UA9SIX -09"),
     // A QSO in two periods on one frequency and at one DT, 1578 Hz and 2.7 s: a report, then a
     // roger; two false decodes do not come out with one pair of callsigns. On the recording the
     // tones of the message are the strongest of the eight in 58 and 53 of the 58 data symbols.
     ("websdr_test1", "R7FE IK4ISR -12"),
     ("websdr_test3", "R7FE IK4ISR RRR"),
-    // The CQ `jt9` decodes on the same frequency two and four periods earlier (`websdr_test4`
-    // and `websdr_test6`, 272 Hz), now at DT 2.8 s; ft8_lib's own lists of those recordings have
-    // it too.
+    // The CQ the reference has on the same frequency two and four periods earlier
+    // (`websdr_test4` and `websdr_test6`, 272 Hz), now at DT 2.8 s; ft8_lib's own lists of those
+    // recordings have it too.
     ("websdr_test8", "CQ DL8ALH JN58"),
     // At DT 2.97 s, +9 dB: its tones are the strongest in all 58 data symbols, and JN70 is in the
     // IU8 call area.
     ("websdr_test1", "CQ IU8DMZ JN70"),
-    // At DT 2.85 s, +11 dB, sent by another program than WSJT-X: the hard decisions of its
-    // symbols are this text with the callsign packed from the left, where WSJT-X packs a
-    // nonstandard callsign from the right (`ft8code` makes other symbols of the text). The
-    // twelve bits of the hash, 55 of the 58 of the callsign and the seven after them agree.
+    // At DT 2.85 s, +11 dB, from a program that packs a nonstandard callsign from the left: the
+    // hard decisions of its symbols are this text so packed, where the library packs it from
+    // the right, which makes other symbols of the text. The twelve bits of the hash, 55 of the
+    // 58 of the callsign and the seven after them agree.
     ("websdr_test1", "CQ LZ532PSO"),
     // Under the late signals, their tones among those of `R7FE IK4ISR -12` (+12 dB, 17 and 22 Hz
     // away) and of `CQ IU8DMZ JN70` (+9 dB, 10 Hz away). YP4XMAS is on the air at the same DT two
-    // periods later (`<...> YP4XMAS`, which `jt9` decodes in `websdr_test3`); JN08 is in France;
-    // EY8MM works a pileup in this period (`EY8MM YB1BML 73`, which `jt9` decodes).
+    // periods later (`<...> YP4XMAS`, which the reference has in `websdr_test3`); JN08 is in
+    // France; EY8MM works a pileup in this period (`EY8MM YB1BML 73`, which the reference has).
     ("websdr_test1", "CQ YP4XMAS"),
     ("websdr_test1", "CQ F5JQQ JN08"),
     ("websdr_test1", "EY8MM EA3NW -15"),
-    // Ten hertz under `GM0LIR UA9SIX -09` (+8 dB, DT 2.55 s): the station `jt9` decodes on the
-    // same frequency and at the same DT two periods earlier (`R2ATW IZ0VLL -16`, `websdr_test1`,
-    // 1506 Hz, 1.1 s), with a new report.
+    // Ten hertz under `GM0LIR UA9SIX -09` (+8 dB, DT 2.55 s): the station the reference has on
+    // the same frequency and at the same DT two periods earlier (`R2ATW IZ0VLL -16`,
+    // `websdr_test1`, 1506 Hz, 1.1 s), with a new report.
     ("websdr_test3", "R2ATW IZ0VLL -08"),
     // Background wave, the residual pass.
     //
@@ -99,24 +100,25 @@ const ATTESTED: &[(&str, &str)] = &[
     // and decoded by a session that had not heard the other: two false decodes do not come out
     // with one callsign. OI42 is in the YC2 call area.
     ("191111_110115", "CQ YC2FCE OI42"),
-    // `jt9` decodes the same message on the same frequency two periods earlier (`191111_110630`),
-    // and WSJT-X's multithreaded decoder (`jt9 -M`) decodes it in this one.
+    // The reference has the same message on the same frequency two periods earlier
+    // (`191111_110630`), and the reference's decoder, run multithreaded, decodes it in this one.
     ("191111_110700", "<...> DF1XG JO53"),
     // Undecided: the callsign is nowhere else in the recordings. For it: FN20 is in the N2 call
     // area, where a grid drawn at random falls about once in two thousand (the false CQs of
     // `FALSE_WHEN_REVERSED` and of `decode-bench --false` have theirs in an ocean and on another
     // continent), and another station of the USA, K8JDC, is in the same period.
     ("websdr_test11", "CQ N2KBF FN20"),
-    // The answer to `K8JDC LZ3CQ -25` of the period before, and `jt9` decodes this same message
-    // on the same frequency two periods later (`websdr_test13`).
+    // The answer to `K8JDC LZ3CQ -25` of the period before, and the reference has this same
+    // message on the same frequency two periods later (`websdr_test13`).
     ("websdr_test11", "LZ3CQ K8JDC R-08"),
-    // Background, since a decode is subtracted where its waveform fits. `jt9` decodes these same
-    // two messages two periods before (`191111_110630`,
-    // 1722 and 1695 Hz): both stations sent them again.
+    // Background, since a decode is subtracted where its waveform fits. The reference has these
+    // same two messages two periods before (`191111_110630`, 1722 and 1695 Hz): both stations
+    // sent them again.
     ("191111_110700", "CQ SM7HZK JO76"),
     ("191111_110700", "JA2GQT F8NHF -10"),
-    // HA1BL calls SQ7MRR, whose CQ `jt9` decodes in `websdr_test4` and `websdr_test6` and whom
-    // ON7AN calls in this same period; `jt9` decodes HA1BL with this grid in `websdr_test5`.
+    // HA1BL calls SQ7MRR, whose CQ the reference has in `websdr_test4` and `websdr_test6` and
+    // whom ON7AN calls in this same period; the reference has HA1BL with this grid in
+    // `websdr_test5`.
     ("websdr_test7", "SQ7MRR HA1BL JN87"),
 ];
 
@@ -149,7 +151,7 @@ fn load(file: &str) -> Vec<i16> {
         .collect()
 }
 
-/// A session per recording, as the reference was made: `jt9` on one file at a time.
+/// A session per recording, as the reference was made: one file at a time.
 fn session() -> Ft8Session {
     let mut session = Ft8Session::new();
     session.set_fast_depth(FastDepth::Deep);
@@ -157,7 +159,7 @@ fn session() -> Ft8Session {
 }
 
 #[test]
-fn every_jt9_decode_is_in_the_fast_wave_and_nothing_unattested_is_added() {
+fn every_reference_decode_is_in_the_fast_wave_and_nothing_unattested_is_added() {
     let reference = reference();
     let files: BTreeSet<&str> = reference.iter().map(|(f, _)| *f).collect();
     assert_eq!(files.len(), 22);
@@ -193,11 +195,11 @@ fn every_jt9_decode_is_in_the_fast_wave_and_nothing_unattested_is_added() {
 
     assert!(
         phantoms.is_empty(),
-        "decodes jt9 lacks that are not attested as real signals: {phantoms:#?}"
+        "decodes the reference lacks that are not attested as real signals: {phantoms:#?}"
     );
     assert!(
         missed.len() <= tolerated(),
-        "jt9 decodes not in the fast wave ({} tolerated here): {missed:#?}",
+        "reference decodes not in the fast wave ({} tolerated here): {missed:#?}",
         tolerated()
     );
 }
@@ -222,13 +224,13 @@ fn recordings_played_backwards_decode_to_nothing_new() {
     );
 }
 
-/// WSJT-X's `?`. `jt9` made eleven of the 402 with the message taken for a CQ (`a1` in the
-/// reference's last column) and marked three of them. The session makes the eleven the same
-/// way and marks the same three: the figure is `jt9`'s, the ones that sit on its limit of 0.17
+/// The `?`. The reference made eleven of the 402 with the message taken for a CQ (`a1` in its
+/// last column) and marked three of them. The session makes the eleven the same way and marks
+/// the same three: the figure is the reference's, the ones that sit on its limit of 0.17
 /// included (0.1665 and 0.1678 marked, 0.1703 not; mfsk-core's `tests/decode_quality.rs` has
 /// the figures). A decode with nothing assumed has no mark.
 #[test]
-fn the_question_mark_is_where_jt9_puts_it() {
+fn the_question_mark_is_where_the_reference_puts_it() {
     let tagged: Vec<(&str, &str, bool)> = REFERENCE
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -253,14 +255,14 @@ fn the_question_mark_is_where_jt9_puts_it() {
                 d.text
             );
         }
-        for (_, msg, jt9_marks) in tagged.iter().filter(|t| t.0 == *file) {
+        for (_, msg, reference_marks) in tagged.iter().filter(|t| t.0 == *file) {
             let d = found
                 .iter()
                 .find(|d| d.text == *msg)
                 .unwrap_or_else(|| panic!("{file}: {msg} is not decoded"));
             compared += usize::from(d.apriori == Some(1));
             marked += usize::from(d.low_confidence);
-            if d.low_confidence != *jt9_marks {
+            if d.low_confidence != *reference_marks {
                 differ.push(format!("{file}: {msg}"));
             }
         }

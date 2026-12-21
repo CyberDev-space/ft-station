@@ -116,7 +116,7 @@ fn a_message_sent_again_is_believed_where_the_list_is_not() {
 
 #[test]
 fn a_message_the_list_does_not_hold_is_found_sent_again() {
-    // A directed CQ and a compound callsign: WSJT-X's list is of the messages of two plain
+    // A directed CQ and a compound callsign: the library's list is of the messages of two plain
     // callsigns, and reads the first as the pair `CQ DX`.
     for text in ["CQ DX UR3PKI KN29", "K1ABC/P UR3PKI KN29", "CQ PJ4/UR3PKI"] {
         let mut session = Ft8Session::new();
@@ -351,9 +351,9 @@ fn what_the_list_gave_and_was_not_believed_is_looked_for_a_cycle_later() {
     let mut session = heard();
     let found = session.decode(12, &on_air(next, FAINTER, 329));
     assert!(found.is_empty(), "{found:?}");
-    // It is a lead all the same, as every a7 decode is in WSJT-X's table: in period 14 the
-    // fast phase looks for the station in the list. Without the lead only the search for the
-    // stations heard before finds it there, in the background (a9).
+    // It is a lead all the same, as every a7 decode is: in period 14 the fast phase looks for
+    // the station in the list. Without the lead only the search for the stations heard before
+    // finds it there, in the background (a9).
     let found = session.decode(14, &on_air(next, FAINT, 101));
     assert_eq!(texts(&found), [next]);
     assert_eq!(found[0].apriori, Some(7));
@@ -437,7 +437,7 @@ fn a_period_is_decoded_again_around_rx_wherever_the_band_ends() {
         assert!(session.decode_again(rx, &unlimited, &mut |d| found.push(d)));
         found
     };
-    // WSJT-X's 20 Hz either side of Rx; the station's lowest tone is at 1500 Hz.
+    // 20 Hz either side of Rx; the station's lowest tone is at 1500 Hz.
     assert!(again(&mut band_ends(), 1525.0).is_empty());
     let mut session = band_ends();
     let found = again(&mut session, 1515.0);
@@ -510,8 +510,8 @@ fn decoded_again_a_station_under_a_louder_one_is_found_with_it() {
 
 #[test]
 fn ft4_is_decoded_again_over_its_band_and_as_far_as_rx() {
-    // WSJT-X decodes all of FT4's band again; a narrow band around Rx would put the station
-    // itself under the noise baseline.
+    // All of FT4's band is decoded again; a narrow band around Rx would put the station itself
+    // under the noise baseline.
     let audio = on_air_in(CoreMode::Ft4, TEXT, 4 * LOUD, 1);
     let whole = Ft4Session::new().decode(10, &audio);
     // The station is at 1500 Hz: within the band, and 300 Hz past an Rx below or above it.

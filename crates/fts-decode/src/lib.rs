@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+//! Algorithm from jtdx_contest `lib/decoder.f90`, JTDX `lib/ft8_decode.f90` and WSJT-X
+//! `lib/ft8_decode.f90`, `lib/ft4_decode.f90`, `lib/decoder.f90` and `lib/ft8/ft8b.f90`
+//! (GPL-3.0).
+//!
 //! The decoding layer over `mfsk-core`, without I/O.
 //!
-//! A period is decoded in two phases, the split `jtdx_contest` makes between its receive phase
-//! and `ft8_background` (`reference/jtdx_contest/lib/decoder.f90`, units 5, 6 and 3 of
-//! `ft8_unit`):
+//! A period is decoded in two phases:
 //!
 //! - the **fast phase** ([`Session::decode_fast`]) is what fits before the reply deadline, about
 //!   a second after the period ends. Its decodes are the ones a QSO is answered from;
@@ -21,8 +23,8 @@
 //! One session is one decoder, kept between periods: it holds the callsign hash table and what
 //! was heard in the last periods, so the caller numbers the periods it hands over. What was
 //! heard is used twice. In FT8 a station heard one cycle earlier, 30 s ago, is looked for again
-//! at its frequency among the messages it could be sending now (WSJT-X's a7 list decoder, which
-//! `mfsk-core` has), by the decode at full depth. In both modes a station heard up to three
+//! at its frequency among the messages it could be sending now (the a7 list decoder of
+//! `mfsk-core`), by the decode at full depth. In both modes a station heard up to three
 //! cycles earlier and not in this period is looked for in the background at its place, with
 //! the callsign it called, or its own, given to the decoder as known (the library's a-priori
 //! hint).
@@ -55,7 +57,7 @@ use mfsk_core::msg::{ApHint, ApPassMask, CallsignHashTable};
 /// Audio sample rate every session expects, Hz.
 pub const SAMPLE_RATE: u32 = 12_000;
 
-/// The audio band searched when none is given, Hz: what `jt9 -L 200 -H 3000` searches.
+/// The audio band searched when none is given, Hz.
 pub const DEFAULT_BAND: (f32, f32) = (200.0, 3000.0);
 
 /// The sync threshold of FT8's residual pass, against 1.3 for the full-depth decode. On 63
@@ -76,50 +78,49 @@ const FT8_LIST_MAX_ERRORS: u32 = 55;
 /// again, and the list of what it could send now is a poor judge of that: the list's best
 /// message has to lie 1.3 times nearer the signal than the best of its other two hundred, and
 /// a message with a compound or a hashed callsign, or a directed CQ, has no list at all. So
-/// the message is first tried as it was (the library's `list_repeat`, a change of the fork; the
-/// idea is JTDX's, `lib/ft8sd1.f90`), and the list is read where the audio does not bear it
-/// out. The two bounds are for the two figures of the test: how far the signal's bit metrics
-/// agree with the 97 check bits of the message, which tell it from every other one, and with
-/// its 77 message bits. For a message that was not sent each figure is about a standard normal
-/// number, so 3.75 lets a wrong message through about once in ten thousand tries.
+/// the message is first tried as it was (the library's `list_repeat`, our change to it), and
+/// the list is read where the audio does not bear it out. The two bounds are for the two
+/// figures of the test: how far the signal's bit metrics agree with the 97 check bits of the
+/// message, which tell it from every other one, and with its 77 message bits. For a message
+/// that was not sent each figure is about a standard normal number, so 3.75 lets a wrong
+/// message through about once in ten thousand tries.
 ///
 /// On 806 periods of the operator's recordings it adds 378 messages to 27 543, and 470 to the
 /// 26 565 of the fast wave, with no false decode more in the 2418 versions of those periods
-/// that hold no signal. Of the 334 new ones on 20 m and 15 m JTDX or WSJT-X has 144 in the same
-/// period, and no decode contradicts any of the others.
+/// that hold no signal. Of the 334 new ones on 20 m and 15 m other decoders have 144 in the
+/// same period, and no decode contradicts any of the others.
 const FT8_REPEAT: ListRepeat = ListRepeat {
     check: 3.75,
     message: 2.0,
 };
 
-/// FT4's decoder has no list, in WSJT-X or in JTDX, but a station sends its message again until
-/// it hears what it waits for there too. So a message of the last four cycles that the period
-/// has not had, nor anything else from its station, is looked for again as it was, within 3 Hz
-/// and 0.1 s of where it was last heard (the library's `repeat` for FT4, a change of the fork;
-/// the idea is jtdx_contest's hint memory, `lib/ft4_mod1.f90`), and taken by the test FT8's
-/// repeat puts to it ([`FT8_REPEAT`]), with the same bounds, on the metrics of four symbols
-/// together.
+/// FT4's decoder has no list, but a station sends its message again until it hears what it
+/// waits for there too. So a message of the last four cycles that the period has not had, nor
+/// anything else from its station, is looked for again as it was, within 3 Hz and 0.1 s of
+/// where it was last heard (the library's `repeat` for FT4, our change to it), and taken by the
+/// test FT8's repeat puts to it ([`FT8_REPEAT`]), with the same bounds, on the metrics of four
+/// symbols together.
 ///
 /// On the 2175 periods of the operator's FT4 series it finds 1167 messages more in what is left
-/// of the audio once everything found is taken out of it, of which jtdx_contest or WSJT-X has
-/// 445 in the same period. 16 other messages a period put to the test there in place of each
-/// one, the message with its last 16 bits drawn at random, pass it 6 times in 17 295, so 0.4
-/// false decodes are to be expected in that time.
+/// of the audio once everything found is taken out of it, of which other decoders have 445 in
+/// the same period. 16 other messages a period put to the test there in place of each one, the
+/// message with its last 16 bits drawn at random, pass it 6 times in 17 295, so 0.4 false
+/// decodes are to be expected in that time.
 const FT4_REPEAT: ListRepeat = FT8_REPEAT;
 
 /// How near to where a station was heard another one heard later takes its place, Hz: the 3 Hz
-/// either way FT4's repeat looks through, as jtdx_contest's hint memory (`ft4hint_find`).
+/// either way FT4's repeat looks through.
 const PLACE_HZ: f32 = 3.0;
 
 /// Where the decode at the best start a candidate's search finds gives nothing, FT4 decodes at
 /// the runner-up of its coarse sweep too, a start 48 ms or more from the best one, by belief
-/// propagation alone (the library's `second_peak`, a change of the fork; jtdx_contest's second
-/// DT peak, `lib/ft4b.f90`, item 57): the weaker of two stations on one carrier.
+/// propagation alone (the library's `second_peak`, our change to it): the weaker of two
+/// stations on one carrier.
 ///
-/// On the 2175 periods of the operator's FT4 series it finds 120 messages more, of which
-/// jtdx_contest or WSJT-X has 78 in the same period, and 3 fewer, with the same 21 false decodes
-/// in the 6525 periods without a signal. jtdx_contest decodes there with the OSD and the
-/// a-priori passes too: here those made 5 false decodes more.
+/// On the 2175 periods of the operator's FT4 series it finds 120 messages more, of which other
+/// decoders have 78 in the same period, and 3 fewer, with the same 21 false decodes in the 6525
+/// periods without a signal. Decoding there with the OSD and the a-priori passes too made 5
+/// false decodes more.
 const FT4_SECOND_PEAK: bool = true;
 
 /// In how many of the 174 bits a message found with the operator's QSO taken as known (a2 to
@@ -127,10 +128,10 @@ const FT4_SECOND_PEAK: bool = true;
 const QSO_MAX_ERRORS: u32 = 24;
 
 /// The library's a-priori passes, by what each takes as known (`ApPassMask`, its
-/// `msg/ap.rs`): a CQ (WSJT-X's a1), the operator's callsign (a2), the operator's and the
-/// partner's (a3), and those two with RRR, 73 or RR73 (a4, a5, a6). RR73 has a pass for each
-/// of its two codes, the acknowledgment WSJT-X 3.3 sends and the square RR73 nearly every
-/// station sends; the library tries the second wherever the first is allowed ([`BOTH_RR73`]).
+/// `msg/ap.rs`): a CQ (a1), the operator's callsign (a2), the operator's and the partner's
+/// (a3), and those two with RRR, 73 or RR73 (a4, a5, a6). RR73 has a pass for each of its two
+/// codes, the acknowledgment and the square RR73 nearly every station sends; the library tries
+/// the second wherever the first is allowed ([`BOTH_RR73`]).
 const PASS_CQ: u8 = 12;
 const PASS_MY_CALL: u8 = 5;
 const PASS_PARTNER: u8 = 8;
@@ -139,69 +140,64 @@ const PASS_73: u8 = 11;
 const PASS_RR73: u8 = 10;
 const PASS_RR73_SQUARE: u8 = 13;
 
-/// The library's passes of the search for the DX call (its `ApHint::dx_search`, a change of the
-/// fork; JTDX's `iaptype` 31, 36 and 35): `CQ DxCall` with the square in DX Grid when there is
-/// one, and `??? DxCall RR73` (in both codes) or `??? DxCall 73`, all across the band (a10).
+/// The library's passes of the search for the DX call (its `ApHint::dx_search`, our change to
+/// it): `CQ DxCall` with the square in DX Grid when there is one, and `??? DxCall RR73` (in both
+/// codes) or `??? DxCall 73`, all across the band (a10).
 const PASS_CQ_DX: u8 = 7;
 const PASS_DX_RR73: u8 = 24;
 const PASS_DX_RR73_SQUARE: u8 = 25;
 const PASS_DX_73: u8 = 26;
 
-/// RR73 is looked for in both of its codes (the library's `grid_rr73`, a change of the fork):
-/// with the QSO taken as known (a6), in the list of what a station heard a cycle earlier may
-/// send (a7) and at Rx (a8). The library alone knows the acknowledgment of WSJT-X 3.3,
-/// `MAXGRID4 + 3`; WSJT-X up to 3.2, JTDX and the programs on their code send RR73 as the
-/// square RR73 (`pack77_1`, `lib/77bit/packjt77.f90`) and take that as known (`mrr73`,
-/// `lib/ft8/ft8b.f90`): of 120 RR73 in 91 periods of 20 m, 118.
+/// RR73 is looked for in both of its codes (the library's `grid_rr73`, our change to it): with
+/// the QSO taken as known (a6), in the list of what a station heard a cycle earlier may send
+/// (a7) and at Rx (a8). The library alone knows the acknowledgment, `MAXGRID4 + 3`; nearly
+/// every station sends RR73 as the square RR73 and takes that as known: of 120 RR73 in 91
+/// periods of 20 m, 118.
 const BOTH_RR73: bool = true;
 
-/// A late signal is read to the end of what was recorded (the library's `audio_end`, a change
-/// of the fork). WSJT-X reads 14.06 s of a period (`NP2=2812`, `lib/ft8/ft8b.f90` and
-/// `lib/ft8/sync8d.f90`), where its own audio is sure to have got to, and from 0.18 the
-/// library does as well: a signal that starts later than +0.92 s is left without the end of
-/// its closing Costas array, though the period is recorded up to the moment it is decoded
-/// at, 14.4 s, and a recording may hold all 15 s. Nothing is read past the end of the audio:
-/// a symbol that lies half in the zeros after it moves the fine sync of a weak signal.
+/// A late signal is read to the end of what was recorded (the library's `audio_end`, our change
+/// to it). From 0.18 the library alone reads 14.06 s of a period, where the audio is sure to
+/// have got to: a signal that starts later than +0.92 s is left without the end of its closing
+/// Costas array, though the period is recorded up to the moment it is decoded at, 14.4 s, and
+/// a recording may hold all 15 s. Nothing is read past the end of the audio: a symbol that
+/// lies half in the zeros after it moves the fine sync of a weak signal.
 const TO_THE_END: bool = true;
 
-/// The coarse search scores each of its passes on another figure of the spectrum, as JTDX
-/// (`lib/sync8.f90`; the library's `search_cells`, a change of the fork): the magnitude in the
-/// first pass of three, the power in the second and `|re| + |im|` in the third, where WSJT-X
-/// scores them all on the power.
+/// The coarse search scores each of its passes on another figure of the spectrum (the library's
+/// `search_cells`, our change to it): the magnitude in the first pass of three, the power in
+/// the second and `|re| + |im|` in the third, where the library alone scores them all on the
+/// power.
 const SEARCH_CELLS: SearchCells = SearchCells::ByPass;
 
 /// The coarse search counts the nine symbols a plain CQ fixes beside the Costas arrays and keeps
-/// the better score, with them or without, as JTDX (`lib/sync8.f90`; the library's `search_cq`,
-/// a change of the fork), but on WSJT-X's figure of the noise: with JTDX's own, as with the frame
-/// of a spectrum JTDX takes, the search found fewer messages here.
+/// the better score, with them or without (the library's `search_cq`, our change to it), on the
+/// library's own figure of the noise: with the other figure tried, as with the other frame of a
+/// spectrum tried, the search found fewer messages here.
 const SEARCH_CQ: bool = true;
 
 /// How far either side of where a signal should start the coarse search looks for it, seconds
-/// (the library's `sync_lag`, a change of the fork). WSJT-X looks 2.5 s (`JZ=62`,
-/// `lib/ft8/sync8.f90`), and a station whose clock is late by more than that is not found at
-/// all; JTDX keeps a signal as late as +3.0 s (`lib/sync8.f90`) but none earlier than -2.0 s.
-/// Both sides are heard on the air: in three hours of 40 m on 17 December JTDX logged 24 decodes
-/// at +2.5 to +2.8 s, WSJT-X 16 earlier than -2.0 s.
+/// (the library's `sync_lag`, our change to it). The library alone looks 2.5 s, and a station
+/// whose clock is late by more than that is not found at all. Both sides are heard on the air:
+/// in three hours of 40 m on 17 December other decoders logged 24 decodes at +2.5 to +2.8 s and
+/// 16 earlier than -2.0 s.
 const SYNC_LAG_S: f32 = 3.0;
 
 /// Whether FT8 takes a decode out of the audio at the start, near its DT, where its waveform fits
-/// best (the library's `subtract_matched`, a change of the fork), in the library's SIC passes and
+/// best (the library's `subtract_matched`, our change to it), in the library's SIC passes and
 /// in the session's own subtractions. A DT lies on the fine sync's 5 ms grid, and a strong signal
-/// subtracted there is left far above the noise, over the weaker ones beside it. JTDX moves the
-/// start before it subtracts (`lib/ft8b.f90`); WSJT-X does not.
+/// subtracted there is left far above the noise, over the weaker ones beside it.
 const FT8_SUBTRACT_MATCHED: bool = true;
 
-/// WSJT-X's `ltry_a8` (`lib/decoder.f90`): with a decode this near Rx, Hz, Rx is not looked at
-/// for what the partner could send (a8).
+/// With a decode this near Rx, Hz, Rx is not looked at for what the partner could send (a8).
 const RX_DECODED_HZ: f32 = 3.0;
 
 /// In how many of its 79 symbols the message the look at Rx picks (a8) may disagree with the
-/// signal; WSJT-X takes it up to 54 (`nhard`, `lib/ft8/ft8_a8d.f90`). The message is the best of
-/// some two hundred the partner could send, and half of its symbols, the sync and the two
-/// callsigns, are the same in all of them: a signal of the partner's carries any of them past
-/// WSJT-X's limit, whatever it says. What the look gives under that limit for replies that come
-/// late (`decode-bench --example ap_qso`: 362 periods of 20 m, 268 of 15 m, 38 of 40 m):
-/// - the recordings as they are, the list with the RR73 of WSJT-X 3.3 alone: 29 messages, 7
+/// signal; the library alone takes it up to 54 (`nhard`). The message is the best of some two
+/// hundred the partner could send, and half of its symbols, the sync and the two callsigns, are
+/// the same in all of them: a signal of the partner's carries any of them past the limit of 54,
+/// whatever it says. What the look gives under that limit for replies that come late
+/// (`decode-bench --example ap_qso`: 362 periods of 20 m, 268 of 15 m, 38 of 40 m):
+/// - the recordings as they are, the list with RR73 as the acknowledgment alone: 29 messages, 7
 ///   of them not what the partner sent, another report, a roger too many, a report for an
 ///   RR73; those disagree in 34 to 45 symbols, and 19 of the 22 that are right in no more
 ///   than 33;
@@ -271,12 +267,12 @@ fn has_two_designators(call: &str) -> bool {
 /// What a session accepts beyond the library's own verdict on a message: one that names in full
 /// a callsign with a four-digit number, or one with a designator on both sides.
 ///
-/// The library refuses such a message as implausible, where `jt9` prints it, and a signal that
-/// is not accepted is not subtracted, so the stations under it are lost with it. On the
-/// operator's recordings the first shape is `R1941MB`, which
-/// `jt9` decodes at up to +13 dB: accepting it brings 171 messages on 362 periods of 20 m and 77
-/// on 151 of 80 m. The second is `EA3/F1UGD/P`: 61 messages on 268 periods of 15 m. Neither adds
-/// a false decode to the periods that hold no signal, 9777 of them for the second.
+/// The library refuses such a message as implausible, where other decoders print it, and a
+/// signal that is not accepted is not subtracted, so the stations under it are lost with it. On
+/// the operator's recordings the first shape is `R1941MB`, which they decode at up to +13 dB:
+/// accepting it brings 171 messages on 362 periods of 20 m and 77 on 151 of 80 m. The second is
+/// `EA3/F1UGD/P`: 61 messages on 268 periods of 15 m. Neither adds a false decode to the periods
+/// that hold no signal, 9777 of them for the second.
 fn also_accept(message: &Wsjt77Fields) -> bool {
     matches!(message, Wsjt77Fields::Nonstandard { .. })
         && message
@@ -298,8 +294,7 @@ pub type KeepGoing<'a> = &'a (dyn Fn() -> bool + Sync);
 /// wave reads it.
 pub const TAIL_TIME: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// WSJT-X's limit for [`Decode::low_confidence`]: `if(qual.lt.0.17) decoded0(37:37)='?'`
-/// (`lib/decoder.f90`).
+/// The limit for [`Decode::low_confidence`]: the quality under which a decode is marked.
 const LOW_QUALITY: f32 = 0.17;
 
 /// The [`KeepGoing`] that never stops a phase: `&unlimited`.
@@ -323,7 +318,7 @@ pub struct Decode {
     pub freq_hz: f32,
     /// Start of the signal against the period's nominal start, seconds (positive is late).
     pub dt_sec: f32,
-    /// SNR in WSJT-X's 2500 Hz reference bandwidth, dB.
+    /// SNR in a 2500 Hz reference bandwidth, dB.
     pub snr_db: f32,
     /// The message as text.
     pub text: String,
@@ -332,31 +327,26 @@ pub struct Decode {
     pub fields: Option<Wsjt77Fields>,
     /// The phase that found it.
     pub wave: Wave,
-    /// What was assumed about the message to arrive at it, as the number WSJT-X prints after the
-    /// text (`a1`, `a7`); `None` for a message decoded with nothing assumed. 1: the message is a
+    /// What was assumed about the message to arrive at it, as the number printed after the text
+    /// (`a1`, `a7`); `None` for a message decoded with nothing assumed. 1: the message is a
     /// `CQ`. 2 to 6, of the QSO told with [`Session::set_qso`]: it is to the operator (2), from
     /// the partner to the operator (3), and that with RRR (4), 73 (5) or RR73 (6). 7: it is one
     /// of those a station heard one cycle earlier could send next, picked by its fit to the
     /// signal and not decoded, so it is wrong more often than the rest; or what the station
     /// sent then, or in FT4 in one of the last four cycles, found sent again. 8: it is one of those
-    /// the partner could send to the operator, picked the same way at Rx. 9, a number WSJT-X
-    /// does not have: it is from a station heard in one of the last three cycles, looked for
-    /// where it was heard with the callsign it called, or its own, taken as known. What that
-    /// search finds with nothing taken as known has no number. 10, which WSJT-X has not either:
-    /// it is from the station in DX Call, looked for across the band ([`Session::set_dx_search`]),
-    /// a `CQ` or the end of its QSO with another station.
+    /// the partner could send to the operator, picked the same way at Rx. 9: it is from a
+    /// station heard in one of the last three cycles, looked for where it was heard with the
+    /// callsign it called, or its own, taken as known. What that search finds with nothing taken
+    /// as known has no number. 10: it is from the station in DX Call, looked for across the band
+    /// ([`Session::set_dx_search`]), a `CQ` or the end of its QSO with another station.
     pub apriori: Option<u8>,
-    /// WSJT-X's `?` before that number: the message was arrived at with something assumed, and
-    /// it fits the signal poorly. The figure is WSJT-X's `qual`, which the library gives with
-    /// the decode (`DecodeResult::quality`), and the limit is WSJT-X's 0.17 (`ft8_decoded`
-    /// and `ft4_decoded`, `lib/decoder.f90`). WSJT-X keeps a decode so marked from PSK
-    /// Reporter (`MainWindow::pskPost`) and tells the programs on UDP of it
-    /// (`MainWindow::postDecode`), and does nothing else with the mark: its sequencer
-    /// answers such a message as any other. A message from a list (7, 8) is picked and not
-    /// decoded, and WSJT-X has constants for those (`lib/ft8_decode.f90`): none of the first
-    /// kind is marked, and of the second those the symbols speak for too weakly (`plog`
-    /// under -147). FT4's figure is that of the set of soft bits the message was found on,
-    /// which is not always the set `jt9` would have found it on.
+    /// The `?` before that number: the message was arrived at with something assumed, and it
+    /// fits the signal poorly. The figure is the quality the library gives with the decode
+    /// (`DecodeResult::quality`), and the limit is 0.17. A message from a list (7, 8) is picked
+    /// and not decoded, and the library gives constants for those: none of the first kind is
+    /// marked, and of the second those the symbols speak for too weakly (`plog` under -147).
+    /// FT4's figure is that of the set of soft bits the message was found on, which is not
+    /// always the set another decoder would have found it on.
     pub low_confidence: bool,
 }
 
@@ -364,15 +354,15 @@ pub struct Decode {
 /// choice moves messages between the two waves and hardly changes how many there are in the end.
 ///
 /// The times are the mean and the longest for one FT8 period on one performance core of an
-/// i7-12650H; the shares are of the messages `jt9 -d 3` finds in the same 63 recordings.
+/// i7-12650H; the shares are of the reference decodes, made at full depth, of the same 63
+/// recordings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FastDepth {
-    /// WSJT-X's "Fast" with OSD added (FT4: without): 0.11 s, 0.14 s at most; 88 % of the
-    /// messages.
+    /// "Fast" with OSD added (FT4: without): 0.11 s, 0.14 s at most; 88 % of the messages.
     Quick,
-    /// WSJT-X's "Normal": 0.33 s, 0.47 s at most; 96 %.
+    /// "Normal": 0.33 s, 0.47 s at most; 96 %.
     Normal,
-    /// WSJT-X's "Deep", the whole of `jt9 -d 3`: 0.56 s, 0.72 s at most; all but 6 of 1504.
+    /// "Deep", the depth of the reference decodes: 0.56 s, 0.72 s at most; all but 6 of 1504.
     #[default]
     Deep,
 }
@@ -592,11 +582,10 @@ impl Heard {
     }
 }
 
-/// Whether WSJT-X sends `call`, not a standard callsign, in full in a message of its own: its CQ
+/// Whether `call`, not a standard callsign, is sent in full in a message of its own: its CQ
 /// packs as type 2 (a standard callsign with /P) or type 4 (any other of up to eleven
 /// characters), not as free text, and the decoder takes it from the air as a callsign. Not one
-/// with /R: WSJT-X drops a message with it outside a contest (`ft8b.f90`), and so does the
-/// library.
+/// with /R: the library drops a message with it outside a contest.
 fn sendable(call: &str) -> bool {
     !call.ends_with("/R")
         && pack77_message(&format!("CQ {call}"), &Pack77Options::new()).is_ok_and(|p| {
@@ -652,15 +641,13 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     /// before, with only its own callsign known.
     #[doc(hidden)]
     const TO_ANYONE: bool;
-    /// Whether WSJT-X's "Enable AP" turns the mode's a-priori decoding off, as FT8's does
-    /// (`lft8apon`). FT4's has no such switch: its decoder tries what the QSO allows whenever it
-    /// decodes (`ft4_decode.f90` takes no `lapon`).
+    /// Whether "Enable AP" turns the mode's a-priori decoding off, as FT8's does. FT4's has no
+    /// such switch: its decoder tries what the QSO allows whenever it decodes.
     #[doc(hidden)]
     const AP_SWITCH: bool;
-    /// The library's passes for what the partner sends once it has the report, as WSJT-X's
-    /// decoder of the mode tries them (`naptypes`, the rows of the R-report and of the rogers):
-    /// a message from the partner whatever it says (a3), and FT8 one that says RRR, 73 or RR73
-    /// (a4 to a6), FT4 only RR73.
+    /// The library's passes for what the partner sends once it has the report, tried once the
+    /// R-report or the rogers have gone out: a message from the partner whatever it says (a3),
+    /// and FT8 one that says RRR, 73 or RR73 (a4 to a6), FT4 only RR73.
     #[doc(hidden)]
     const ROGER_PASSES: &'static [u8];
     /// The band [`Session::decode_again`] decodes, Hz, the operator listening at `rx_hz` and the
@@ -679,8 +666,8 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
         hint: ApHint,
         audio_end: usize,
     );
-    /// Whether the mode's decoder can look at Rx for what the partner could send (a8), as
-    /// WSJT-X's FT8 decoder does and its FT4 decoder does not.
+    /// Whether the mode's decoder can look at Rx for what the partner could send (a8): FT8's
+    /// can, FT4's cannot.
     #[doc(hidden)]
     const AT_RX: bool;
     /// Where the stations of a period are all on the air, seconds from its start: what the
@@ -695,21 +682,19 @@ pub trait Mode: Decodable<Row = DecodeResult, State = FrameState> + unit::Sealed
     #[doc(hidden)]
     fn at_rx(decoder: &mut Decoder<Self>, audio: &[i16], hint: ApHint) -> Vec<Row<DecodeResult>>;
     /// Whether the mode's decoder looks in the list of earlier cycles for what their stations
-    /// send now: FT8's for what each could send next (a7) or what it sent ([`FT8_REPEAT`]), as
-    /// WSJT-X's does, FT4's for what it sent ([`FT4_REPEAT`]), which WSJT-X's does not.
+    /// send now: FT8's for what each could send next (a7) or what it sent ([`FT8_REPEAT`]),
+    /// FT4's for what it sent ([`FT4_REPEAT`]).
     #[doc(hidden)]
     const LIST: bool;
-    /// How many cycles back the list reaches: FT8's a7 the one before, FT4's repeat four, as
-    /// jtdx_contest's hint memory (`nft4hintdepth`).
+    /// How many cycles back the list reaches: FT8's a7 the one before, FT4's repeat four.
     #[doc(hidden)]
     const LIST_CYCLES: i64;
     /// Whether the mode's decoder can look for DX Call across the band
-    /// ([`Session::set_dx_search`]), as JTDX's FT8 decoder does.
+    /// ([`Session::set_dx_search`]).
     #[doc(hidden)]
     const DX_SEARCH: bool;
-    /// Whether the mode's decoder takes as known a DX call that is not a standard one, as
-    /// JTDX's FT8 decoder does: one with /P or /R after it, a compound one, a special event's
-    /// of seven characters or more.
+    /// Whether the mode's decoder takes as known a DX call that is not a standard one: one with
+    /// /P or /R after it, a compound one, a special event's of seven characters or more.
     #[doc(hidden)]
     const NONSTANDARD: bool;
     /// Look in `list` for what its stations send in `audio`, with no candidate searched or
@@ -780,8 +765,7 @@ impl Mode for Ft8 {
     const NONSTANDARD: bool = true;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT8;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RRR, PASS_73, PASS_RR73];
-    // WSJT-X's own: `ifa=nfqso-20`, `ifb=nfqso+20` when it decodes a period again
-    // (`lib/ft8_decode.f90`, `nagain`).
+    // 20 Hz either side of Rx when a period is decoded again.
     fn again_band(rx_hz: f32, _: (f32, f32)) -> (f32, f32) {
         ((rx_hz - 20.0).max(0.0), rx_hz + 20.0)
     }
@@ -953,10 +937,10 @@ impl Mode for Ft4 {
     const NONSTANDARD: bool = false;
     const MIDDLE: (f32, f32) = rx_gain::MIDDLE_FT4;
     const ROGER_PASSES: &'static [u8] = &[PASS_PARTNER, PASS_RR73];
-    // WSJT-X decodes all of FT4's band again (`lib/ft4_decode.f90` has no `nagain`); here as
-    // far as 300 Hz past Rx too, when Rx lies outside it. Not a narrow band around Rx: FT4's
-    // noise baseline is one curve over the band decoded, which a signal in a few hundred hertz
-    // lifts, and its SNR came out 10 dB low in 600 Hz.
+    // All of FT4's band is decoded again, and as far as 300 Hz past Rx too, when Rx lies
+    // outside it. Not a narrow band around Rx: FT4's noise baseline is one curve over the band
+    // decoded, which a signal in a few hundred hertz lifts, and its SNR came out 10 dB low in
+    // 600 Hz.
     fn again_band(rx_hz: f32, band: (f32, f32)) -> (f32, f32) {
         if rx_hz < band.0 || rx_hz > band.1 {
             let near = ((rx_hz - FT4_SEARCH_HZ).max(0.0), rx_hz + FT4_SEARCH_HZ);
@@ -1071,19 +1055,19 @@ pub struct Session<P: Mode> {
     subtracted: usize,
     /// The stations heard in this period and in the [`MEMORY_PERIODS`] before it.
     heard: Vec<Heard>,
-    /// WSJT-X's "Enable AP": [`Session::set_ap`].
+    /// "Enable AP": [`Session::set_ap`].
     ap: bool,
-    /// WSJT-X's `lapcqonly`: [`Session::set_cq_only`].
+    /// A CQ alone taken as known, the operator only listening: [`Session::set_cq_only`].
     cq_only: bool,
-    /// JTDX's search for the DX call: [`Session::set_dx_search`].
+    /// The search for the DX call: [`Session::set_dx_search`].
     dx_search: bool,
-    /// JTDX's "AGCc": [`Session::set_agc_compensation`].
+    /// "AGCc": [`Session::set_agc_compensation`].
     agc_compensation: bool,
     /// Where Rx was, and who the partner, when the period was looked at for what the partner
     /// could send (a8): a period is looked at once for each.
     looked_at: Option<(f32, String)>,
-    /// A message of the period found in the list (a7) names the partner: WSJT-X's `la8`, with
-    /// which Rx is not looked at.
+    /// A message of the period found in the list (a7) names the partner, with which Rx is not
+    /// looked at.
     partner_listed: bool,
     /// How many times Rx has been looked at.
     looks: u64,
@@ -1149,41 +1133,36 @@ impl<P: Mode> Session<P> {
         self.preset = preset;
     }
 
-    /// WSJT-X's `nfqso`: the operator's Rx frequency in Hz, or `None`, for what is decoded from
-    /// now on. The library does with it what WSJT-X's decoders do. The candidates within 10 Hz of
-    /// it are tried first (FT8 `sync8.f90`, FT4 `getcandidates4.f90`), so a fast phase that the
-    /// reply deadline cuts short has done the station the operator works, whose frequency a
-    /// double click puts Rx on. FT4 also decodes the candidates within 50 Hz of it harder
-    /// (`maxosd`, `ft4_decode.f90`).
+    /// The operator's Rx frequency in Hz, or `None`, for what is decoded from now on. The library
+    /// tries the candidates within 10 Hz of it first, so a fast phase that the reply deadline
+    /// cuts short has done the station the operator works, whose frequency a double click puts
+    /// Rx on. FT4 also decodes the candidates within 50 Hz of it harder.
     pub fn set_rx_freq(&mut self, hz: Option<f32>) {
         self.decoder.params_mut().rx_freq_hz = hz;
     }
 
-    /// WSJT-X's `nftx`: the Tx frequency in Hz, or `None`, for what is decoded from now on. FT8
-    /// tries what names the partner within 50 Hz of it as well as of Rx (`napwid`, `ft8b.f90`).
+    /// The Tx frequency in Hz, or `None`, for what is decoded from now on. FT8 tries what names
+    /// the partner within 50 Hz of it as well as of Rx.
     pub fn set_tx_freq(&mut self, hz: Option<f32>) {
         self.decoder.params_mut().tx_freq_hz = hz;
     }
 
-    /// What WSJT-X tells its decoder of the QSO before every period, for a-priori decoding: the
-    /// operator's callsign and square (`mycall`, `mygrid`), the partner's from DX Call and DX
-    /// Grid (`hiscall`, `hisgrid`; empty with none), and where the QSO stands (`nQSOProgress`,
-    /// which follows the message that goes out next).
+    /// What the decoder is told of the QSO before every period, for a-priori decoding: the
+    /// operator's callsign and square, the partner's from DX Call and DX Grid (empty with none),
+    /// and where the QSO stands, which follows the message that goes out next.
     ///
-    /// The decoder then tries the messages the QSO waits for, as WSJT-X's does (`naptypes`,
-    /// `ft8b.f90`, `ft4_decode.f90`): one to the operator anywhere in the band (a2), and one from
-    /// the partner to the operator, with a report or not, RRR, 73 or RR73 (a3–a6), within 50 Hz
-    /// of Rx or Tx. Which of them, the progress says: calling CQ, a reply to it; waiting for a
-    /// report, the call and the report; waiting for RR73, the rogers. FT8 also looks at Rx for
-    /// every message the partner could send, its square known (a8, `ft8_a8d.f90`). A callsign
-    /// the message carries only as a hash is not tried, nor a QSO with no Rx frequency.
+    /// The decoder then tries the messages the QSO waits for: one to the operator anywhere in
+    /// the band (a2), and one from the partner to the operator, with a report or not, RRR, 73 or
+    /// RR73 (a3–a6), within 50 Hz of Rx or Tx. Which of them, the progress says: calling CQ, a
+    /// reply to it; waiting for a report, the call and the report; waiting for RR73, the rogers.
+    /// FT8 also looks at Rx for every message the partner could send, its square known (a8). A
+    /// callsign the message carries only as a hash is not tried, nor a QSO with no Rx frequency.
     ///
-    /// Two things are not WSJT-X's. A CQ (a1) is tried wherever the QSO stands, as it was before
-    /// the session was told of one; WSJT-X's rows of a QSO under way leave it out, and with it
-    /// the faintest CQs of the period. And the QSO is taken as known where WSJT-X itself
-    /// decodes, in the fast phase and in the full-depth decode: the residual, the stations heard
-    /// before and the ensemble are further tries at the same audio, and each would be one more
-    /// chance for noise to pass for a message of the QSO.
+    /// A CQ (a1) is tried wherever the QSO stands, as it was before the session was told of
+    /// one: left out while a QSO is under way, it would take the faintest CQs of the period with
+    /// it. And the QSO is taken as known only in the fast phase and in the full-depth decode: the
+    /// residual, the stations heard before and the ensemble are further tries at the same audio,
+    /// and each would be one more chance for noise to pass for a message of the QSO.
     pub fn set_qso(
         &mut self,
         my_call: &str,
@@ -1197,40 +1176,38 @@ impl<P: Mode> Session<P> {
         params.qso = QsoContext::new(dx_call, dx_grid, progress);
     }
 
-    /// WSJT-X's "Enable AP" of FT8 (`lft8apon`): whether the decoder takes anything as known,
-    /// for what is decoded from now on; on unless switched off. Off, FT8 tries no a-priori
-    /// hypothesis, a CQ (a1) and [`set_qso`](Self::set_qso)'s included, looks for nothing in the
-    /// list of what the stations heard a cycle earlier could send now (a7), and the stations heard
-    /// in the last cycles are not looked for (a9). FT4's decoder has no such switch in WSJT-X:
-    /// there this changes nothing.
+    /// "Enable AP" of FT8: whether the decoder takes anything as known, for what is decoded from
+    /// now on; on unless switched off. Off, FT8 tries no a-priori hypothesis, a CQ (a1) and
+    /// [`set_qso`](Self::set_qso)'s included, looks for nothing in the list of what the stations
+    /// heard a cycle earlier could send now (a7), and the stations heard in the last cycles are
+    /// not looked for (a9). FT4's decoder has no such switch: there this changes nothing.
     pub fn set_ap(&mut self, on: bool) {
         self.ap = on;
     }
 
-    /// WSJT-X's `lapcqonly`: with `only`, of the QSO told with [`set_qso`](Self::set_qso) nothing
-    /// is taken as known but what FT8 looks for at Rx (a8), for what is decoded from now on; a CQ
-    /// (a1) still is. WSJT-X sets it when "Enable Tx" has been off, with no transmission and no
-    /// "Tune", for 300 s, and never for a recording played back (`MainWindow::decode`): an
-    /// operator who only listens is called by nobody. Not set unless told.
+    /// With `only`, of the QSO told with [`set_qso`](Self::set_qso) nothing is taken as known but
+    /// what FT8 looks for at Rx (a8), for what is decoded from now on; a CQ (a1) still is. It is
+    /// for when "Enable Tx" has been off, with no transmission and no "Tune", for 300 s, and
+    /// never for a recording played back: an operator who only listens is called by nobody. Not
+    /// set unless told.
     pub fn set_cq_only(&mut self, only: bool) {
         self.cq_only = only;
     }
 
-    /// JTDX's search for the DX call (`lenabledxcsearch`; `iaptype` 31, 35 and 36,
-    /// `lib/ft8_mod1.f90:33-60` and `lib/ft8b.f90` of JTDX 2.2.159), for what is decoded from
-    /// now on: the operator has a station in DX Call and is not in a QSO with it, "Enable Tx"
-    /// off. FT8 then looks across the band for its CQ, with the square in DX Grid when there
-    /// is one, and for the end of its QSO with another station, RR73 or 73 (a10). Of the QSO
-    /// told with [`set_qso`](Self::set_qso) nothing else is taken as known but the operator's
-    /// own callsign (a2), which [`set_cq_only`](Self::set_cq_only) leaves out as well, and
-    /// what FT8 looks for at Rx (a8). A DX call that is not a standard callsign is looked for as
-    /// WSJT-X sends it ([`Mode::NONSTANDARD`]); one that no message carries in full
-    /// (`PJ4/K1ABC/QRP`) is not. Off unless told.
+    /// The search for the DX call, for what is decoded from now on: the operator has a station
+    /// in DX Call and is not in a QSO with it, "Enable Tx" off. FT8 then looks across the band
+    /// for its CQ, with the square in DX Grid when there is one, and for the end of its QSO with
+    /// another station, RR73 or 73 (a10). Of the QSO told with [`set_qso`](Self::set_qso)
+    /// nothing else is taken as known but the operator's own callsign (a2), which
+    /// [`set_cq_only`](Self::set_cq_only) leaves out as well, and what FT8 looks for at Rx (a8).
+    /// A DX call that is not a standard callsign is looked for as it is sent
+    /// ([`Mode::NONSTANDARD`]); one that no message carries in full (`PJ4/K1ABC/QRP`) is not.
+    /// Off unless told.
     pub fn set_dx_search(&mut self, on: bool) {
         self.dx_search = on;
     }
 
-    /// JTDX's "AGCc", for the periods decoded from now on; off unless switched on, as in JTDX.
+    /// "AGCc", for the periods decoded from now on; off unless switched on.
     /// A receiver with its AGC on holds its gain raised from the end of one period's
     /// transmissions until the next one's come up. On the recordings of the operator's
     /// transceiver the first 0.6 s of a period of a busy band stand 10 dB over the rest of it,
@@ -1261,13 +1238,12 @@ impl<P: Mode> Session<P> {
         }
         let params = self.decoder.params();
         let (my_call, dx_call) = (&params.station.call, &params.qso.his_call);
-        // A callsign a message carries in full, as the library's own hint asks (`apsym`,
-        // `ft8b.f90`).
+        // A callsign a message carries in full, as the library's own hint asks.
         let standard = |call: &str| !call.is_empty() && pack28(call).is_some();
-        // The DX call can be another, taken as WSJT-X sends it (the library's `nonstandard`, a
-        // change of the fork; JTDX's `ndxnsaptypes`, `lib/ft8_mod1.f90`): with /P or /R after
-        // it in its own field, any other in full in a message of type 4, `CQ PJ4/K1ABC` or
-        // `<UR3PKI> PJ4/K1ABC RR73`, and as a hash in a report, `UR3PKI <PJ4/K1ABC> -10`.
+        // The DX call can be another, taken as it is sent (the library's `nonstandard`, our
+        // change to it): with /P or /R after it in its own field, any other in full in a
+        // message of type 4, `CQ PJ4/K1ABC` or `<UR3PKI> PJ4/K1ABC RR73`, and as a hash in a
+        // report, `UR3PKI <PJ4/K1ABC> -10`.
         let nonstandard = !standard(dx_call) && P::NONSTANDARD && sendable(dx_call);
         let dx_known = standard(dx_call) || nonstandard;
         let mut passes = vec![PASS_CQ];
@@ -1277,11 +1253,11 @@ impl<P: Mode> Session<P> {
         // back the first one, which the session refuses as it did before; the library has
         // subtracted it as before too, and that uncovers what lies under it.
         let mut hint = ApHint::new().with_look_past(QSO_MAX_ERRORS);
-        // The QSO is for the decode WSJT-X makes too: the fast phase, and the full-depth decode
-        // that stands in for one cut short.
+        // The QSO is for the fast phase, and the full-depth decode that stands in for one cut
+        // short.
         let fast = matches!(unit, Unit::Fast(_) | Unit::Deep);
-        // JTDX's search for the DX call, the operator not in a QSO with it: none of the
-        // QSO's messages is waited for (`stophint`, `ft8b.f90`).
+        // The search for the DX call, the operator not in a QSO with it: none of the QSO's
+        // messages is waited for.
         let searching = fast && P::DX_SEARCH && self.dx_search && dx_known;
         if fast && standard(my_call) {
             hint = hint.with_call1(my_call);
@@ -1324,12 +1300,12 @@ impl<P: Mode> Session<P> {
     }
 
     /// What the look at Rx for the partner (a8) takes as known: both callsigns and the
-    /// partner's square, as WSJT-X's needs them (`lib/ft8_decode.f90`: `hiscall` of three
-    /// characters, `hisgrid` of four), the partner's a callsign that is not a standard one too
-    /// where the hypotheses take it ([`Mode::NONSTANDARD`]). `None` when no such look is made:
-    /// a mode without one, "Enable AP" off, no Rx, or a callsign or the square missing. An
-    /// operator who only listens does not change it (`lapcqonly` is for the hypotheses of
-    /// `ft8b.f90`).
+    /// partner's square, as the look needs them (the partner's callsign of three characters,
+    /// the square of four), the partner's a callsign that is not a standard one too where the
+    /// hypotheses take it ([`Mode::NONSTANDARD`]). `None` when no such look is made: a mode
+    /// without one, "Enable AP" off, no Rx, or a callsign or the square missing. An operator who
+    /// only listens does not change it ([`set_cq_only`](Self::set_cq_only) is for the
+    /// hypotheses).
     fn rx_hint(&self) -> Option<(f32, ApHint)> {
         let params = self.decoder.params();
         let (my_call, dx_call) = (&params.station.call, &params.qso.his_call);
@@ -1416,12 +1392,11 @@ impl<P: Mode> Session<P> {
 
     /// Set the decoder up for `unit`: [`Mode::configure`] with what the unit takes as known.
     /// With `listed` the stations found one cycle earlier are looked for in the list of what
-    /// each could send now (WSJT-X's a7), and in FT4 what the stations of the last four cycles
-    /// sent is looked for sent again ([`FT4_REPEAT`]).
+    /// each could send now (a7), and in FT4 what the stations of the last four cycles sent is
+    /// looked for sent again ([`FT4_REPEAT`]).
     fn configure(&mut self, unit: Unit, listed: bool) {
         let hint = self.hint(unit);
-        // WSJT-X's a7 is a-priori decoding too, and "Enable AP" off leaves it out (`lft8apon`,
-        // `lib/ft8_decode.f90`).
+        // The list (a7) is a-priori decoding too, and "Enable AP" off leaves it out.
         let list = (listed && self.ap_on()).then(|| self.list());
         // Where the audio ends: the zeros after it are what a period decoded before its end
         // is padded with. A member of the ensemble that sees the audio later sees its end
@@ -1442,17 +1417,16 @@ impl<P: Mode> Session<P> {
     /// What was found one cycle earlier, in the period two before this one, and for a mode whose
     /// list reaches further ([`Mode::LIST_CYCLES`]) in the cycles before that, the latest first:
     /// all of it, the background phase's finds too, and what the look in the list made out
-    /// there without being believed. WSJT-X keeps that list for every decode of the period
-    /// (`msg0(:,jseq,0)`, `lib/ft8_decode.f90`), so a decode that stands in for a fast phase cut
-    /// short looks in it as that phase did; and it enters every a7 decode in it
-    /// (`ft8_a7_save`), so a station that came through too poorly to be believed is still
-    /// looked for where it was. A message heard in more than one cycle is looked for where it
-    /// was heard last: the library looks for the first of the same message only.
+    /// there without being believed. The list is the same for every decode of the period, so a
+    /// decode that stands in for a fast phase cut short looks in it as that phase did; and every
+    /// a7 decode is entered in it, so a station that came through too poorly to be believed is
+    /// still looked for where it was. A message heard in more than one cycle is looked for where
+    /// it was heard last: the library looks for the first of the same message only.
     ///
     /// What another station sent at a place a later cycle heard a station at is left out: the
-    /// place has been taken. jtdx_contest leaves out more, everything of a cycle before the
-    /// latest that had something there (`ft4hint_find`), and so what the station there sent
-    /// before as well, which it may well send again.
+    /// place has been taken. Only that: leaving out everything of a cycle before the latest that
+    /// had something there would leave out what the station there sent before as well, which it
+    /// may well send again.
     fn list(&self) -> Vec<DecodeResult> {
         let table = self.decoder.state().hash_table();
         let mut list: Vec<DecodeResult> = Vec::new();
@@ -1509,12 +1483,12 @@ impl<P: Mode> Session<P> {
     /// [`TAIL_TIME`] before the deadline; `keep_going` is the deadline itself, asked while the
     /// list is read (a7), which ends the decode.
     ///
-    /// WSJT-X's decoder has no deadline, and the library's lists asked for none: after a fast
-    /// phase the deadline had stopped, the candidates in hand were finished and then the whole
-    /// list of the cycle before was read, tens of milliseconds past the deadline (rule 3).
-    /// Stopped by the same word as the candidates, the list would lose its finds to the
-    /// background wave whenever the candidates took all of the time, and a message of the list
-    /// finds far more in a millisecond than a candidate at the end of the search does.
+    /// The library's lists asked for no deadline: after a fast phase the deadline had stopped,
+    /// the candidates in hand were finished and then the whole list of the cycle before was
+    /// read, tens of milliseconds past the deadline (rule 3). Stopped by the same word as the
+    /// candidates, the list would lose its finds to the background wave whenever the candidates
+    /// took all of the time, and a message of the list finds far more in a millisecond than a
+    /// candidate at the end of the search does.
     pub fn decode_fast_in(
         &mut self,
         period: i64,
@@ -1558,9 +1532,8 @@ impl<P: Mode> Session<P> {
         self.keep_new(result.rows, unit, &mut |d| decodes.push(d));
 
         self.queue.clear();
-        // WSJT-X's decode of a period ends with the look at Rx for the partner (a8). It cannot
-        // be stopped, so it is not for the reply deadline to wait on: it comes first once the
-        // fast wave is out.
+        // The look at Rx for the partner (a8) cannot be stopped, so it is not for the reply
+        // deadline to wait on: it comes first once the fast wave is out.
         if P::AT_RX {
             self.queue.push_back(Unit::AtRx);
         }
@@ -1583,11 +1556,11 @@ impl<P: Mode> Session<P> {
             self.queue.push_back(Unit::Heard);
         }
         // What is left is decoded once more when those have found more to subtract: the two
-        // passes are JTDX's second and third decoding cycles (`lib/ft8_decode.f90`, `npass` 6
-        // and 9), whose passes 4 to 9 search what its first three left. JTDX takes the audio
-        // of a cycle half a sample earlier or later, the mean of each two neighbouring
-        // samples. That is not done: in 296 periods of the recordings it brought 4 messages
-        // more, and 2 more false decodes in the versions of those periods that hold no signal.
+        // passes are a second and a third decoding cycle, each searching what the cycles
+        // before it left. The audio of a cycle is not taken half a sample earlier or later, the
+        // mean of each two neighbouring samples: in 296 periods of the recordings that brought
+        // 4 messages more, and 2 more false decodes in the versions of those periods that hold
+        // no signal.
         if self.preset.residual {
             self.queue.push_back(Unit::Residual);
         }
@@ -1643,16 +1616,15 @@ impl<P: Mode> Session<P> {
         (!self.audio.is_empty()).then_some(self.period)
     }
 
-    /// WSJT-X's "Decode": the period in hand once more, where the operator listens, and every
-    /// message it had not had yet handed to `on_decode`, once, as the background phase does.
+    /// "Decode": the period in hand once more, where the operator listens, and every message it
+    /// had not had yet handed to `on_decode`, once, as the background phase does.
     ///
-    /// FT8 is decoded 20 Hz either side of `rx_hz`, as WSJT-X decodes a period again
-    /// (`lib/ft8_decode.f90`, `nagain`); FT4 over the session's band, as WSJT-X decodes all of
-    /// FT4's band again. The band may lie outside the one the session searches, the operator
-    /// listening wherever the passband goes: FT8's band then lies outside it, and FT4's reaches
-    /// 300 Hz past `rx_hz`. In it the audio as recorded is decoded at full depth, as WSJT-X
-    /// does, and with the preset's residual also what is left of it once every message found in
-    /// the period is subtracted, which takes the neighbours out.
+    /// FT8 is decoded 20 Hz either side of `rx_hz`; FT4 over the session's band. The band may
+    /// lie outside the one the session searches, the operator listening wherever the passband
+    /// goes: FT8's band then lies outside it, and FT4's reaches 300 Hz past `rx_hz`. In it the
+    /// audio as recorded is decoded at full depth, and with the preset's residual also what is
+    /// left of it once every message found in the period is subtracted, which takes the
+    /// neighbours out.
     ///
     /// The decoder's list of the period, which the period's own decode made, is neither read nor
     /// replaced: the period gets no hints from itself, and the next one is looked for in as it
@@ -1693,10 +1665,8 @@ impl<P: Mode> Session<P> {
             // The report is measured against the noise of the session's band and this one
             // together, as the period's own decode measures its reports. In 40 Hz the signal
             // looked for is most of what the decoder's noise baseline is fitted to, and the
-            // report came out tens of decibels off, up to +56 dB on the recordings; WSJT-X
-            // takes another estimate when it decodes again (`xsnr` for `xsnr2`,
-            // `lib/ft8/ft8b.f90`, `nagain`), on another scale. The decoder's own check of a
-            // doubtful decode (`nsync`, -25 dB) judges by the same report.
+            // report came out tens of decibels off, up to +56 dB on the recordings. The decoder's
+            // own check of a doubtful decode (`nsync`, -25 dB) judges by the same report.
             P::noise_band(
                 &mut self.decoder,
                 Some((band.0.min(near.0), band.1.max(near.1))),
@@ -1711,8 +1681,8 @@ impl<P: Mode> Session<P> {
                 return false;
             }
         }
-        // WSJT-X's a8 runs when a period is decoded again too: here if Rx or the partner is
-        // another than the period was looked at for.
+        // The look at Rx (a8) is made when a period is decoded again too, if Rx or the partner
+        // is another than the period was looked at for.
         if keep_going() {
             self.look_at_rx(on_decode);
         }
@@ -1957,19 +1927,18 @@ impl<P: Mode> Session<P> {
         true
     }
 
-    /// WSJT-X's a8 (`ft8_a8d`, called from `lib/ft8_decode.f90`): once the search is over, Rx
-    /// is looked at for what the partner could send, the message picked by its fit to the
-    /// signal. As in WSJT-X, not when the period has a decode within 3 Hz of Rx (`ltry_a8`,
-    /// `lib/decoder.f90`) or one found in the list that names the partner (`la8`). A message
-    /// from the partner that fits the QSO and was not believed, the signal agreeing with it in
-    /// too few bits, is no decode: the look has it too, by what was missing.
+    /// The look at Rx (a8): once the search is over, Rx is looked at for what the partner could
+    /// send, the message picked by its fit to the signal. Not when the period has a decode within
+    /// 3 Hz of Rx or one found in the list that names the partner. A message from the partner
+    /// that fits the QSO and was not believed, the signal agreeing with it in too few bits, is
+    /// no decode: the look has it too, by what was missing.
     ///
     /// The library makes this look itself at the end of its decode, on what is left of the
     /// audio, whatever was decoded at Rx, and the reply deadline does not stop it: the fast
     /// phase would overrun by the 0.17 s it takes. The session makes it instead, as the
     /// background's first unit, with what was found beside Rx taken out of the audio first.
-    /// What it finds reaches the operator that much after the fast wave, as WSJT-X's a8 follows
-    /// the rest of its decode. A period is looked at once for an Rx and a partner.
+    /// What it finds reaches the operator that much after the fast wave. A period is looked at
+    /// once for an Rx and a partner.
     fn look_at_rx(&mut self, on_decode: &mut dyn FnMut(Decode)) {
         let Some((rx, hint)) = self.rx_hint() else {
             return;
@@ -2060,7 +2029,7 @@ impl<P: Mode> Session<P> {
                     PASS_RRR => Some(4),
                     PASS_73 => Some(5),
                     PASS_RR73 | PASS_RR73_SQUARE => Some(6),
-                    // JTDX's search for the DX call; WSJT-X has no number for it.
+                    // The search for the DX call.
                     PASS_CQ_DX | PASS_DX_RR73 | PASS_DX_RR73_SQUARE | PASS_DX_73 => Some(10),
                     _ => None,
                 },
@@ -2068,7 +2037,7 @@ impl<P: Mode> Session<P> {
                 Some(DecodeMethod::ListA8) => Some(8),
                 _ => None,
             };
-            // `nap.ne.0 .and. qual.lt.0.17`.
+            // Something was assumed, and the message fits the signal poorly.
             let low_confidence =
                 apriori.is_some() && row.native.quality.is_some_and(|q| q < LOW_QUALITY);
             self.found.push(row.native);
@@ -2386,11 +2355,11 @@ mod tests {
     }
 
     #[test]
-    fn what_is_taken_as_known_follows_the_qso_as_in_wsjtx() {
+    fn what_is_taken_as_known_follows_the_qso() {
         use QsoProgress::*;
-        // WSJT-X's `naptypes` (`ft8b.f90`, `ft4_decode.f90`) in the library's pass numbers: 12
-        // is a1, 5 a2, 8 a3, 9 a4, 11 a5, 10 a6. A CQ is tried in every row, which WSJT-X's
-        // rows of a QSO under way leave out.
+        // What each row of the QSO takes as known, in the library's pass numbers: 12 is a1, 5
+        // a2, 8 a3, 9 a4, 11 a5, 10 a6. A CQ is tried in every row, those of a QSO under way
+        // too.
         let fast = Unit::Fast(FastDepth::Deep);
         for (progress, ft8, ft4) in [
             (Calling, &[5, 12][..], &[5, 12][..]),
@@ -2417,8 +2386,8 @@ mod tests {
         assert_eq!(passes(&nobody.hint(fast)), [12]);
         nobody.set_qso("UR3PKI", "KO21", "", "", Replying);
         assert_eq!(passes(&nobody.hint(fast)), [5, 12]);
-        // A DX call that is not a standard one is taken as known as WSJT-X sends it; the
-        // operator's own has to be a standard one.
+        // A DX call that is not a standard one is taken as known as it is sent; the operator's
+        // own has to be a standard one.
         let mut compound = told::<Ft8>(Replying);
         compound.set_qso("UR3PKI", "KO21", "PJ4/W9XYZ", "", Replying);
         assert_eq!(passes(&compound.hint(fast)), [5, 8, 12]);
@@ -2429,7 +2398,7 @@ mod tests {
     }
 
     #[test]
-    fn the_qso_is_told_to_the_decode_wsjtx_makes() {
+    fn the_qso_is_told_to_the_fast_phase_and_the_full_depth_decode() {
         let session = told::<Ft8>(QsoProgress::RogerReport);
         for unit in [Unit::Fast(FastDepth::Quick), Unit::Deep] {
             let hint = session.hint(unit);
@@ -2443,8 +2412,8 @@ mod tests {
             // end of its decode and whatever the time.
             assert_eq!(hint.his_grid, None, "{unit:?}");
         }
-        // What the background adds to WSJT-X's decode takes only a CQ as known, as it did
-        // before the session was told of any QSO.
+        // What the background adds to those two takes only a CQ as known, as it did before the
+        // session was told of any QSO.
         for unit in [Unit::Residual, Unit::Heard, Unit::Ensemble(0)] {
             let hint = session.hint(unit);
             assert_eq!(passes(&hint), [12], "{unit:?}");
@@ -2472,14 +2441,13 @@ mod tests {
         let looks = |session: &Session<Ft8>| session.rx_hint().is_some();
         let mut session = told::<Ft8>(QsoProgress::RogerReport);
         assert!(looks(&session));
-        // WSJT-X's a8 wants `hisgrid` of four characters and `hiscall` of three
-        // (`lib/ft8_decode.f90`).
+        // The look at Rx wants a square of four characters and the partner's callsign of three.
         for (dx_call, dx_grid, looked) in [
             ("W9XYZ", "", false),
             ("W9XYZ", "EN", false),
             ("W9XYZ", "EN52ab", true),
             ("", "EN52", false),
-            // One that is not a standard callsign too, as WSJT-X 3.3's a8 takes it.
+            // One that is not a standard callsign too, which the look takes.
             ("PJ4/W9XYZ", "EN52", true),
             ("W9XYZ/R", "EN52", false),
         ] {
@@ -2492,13 +2460,13 @@ mod tests {
         let mut session = told::<Ft8>(QsoProgress::RogerReport);
         session.set_rx_freq(None);
         assert!(!looks(&session));
-        // WSJT-X's FT4 decoder has no a8.
+        // FT4's decoder has no a8.
         assert!(told::<Ft4>(QsoProgress::RogerReport).rx_hint().is_none());
     }
 
     #[test]
     fn an_operator_who_only_listens_has_a_cq_and_rx_taken_as_known() {
-        // WSJT-X's `lapcqonly`: a1 alone, and a8, which it does not turn off.
+        // A CQ alone (a1), and the look at Rx (a8), which only listening does not turn off.
         let fast = Unit::Fast(FastDepth::Deep);
         for mut session in [
             told::<Ft8>(QsoProgress::RogerReport),
@@ -2513,16 +2481,16 @@ mod tests {
             );
             assert!(session.rx_hint().is_some());
         }
-        // FT4's decoder is told the same (`ft4_decode.f90`, `lapcqonly`).
+        // FT4's decoder is told the same.
         let mut ft4 = told::<Ft4>(QsoProgress::RogerReport);
         ft4.set_cq_only(true);
         assert_eq!(passes(&ft4.hint(fast)), [12]);
     }
 
-    /// JTDX's search for the DX call (`iaptype` 31, 35, 36): the CQ of the station in DX Call,
-    /// with the square in DX Grid, and the end of its QSO with another station, in WSJT-X's
-    /// decode; of the QSO nothing is waited for but the operator's own callsign, which an
-    /// operator who only listens leaves out too, and the look at Rx (a8).
+    /// The search for the DX call: the CQ of the station in DX Call, with the square in DX Grid,
+    /// and the end of its QSO with another station, in the fast phase and the full-depth decode;
+    /// of the QSO nothing is waited for but the operator's own callsign, which an operator who
+    /// only listens leaves out too, and the look at Rx (a8).
     #[test]
     fn the_dx_call_is_looked_for_while_the_operator_waits() {
         let fast = Unit::Fast(FastDepth::Deep);
@@ -2558,14 +2526,13 @@ mod tests {
         }
         let mut session = told::<Ft8>(QsoProgress::Replying);
         session.set_dx_search(true);
-        // The square of six characters, as WSJT-X writes it; with none the CQ is looked for
-        // with any.
+        // The square of six characters; with none the CQ is looked for with any.
         session.set_qso("UR3PKI", "KO21", "W9XYZ", "en52ab", QsoProgress::Replying);
         assert_eq!(session.hint(fast).dx_grid.as_deref(), Some("EN52"));
         session.set_qso("UR3PKI", "KO21", "W9XYZ", "", QsoProgress::Replying);
         assert_eq!(session.hint(fast).dx_grid, None);
         assert!(session.hint(fast).dx_search);
-        // A DX call that is not a standard one is looked for as WSJT-X sends it.
+        // A DX call that is not a standard one is looked for as it is sent.
         session.set_qso("UR3PKI", "KO21", "PJ4/W9XYZ", "FK52", QsoProgress::Replying);
         let hint = session.hint(fast);
         assert!(hint.dx_search && hint.nonstandard);
@@ -2584,9 +2551,9 @@ mod tests {
         assert!(passes(&off.hint(fast)).is_empty());
     }
 
-    /// A DX call that is not a standard one is taken as known as WSJT-X sends it, in every
-    /// hypothesis of the QSO with it and in the look at Rx, by FT8's decoder alone; a text that
-    /// is no callsign, one no message carries in full, or one with /R, is not.
+    /// A DX call that is not a standard one is taken as known as it is sent, in every hypothesis
+    /// of the QSO with it and in the look at Rx, by FT8's decoder alone; a text that is no
+    /// callsign, one no message carries in full, or one with /R, is not.
     #[test]
     fn a_dx_call_that_is_not_a_standard_one_is_taken_as_known_too() {
         let fast = Unit::Fast(FastDepth::Deep);

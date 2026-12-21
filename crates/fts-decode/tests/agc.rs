@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! JTDX's "AGCc": a receiver's AGC holds its gain raised over the start of a period, and the
-//! session, told to, evens the start out before it decodes the period.
+//! "AGCc": a receiver's AGC holds its gain raised over the start of a period, and the session,
+//! told to, evens the start out before it decodes the period.
 //!
 //! The signals are synthetic: eight stations in noise that is the same on every machine, with
 //! the gain of a receiver put on the audio by hand.
@@ -36,8 +36,8 @@ const STATIONS: [(&str, f32); 8] = [
 ];
 
 /// A period of `mode` as the station has it when it decodes: the eight stations in noise, each
-/// at `amplitude` and on time, and nothing after the moment of WSJT-X's decode (14.4 s of FT8's
-/// 15, 6.048 s of FT4's 7.5).
+/// at `amplitude` and on time, and nothing after the moment the period is decoded at (14.4 s of
+/// FT8's 15, 6.048 s of FT4's 7.5).
 #[expect(
     clippy::expect_used,
     reason = "a helper of the tests, which Clippy does not take for test code: a text that does not encode is a fault of the test"

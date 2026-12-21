@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! FT4's second DT peak (jtdx_contest's, `lib/ft4b.f90`, item 57): of two places on one carrier
-//! where a station's sync lies, a session reads the weaker one when the stronger one holds nothing
-//! to read.
+//! FT4's second DT peak: of two places on one carrier where a station's sync lies, a session
+//! reads the weaker one when the stronger one holds nothing to read.
 //!
 //! The signals are synthetic, in noise that is the same on every machine.
 
@@ -37,7 +36,7 @@ fn on_air(frames: &[(&[f32], f32)], seed: u64) -> Vec<i16> {
     audio.iter().map(|&a| a as i16).collect()
 }
 
-/// The frame of `text` at 1500 Hz, at `snr_db` in 2500 Hz as WSJT-X gives it.
+/// The frame of `text` at 1500 Hz, at `snr_db` in 2500 Hz.
 #[expect(
     clippy::expect_used,
     reason = "a helper of the tests, which Clippy does not take for test code: a text that does not encode is a fault of the test"

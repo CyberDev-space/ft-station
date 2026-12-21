@@ -18,13 +18,13 @@
 //! the reply deadline stops it on a slower machine, and the look follows what it left undecoded.
 //! It counts asks, not seconds, so the numbers do not depend on how busy the machine is.
 //!
-//! `--cq-only` tells the sessions the operator has not transmitted for five minutes (WSJT-X's
-//! `lapcqonly`), and `--dx-search` that the operator has the partner in DX Call and is not in a
-//! QSO with it, so that FT8 looks for it across the band (JTDX's search for the DX call). `--rx`
-//! puts Rx at that one frequency, with Tx 100 Hz above it, in place of every 200 Hz: what the
-//! search finds does not depend on Rx. `--dx` puts another callsign in DX Call in place of
-//! `K0QQQ`; one that is not a standard callsign the sessions know in full, as a station's does
-//! once it is in DX Call, so that a hash of it reads as the callsign.
+//! `--cq-only` tells the sessions the operator has not transmitted for five minutes, and
+//! `--dx-search` that the operator has the partner in DX Call and is not in a QSO with it, so
+//! that FT8 looks for it across the band. `--rx` puts Rx at that one frequency, with Tx 100 Hz
+//! above it, in place of every 200 Hz: what the search finds does not depend on Rx. `--dx` puts
+//! another callsign in DX Call in place of `K0QQQ`; one that is not a standard callsign the
+//! sessions know in full, as a station's does once it is in DX Call, so that a hash of it reads
+//! as the callsign.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

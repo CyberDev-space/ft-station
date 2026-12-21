@@ -8,7 +8,7 @@
 //! ```
 //!
 //! A series is a directory of consecutive FT8 periods from one receiver: `YYMMDD_HHMMSS.wav`
-//! as WSJT-X saves them, or `test_NN.wav` numbered in order. For each period, each way chooses
+//! as "Save all" saves them, or `test_NN.wav` numbered in order. For each period, each way chooses
 //! a Tx frequency from what it would have heard `lag` periods before (an even lag is the same
 //! half-minute, as an operator calling CQ on even periods hears only the odd ones while
 //! transmitting). Our CQ is then synthesised at that frequency into the period itself, at a
@@ -16,12 +16,12 @@
 //! stands for what the receiver at the other end hears: the band is shared, its local noise is
 //! not, and that is the bench's limit.
 //!
-//! The ways, each in WSJT-Z's range 500–2000 Hz, with `--wide` 200–3000 Hz:
+//! The ways, each in the range 500–2000 Hz, with `--wide` 200–3000 Hz:
 //! - `fixed`: 1500 Hz always.
 //! - `random`: a frequency at random each period.
-//! - `wsjtz`: WSJT-Z's "Auto" as the program has it (`fts_core::slots::free`): the nearest
-//!   frequency to the last choice that no decode of the last three periods, of both halves of
-//!   the minute, comes within 50 Hz of.
+//! - `auto`: "Auto" from the decodes, as the program has it (`fts_core::slots::free`): the
+//!   nearest frequency to the last choice that no decode of the last three periods, of both
+//!   halves of the minute, comes within 50 Hz of.
 //! - `parity`: the same, from the decodes of our own half-minute only (`lag` and `lag + 2`).
 //! - `quiet`: the program's own (`fts_core::slots::quietest`): the frequency with the least
 //!   power over its signal and 10 Hz either side in the spectrum of our own half-minute (`lag`
@@ -51,7 +51,7 @@ const BIN: f32 = RATE as f32 / N as f32;
 const BINS: usize = 480;
 const MESSAGES: [&str; 2] = ["CQ K1ABC FN42", "CQ W9XYZ EN52"];
 const WAYS: [&str; 9] = [
-    "fixed", "random", "wsjtz", "parity", "quiet", "steady", "other", "blend", "oracle",
+    "fixed", "random", "auto", "parity", "quiet", "steady", "other", "blend", "oracle",
 ];
 
 struct Period {
@@ -313,7 +313,7 @@ fn main() {
         series.push(periods);
     }
 
-    // What the unit signal puts into the spectrum, for the level against the noise: WSJT-X's
+    // What the unit signal puts into the spectrum, for the level against the noise: a decode's
     // SNR is the signal's power against the noise in 2500 Hz.
     let unit = {
         let tx = encode(MfskMode::Ft8, MESSAGES[0]).unwrap();
@@ -362,7 +362,7 @@ fn main() {
                 let picks = [
                     ("fixed", 1500),
                     ("random", random),
-                    ("wsjtz", free(&[a, b, c], current("wsjtz"), wide)),
+                    ("auto", free(&[a, b, c], current("auto"), wide)),
                     ("parity", free(&[b, d], current("parity"), wide)),
                     ("quiet", quiet(&[b, d], current("quiet"), wide, 0.0)),
                     ("steady", quiet(&[b, d], current("steady"), wide, hold_db)),
