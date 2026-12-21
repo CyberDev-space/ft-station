@@ -211,8 +211,16 @@ decoder_inputs() {
     {
         git ls-files -c -o --exclude-standard -z -- crates/fts-decode testdata Cargo.lock \
             rust-toolchain.toml ':(glob)**/Cargo.toml' .cargo scripts/gate.sh | xargs -0 -r sha256sum
+        # Cargo reads its configuration in every folder above the tree too, and in CARGO_HOME.
+        local d=$PWD
+        while [[ $d != / ]]; do
+            d=$(dirname "$d")
+            sha256sum "$d"/.cargo/config{,.toml} 2>/dev/null || true
+        done
+        sha256sum "${CARGO_HOME:-$HOME/.cargo}"/config{,.toml} 2>/dev/null || true
         rustc -vV
-        env | grep -E '^(RUSTC|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_|CARGO_PROFILE_|CARGO_TARGET_)' || true
+        cargo -vV
+        env | grep -E '^(RUSTC|RUSTDOC|RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_|CARGO_PROFILE_|CARGO_TARGET_)' || true
     } | LC_ALL=C sort | sha256sum | cut -d' ' -f1
 }
 decoder=$(decoder_inputs) passed_before=
