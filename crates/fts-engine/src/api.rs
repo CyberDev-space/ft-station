@@ -768,9 +768,24 @@ pub struct HeardBy {
     pub countries: u32,
     /// The one farthest away, and how far, km.
     pub farthest: Option<(String, u32)>,
+    /// How they hear this station against how it hears them, when enough of them tell.
+    pub balance: Option<Balance>,
     /// When PSK Reporter was last asked, seconds since 1970, and what went wrong then.
     pub asked_s: Option<i64>,
     pub error: Option<String>,
+}
+
+/// How the stations of "Heard by" hear this one against how it hears them: FT8UA's "you are
+/// heard weakly" (`HeardWeak.java`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Balance {
+    /// The median of their reports of this station less its own of them, dB.
+    pub db: i32,
+    /// The stations weighed.
+    pub stations: u32,
+    /// They hear this station much worse than it hears them: by [`crate::heard_by::WEAK_DB`]
+    /// or more.
+    pub weak: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

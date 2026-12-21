@@ -83,6 +83,8 @@ const STRINGS = {
     heard_by_setting: 'Ask PSK Reporter who hears me (tab "Heard by")', heard_by_asked: 'asked at %1 UTC',
     heard_by_none: "Nobody in the last half hour. The stations that answer you on the air come here, and with the box ticked PSK Reporter's reports of you.",
     heard_by_summary: 'Stations: %1, countries: %2 in the last 30 minutes', heard_by_farthest: '; the farthest %1, %2 km',
+    heard_balance: 'They hear you at %1 dB relative to how you hear them (median; stations: %2)',
+    heard_weak: 'They hear you %1 dB worse than you hear them (median; stations: %2). If your power is like theirs, check the audio level and ALC, the antenna and SWR.',
     heard_by_columns: 'UTC|Call|Country|Grid|km|dB|Band|Tx Hz|Via', heard_by_air: 'on the air',
     ignore_tab: 'Ignore', ignored_stations: 'Ignored stations',
     ignored_tip: 'A callsign on this list, put there by Auto ignore or by hand, does not appear in Band Activity unless it calls you, and the automaton neither answers nor calls it. One callsign per row.',
@@ -420,6 +422,8 @@ const STRINGS = {
     heard_by_setting: 'Питати PSK Reporter, хто мене чує (вкладка «Мене чують»)', heard_by_asked: 'запитано о %1 UTC',
     heard_by_none: "За останні пів години нікого. Тут з'являються станції, що відповідають вам в ефірі, а з прапорцем — ще й звіти PSK Reporter про вас.",
     heard_by_summary: 'Станцій: %1, країн: %2 за останні 30 хвилин', heard_by_farthest: '; найдальша %1, %2 км',
+    heard_balance: 'Вас чують на %1 дБ відносно того, як ви чуєте їх (медіана; станцій: %2)',
+    heard_weak: 'Вас чують на %1 дБ гірше, ніж ви їх (медіана; станцій: %2). Якщо потужність у вас як у них, перевірте рівень звуку й ALC, антену та КСХ.',
     heard_by_columns: 'UTC|Позивний|Країна|Квадрат|км|дБ|Діапазон|Tx Гц|Звідки', heard_by_air: 'в ефірі',
     ignore_tab: 'Ігнорувати', ignored_stations: 'Ігноровані станції',
     ignored_tip: 'Позивного з цього списку, доданого вручну чи «Ігнорувати автоматично», немає в «Активності на діапазоні», хіба що він кличе вас; автомат йому не відповідає й не кличе його. Один позивний у рядку.',
@@ -2286,6 +2290,13 @@ function renderHeardBy() {
   asked.classList.toggle('warning', !!h.error);
   const summary = $('heard-by-summary');
   const box = $('heard-by');
+  // How they hear this station against how it hears them: FT8UA's "you are heard weakly".
+  const b = h.balance;
+  const balance = $('heard-by-balance');
+  let said = '';
+  if (b) said = b.weak ? t('heard_weak', Math.abs(b.db), b.stations) : t('heard_balance', signed(b.db), b.stations);
+  balance.textContent = said;
+  balance.classList.toggle('warning', !!b && b.weak);
   if (!h.stations.length) {
     summary.textContent = t('heard_by_none');
     summary.classList.add('dim');

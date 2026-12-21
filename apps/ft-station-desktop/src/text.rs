@@ -209,6 +209,9 @@ pub struct Text {
     pub heard_by_none: &'static str,
     pub heard_by_summary: &'static str,
     pub heard_by_farthest: &'static str,
+    /// How they hear this station against how it hears them, and that they hear it weakly.
+    pub heard_balance: &'static str,
+    pub heard_weak: &'static str,
     pub heard_by_columns: [&'static str; 9],
     pub heard_by_air: &'static str,
     /// WSJT-Z's tab "Ignore".
@@ -796,6 +799,8 @@ pub static EN: Text = Text {
     heard_by_none: "Nobody in the last half hour. The stations that answer you on the air come here, and with the box ticked PSK Reporter's reports of you.",
     heard_by_summary: "Stations: %1, countries: %2 in the last 30 minutes",
     heard_by_farthest: "; the farthest %1, %2 km",
+    heard_balance: "They hear you at %1 dB relative to how you hear them (median; stations: %2)",
+    heard_weak: "They hear you %1 dB worse than you hear them (median; stations: %2). If your power is like theirs, check the audio level and ALC, the antenna and SWR.",
     heard_by_columns: [
         "UTC", "Call", "Country", "Grid", "km", "dB", "Band", "Tx Hz", "Via",
     ],
@@ -1480,6 +1485,8 @@ pub static UK: Text = Text {
     heard_by_none: "За останні пів години нікого. Тут з'являються станції, що відповідають вам в ефірі, а з прапорцем — ще й звіти PSK Reporter про вас.",
     heard_by_summary: "Станцій: %1, країн: %2 за останні 30 хвилин",
     heard_by_farthest: "; найдальша %1, %2 км",
+    heard_balance: "Вас чують на %1 дБ відносно того, як ви чуєте їх (медіана; станцій: %2)",
+    heard_weak: "Вас чують на %1 дБ гірше, ніж ви їх (медіана; станцій: %2). Якщо потужність у вас як у них, перевірте рівень звуку й ALC, антену та КСХ.",
     heard_by_columns: [
         "UTC",
         "Позивний",

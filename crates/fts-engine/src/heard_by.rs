@@ -18,7 +18,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::api::{HeardBy, HeardStation, HeardVia};
+use crate::api::{Balance, HeardBy, HeardStation, HeardVia};
 
 pub const QUERY_URL: &str = "https://retrieve.pskreporter.info/query";
 /// PSK Reporter asks for no more than one query in five minutes.
@@ -247,6 +247,44 @@ impl Drop for Fetcher {
     }
 }
 
+/// How many stations [`balance`] weighs at least.
+pub const BALANCE_MIN: usize = 6;
+/// How much worse, dB, a station is heard than it hears for [`balance`] to call it weak.
+pub const WEAK_DB: i32 = -8;
+
+/// How the stations of the panel hear this one against how it hears them: the median of each
+/// one's report less `heard`, how this station heard that one, over the lines that have both;
+/// `None` with fewer than [`BALANCE_MIN`] of them. FT8UA's `HeardWeak.java` (uaro-radio/FT8UA):
+/// the path is much the same both ways, so a station heard [`WEAK_DB`] worse than it hears, with
+/// power like its neighbours', has its audio level and ALC, its antenna and SWR to look at.
+/// FT8UA weighs the log's QSOs and PSK Reporter's reports of a day; this, the panel's half hour,
+/// follows a change of power, audio level or antenna within the half hour.
+pub fn balance(
+    stations: &[HeardStation],
+    heard: impl Fn(&HeardStation) -> Option<i32>,
+) -> Option<Balance> {
+    let mut d: Vec<i32> = stations
+        .iter()
+        .filter_map(|s| Some(s.snr?.saturating_sub(heard(s)?)))
+        .collect();
+    if d.len() < BALANCE_MIN {
+        return None;
+    }
+    d.sort_unstable();
+    let half = d.len() / 2;
+    // Of an even count, the mean of the middle two, rounded toward zero.
+    let db = if d.len().is_multiple_of(2) {
+        i32::midpoint(d[half - 1], d[half])
+    } else {
+        d[half]
+    };
+    Some(Balance {
+        db,
+        stations: u32::try_from(d.len()).unwrap_or(u32::MAX),
+        weak: db <= WEAK_DB,
+    })
+}
+
 /// A line of the panel before it is summed up, as the engine makes it of a report.
 pub fn station(call: &str, band: &str, time_s: i64, via: HeardVia) -> HeardStation {
     HeardStation {
@@ -356,6 +394,58 @@ mod tests {
         );
         assert_eq!(h.countries, 2);
         assert_eq!(h.farthest, Some(("K1ABC".into(), 7000)));
+    }
+
+    /// FT8UA's "you are heard weakly": their reports less this station's own of them, the
+    /// median of six lines at least, weak from 8 dB worse. A line without a report, or of a
+    /// station this one did not hear, is not weighed.
+    #[test]
+    fn how_they_hear_is_weighed_against_how_they_are_heard() {
+        let line = |call: &str, snr: Option<i32>| HeardStation {
+            snr,
+            ..station(call, "20m", 1000, HeardVia::PskReporter)
+        };
+        // How this station heard each, by the digit of its callsign.
+        let heard = |s: &HeardStation| s.call[1..2].parse::<i32>().ok().map(|n| -n);
+        let mut lines = vec![
+            line("K1A", Some(-10)),
+            line("K2A", Some(-12)),
+            line("K3A", Some(-11)),
+            line("K4A", Some(-13)),
+            line("KXA", Some(-30)),
+            line("K5A", None),
+        ];
+        assert_eq!(balance(&lines, heard), None, "four lines weighed");
+        lines.push(line("K6A", Some(-15)));
+        assert_eq!(balance(&lines, heard), None, "five");
+        lines.push(line("K7A", Some(-10)));
+        // -9, -10, -8, -9, -9, -3: even, the mean of the middle two.
+        assert_eq!(
+            balance(&lines, heard),
+            Some(Balance {
+                db: -9,
+                stations: 6,
+                weak: true
+            })
+        );
+        let mut more = |call: &str| {
+            lines.push(line(call, Some(0)));
+            balance(&lines, heard).map(|b| (b.db, b.weak))
+        };
+        // And +8: odd, the middle one.
+        assert_eq!(more("K8A"), Some((-9, true)));
+        // And +9: -9 and -8 make -8.5, rounded toward zero; weak.
+        assert_eq!(more("K9A"), Some((-8, true)));
+        // And +2: the middle one, -8; weak.
+        assert_eq!(more("K2B"), Some((-8, true)));
+        // And +1: -8 and -3 make -5.5; not weak.
+        assert_eq!(more("K1B"), Some((-5, false)));
+        assert_eq!(balance(&lines, heard).map(|b| b.stations), Some(10));
+        // A report from outside overflows nothing.
+        let far = |snr| vec![line("K1A", Some(snr)); 6];
+        let db = |lines: &[HeardStation], heard| balance(lines, |_| Some(heard)).map(|b| b.db);
+        assert_eq!(db(&far(i32::MAX), -1), Some(i32::MAX));
+        assert_eq!(db(&far(i32::MIN), 1), Some(i32::MIN));
     }
 
     /// Something like PSK Reporter's answer: its elements with any attributes, cut and mangled.

@@ -1730,6 +1730,18 @@ impl Station {
             summary += &fill(t.heard_by_farthest, &[call, km]);
         }
         ui.label(summary);
+        // How they hear this station against how it hears them: FT8UA's "you are heard weakly".
+        if let Some(b) = h.balance {
+            ui.label(if b.weak {
+                let text = fill(t.heard_weak, &[&b.db.unsigned_abs(), &b.stations]);
+                RichText::new(text).color(pal.warning)
+            } else {
+                RichText::new(fill(
+                    t.heard_balance,
+                    &[&format!("{:+03}", b.db), &b.stations],
+                ))
+            });
+        }
         let partner = self.view.qso.as_ref().and_then(|q| q.partner.as_ref());
         let partner = partner.map(|p| p.call.as_str());
         let flags = self.flags.as_ref().map(|f| f.id());

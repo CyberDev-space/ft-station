@@ -2,7 +2,7 @@
 //! The engine's own thread: one loop that takes commands, audio, decodes and network messages in
 //! the order they come, and the one place the station's state changes.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, Write};
 use std::net::UdpSocket;
@@ -18,7 +18,9 @@ use fts_core::cty::Cty;
 use fts_core::filter::CountryFilter;
 use fts_core::ignore::IgnoreList;
 use fts_core::marks::{Doubts, Marker};
-use fts_core::message::{Exchange, Message, UNRESOLVED, on_air, report_text, same_station};
+use fts_core::message::{
+    Exchange, Message, UNRESOLVED, base_call, on_air, report_text, same_station,
+};
 use fts_core::qso::{self, Action, Command, Contact, Event, Heard, QsoStateMachine};
 use fts_core::slots;
 use mfsk_core::encoder::{EncodeError, EncodeOptions, Encoded, TxAudio, encode_with};
@@ -440,6 +442,10 @@ struct State {
     /// The panel "Heard by": the reports of the last half hour, when to ask PSK Reporter, the
     /// thread that asks, when it last did and what went wrong then.
     heard: Vec<HeardStation>,
+    /// How this station heard each station, by its callsign without what a slash adds, on a
+    /// band: the SNR of its last decode, dB, and the period's start, seconds since 1970. The
+    /// panel weighs their reports against it.
+    heard_them: BTreeMap<(String, String), (i32, i64)>,
     asking: heard_by::Asking,
     fetcher: Option<heard_by::Fetcher>,
     heard_asked: Option<i64>,
@@ -799,6 +805,7 @@ impl State {
             simulating: false,
             spectrum_period: None,
             heard: Vec::new(),
+            heard_them: BTreeMap::new(),
             asking: heard_by::Asking::default(),
             fetcher: None,
             heard_asked: None,
@@ -2285,6 +2292,8 @@ impl State {
         let mut heard = Vec::new();
         let mut all_txt = Vec::new();
         let hidden_before = self.hidden;
+        self.heard_them
+            .retain(|_, (_, at)| start / 1000 - *at < heard_by::KEEP_S);
         let mut sounds = BTreeSet::new();
         let mut alert_lines = Vec::new();
         for (d, message, mut marks, news) in marked {
@@ -2317,6 +2326,17 @@ impl State {
             let held = marks.held;
             let snr = d.snr_db.round() as i32;
             let freq = d.freq_hz.round().max(0.0) as u32;
+            // How this station hears the sender: what "Heard by" weighs its reports against,
+            // hidden or not.
+            if live
+                && !d.low_confidence
+                && !held
+                && !excluded
+                && let Some(m) = &message
+            {
+                let key = (base_call(m.from()).to_string(), band.to_string());
+                self.heard_them.insert(key, (snr, start / 1000));
+            }
             if !self.simulating {
                 all_txt.push(all_txt::rx(
                     start,
@@ -2770,6 +2790,11 @@ impl State {
         let now = self.now_s() as i64;
         self.heard.retain(|h| now - h.time_s < heard_by::KEEP_S);
         let mut h = heard_by::sum_up(&self.heard, now);
+        h.balance = heard_by::balance(&h.stations, |s| {
+            let key = (base_call(&s.call).to_string(), s.band.clone());
+            let (snr, at) = self.heard_them.get(&key)?;
+            (now - at < heard_by::KEEP_S).then_some(*snr)
+        });
         h.asked_s = self.heard_asked;
         h.error = self.heard_error.clone();
         self.events.send(EngineEvent::HeardBy(h));
@@ -7895,6 +7920,84 @@ United States:            05:  08:  NA:   37.60:    91.87:     5.0:  K:
                 ("W1AW", false)
             ]
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// "Heard by" weighs how each station heard this one against how this one heard it, live
+    /// and on the same band: FT8UA's "you are heard weakly", from six stations on.
+    #[test]
+    fn heard_by_weighs_how_they_hear_against_how_they_are_heard() {
+        let (mut state, ev_rx, dir) = ur3pki(
+            "engine-heard-balance",
+            Settings {
+                dial_hz: 14_074_000,
+                ..Settings::default()
+            },
+        );
+        state.source = Source::Files {
+            files: VecDeque::new(),
+            last: None,
+            busy: false,
+        };
+        let period = state.timing.period_at(now_ms() as i64);
+        let now_s = state.timing.start_ms(period) / 1000;
+        let cqs = |calls: &[(&str, f32)]| -> Vec<fts_decode::Decode> {
+            let cq = |&(call, snr): &(&str, f32)| decode(&format!("CQ {call}"), 1000.0, snr);
+            calls.iter().map(cq).collect()
+        };
+        let them = [
+            ("K1ABC", -2.0),
+            ("DL1ABC", -5.0),
+            ("G4XYZ", 0.0),
+            ("F5XYZ", -10.0),
+            ("EA3XYZ", 3.0),
+            ("OK1XYZ", -7.0),
+        ];
+        state.take(period, cqs(&them), Wave::Fast);
+        let psk = |call: &str, band: &str, snr: i32| HeardStation {
+            snr: Some(snr),
+            ..heard_by::station(call, band, now_s - 60, HeardVia::PskReporter)
+        };
+        state.heard = vec![
+            psk("K1ABC", "20m", -12),
+            psk("DL1ABC", "20m", -14),
+            psk("G4XYZ", "20m", -8),
+            psk("F5XYZ", "20m", -20),
+            psk("EA3XYZ", "20m", 0),
+            psk("OK1XYZ", "40m", -16),
+            psk("JA1XYZ", "20m", -15),
+        ];
+        let balance = |state: &mut State| {
+            state.tell_heard_by();
+            let told = ev_rx.try_iter().filter_map(|e| match e {
+                EngineEvent::HeardBy(h) => Some(h.balance),
+                _ => None,
+            });
+            told.last().flatten()
+        };
+        assert_eq!(
+            balance(&mut state),
+            None,
+            "OK1XYZ heard on 40 m, JA1XYZ not heard"
+        );
+        state.heard.push(psk("OK1XYZ", "20m", -16));
+        // -10, -9, -8, -10, -3, -9.
+        assert_eq!(
+            balance(&mut state),
+            Some(Balance {
+                db: -9,
+                stations: 6,
+                weak: true
+            })
+        );
+        // A recording played is no hearing of them.
+        state.simulating = true;
+        state.take(
+            period + 1,
+            cqs(&[("K1ABC", -30.0), ("F5XYZ", -30.0)]),
+            Wave::Fast,
+        );
+        assert_eq!(balance(&mut state).map(|b| b.db), Some(-9));
         let _ = fs::remove_dir_all(&dir);
     }
 

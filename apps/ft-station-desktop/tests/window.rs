@@ -1731,13 +1731,19 @@ fn heard_by() -> HeardBy {
         ],
         countries: 3,
         farthest: Some(("K1ABC".into(), 7_280)),
+        balance: Some(Balance {
+            db: -9,
+            stations: 6,
+            weak: true,
+        }),
         asked_s: Some(1_797_772_200),
         error: None,
     }
 }
 
-/// The tab "Heard by": who heard this station, with how far and how well; its box asks
-/// PSK Reporter, in the engine's settings, and so does the box of the settings' "Reporting".
+/// The tab "Heard by": who heard this station, with how far and how well, and how they hear it
+/// against how it hears them; its box asks PSK Reporter, in the engine's settings, and so does
+/// the box of the settings' "Reporting".
 #[test]
 fn the_heard_by_tab_shows_who_hears_this_station() {
     let (mut h, sent) = window(Lang::En, &[EngineEvent::HeardBy(heard_by())]);
@@ -1753,6 +1759,7 @@ fn the_heard_by_tab_shows_who_hears_this_station() {
         "-12",
         "on the air",
         "Stations: 3, countries: 3 in the last 30 minutes; the farthest K1ABC, 7280 km",
+        "They hear you 9 dB worse than you hear them (median; stations: 6). If your power is like theirs, check the audio level and ALC, the antenna and SWR.",
         "asked at 13:10 UTC",
     ] {
         h.get_by_label(name);
@@ -1777,6 +1784,20 @@ fn the_heard_by_tab_shows_who_hears_this_station() {
     h.get_by_label(
         "За останні пів години нікого. Тут з'являються станції, що відповідають вам в ефірі, а з прапорцем — ще й звіти PSK Reporter про вас.",
     );
+
+    let even = HeardBy {
+        balance: Some(Balance {
+            db: 3,
+            stations: 7,
+            weak: false,
+        }),
+        ..heard_by()
+    };
+    let (mut h, _) = window(Lang::Uk, &[EngineEvent::HeardBy(even)]);
+    h.run();
+    h.get(by().label("Мене чують").role(Role::Button)).click();
+    h.run();
+    h.get_by_label("Вас чують на +03 дБ відносно того, як ви чуєте їх (медіана; станцій: 7)");
 }
 
 /// The fork's settings tab "Alerts": its toggle, its boxes, "Test" at once; WSJT-Z's main tab:
