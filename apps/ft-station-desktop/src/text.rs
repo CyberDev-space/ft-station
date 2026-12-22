@@ -9,6 +9,8 @@ mod es;
 mod fr;
 mod it;
 mod ja;
+mod nl;
+mod pl;
 
 pub use fts_engine::settings::Lang;
 
@@ -16,7 +18,7 @@ pub use fts_engine::settings::Lang;
 /// engine's setting, one for the window and the page.
 pub trait Words {
     /// Every language, in the order of the list to choose from.
-    const ALL: [Lang; 7];
+    const ALL: [Lang; 9];
     /// The system's language if the window has it, English elsewhere.
     fn of_system() -> Self;
     fn text(self) -> &'static Text;
@@ -25,13 +27,15 @@ pub trait Words {
 }
 
 impl Words for Lang {
-    const ALL: [Lang; 7] = [
+    const ALL: [Lang; 9] = [
         Lang::En,
         Lang::Uk,
         Lang::De,
         Lang::Es,
         Lang::Fr,
         Lang::It,
+        Lang::Nl,
+        Lang::Pl,
         Lang::Ja,
     ];
 
@@ -48,6 +52,8 @@ impl Words for Lang {
             Lang::Ja => &ja::JA,
             Lang::De => &de::DE,
             Lang::Fr => &fr::FR,
+            Lang::Pl => &pl::PL,
+            Lang::Nl => &nl::NL,
         }
     }
 
@@ -60,6 +66,8 @@ impl Words for Lang {
             Lang::Ja => "日本語",
             Lang::De => "Deutsch",
             Lang::Fr => "Français",
+            Lang::Pl => "Polski",
+            Lang::Nl => "Nederlands",
         }
     }
 }
@@ -74,6 +82,8 @@ fn of_locale(locale: &str) -> Lang {
         "ja" => Lang::Ja,
         "de" => Lang::De,
         "fr" => Lang::Fr,
+        "pl" => Lang::Pl,
+        "nl" => Lang::Nl,
         _ => Lang::En,
     }
 }

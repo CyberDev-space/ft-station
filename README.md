@@ -59,7 +59,7 @@ Windows, Linux and macOS · a window or a page in the browser · free software u
 
 **Interface**
 - The waterfall with its spectrum graph, palettes and "Wide Graph" settings.
-- English, Ukrainian, German, Spanish, French, Italian and Japanese; dark style.
+- English, Ukrainian, German, Spanish, French, Italian, Dutch, Polish and Japanese; dark style.
 
 ## Download
 

@@ -476,6 +476,8 @@ pub enum Lang {
     Ja,
     De,
     Fr,
+    Pl,
+    Nl,
 }
 
 /// What "File → Open" opened last and how: the window and the page offer it again.
