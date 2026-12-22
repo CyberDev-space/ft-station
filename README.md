@@ -135,7 +135,7 @@ FT Station stands on the work of others:
 
 - [mfsk-core](https://github.com/jl1nie/mfsk-core) by JL1NIE (GPL-3.0): coding and decoding of FT8 and FT4, on which the decoder is built. FT Station uses [its own fork](https://github.com/CyberDev-space/mfsk-core).
 - [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) by Joe Taylor, K1JT, and the WSJT Development Group (GPL-3.0): FT8 and FT4 themselves, the window the operator knows, its UDP protocol, the waterfall palettes and the Ukrainian names of the interface.
-- [JTDX](http://www.jtdx.tech) by Igor Chernikov, UA3DJY, and Arvo Järve, ES1JA, and [JTDX_CONTEST](https://github.com/ce3tsk/jtdx_contest) by Tihomir Sokcevic, CE3TSK (GPL-3.0): the ideas of the deeper decoding, "AGCc", the colours of decodes and the grid squares of the DXCC entities.
+- [JTDX](http://www.jtdx.tech) by its authors and [JTDX_CONTEST](https://github.com/ce3tsk/jtdx_contest) by Tihomir Sokcevic, CE3TSK (GPL-3.0): the ideas of the deeper decoding, "AGCc", the colours of decodes and the grid squares of the DXCC entities.
 - [WSJT-Z](https://github.com/sq9fve/wsjt-z) by SQ9FVE (GPL-3.0): the automation and the filters.
 - [Hamlib](https://hamlib.github.io/), [OmniRig](https://www.dxatlas.com/OmniRig/) by VE3NEA, `cty.dat` by AD1C ([country-files.com](https://www.country-files.com/)).
 - [ft8_lib](https://github.com/kgoba/ft8_lib) by YL3JG (MIT): the recordings the tests decode.
