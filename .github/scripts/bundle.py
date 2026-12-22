@@ -227,7 +227,7 @@ def hamlib_files(out):
         "- libwinpthread-1.dll: winpthreads of MinGW-w64, MIT and BSD (winpthreads-COPYING.txt).\n\n"
         "The sources of Hamlib and libusb are given with the release of FT Station these files came\n"
         f"with, as hamlib-{version}.tar.gz and libusb-{LIBUSB}.tar.bz2:\n"
-        "https://github.com/CyberDev-space/ft-station/releases\n"
+        "https://github.com/CyberDevSpace/ft-station/releases\n"
         "and by their own projects: https://github.com/Hamlib/Hamlib, https://github.com/libusb/libusb.\n"
         "That of winpthreads is at https://github.com/mingw-w64/mingw-w64.\n\n"
         "Any of these DLLs may be replaced by another build of the same library.\n"

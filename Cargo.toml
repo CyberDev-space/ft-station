@@ -14,7 +14,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
 license = "GPL-3.0-only"
-repository = "https://github.com/CyberDev-space/ft-station"
+repository = "https://github.com/CyberDevSpace/ft-station"
 publish = false
 
 [workspace.dependencies]
@@ -22,7 +22,7 @@ publish = false
 # and our changes on top. Pinned: raise the revision in a commit of its own, after decode-bench has
 # been run before and after. The original changes several times a day; taking it in is such a
 # commit too.
-mfsk-core = { git = "https://github.com/CyberDev-space/mfsk-core", rev = "422b50e2dcb82c4561e3eb40df2a0a48bfdfb83c", default-features = false, features = ["std", "ft8", "ft4", "parallel", "fft-rustfft"] }
+mfsk-core = { git = "https://github.com/CyberDevSpace/mfsk-core", rev = "422b50e2dcb82c4561e3eb40df2a0a48bfdfb83c", default-features = false, features = ["std", "ft8", "ft4", "parallel", "fft-rustfft"] }
 hound = "3.5"
 rustfft = "6.4"
 rayon = "1.12"

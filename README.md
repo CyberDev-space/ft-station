@@ -1,15 +1,15 @@
-<p align="center"><img src="https://raw.githubusercontent.com/CyberDev-space/ft-station/main/assets/ft-station.png" width="128" height="128" alt="FT Station"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/CyberDevSpace/ft-station/main/assets/ft-station.png" width="128" height="128" alt="FT Station"></p>
 
 <h1 align="center">FT Station</h1>
 
 <p align="center">FT8 and FT4 for the radio amateur, with a decoder that hears more.<br>
 Windows, Linux and macOS · a window or a page in the browser · free software under the GPL-3.0</p>
 
-![The FT Station window on 40 m, in a QSO with a station in China, two more callers in the queue](https://raw.githubusercontent.com/CyberDev-space/ft-station/main/assets/screenshots/window.png)
+![The FT Station window on 40 m, in a QSO with a station in China, two more callers in the queue](https://raw.githubusercontent.com/CyberDevSpace/ft-station/main/assets/screenshots/window.png)
 
 ## Why FT Station
 
-- **It hears more.** On three hours of 40 m recorded at the author's station, its FT8 decoder found 10.6 % more messages than the standard decoder of WSJT-X and 1.9 % more than the decoder of JTDX, on the same recordings. In FT4 it decodes as much as WSJT-X, with fewer false decodes. [The measurements](https://github.com/CyberDev-space/ft-station/blob/main/docs/bench/own-recordings.md) say how this was counted.
+- **It hears more.** On three hours of 40 m recorded at the author's station, its FT8 decoder found 10.6 % more messages than the standard decoder of WSJT-X and 1.9 % more than the decoder of JTDX, on the same recordings. In FT4 it decodes as much as WSJT-X, with fewer false decodes. [The measurements](https://github.com/CyberDevSpace/ft-station/blob/main/docs/bench/own-recordings.md) say how this was counted.
 - **It hears the band as it is.** Many sound cards run off their stated rate: the transceiver at the author's station sends its audio at 48,177 Hz, not 48,000. FT Station measures the true rate while it listens and corrects it. Live, beside WSJT-X, WSJT-Z and JTDX on the same receiver and the same computer, it wrote down 1.4 to 1.75 times as many messages as each of them: most of the difference came from the sample rate, the rest from the others falling behind on the same CPU.
 - **It tells you which decodes to doubt.** A decode that most likely nobody sent gets a "?": a grid square outside the callsign's country, a callsign of no country, a form nobody sends on HF. The reason is in its tooltip, and the automation never starts a QSO with such a sender.
 - **It never transmits on its own.** Transmitting is off at every start. Only the operator enables it; "Halt Tx" takes the permission away and releases PTT at once. A country on the exclude list is never shown and never worked, whoever names its station.
@@ -20,9 +20,9 @@ Windows, Linux and macOS · a window or a page in the browser · free software u
 
 | | |
 |---|---|
-| ![The page in the browser](https://raw.githubusercontent.com/CyberDev-space/ft-station/main/assets/screenshots/page.png) | ![The country filter](https://raw.githubusercontent.com/CyberDev-space/ft-station/main/assets/screenshots/countries.png) |
+| ![The page in the browser](https://raw.githubusercontent.com/CyberDevSpace/ft-station/main/assets/screenshots/page.png) | ![The country filter](https://raw.githubusercontent.com/CyberDevSpace/ft-station/main/assets/screenshots/countries.png) |
 | The page in the browser | The country filter |
-| ![The window in Ukrainian](https://raw.githubusercontent.com/CyberDev-space/ft-station/main/assets/screenshots/window-uk.png) | |
+| ![The window in Ukrainian](https://raw.githubusercontent.com/CyberDevSpace/ft-station/main/assets/screenshots/window-uk.png) | |
 | The window in Ukrainian | |
 
 ## What it does
@@ -63,7 +63,7 @@ Windows, Linux and macOS · a window or a page in the browser · free software u
 
 ## Download
 
-Releases: [github.com/CyberDev-space/ft-station/releases](https://github.com/CyberDev-space/ft-station/releases).
+Releases: [github.com/CyberDevSpace/ft-station/releases](https://github.com/CyberDevSpace/ft-station/releases).
 
 **Windows:** the installer, `ft-station-windows-x86_64-setup.exe`, or `ft-station-windows-aarch64-setup.exe` for Windows on ARM. It asks for the folder, whether to install for you alone or for every user of the computer, and which builds: the window, the page or both. It puts them in the Start menu and, if you like, on the desktop. "Apps" in Windows' settings uninstalls them and leaves your settings and log. The installer is not signed, so Windows may warn of an unknown publisher: "More info" → "Run anyway".
 
@@ -133,7 +133,7 @@ FT Station comes with no warranty. You use it at your own risk: its author is no
 
 FT Station stands on the work of others:
 
-- [mfsk-core](https://github.com/jl1nie/mfsk-core) by JL1NIE (GPL-3.0): coding and decoding of FT8 and FT4, on which the decoder is built. FT Station uses [its own fork](https://github.com/CyberDev-space/mfsk-core).
+- [mfsk-core](https://github.com/jl1nie/mfsk-core) by JL1NIE (GPL-3.0): coding and decoding of FT8 and FT4, on which the decoder is built. FT Station uses [its own fork](https://github.com/CyberDevSpace/mfsk-core).
 - [WSJT-X](https://wsjt.sourceforge.io/wsjtx.html) by Joe Taylor, K1JT, and the WSJT Development Group (GPL-3.0): FT8 and FT4 themselves, the window the operator knows, its UDP protocol, the waterfall palettes and the Ukrainian names of the interface.
 - [JTDX](http://www.jtdx.tech) by its authors and [JTDX_CONTEST](https://github.com/ce3tsk/jtdx_contest) by Tihomir Sokcevic, CE3TSK (GPL-3.0): the ideas of the deeper decoding, "AGCc", the colours of decodes and the grid squares of the DXCC entities.
 - [WSJT-Z](https://github.com/sq9fve/wsjt-z) by SQ9FVE (GPL-3.0): the automation and the filters.

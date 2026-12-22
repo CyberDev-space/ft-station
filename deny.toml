@@ -47,4 +47,4 @@ deny = [
 unknown-registry = "deny"
 unknown-git = "deny"
 required-git-spec = "rev"
-allow-git = ["https://github.com/CyberDev-space/mfsk-core"]
+allow-git = ["https://github.com/CyberDevSpace/mfsk-core"]
