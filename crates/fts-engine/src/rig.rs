@@ -421,7 +421,10 @@ fn run(
         }
         let asked = request.is_some();
         let result = match (&mut rig, request) {
-            (Some(r), Some(Request::Ptt(on))) => split.key(&mut **r, on, &mut status),
+            (Some(r), Some(Request::Ptt(true))) => meters
+                .try_rest(&mut **r, &mut status)
+                .and_then(|()| split.key(&mut **r, true, &mut status)),
+            (Some(r), Some(Request::Ptt(false))) => split.key(&mut **r, false, &mut status),
             // The "Dummy" has no dial to keep.
             (Some(_), Some(Request::Frequency(_) | Request::FrequencyAfterPtt(_))) if ptt_only => {
                 Ok(())
@@ -656,6 +659,17 @@ impl Meters {
         } else {
             self.untried.clone()
         };
+    }
+
+    /// The meters not tried yet, tried before PTT goes on: "Halt Tx when SWR > 2.5" needs them
+    /// from the first transmission, and one the transceiver is slow to refuse is not waited for
+    /// on the air.
+    fn try_rest(&mut self, r: &mut dyn RigController, status: &mut RigStatus) -> io::Result<()> {
+        self.due.clone_from(&self.untried);
+        while !self.due.is_empty() {
+            self.read(r, status)?;
+        }
+        Ok(())
     }
 
     /// The next meter due, read. One the transceiver cannot read is gone from the status; only
@@ -902,6 +916,42 @@ pub(crate) mod tests {
             1 + log[on..off].iter().filter(|c| *c == "l SWR").count()
         );
         assert_eq!(log[..on].iter().filter(|c| c.starts_with("l ")).count(), 3);
+    }
+
+    /// PTT asked for before the meters were tried, as right after connecting: they are tried
+    /// first, with PTT still off, and read while it transmits.
+    #[test]
+    fn meters_not_tried_yet_are_tried_before_ptt() {
+        let (port, log) = fake_rigctld(true);
+        let (rig, rx) = thread(port, Split::None);
+        rig.ptt(true);
+        let s = wait_for(&rx, |s| s.ptt && s.meters.iter().any(|m| m.value.is_some()));
+        assert_eq!(
+            s.meters,
+            [
+                meter(MeterKind::Power, Some(0.42)),
+                meter(MeterKind::Swr, Some(1.5))
+            ]
+        );
+        drop(rig);
+        let log = log.lock().unwrap();
+        let on = log.iter().position(|c| c == "T 1").unwrap();
+        assert_eq!(log[..on].iter().filter(|c| c.starts_with("l ")).count(), 3);
+    }
+
+    /// A transceiver that hangs up on the first try of a meter is not left transmitting: PTT was
+    /// not on yet.
+    #[test]
+    fn ptt_stays_off_when_a_meter_loses_the_connection() {
+        let mut r = Metered {
+            answer: Box::new(|_| Err(io::Error::other("rigctld closed"))),
+            asked: Vec::new(),
+        };
+        let mut meters = Meters::new(&on_rigctld(0, Split::None));
+        meters.connected();
+        let mut status = RigStatus::default();
+        assert!(meters.try_rest(&mut r, &mut status).is_err());
+        assert_eq!(r.asked.len(), 1);
     }
 
     /// With the settings' "Read and display PWR and SWR" off nothing is asked, and there are no

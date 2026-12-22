@@ -975,6 +975,15 @@ tests = ["a_high_swr_halts_the_transmission"]
 
 [[guard]]
 rule = "more"
+breaks = "PTT goes on before the meters were tried, and a high SWR is not seen"
+file = "crates/fts-engine/src/rig.rs"
+suite = "engine"
+old = '        self.due.clone_from(&self.untried);'
+new = ''
+tests = ["meters_not_tried_yet_are_tried_before_ptt", "ptt_stays_off_when_a_meter_loses_the_connection"]
+
+[[guard]]
+rule = "more"
 breaks = "a dial moved to another band does not halt the transmission"
 file = "crates/fts-engine/src/engine.rs"
 suite = "engine"
