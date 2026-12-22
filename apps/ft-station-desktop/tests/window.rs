@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Key, Modifiers, Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{AccessKitNode, NodeT, Queryable, by};
-use ft_station_desktop::{Lang, Station};
+use ft_station_desktop::{Lang, Station, Words};
 use fts_engine::api::*;
 use fts_engine::settings::{
     AllTxt, Continent, CqTargets, Depth, FreeFreq, Prefixes, Priority, PttMethod, RigKind,
@@ -3156,10 +3156,34 @@ fn the_settings_window_stands_still() {
     });
     let events = [EngineEvent::Countries(countries.collect())];
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0));
-    for (lang, tabs, [ok, cancel, close]) in [
+    let named = [
         (Lang::En, english, ["OK", "Cancel", "Close"]),
         (Lang::Uk, ukrainian, ["Гаразд", "Скасувати", "Закрити"]),
-    ] {
+    ];
+    // The other languages by the names the window has for them.
+    let others = Lang::ALL
+        .into_iter()
+        .filter(|l| *l != Lang::En && *l != Lang::Uk);
+    let others = others.map(|lang| {
+        let t = lang.text();
+        let tabs = [
+            t.general,
+            t.radio,
+            t.audio,
+            t.tx_macros,
+            t.reporting,
+            t.colors,
+            t.advanced,
+            t.alerts_tab,
+            t.filter_tab,
+            t.site_tab,
+            t.language_tab,
+            t.callbook_tab,
+            t.automation_tab,
+        ];
+        (lang, tabs, [t.ok, t.cancel, t.close])
+    });
+    for (lang, tabs, [ok, cancel, close]) in named.into_iter().chain(others) {
         let (mut h, sent) = window(lang, &events);
         h.run();
         h.key_press(Key::F2);
@@ -3975,6 +3999,17 @@ fn pictures_of_the_window() {
     h.run();
     h.run_steps(5);
     picture(&mut h, "settings-uk.png");
+
+    // The other languages: the window, and the settings.
+    for lang in Lang::ALL {
+        let (mut h, _) = window(lang, &events);
+        h.run();
+        picture(&mut h, &format!("window-{lang:?}.png"));
+        h.key_press(Key::F2);
+        h.run();
+        h.run_steps(5);
+        picture(&mut h, &format!("settings-{lang:?}.png"));
+    }
 
     // "Use Dark Style" off: the light look.
     let mut light = events.clone();

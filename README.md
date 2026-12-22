@@ -59,7 +59,7 @@ Windows, Linux and macOS · a window or a page in the browser · free software u
 
 **Interface**
 - The waterfall with its spectrum graph, palettes and "Wide Graph" settings.
-- English and Ukrainian; dark style.
+- English, Ukrainian, German, Spanish, French, Italian and Japanese; dark style.
 
 ## Download
 
@@ -140,6 +140,7 @@ FT Station stands on the work of others:
 - [Hamlib](https://hamlib.github.io/), [OmniRig](https://www.dxatlas.com/OmniRig/) by VE3NEA, `cty.dat` by AD1C ([country-files.com](https://www.country-files.com/)).
 - [ft8_lib](https://github.com/kgoba/ft8_lib) by YL3JG (MIT): the recordings the tests decode.
 - Flags from the Noto Color Emoji font (SIL Open Font License 1.1), made from [region-flags](https://github.com/google/region-flags).
+- The window's Japanese letters from the Noto Sans CJK JP font by Adobe and Google (SIL Open Font License 1.1).
 - The Rust crates listed in `Cargo.lock`; their licences are in `licenses/rust-crates.txt` beside the program.
 
 FT Station is not WSJT-X, JTDX or WSJT-Z, and their authors do not endorse it.

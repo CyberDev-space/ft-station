@@ -471,6 +471,11 @@ pub enum Lang {
     #[default]
     En,
     Uk,
+    Es,
+    It,
+    Ja,
+    De,
+    Fr,
 }
 
 /// What "File → Open" opened last and how: the window and the page offer it again.

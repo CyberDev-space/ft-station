@@ -567,6 +567,7 @@ impl Station {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if !self.styled {
+            fonts(&ctx);
             style(&ctx);
             self.flags = Some(flags_texture(&ctx));
             self.author = author_texture(&ctx);
@@ -2428,7 +2429,7 @@ impl Station {
                     SettingsTab::Site => site_tab(ui, s, t),
                     SettingsTab::Language => loose(ui, |ui| {
                         form(ui, "language", |ui| {
-                            let options = [Lang::En, Lang::Uk].map(|l| (l, l.name().to_string()));
+                            let options = Lang::ALL.map(|l| (l, l.name().to_string()));
                             choice_row(ui, t.language, &mut d.lang, &options);
                         });
                     }),
@@ -2992,6 +2993,21 @@ impl eframe::App for Station {
 
 /// How far a quieter part of a coloured line goes from its text colour to its background.
 const QUIETER: f32 = 0.3;
+
+/// The letters egui's own fonts lack: Japanese, after them, so that the rest looks as it did.
+fn fonts(ctx: &egui::Context) {
+    let japanese = egui::FontData::from_static(include_bytes!("../fonts/NotoSansJP-subset.otf"));
+    ctx.add_font(egui::epaint::text::FontInsert::new(
+        "NotoSansJP",
+        japanese,
+        [egui::FontFamily::Proportional, egui::FontFamily::Monospace]
+            .map(|family| egui::epaint::text::InsertFontFamily {
+                family,
+                priority: egui::epaint::text::FontPriority::Lowest,
+            })
+            .into(),
+    ));
+}
 
 /// The web page's looks, dark and light: "Use Dark Style" picks one ([`look`]).
 fn style(ctx: &egui::Context) {

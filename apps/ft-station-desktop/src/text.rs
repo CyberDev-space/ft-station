@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Data from WSJT-X `translations/wsjtx_uk.ts` (GPL-3.0).
 //!
-//! The words of the window in English and in Ukrainian. What that file does not have is worded
+//! The words of the window in English and in Ukrainian; the other languages have a file each. What that file does not have is worded
 //! as on the web build's page.
+
+mod de;
+mod es;
+mod fr;
+mod it;
+mod ja;
 
 pub use fts_engine::settings::Lang;
 
 /// The window's words in a language, and the language of the system. The language itself is the
 /// engine's setting, one for the window and the page.
 pub trait Words {
-    /// Ukrainian on a Ukrainian system, English elsewhere.
+    /// Every language, in the order of the list to choose from.
+    const ALL: [Lang; 7];
+    /// The system's language if the window has it, English elsewhere.
     fn of_system() -> Self;
     fn text(self) -> &'static Text;
     /// The language's own name, for the list to choose from.
@@ -17,17 +25,29 @@ pub trait Words {
 }
 
 impl Words for Lang {
+    const ALL: [Lang; 7] = [
+        Lang::En,
+        Lang::Uk,
+        Lang::De,
+        Lang::Es,
+        Lang::Fr,
+        Lang::It,
+        Lang::Ja,
+    ];
+
     fn of_system() -> Lang {
-        match sys_locale::get_locale() {
-            Some(l) if l.to_ascii_lowercase().starts_with("uk") => Lang::Uk,
-            _ => Lang::En,
-        }
+        sys_locale::get_locale().map_or(Lang::En, |l| of_locale(&l))
     }
 
     fn text(self) -> &'static Text {
         match self {
             Lang::En => &EN,
             Lang::Uk => &UK,
+            Lang::Es => &es::ES,
+            Lang::It => &it::IT,
+            Lang::Ja => &ja::JA,
+            Lang::De => &de::DE,
+            Lang::Fr => &fr::FR,
         }
     }
 
@@ -35,7 +55,26 @@ impl Words for Lang {
         match self {
             Lang::En => "English",
             Lang::Uk => "Українська",
+            Lang::Es => "Español",
+            Lang::It => "Italiano",
+            Lang::Ja => "日本語",
+            Lang::De => "Deutsch",
+            Lang::Fr => "Français",
         }
+    }
+}
+
+/// The language of a locale's name: `de-AT`, `ja_JP.UTF-8`.
+fn of_locale(locale: &str) -> Lang {
+    let language = locale.split(['-', '_', '.']).next().unwrap_or_default();
+    match language.to_ascii_lowercase().as_str() {
+        "uk" => Lang::Uk,
+        "es" => Lang::Es,
+        "it" => Lang::It,
+        "ja" => Lang::Ja,
+        "de" => Lang::De,
+        "fr" => Lang::Fr,
+        _ => Lang::En,
     }
 }
 
@@ -48,6 +87,7 @@ pub fn fill(template: &str, args: &[&dyn std::fmt::Display]) -> String {
     out
 }
 
+#[derive(Debug)]
 pub struct Text {
     pub file: &'static str,
     pub open_recordings: &'static str,
@@ -2109,5 +2149,61 @@ mod tests {
             "Filter: blocking 2 (9 hidden)"
         );
         assert_eq!(fill("%2 then %1", &[&"a", &"b"]), "b then a");
+    }
+
+    #[test]
+    fn a_locale_names_its_language() {
+        for (locale, lang) in [
+            ("de-AT", Lang::De),
+            ("ja_JP.UTF-8", Lang::Ja),
+            ("fr", Lang::Fr),
+            ("uk-UA", Lang::Uk),
+            ("est", Lang::En),
+            ("", Lang::En),
+        ] {
+            assert_eq!(of_locale(locale), lang, "{locale}");
+        }
+    }
+
+    /// Every language takes the same values at the same places as English.
+    #[test]
+    fn the_translations_keep_the_placeholders() {
+        let places = |lang: Lang| -> Vec<Vec<String>> {
+            let all = format!("{:#?}", lang.text());
+            all.lines()
+                .map(|l| {
+                    let mut found: Vec<String> = l
+                        .split('%')
+                        .skip(1)
+                        .filter_map(|p| p.chars().next().filter(char::is_ascii_digit))
+                        .map(String::from)
+                        .collect();
+                    found.sort();
+                    found
+                })
+                .collect()
+        };
+        for lang in Lang::ALL {
+            assert_eq!(places(lang), places(Lang::En), "{lang:?}");
+        }
+    }
+
+    /// The window has a glyph for every character of every language.
+    #[test]
+    fn the_fonts_have_every_letter() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        crate::fonts(&ctx);
+        let mut drawn = ctx.run_ui(egui::RawInput::default(), |_| {});
+        drawn.textures_delta.clear();
+        let font = egui::FontId::proportional(14.0);
+        for lang in Lang::ALL {
+            let words = format!("{}{:?}", lang.name(), lang.text());
+            let missing: std::collections::BTreeSet<char> = words
+                .chars()
+                .filter(|c| !ctx.fonts_mut(|f| f.has_glyph(&font, *c)))
+                .collect();
+            assert!(missing.is_empty(), "{lang:?}: {missing:?}");
+        }
     }
 }

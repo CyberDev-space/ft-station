@@ -7,6 +7,7 @@ puts in OUT_DIR, for TARGET, one of the six of the release:
 
   cty.dat                       AD1C's Big CTY, the list of DXCC entities the program reads
   licenses/cty.dat.txt          its licence
+  licenses/NotoSansJP.txt       the licence of the window's Japanese letters
   licenses/rust-crates.txt      the Rust crates built into the programs, with their licences
 
 and for x86_64-pc-windows-msvc also Hamlib's library, the very files "Update Hamlib" installs, of
@@ -242,6 +243,8 @@ def bundle(target, out):
         "Jim Reisert, AD1C, https://www.country-files.com/. Its licence, as the archive gives it:\n\n"
     ).encode() + member(cty_zip, "copyright.txt")
     write(out / "licenses" / "cty.dat.txt", cty_licence)
+    font = ROOT / "apps" / "ft-station-desktop" / "fonts" / "NotoSansJP-OFL.txt"
+    write(out / "licenses" / "NotoSansJP.txt", font.read_bytes())
     write(out / "licenses" / "rust-crates.txt", notices(target).encode())
     if target == HAMLIB_TARGET:
         hamlib_files(out)
